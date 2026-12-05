@@ -179,6 +179,32 @@ it('images in CSS: a mask of an SVG shipped with the app (the kit’s icon) and 
   }
 })
 
+it('gradients of each kind draw their colors where Chrome does: linear, radial, conic (pixels)', async () => {
+  let linear: unknown
+  let radial: unknown
+  let conic: unknown
+  await render(
+    <View>
+      <View className="np-grad-linear" ref={(r: unknown) => { linear = r }} />
+      <View className="np-grad-radial" ref={(r: unknown) => { radial = r }} />
+      <View className="np-grad-conic" ref={(r: unknown) => { conic = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(conic).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts gradients/*).
+  const cases: [unknown, [number, number][], number[]][] = [
+    [linear, [[5, 10], [25, 10], [35, 10], [55, 10]], [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff]],
+    [radial, [[30, 20], [34, 24], [30, 5], [5, 5], [55, 35]], [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff]],
+    [conic, [[30, 10], [10, 10], [10, 30], [30, 30]], [0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff]],
+  ]
+  for (const [view, points, chrome] of cases) {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`gradient pixels ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+  }
+})
+
 it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
   let one: unknown
   let sides: unknown

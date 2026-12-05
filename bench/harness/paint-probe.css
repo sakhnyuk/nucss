@@ -31,3 +31,8 @@
 /* An interpolate-size transition inside parents without a height: a block and a flex column. */
 .np-wrap-block { display: block; }
 .np-wrap-col { display: flex; flex-direction: column; }
+/* A gradient of each kind with hard edges, so a pixel tells which color is where: a linear red | blue split down the
+   middle, a red disc of radius 10px centred in blue, a conic red quarter (12 to 3 o'clock) in blue. */
+.np-grad-linear { width: 60px; height: 20px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); }
+.np-grad-radial { width: 60px; height: 40px; background-image: radial-gradient(circle 10px at 30px 20px, rgb(255, 0, 0) 9px, rgb(0, 0, 255) 10px); }
+.np-grad-conic { width: 40px; height: 40px; background-image: conic-gradient(rgb(255, 0, 0) 0 25%, rgb(0, 0, 255) 25%); }
