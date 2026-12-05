@@ -83,7 +83,7 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 - **A native engine computes the styles.**
   On a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.28 s with CSS classes and 1.33 s
   with NitroUI's `layout` prop, both on nucss's engine: about the same.
-  On an iPad Pro 11-inch (M2, iPadOS 27.2), under the same conditions, it takes 236 ms against 205 ms: classes cost
+  On an iPad Pro 11-inch (M2, iPadOS 27.2.1), under the same conditions, it takes 236 ms against 205 ms: classes cost
   about 15 % more ([how it is measured](docs/internals/BENCH.md)).
 - **CSS is compiled at build time:** a mistake is a build error with its file and line.
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
@@ -140,7 +140,7 @@ dark mode. No state, no event handlers, no React re-render.
 measured on an engine without font files, nested text and the scroll box, which the current one has
 ([how it is measured](docs/internals/SIZE.md)).
 
-**Speed** beside NitroUI's own layout engines: 1000 cards, ms, on an iPad Pro 11-inch (M2, iPadOS 27.2), release
+**Speed** beside NitroUI's own layout engines: 1000 cards, ms, on an iPad Pro 11-inch (M2, iPadOS 27.2.1), release
 builds.
 
 | 1000 cards | nucss, CSS classes | nucss, `layout` prop | Yoga | Starlight |

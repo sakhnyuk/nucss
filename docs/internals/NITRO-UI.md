@@ -96,11 +96,13 @@ build it is in, so its own module carries the bytes in every development build.
 
 ### Copied code
 
-NitroUI is MIT, Copyright (c) Margelo. Each copy has the notice at the top of its file.
+NitroUI is MIT, Copyright (c) Margelo. Each copy names its source at the top of its file, and the package's
+`THIRD-PARTY-NOTICES.md` lists them with NitroUI's licence.
 
 | Copy | From NitroUI |
 |---|---|
 | the prop setters in `src/components.ts`, `src/ScrollView.ts`, `src/Image.ts` | the setters of `Text`, `ScrollView` and `Image` (gap 34) |
+| `Package.swift` | the layout of the manifest of `nitro-ui-glass` |
 | `ios/Text/CssLabel.swift` | `LabelView.swift` |
 | `ios/Text/HybridCssRichText.swift` | the prop rules, the measure function and `setFrame` of `HybridLabel.swift` |
 | `text/CssTextView.kt` | `ParagraphTextView`, `textMeasure` and `TextLineHeightSpan.kt` |

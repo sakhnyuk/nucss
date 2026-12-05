@@ -35,7 +35,8 @@ First look for a warning in the dev server's terminal.
 
 ## The app does not link
 
-A linker error about `nuc_*` symbols: `layoutEngine` in `app.json` is not `@nucss/layout`.
+`layoutEngine` in `app.json` is not `@nucss/layout`. On iOS the build stops with a linker error about `nuc_*`
+symbols. On Android it stops because `nucss_engine.h` is not found.
 
 ## Reporting
 

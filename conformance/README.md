@@ -14,7 +14,7 @@ A provider is any dynamic library that exports the C contract in
 conformance/build-providers.sh   # from the repository root; needs clang, bun and NitroUI in third_party/nitro-ui
 ```
 
-It writes these into `conformance/build/` (about 2.5 MB), all built with `-O2`:
+It writes these into `conformance/build/`, all built with `-O2`:
 
 | Library | Built from |
 |---|---|
@@ -51,6 +51,24 @@ It writes `build/report.json`, and each provider's raw results to `build/results
 
 **The expected result.** Of 54 scenarios, nucss is identical to Yoga in 50 and to Starlight in 48. CI holds these
 two counts (`scripts/ci/chrome.sh`), so a change of either is a deliberate edit there.
+
+### Known differences
+
+At scale 1. In each of Yoga's four rows nucss is identical to Starlight, and in each of Starlight's six it is
+identical to Yoga.
+
+| Scenario | Differs from | First difference |
+|---|---|---|
+| `x3/16` `flex: 1` child inside an auto-height parent | Yoga | the child's height: Yoga 272, nucss 0 |
+| `x3/22` percent height inside an auto-height parent | Yoga | the height: Yoga 422, nucss 0 |
+| `x3/31` padded row, child `minWidth: 50%` | Yoga | the child's width: Yoga 195, nucss 179 |
+| `x3/40` image with `flexGrow: 1` and `aspectRatio` in a column | Yoga | the width: Yoga 1239, nucss 390 |
+| `x3/09` absolute badge without insets inside a padded parent | Starlight | the badge's origin: Starlight 0, 0; nucss 16, 16 |
+| `checklist/percent padding changes with the root width` | Starlight | the insets: Starlight 20, 19, 19, 20; nucss 19.5 each |
+| `checklist/text change marks the label dirty and re-solves` | Starlight | the same frames; the deliveries differ |
+| `home/example Home list, label height 61/3` | Starlight | the content's height: Starlight 910, nucss 901 |
+| `home/same list, label height 20.5` | Starlight | the content's height: Starlight 910, nucss 903 |
+| `home/list without the ScrollView, label height 61/3` | Starlight | the content's height: Starlight 778, nucss 901 |
 
 ## What is compared
 

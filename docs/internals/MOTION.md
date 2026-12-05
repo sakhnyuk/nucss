@@ -450,7 +450,7 @@ shown(style) = the last keyframe animation in the list that has an effect on it 
 | A paint record under a running transition | Moves the transition's end. | The old end stays until the animation finishes. |
 | `transform` lists that do not match | Interpolated through their matrices. | Switch at the middle. |
 | `box-shadow`'s explicit start in `@starting-style` | Used. | Not used: the shadow fades in from none. |
-| `filter` | `opacity()` and the first `drop-shadow()` of a list (API 31). | `opacity()` and `drop-shadow()`. |
+| `filter` | `opacity()` and the last `drop-shadow()` of a list (API 31). | `opacity()` and the last `drop-shadow()` of a list. |
 | `prefers-reduced-motion` | The animator duration scale at 0. | Reduce Motion. |
 
 - The matrix interpolation takes a matrix apart into translation, rotation, skew and scale. CSS's separate method
