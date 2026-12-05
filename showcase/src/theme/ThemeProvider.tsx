@@ -33,20 +33,12 @@ export function useTheme(): Theme {
   return theme
 }
 
-/** The theme's classes (color theme, radius) without the scheme, for a view that sets its own scheme class. */
+/** The theme's classes (color theme, radius) without the scheme: `.dark` is added while the app is dark. */
 export function themeClasses(theme: Pick<Theme, 'color' | 'radius'>): string {
   const classes: string[] = []
   if (theme.color !== 'neutral') classes.push(`theme-${theme.color}`)
   if (theme.radius !== 'default') classes.push(`radius-${theme.radius}`)
   return classes.join(' ')
-}
-
-/**
- * The class of a view forced to a scheme inside the app (a preview): `.light` or `.dark`, its `color-scheme`. The
- * tokens are `light-dark()` (src/theme.css), so everything under it takes that branch, the color theme's too.
- */
-export function schemeClass(scheme: 'light' | 'dark' | undefined): string {
-  return scheme ?? ''
 }
 
 export function ThemeProvider({ children, initialScheme = 'system' }: { children: ReactNode; initialScheme?: SchemeSetting }) {

@@ -14,8 +14,10 @@ export type IconName =
   | 'loader'
   | 'mail'
   | 'minus'
+  | 'moon'
   | 'plus'
   | 'search'
+  | 'sun'
   | 'x'
 
 export function Icon({ name, className }: { name: IconName; className?: string }) {

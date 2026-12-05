@@ -46,21 +46,25 @@ scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from 
 
 | Tab | Content | Code |
 |---|---|---|
-| Docs | One page per feature: layout, stacking and presses, box model, scrolling, units and the safe area, typography, colors, borders, shadows and gradients, transforms, transitions and animations, selectors and states, media and container queries, platform variants, cascade and layers, values in JS | `src/docs/` |
+| Docs | One page per feature: layout, stacking and presses, box model, scrolling, theming, units and the safe area, typography, colors, borders, shadows and gradients, transforms, transitions and animations, selectors and states, media and container queries, platform variants, cascade and layers, values in JS | `src/docs/` |
 | Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
 | Blocks | Screens made of the kit: Dashboard, Settings, Inbox, Sign-up form | `src/blocks/` |
 | Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
 
-**Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below. The preview can be put in the
-other color scheme, and chips switch a class or a value. The code shown is the code that runs:
+**Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below; chips switch a class or a value
+where an example has some. The code shown is the code that runs:
 `import code from './Row.tsx?source'` goes through the app's bundler plugin `showcase/bundler/source.ts`, which gives
 the file's text, or the region between `// #region example` and `// #endregion`.
 
 **Theme** (`src/theme.css`, `src/theme/ThemeProvider.tsx`). shadcn/ui's tokens (`--background`, `--primary`,
 `--radius`, …) are on `:root`, each as `light-dark(<light>, <dark>)`, and mapped into Tailwind with `@theme inline`.
 
+- A round button in the corner of every screen switches the app between light and dark
+  (`src/shell/ThemeButton.tsx`); the Theme tab has the full setting. NitroUI's navigation has no button in its native
+  bar, so the shell draws this one inside each screen, above the tab bar.
 - The app's scheme is set through NitroUI's `Appearance.setColorScheme`, so native bars, sheets and the keyboard
-  follow it. A preview forced to a scheme is a view with `.light` or `.dark` (`color-scheme`).
+  follow it. A part of a screen in another scheme is a view with `.light` or `.dark` (`color-scheme`): Docs,
+  "Theming".
 - The theme's classes (`dark`, `theme-blue`, `radius-lg`) are on `documentElement`, as a web app puts them on
   `<html>` ([values in JS](../docs/JS-VALUES.md)), so `useCSSVariable` reads them too.
 - The System theme builds every token from CSS system colors and the platform's color roles.
@@ -79,6 +83,7 @@ and presses" (`fixed`, `z-index`, `pointer-events`, `visibility`) and "Transitio
 | Test | Command | Checks |
 |---|---|---|
 | `harness/pages.harness.tsx`, in the app | `bun run test:ios -- --device <UDID>` (or `test:android`) | Every page of Docs and Components mounts and lays out |
+| `harness/theme.harness.tsx`, in the app | the same command | A switch of the app's scheme puts `dark` on the document root and renders no page again |
 | `test/*.test.ts` | `bun test test/` | The `?source` plugin; `cn()` with the platform's theme names |
 | `bench/harness/kit/`, in the bench app | `scripts/bench-test.sh ios <UDID> --kit`, after `scripts/bench-setup.sh` | The kit's values read back from UIKit and Android views, some against Chrome |
 

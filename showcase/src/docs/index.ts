@@ -15,6 +15,7 @@ import { ScrollPage } from './ScrollPage'
 import { StackingPage } from './StackingPage'
 import { StatesPage } from './StatesPage'
 import { TextPage } from './TextPage'
+import { ThemingPage } from './ThemingPage'
 import { TransformPage } from './TransformPage'
 import { TypographyPage } from './TypographyPage'
 import { ValuesPage } from './ValuesPage'
@@ -31,6 +32,7 @@ export const docPages: PageEntry[] = [
   { name: 'text', title: 'Nested text', summary: 'Styled parts and links inside a Text', Page: TextPage, group: 'Text and color' },
   { name: 'fonts', title: 'Fonts', summary: '@font-face: fonts the app ships', Page: FontsPage, group: 'Text and color' },
   { name: 'color', title: 'Colors', summary: 'Palette, color-mix(), light-dark(), platform colors', Page: ColorPage, group: 'Text and color' },
+  { name: 'theming', title: 'Theming', summary: 'A scheme and a color theme for the app, or for one island', Page: ThemingPage, group: 'Text and color' },
   { name: 'paint', title: 'Borders, shadows, gradients', summary: 'Radii, border styles, rings, gradients, opacity', Page: PaintPage, group: 'Paint' },
   { name: 'transform', title: 'Transforms', summary: 'Rotate, scale, translate, skew, 3D', Page: TransformPage, group: 'Paint' },
   { name: 'motion', title: 'Transitions and animations', summary: 'transition-*, animate-*, @starting-style, @keyframes', Page: MotionPage, group: 'Motion' },

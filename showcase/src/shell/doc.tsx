@@ -1,10 +1,9 @@
 // The parts of a documentation page: a lead, a support row, sections, examples with their
 // code, chip rows, API tables. One column, as a phone has room for.
 import { ScrollView, Text, View } from '@nucss/core'
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { cn } from '../kit/cn'
 import { Pressable } from '../kit/pressable'
-import { schemeClass } from '../theme/ThemeProvider'
 
 /** The page's first paragraph: what the topic is. */
 export function Lead({ children }: { children: string }) {
@@ -104,12 +103,7 @@ export function Chips<const T extends string>({ label, options, value, onChange 
   )
 }
 
-type Scheme = 'app' | 'light' | 'dark'
-
-/**
- * One example: a live preview and the code that draws it. The preview can be put in the other color scheme
- * (`.light` / `.dark` and the app's theme classes on its view), as a docs page shows a light and a dark card.
- */
+/** One example: a live preview, the controls it has of its own, and the code that draws it. */
 export function Example({
   title,
   description,
@@ -117,7 +111,6 @@ export function Example({
   controls,
   children,
   previewClassName,
-  initialScheme = 'app',
 }: {
   title?: string
   description?: string
@@ -125,25 +118,16 @@ export function Example({
   controls?: ReactNode
   children: ReactNode
   previewClassName?: string
-  /** The preview's scheme at first (the app's, or forced). */
-  initialScheme?: Scheme
 }) {
-  const [scheme, setScheme] = useState<Scheme>(initialScheme)
   return (
     <View className="flex flex-col gap-3">
       {title === undefined ? null : <Text className="text-headline text-foreground">{title}</Text>}
       {description === undefined ? null : <Text className="text-subheadline text-muted-foreground">{description}</Text>}
       <View className="overflow-hidden rounded-xl border border-border">
-        {/* A preview in another scheme is `color-scheme: light | dark` (the tokens are light-dark()) and restates the
-            text color: `color` is inherited as a computed value, so text under it would keep the app's (a ghost
-            button's label, a Label). */}
-        <View className={cn('bg-background p-4 text-foreground', schemeClass(scheme === 'app' ? undefined : scheme))}>
+        <View className="bg-background p-4">
           <View className={cn('flex flex-col', previewClassName)}>{children}</View>
         </View>
-        <View className="flex flex-col gap-3 border-t border-border bg-card p-3">
-          {controls}
-          <Chips label="Scheme" options={['app', 'light', 'dark'] as const} value={scheme} onChange={setScheme} />
-        </View>
+        {controls === undefined ? null : <View className="flex flex-col gap-3 border-t border-border bg-card p-3">{controls}</View>}
       </View>
       <Code>{code}</Code>
     </View>
