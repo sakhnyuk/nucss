@@ -612,7 +612,9 @@ const NOTES: &[(&str, &str)] = &[
     ),
     (
         "transform",
-        "NitroUI's `translation`, `scale` and `rotation` props write the same layer property.",
+        "NitroUI's `translation`, `scale` and `rotation` props write the same view properties: the later write wins. On \
+         Android a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out \
+         (a debug build reports it).",
     ),
     (
         "::placeholder",

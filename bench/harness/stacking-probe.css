@@ -31,3 +31,10 @@
 .sp-dialog { position: absolute; top: 0; left: 0; width: 50px; height: 50px; pointer-events: auto; z-index: 50; }
 .sp-narrow { width: 80px; }
 .sp-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Transformed boxes: a press lands where the box is drawn, not where its layout box is. */
+.sp-t-box { position: absolute; top: 0; left: 0; width: 100px; height: 100px; }
+.sp-t-translate { transform: translateX(150px); }
+.sp-t-translate-prop { translate: 150px 0; }
+.sp-t-scale { transform-origin: 0 0; scale: 2; }
+.sp-t-rotate { transform-origin: 0 100%; rotate: 90deg; }
+.sp-t-flip { transform-origin: 100% 0; transform: scaleX(-1); }

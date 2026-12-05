@@ -241,3 +241,26 @@ it('a truncated text is one line in a narrow box, a wrapping one several', async
   expect(Math.round(height('truncated'))).toBe(Math.round(height('word')))
   expect(Math.round(read('truncated').bounds[2]!)).toBe(80)
 })
+
+// A transformed box takes presses where it is drawn (CSS Transforms 1 §6: hit testing follows the transform), as
+// UIKit's hitTest does with the layer's transform. Each box is 100 × 100 at the root's top left; the points are CSS's
+// arithmetic for the classes: one inside the drawn box, one inside the layout box only.
+for (const [name, drawn, layoutOnly] of [
+  ['sp-t-translate', [200, 50], [50, 50]], // translateX(150px): drawn at x 150–250
+  ['sp-t-translate-prop', [200, 50], [50, 50]], // translate: 150px 0, the same
+  ['sp-t-scale', [150, 150], [250, 250]], // scale 2 about the top left: drawn 0–200 (no layout-only point: a far one)
+  ['sp-t-rotate', [50, 150], [50, 50]], // rotate 90deg about the bottom left: drawn at y 100–200
+  ['sp-t-flip', [150, 50], [50, 50]], // scaleX(-1) about the top right: drawn at x 100–200
+] as const) {
+  it(`a press lands where a transformed box is drawn: ${name}`, async () => {
+    await render(
+      <View className="sp-root sp-paper" ref={ref('root')}>
+        <View className={`sp-t-box ${name}`} ref={ref('t')} />
+      </View>,
+    )
+    await expectLands('root', ['root', 't'], [
+      [drawn[0], drawn[1], 't'],
+      [layoutOnly[0], layoutOnly[1], 'root'],
+    ])
+  })
+}

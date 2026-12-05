@@ -20,7 +20,7 @@ Vendor-prefixed names (`-webkit-…`, `-moz-…`) are not listed. They are dropp
 | `overflow` | On a `View`, `auto` and `scroll` clip and do not scroll: scrolling is the `ScrollView` component. `hidden` also cuts the view's own outer `box-shadow`. iOS clips children at the outer edge and draws the border over them (a translucent border shows a clipped child through it); Android clips them to the padding box, as CSS. |
 | `z-index` | Orders a parent's children only: a box does not rise above its parent's later siblings. See [stacking](STACKING.md). |
 | `pointer-events` | A `ScrollView` with `none` and a child with `auto` still takes presses on its own area. See [stacking](STACKING.md). |
-| `transform` | NitroUI's `translation`, `scale` and `rotation` props write the same layer property. |
+| `transform` | NitroUI's `translation`, `scale` and `rotation` props write the same view properties: the later write wins. On Android a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out (a debug build reports it). |
 | `::placeholder` | On iOS a multiline `TextInput`'s placeholder takes its color, not its font. |
 | `hover` | `(hover: hover)` never matches, so Tailwind's `hover:` utilities do not apply. The `:hover` pseudo-class follows a pointer (an iPad's trackpad or mouse), not a finger. |
 | `clip-path` | Drawn on iOS, not on Android (a debug build reports it). |

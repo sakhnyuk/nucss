@@ -250,9 +250,9 @@ scripts/nuc-bench app-android <adb serial> [--json run.json] [--no-build] [--no-
 The same two parts as on iOS, on an emulator or a device:
 
 1. **Values, in the Debug app**, with the same tests. The Android probe reads a `View`'s frame, alpha and
-   animation matrix, the model of nucss's box drawable (background, borders, radii, shadows) and a `TextView`'s
-   size, weight, italics and color. An animation matrix holds the plane z = 0 only, so a transform is compared
-   on those entries.
+   matrix (its translation, rotation and scale, then its animation matrix), the model of nucss's box drawable
+   (background, borders, radii, shadows) and a `TextView`'s size, weight, italics and color. A view's matrix holds
+   the plane z = 0 only, so a transform is compared on those entries.
 2. **Timings, in a Release APK** with R8, launched with the intent extra `NucBench`. Beside the numbers the script
    prints the digests of the installed library and dex, ART's compilation state of the app and the thermal
    status.
