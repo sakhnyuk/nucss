@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# The tracked tree is clean (scripts/ci/clean-tree.sh: nothing of the machine it was written on); the workflows
+# pass actionlint (which also runs shellcheck on their `run:` steps when shellcheck is installed), and
+# every shell script parses. actionlint is a pinned release binary in .tools/actionlint, checked against the
+# release's checksum file.
+source "$(dirname "$0")/common.sh"
+step "clean tree"
+scripts/ci/clean-tree.sh
+VERSION=1.7.9
+BIN="$ROOT/.tools/actionlint/actionlint"
+if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then
+  os="$(uname -s | tr 'A-Z' 'a-z')"
+  arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+  file="actionlint_${VERSION}_${os}_${arch}.tar.gz"
+  base="https://github.com/rhysd/actionlint/releases/download/v$VERSION"
+  mkdir -p "$ROOT/.tools/actionlint"
+  curl -fsSL "$base/$file" -o "$ROOT/.tools/actionlint/$file"
+  expected="$(curl -fsSL "$base/actionlint_${VERSION}_checksums.txt" | grep " $file\$" | cut -d' ' -f1)"
+  actual="$(if command -v sha256sum >/dev/null; then sha256sum "$ROOT/.tools/actionlint/$file"; else shasum -a 256 "$ROOT/.tools/actionlint/$file"; fi | cut -d' ' -f1)"
+  [[ -n "$expected" && "$expected" == "$actual" ]] || { echo "lint: checksum of $file does not match" >&2; exit 1; }
+  tar -xzf "$ROOT/.tools/actionlint/$file" -C "$ROOT/.tools/actionlint" actionlint
+  rm "$ROOT/.tools/actionlint/$file"
+fi
+step "actionlint $("$BIN" -version | head -1)"
+# xcode-27 is a GitHub-hosted image label actionlint's list may not know yet.
+cat > "$ROOT/target/actionlint.yaml" 2>/dev/null <<'YAML' || { mkdir -p "$ROOT/target"; printf 'self-hosted-runner:\n  labels:\n    - xcode-27\n' > "$ROOT/target/actionlint.yaml"; }
+self-hosted-runner:
+  labels:
+    - xcode-27
+YAML
+"$BIN" -config-file "$ROOT/target/actionlint.yaml" .github/workflows/*.yml
+step "shell scripts parse"
+status=0
+while IFS= read -r file; do
+  bash -n "$file" || status=1
+done < <(git ls-files 'scripts/*.sh' 'scripts/**/*.sh' 'conformance/*.sh' 'vendor/taffy/*.sh' scripts/nuc-bench)
+exit "$status"

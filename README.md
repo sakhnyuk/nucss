@@ -1,0 +1,236 @@
+# nucss
+
+nucss runs CSS in [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and Android. You write `.css` files and
+put `className` on views. A native engine runs the cascade, selectors, custom properties and block, flex and grid
+layout, and paints the result. The CSS is executed as written, not translated into style objects.
+
+Alpha. What works: [CSS support](docs/CSS-SUPPORT.md). What does not yet: the [roadmap](ROADMAP.md).
+
+<p>
+  <img src="docs/screens/showcase-theme.png" width="30%" alt="The showcase's theme screen: color scheme, color theme and radius, dark with the rose theme">
+  <img src="docs/screens/showcase-accordion.png" width="30%" alt="An accordion with one section open">
+  <img src="docs/screens/showcase-dashboard.png" width="30%" alt="A dashboard of cards and a bar chart, written with Tailwind">
+</p>
+
+The [showcase app](showcase/README.md) on an iOS simulator.
+
+## Themes without a React re-render
+
+```css
+:root { --surface: light-dark(white, #1c1c1e); --accent: #2563eb; }
+:root[data-theme='violet'] { --accent: #7c3aed; }
+.card { background: var(--surface); color: var(--accent); }
+```
+
+```ts
+documentElement.setAttribute('data-theme', 'violet') // the engine restyles; React does not render
+```
+
+In React Native, a theme is usually a context or a store that every styled component re-renders from. Dark mode
+needs no code: `light-dark()` and `@media (prefers-color-scheme: dark)` follow the system.
+[Values in JS and theming](docs/JS-VALUES.md).
+
+## Elements that react to each other, without JS state
+
+```css
+.card:has(.badge) { border-color: var(--accent); }
+.group:active .title { opacity: 0.6; }
+.row:nth-child(even) { background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.row[data-state='open'] .chevron { rotate: 90deg; }
+.button:disabled { opacity: 0.4; }
+.field:focus-within { border-color: var(--accent); }
+```
+
+In React Native, each of these is `Pressable` or component state, an index, or props passed down to the child.
+[Selectors and states](docs/SELECTORS.md).
+
+## Animations in CSS, run natively
+
+```css
+.panel { height: 0; overflow: hidden; interpolate-size: allow-keywords; transition: height 250ms; }
+.panel[data-state='open'] { height: auto; }  /* an accordion */
+.toast { transition: opacity 200ms; @starting-style { opacity: 0; } }  /* fades in when it appears */
+@keyframes pulse { 50% { opacity: 0.5; } }
+.dot { animation: pulse 1s infinite; }
+```
+
+In React Native, this is `Animated` or an animation library, and animating to the content's height usually means
+measuring it first. [Motion](docs/MOTION.md); [iOS and Android differences](docs/PLATFORMS.md).
+
+## In React Native → here
+
+| In React Native | Here |
+|---|---|
+| Text styles are set on each `Text`: only a nested `Text` inherits them | Inheritance and the cascade: set them on a parent, or write `.card .title`; specificity, `@layer`, `!important` |
+| Flexbox; screen size read with `useWindowDimensions` | Block, flexbox and grid layout, with `@container` and `@media` |
+| Numbers in points; math in JS | `calc()`, `min()`, `max()`, `clamp()`, `%`, viewport units, `rem` that follows the system's text size, `env(safe-area-inset-*)` |
+| Shadows and gradients in part; masks and color math through libraries or JS | Linear, radial and conic gradients, several and inset shadows, `mask-image`, `color-mix()`, `oklch()`, CSS system colors |
+| A nested `Text` takes a `style` object | Nested `Text` styled by the cascade, through any component, with `onPress` and `:active` ([nested text](docs/TEXT.md)) |
+| Fonts are linked into the native projects or loaded by a library | `@font-face` in CSS ships `.ttf` / `.otf` files with the app, variable fonts too ([images and fonts](docs/FONTS-AND-IMAGES.md)) |
+
+The defaults are CSS's: a box is `display: block`, and a flex container is a `row`. Every difference:
+[From React Native](docs/FROM-REACT-NATIVE.md).
+
+## Tailwind CSS 4
+
+Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS: arbitrary values (`w-[42%]`),
+`group-*`, `has-[…]`, `data-[…]`, `dark:`, plus `ios:` and `android:`. The
+[parity table](docs/TAILWIND-PARITY.md) compares every class of Tailwind 4.3.5 with Chrome.
+[Setup and variants](packages/tailwind/README.md).
+
+## How it is built
+
+- **A native engine computes the styles.**
+  On a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.28 s with CSS classes and 1.33 s
+  with NitroUI's `layout` prop, both on nucss's engine: about the same.
+  On an iPad Pro 11-inch (M2, iPadOS 27.2), under the same conditions, it takes 236 ms against 205 ms: classes cost
+  about 15 % more ([how it is measured](docs/internals/BENCH.md)).
+- **CSS is compiled at build time:** a mistake is a build error with its file and line.
+- **Saving a `.css` file changes the running app** without a React render, with the dev server running.
+
+Running the same CSS on the web is a goal, not part of the alpha. [Architecture](docs/internals/ARCHITECTURE.md).
+
+## A whole component
+
+```css
+/* app.css */
+:root { --accent: #5b5bd6; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 16px; }
+.card {
+  padding: 16px;
+  border: 1px solid rgb(0 0 0 / 0.1);
+  border-radius: 16px;
+  transition: transform 150ms;
+}
+.card:active { transform: scale(0.97); }
+.card:has(.badge) { border-color: var(--accent); }
+.title { color: var(--accent); font-weight: 600; }
+
+@media (prefers-color-scheme: dark) {
+  .card { background: #1c1c1e; color: white; }
+}
+```
+
+```tsx
+import { Text, View } from '@nucss/core'
+import './app.css'
+
+export function Cards() {
+  return (
+    <View className="grid">
+      <View className="card">
+        <Text className="title">Grid</Text>
+        <Text>Two equal columns</Text>
+      </View>
+      <View className="card">
+        <Text className="title">Press me</Text>
+        <Text className="badge">New</Text>
+      </View>
+    </View>
+  )
+}
+```
+
+Two cards side by side. Each shrinks while pressed, the one with a badge gets an accent border, and both follow
+dark mode. No state, no event handlers, no React re-render.
+
+## Cost
+
+**App size** over NitroUI's default layout engine: +2.5 MB in the iPhone binary, +2.3 MB in the arm64 Android APK,
+measured on an engine without font files, nested text and the scroll box, which the current one has
+([how it is measured](docs/internals/SIZE.md)).
+
+**Speed** beside NitroUI's own layout engines: 1000 cards, ms, on an iPad Pro 11-inch (M2, iPadOS 27.2), release
+builds.
+
+| 1000 cards | nucss, CSS classes | nucss, `layout` prop | Yoga | Starlight |
+|---|---:|---:|---:|---:|
+| mount | 236 | 205 | 196 | 192 |
+| relayout all | 21.4 | 17.7 | 20.4 | 16.4 |
+| one card changes | 16.8 | 12.7 | 15.3 | 13.3 |
+| every card's padding changes | 26.3 | 28.3 | 28.9 | 24.8 |
+| unmount | 8.6 | 8.3 | 8.3 | 8.3 |
+
+On mount nucss is slower than NitroUI's Yoga and Starlight providers: by 5–7 % with the `layout` prop and by
+20–23 % with CSS classes. Updates go both ways: with classes, a change of every card's padding takes less time than
+on Yoga and more than on Starlight, and a relayout of all cards takes more than on either. The columns are not the
+same work: the CSS classes column includes selector matching and the cascade, and the other three render NitroUI's
+components with the `layout` prop.
+
+**A theme switch:** a React render that adds the class `dark` to a dashboard screen takes 20 ms on a Galaxy A23 5G
+(Android 14) and 6 ms on the iOS simulator (iPhone 16 Pro Max, iOS 27.0, on an Apple M4 Pro), in release builds with
+the system in light appearance, from the render to the layout effect.
+
+## Install
+
+You need an app on a NitroUI release that has bundler plugins, iOS 16.0 or Android API 26 and up, and Bun or npm.
+No Rust toolchain: the CSS compiler ships as WebAssembly and the engine prebuilt.
+
+A new app (`<nitro-ui-version>` stands for that NitroUI release, which is not on npm yet):
+
+```sh
+bunx create-nitro-ui@<nitro-ui-version> MyApp --no-install
+cd MyApp
+bun install
+bun add @nucss/core@0.1.0-alpha.0
+```
+
+In `app.json`:
+
+```json
+"layoutEngine": "@nucss/layout",
+"bundler": { "plugins": ["@nucss/core/bundler"] }
+```
+
+```sh
+bun run nitro-ui prepare
+bun run nitro-ui ios        # or: bun run nitro-ui android
+```
+
+With Tailwind CSS 4, install these instead, and list `"@nucss/tailwind/bundler"` as the plugin:
+
+```sh
+bun add @nucss/core@0.1.0-alpha.0 @nucss/tailwind@0.1.0-alpha.0 tailwindcss@4.3.5
+```
+
+- npm: `npm install --save-exact …` and `npx nitro-ui prepare`. Without `--save-exact`, npm writes `^4.3.5` for
+  Tailwind and the plugin refuses mixed versions.
+- pnpm, Bun's isolated linker, a workspace: also add `@nucss/layout` to the app's own dependencies.
+- Android: `adb` must be on `PATH`.
+
+Next: [getting started](docs/GETTING-STARTED.md).
+
+## Status
+
+Alpha: APIs and behavior may change between releases.
+
+- Valid CSS that is not supported is dropped with a warning in the dev server's terminal. Text that is not CSS is a
+  build error.
+- Main limits: no `position: sticky` or scroll snapping; on Android a `ScrollView` does not scroll sideways; layout
+  is left to right; `aria-*` props do not reach a screen reader.
+- First on the [roadmap](ROADMAP.md): right-to-left layout and accessibility.
+- [All documentation](docs/README.md).
+- [Report a bug or ask for CSS](https://github.com/sakhnyuk/nucss/issues/new/choose).
+
+## How it relates to NitroUI
+
+NitroUI renders, and owns the components and their behavior: scrolling, text input, gestures. nucss replaces its
+layout engine through the layout provider contract and adds `View`, `Text`, `ScrollView`, `Image` and `TextInput`
+that take `className`. NitroUI's own components keep their `layout` prop, and CSS rules that match them apply on top.
+[What nucss uses from NitroUI](docs/internals/NITRO-UI.md).
+
+nucss is not made or endorsed by the NitroUI team.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Thanks
+
+[NitroUI](https://github.com/margelo/nitro-ui) by Margelo, the layout engine
+[Taffy](https://github.com/DioxusLabs/taffy), Servo's [rust-cssparser](https://github.com/servo/rust-cssparser) and
+[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss). The CSS names the compiler knows come from MDN's data.
+
+## Licence
+
+MIT.

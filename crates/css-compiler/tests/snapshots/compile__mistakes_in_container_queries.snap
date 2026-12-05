@@ -1,0 +1,31 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: "errors(\"src/app.css\", css)"
+---
+`@container` queries a container's size or its custom properties
+ --> src/app.css:1:11
+  |
+1 | @container (prefers-color-scheme: dark) { .a { color: red; } }
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: the preferences, the pointers and `platform` are features of `@media`
+
+`@container` needs a condition
+ --> src/app.css:2:11
+  |
+2 | @container card { .a { color: red; } }
+  |           ^^^^^^
+  = help: `@container (width >= 400px)`, or `@container card (width >= 400px)`
+
+`style()` is a query of `@container`
+ --> src/app.css:3:7
+  |
+3 | @media style(--x: 1) { .a { color: red; } }
+  |       ^^^^^^^^^^^^^^^
+  = help: `@container style(--x: y)` reads a container's custom property
+
+expected a container type
+ --> src/app.css:4:22
+  |
+4 | .b { container-type: block; }
+  |                      ^^^^^
+  = help: `container-type` takes `normal`, `size` or `inline-size`

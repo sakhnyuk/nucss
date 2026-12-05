@@ -1,0 +1,104 @@
+//! A small hand-written corpus of everyday RN layout idioms, run through both engines.
+use crate::diff;
+use crate::spec::*;
+
+fn v(st: St, kids: Vec<Node>) -> Node {
+    Node { st, kids, text: None }
+}
+fn t(words: u32, st: St) -> Node {
+    Node { st, kids: vec![], text: Some(words) }
+}
+fn bx(w: f32, h: f32) -> Node {
+    v(St { w: Dim::Pt(w), h: Dim::Pt(h), ..d() }, vec![])
+}
+fn d() -> St {
+    St::default()
+}
+fn root(st: St, kids: Vec<Node>) -> Node {
+    v(St { w: Dim::Pt(ROOT_W), h: Dim::Pt(ROOT_H), ..st }, kids)
+}
+fn pad(v_: f32) -> [Dim; 4] {
+    [Dim::Pt(v_); 4]
+}
+fn pad_hv(h: f32, vv: f32) -> [Dim; 4] {
+    [Dim::Pt(h), Dim::Pt(vv), Dim::Pt(h), Dim::Pt(vv)]
+}
+const ROW: u8 = 2;
+const CENTER_AI: u8 = 2;
+const CENTER_JC: u8 = 1;
+
+pub fn idioms() -> Vec<(&'static str, Node)> {
+    vec![
+        ("list item: icon + Text(flex:1) + chevron, row, alignItems center", root(d(), vec![v(St { dir: ROW, align_items: CENTER_AI, padding: pad(12.0), gap: [12.0, 0.0], ..d() }, vec![bx(24.0, 24.0), t(20, St { flex: Some(1.0), ..d() }), bx(16.0, 16.0)])])),
+        ("row with a single long Text (no flex)", root(d(), vec![v(St { dir: ROW, padding: pad(12.0), ..d() }, vec![t(20, d())])])),
+        ("row: icon + long Text without flex (the classic RN overflow)", root(d(), vec![v(St { dir: ROW, padding: pad(12.0), ..d() }, vec![bx(24.0, 24.0), t(20, d())])])),
+        ("row: icon + long Text with flexShrink:1 (the usual RN fix)", root(d(), vec![v(St { dir: ROW, padding: pad(12.0), ..d() }, vec![bx(24.0, 24.0), t(20, St { shrink: 1.0, ..d() })])])),
+        ("centered screen: flex:1 + justify/align center + Text", root(d(), vec![v(St { flex: Some(1.0), justify: CENTER_JC, align_items: CENTER_AI, ..d() }, vec![t(3, d()), t(30, St { margin: [Dim::Pt(0.0), Dim::Pt(8.0), Dim::Pt(0.0), Dim::Pt(0.0)], ..d() })])])),
+        ("card: image width 100% + aspectRatio 16/9, then text", root(St { padding: pad(16.0), ..d() }, vec![v(d(), vec![v(St { w: Dim::Pct(100.0), aspect: Some(16.0 / 9.0), ..d() }, vec![]), t(12, St { margin: [Dim::Pt(0.0), Dim::Pt(8.0), Dim::Pt(0.0), Dim::Pt(0.0)], ..d() })])])),
+        ("avatar: height 48 + aspectRatio 1 in a column (stretch)", root(St { padding: pad(16.0), ..d() }, vec![v(St { h: Dim::Pt(48.0), aspect: Some(1.0), ..d() }, vec![]), t(3, d())])),
+        ("avatar: width 48 + aspectRatio 1 in a row", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, ..d() }, vec![v(St { w: Dim::Pt(48.0), aspect: Some(1.0), ..d() }, vec![]), t(3, d())])])),
+        ("absolute badge without insets inside a padded parent", root(d(), vec![v(St { padding: pad(16.0), h: Dim::Pt(100.0), ..d() }, vec![bx(40.0, 40.0), v(St { absolute: true, w: Dim::Pt(12.0), h: Dim::Pt(12.0), ..d() }, vec![])])])),
+        ("absolute fill (top/left/right/bottom 0) inside a padded parent", root(d(), vec![v(St { padding: pad(16.0), h: Dim::Pt(100.0), ..d() }, vec![v(St { absolute: true, inset: [Dim::Pt(0.0); 4], ..d() }, vec![])])])),
+        ("absolute badge top:-4 right:-4", root(d(), vec![v(St { w: Dim::Pt(48.0), h: Dim::Pt(48.0), margin: pad(16.0), ..d() }, vec![v(St { absolute: true, w: Dim::Pt(12.0), h: Dim::Pt(12.0), inset: [Dim::Auto, Dim::Pt(-4.0), Dim::Pt(-4.0), Dim::Auto], ..d() }, vec![])])])),
+        ("chat bubble: alignSelf flex-start, maxWidth 80%, long text, list has padding 16", root(St { padding: pad(16.0), ..d() }, vec![v(St { align_self: 2, maxw: Dim::Pct(80.0), padding: pad_hv(12.0, 8.0), ..d() }, vec![t(25, d())])])),
+        ("chat bubble: short text", root(St { padding: pad(16.0), ..d() }, vec![v(St { align_self: 4, maxw: Dim::Pct(80.0), padding: pad_hv(12.0, 8.0), ..d() }, vec![t(3, d())])])),
+        ("2-column tile grid: row wrap, tiles width 50%", root(d(), vec![v(St { dir: ROW, wrap: 1, ..d() }, (0..6).map(|_| v(St { w: Dim::Pct(50.0), padding: pad(8.0), ..d() }, vec![v(St { h: Dim::Pt(80.0), ..d() }, vec![]), t(4, d())])).collect())])),
+        ("tag cloud: row wrap + gap 8, padded tags with text", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, wrap: 1, gap: [8.0, 8.0], ..d() }, (0..12).map(|i| v(St { padding: pad_hv(10.0, 4.0), ..d() }, vec![t(1 + (i % 3), d())])).collect())])),
+        ("flex:1 child inside an auto-height parent (e.g. ScrollView content)", root(d(), vec![v(St { flex: Some(1.0), scroll: true, ..d() }, vec![v(d(), vec![v(St { flex: Some(1.0), ..d() }, vec![t(40, d()), bx(100.0, 200.0)])])])])),
+        ("header: row space-between, back, centered title flex:1, action", root(d(), vec![v(St { dir: ROW, h: Dim::Pt(56.0), align_items: CENTER_AI, justify: 3, padding: pad_hv(16.0, 0.0), ..d() }, vec![bx(24.0, 24.0), v(St { flex: Some(1.0), align_items: CENTER_AI, ..d() }, vec![t(2, d())]), bx(24.0, 24.0)])])),
+        ("button: alignSelf center, padding, text", root(St { padding: pad(16.0), ..d() }, vec![v(St { align_self: 3, padding: pad_hv(16.0, 8.0), ..d() }, vec![t(2, d())])])),
+        ("form row: label width 100 + input flex:1, alignItems center", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, align_items: CENTER_AI, gap: [8.0, 0.0], ..d() }, vec![t(2, St { w: Dim::Pt(100.0), ..d() }), v(St { flex: Some(1.0), h: Dim::Pt(40.0), ..d() }, vec![])])])),
+        ("footer pinned to bottom: flex:1 spacer + button", root(St { padding: pad(16.0), ..d() }, vec![t(10, d()), v(St { flex: Some(1.0), ..d() }, vec![]), v(St { h: Dim::Pt(48.0), ..d() }, vec![])])),
+        ("two equal columns: row, flex:1 each, gap 12", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, gap: [12.0, 0.0], ..d() }, vec![v(St { flex: Some(1.0), ..d() }, vec![t(15, d())]), v(St { flex: Some(1.0), ..d() }, vec![t(6, d())])])])),
+        ("percent height inside an auto-height parent", root(d(), vec![v(d(), vec![v(St { h: Dim::Pct(50.0), ..d() }, vec![])])])),
+        ("width 100% child inside an alignItems:center parent", root(St { align_items: CENTER_AI, ..d() }, vec![v(St { w: Dim::Pct(100.0), padding: pad(16.0), ..d() }, vec![t(10, d())])])),
+        ("width 100% child inside a non-stretched auto-width wrapper", root(St { align_items: CENTER_AI, ..d() }, vec![v(d(), vec![v(St { w: Dim::Pct(100.0), h: Dim::Pt(40.0), ..d() }, vec![])])])),
+        ("centered column wrapper whose child has flexGrow (errata StretchFlexBasis)", root(St { align_items: CENTER_AI, ..d() }, vec![v(d(), vec![v(St { grow: 1.0, ..d() }, vec![t(3, d())])])])),
+        ("margin auto: push last item to the right in a row", root(d(), vec![v(St { dir: ROW, padding: pad(12.0), ..d() }, vec![bx(24.0, 24.0), v(St { w: Dim::Pt(24.0), h: Dim::Pt(24.0), margin: [Dim::Auto, Dim::Pt(0.0), Dim::Pt(0.0), Dim::Pt(0.0)], ..d() }, vec![])])])),
+        ("minHeight card with centered content", root(St { padding: pad(16.0), ..d() }, vec![v(St { minh: Dim::Pt(120.0), justify: CENTER_JC, align_items: CENTER_AI, ..d() }, vec![t(4, d())])])),
+        ("text column with maxWidth 300 centered", root(St { align_items: CENTER_AI, ..d() }, vec![t(30, St { maxw: Dim::Pt(300.0), ..d() })])),
+        ("row: Text(flex:1) + fixed button, long text wraps", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, align_items: CENTER_AI, gap: [8.0, 0.0], ..d() }, vec![t(30, St { flex: Some(1.0), ..d() }), bx(80.0, 36.0)])])),
+        ("row: two Texts without flex, both long", root(d(), vec![v(St { dir: ROW, ..d() }, vec![t(8, d()), t(8, d())])])),
+        ("padded row (not root): child minWidth 50% (main axis)", root(d(), vec![v(St { dir: ROW, padding: pad(16.0), ..d() }, vec![v(St { minw: Dim::Pct(50.0), h: Dim::Pt(20.0), ..d() }, vec![])])])),
+        ("padded row (not root): long Text maxWidth 50% (main axis)", root(d(), vec![v(St { dir: ROW, padding: pad(16.0), ..d() }, vec![t(30, St { maxw: Dim::Pct(50.0), ..d() })])])),
+        ("padded column height 300: child maxHeight 50% with taller content", root(d(), vec![v(St { h: Dim::Pt(300.0), padding: pad(16.0), ..d() }, vec![v(St { maxh: Dim::Pct(50.0), ..d() }, vec![bx(50.0, 400.0)])])])),
+        ("flex:1 child with height inside an auto-height wrapper (no ScrollView)", root(d(), vec![v(d(), vec![v(St { flex: Some(1.0), h: Dim::Pt(48.0), ..d() }, vec![])])])),
+        ("flex:1 child with content inside an auto-height wrapper (no ScrollView)", root(d(), vec![v(d(), vec![v(St { flex: Some(1.0), ..d() }, vec![t(40, d())])]), t(3, d())])),
+        ("row of square thumbnails: flex:1 + aspectRatio 1, gap 8", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, gap: [8.0, 0.0], ..d() }, (0..3).map(|_| v(St { flex: Some(1.0), aspect: Some(1.0), ..d() }, vec![])).collect())])),
+        ("width 50% + aspectRatio 1 in a column", root(St { padding: pad(16.0), ..d() }, vec![v(St { w: Dim::Pct(50.0), aspect: Some(1.0), ..d() }, vec![])])),
+        ("row wrap with three long Texts", root(St { padding: pad(16.0), ..d() }, vec![v(St { dir: ROW, wrap: 1, ..d() }, vec![t(8, d()), t(20, d()), t(5, d())])])),
+        ("column space-between with three items in a fixed height", root(d(), vec![v(St { h: Dim::Pt(300.0), justify: 3, padding: pad(16.0), ..d() }, vec![t(2, d()), bx(40.0, 40.0), t(2, d())])])),
+        ("image: flexGrow 1 + aspectRatio in a column (hero image)", root(d(), vec![v(St { grow: 1.0, aspect: Some(1.5), ..d() }, vec![]), t(10, d())])),
+        ("row alignItems center: Text flexShrink 1 + badge, inside a card with margin", root(d(), vec![v(St { margin: pad(16.0), padding: pad(12.0), ..d() }, vec![v(St { dir: ROW, align_items: CENTER_AI, ..d() }, vec![t(25, St { shrink: 1.0, ..d() }), v(St { padding: pad_hv(6.0, 2.0), margin: [Dim::Pt(8.0), Dim::Pt(0.0), Dim::Pt(0.0), Dim::Pt(0.0)], ..d() }, vec![t(1, d())])])])])),
+    ]
+}
+
+pub fn run() {
+    let pairs = diff::pairs();
+    let rn = pairs.iter().find(|p| p.name == "rn-default").unwrap();
+    let none = pairs.iter().find(|p| p.name == "errata-none").unwrap();
+    let list = idioms();
+    let (mut same_rn, mut same_none) = (0, 0);
+    println!("| # | idiom | Yoga ErrataAll vs Taffy min 0 | Yoga ErrataNone vs Taffy min auto |");
+    println!("|---:|---|---|---|");
+    let mut details = String::new();
+    for (i, (name, tree)) in list.iter().enumerate() {
+        let a = diff::mismatches(tree, rn);
+        let b = diff::mismatches(tree, none);
+        if a == 0 {
+            same_rn += 1;
+        }
+        if b == 0 {
+            same_none += 1;
+        }
+        let f = |n: usize| if n == 0 { "same".to_string() } else { format!("DIFFERS ({} of {} nodes)", n, tree.count()) };
+        println!("| {} | {} | {} | {} |", i + 1, name, f(a), f(b));
+        if a > 0 || b > 0 {
+            let p = if a > 0 { rn } else { none };
+            let (fy, ft) = diff::run_both(tree, p);
+            details.push_str(&format!("\n#{} {} [{}]\n{}", i + 1, name, p.name, print_tree(tree, Some((&fy, &ft)))));
+        }
+    }
+    println!("\nidentical: {} of {} (RN default), {} of {} (errata none / CSS min-size)", same_rn, list.len(), same_none, list.len());
+    println!("{}", details);
+}

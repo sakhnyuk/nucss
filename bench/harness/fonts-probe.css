@@ -1,0 +1,46 @@
+/* The stylesheet of the `@font-face` checks: the faces of scripts/gen-test-fonts.py (they differ in advance width,
+   so a text's width says which face drew it) and one class per case of fonts/probe.json. Chrome renders it in
+   conformance/css/fonts.ts; fonts.harness.tsx renders the same file in the app. Classes: `ff`, `ff-*`, `ffh-*`. */
+@font-face { font-family: "NucTest"; src: url("./fonts/NucTest-Regular.ttf"); }
+@font-face { font-family: "NucTest"; src: url("./fonts/NucTest-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "NucTest"; src: url("./fonts/NucTest-Italic.ttf"); font-style: italic; }
+@font-face { font-family: "NucTest"; src: url("./fonts/NucTest-Condensed.ttf"); font-stretch: 75%; }
+@font-face { font-family: "NucVar"; src: url("./fonts/NucTest-Variable.ttf") format("truetype"); font-weight: 100 900; }
+@font-face { font-family: "NucFeat"; src: url("./fonts/NucTest-Features.otf") format("opentype"); }
+@font-face { font-family: "NucFeatOn"; src: url("./fonts/NucTest-Features.otf"); font-feature-settings: "ss01"; }
+@font-face { font-family: "NucIcons"; src: url("./fonts/NucIcons.ttf"); }
+@font-face { font-family: "NucLocal"; src: local("No Such Font 12345"), url("./fonts/NucTest-Bold.ttf"); }
+@font-face { font-family: "NucSkip"; src: url("./fonts/missing.woff2") format("woff2"), url("./fonts/NucTest-Condensed.ttf"); }
+
+.ff { font-size: 20px; }
+.ff-regular { font-family: "NucTest"; }
+.ff-bold { font-family: "NucTest"; font-weight: 700; }
+.ff-100 { font-family: "NucTest"; font-weight: 100; }
+.ff-500 { font-family: "NucTest"; font-weight: 500; }
+.ff-600 { font-family: "NucTest"; font-weight: 600; }
+.ff-900 { font-family: "NucTest"; font-weight: 900; }
+.ff-italic { font-family: "NucTest"; font-style: italic; }
+.ff-condensed { font-family: "NucTest"; font-stretch: 75%; }
+.ff-var-100 { font-family: "NucVar"; font-weight: 100; }
+.ff-var-400 { font-family: "NucVar"; font-weight: 400; }
+.ff-var-650 { font-family: "NucVar"; font-weight: 650; }
+.ff-var-900 { font-family: "NucVar"; font-weight: 900; }
+.ff-var-settings { font-family: "NucVar"; font-variation-settings: "wght" 300; }
+.ff-feat { font-family: "NucFeat"; }
+.ff-feat-on { font-family: "NucFeat"; font-feature-settings: "ss01"; }
+.ff-feat-face { font-family: "NucFeatOn"; }
+.ff-feat-face-off { font-family: "NucFeatOn"; font-feature-settings: "ss01" 0; }
+.ff-icons { font-family: "NucIcons"; }
+.ff-fallback { font-family: "No Such Family 12345", "NucTest"; }
+.ff-mixed { font-family: "NucTest", "NucIcons"; }
+.ff-local { font-family: "NucLocal"; }
+.ff-skip { font-family: "NucSkip"; }
+.ff-shorthand { font: 700 20px "NucTest"; }
+.ff-case { font-family: "nuctest"; }
+.ff-size { font-family: "NucTest"; font-size: 30px; }
+.ff-inherited { font-family: "NucTest"; font-weight: 700; }
+/* A style the family has no face for is synthesized from the face it has; the advances stay the face's. */
+.ff-synth-bold { font-family: "NucFeat"; font-weight: 700; }
+.ff-synth-italic { font-family: "NucFeat"; font-style: italic; }
+/* The harness's own: a row whose text is as wide as its content. */
+.ffh-row { display: flex; align-items: flex-start; }

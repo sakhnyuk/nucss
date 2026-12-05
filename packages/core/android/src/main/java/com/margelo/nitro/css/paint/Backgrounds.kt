@@ -1,0 +1,360 @@
+// The Kotlin side of ios/Paint/Backgrounds.swift: the platform-independent part — the gradient ramp, each gradient tile as the
+// parameters of an Android shader, the boxes a layer clips to, where a layer's tiles go. The layers
+// themselves are drawn on a Canvas by the Android painter (BoxDrawable.kt).
+//
+// Changes from the Swift:
+// - A tile is a plan for Android's shaders (`LinearGradient`, `RadialGradient` with a local matrix
+//   for an ellipse, `SweepGradient` rotated to CSS's `from` angle) where the Swift makes a
+//   `CAGradientLayer` (`axial`, `radial`, `conic`). Skia's gradients interpolate gamma-encoded sRGB
+//   with straight alpha, as Core Animation does, so the Swift's densification applies unchanged:
+//   between two stops whose interpolation the shader doesn't draw (another space, another alpha, a
+//   color out of sRGB) `GradientRamp.SEGMENTS` steps of CSS's interpolation are inserted.
+// - Colors are ARGB ints in sRGB (Android's `Color` ints): a color out of sRGB is gamut-mapped into it
+//   (CSS Color 4 §13.2, `ColorMath.gamutMap`), where iOS draws it in display-p3.
+// - Dropped: the luminance of a mask's stops (`mask-image` isn't drawn on Android, BoxStyle.kt
+//   reports it), image layers (not drawn on iOS either) and
+//   `background-clip: text` (not drawn on iOS either), blend names (the Android painter maps
+//   `CssBlendMode` to `BlendMode` itself).
+
+package com.margelo.nitro.css.paint
+
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** The colors of a gradient's stops and the CSS interpolation between them. */
+internal object GradientRamp {
+  class Stop(val position: Double, val color: ColorInSpace)
+
+  /** Transparent black: a stop whose color isn't known (an unknown role). */
+  val TRANSPARENT = ColorInSpace(ColorSpaceCode.SRGB, ColorChannels(0.0, 0.0, 0.0, alpha = 0.0))
+
+  /** Steps inserted between two stops whose interpolation the shader doesn't draw. */
+  const val SEGMENTS = 16
+
+  /**
+   * The color a share `t` of the way from `a` to `b`, in `space` by `hue`, premultiplied (CSS Color
+   * 4 §12, CSS Images 4 §3.4).
+   */
+  fun mix(a: ColorInSpace, b: ColorInSpace, t: Double, space: ColorSpaceCode, hue: HueMethod): ColorInSpace =
+    ColorInSpace(space, ColorMath.mix(space, hue, a, b, t, 1.0))
+
+  /** The gradient's color at `p` on its line: the first stop's before it, the last one's after. */
+  fun colorAt(p: Double, stops: List<Stop>, space: ColorSpaceCode, hue: HueMethod): ColorInSpace {
+    val first = stops.firstOrNull() ?: return TRANSPARENT
+    val last = stops.last()
+    if (p <= first.position) return first.color
+    if (p >= last.position) return last.color
+    for (k in 1 until stops.size) {
+      if (p <= stops[k].position) {
+        val a = stops[k - 1]
+        val b = stops[k]
+        val span = b.position - a.position
+        return if (span > 0) mix(a.color, b.color, (p - a.position) / span, space, hue) else b.color
+      }
+    }
+    return last.color
+  }
+
+  /**
+   * The stops of a repeating gradient over `lo…hi` of its line: its stops again every period (the
+   * distance from the first to the last), as far as the range goes.
+   */
+  fun repeated(stops: List<Stop>, lo: Double, hi: Double, limit: Int = 4_096): List<Stop> {
+    val first = stops.firstOrNull() ?: return stops
+    val last = stops.last()
+    val period = last.position - first.position
+    if (!(period > 1e-9)) return stops
+    val k0 = floor((lo - first.position) / period).toInt()
+    val k1 = ceil((hi - first.position) / period).toInt()
+    val count = max(k1 - k0, 1)
+    if (count.toLong() * stops.size > limit) return stops
+    val out = ArrayList<Stop>(count * stops.size)
+    for (k in k0 until k0 + count) {
+      for (s in stops) out.add(Stop(s.position + k * period, s.color))
+    }
+    return out
+  }
+
+  /** The stops cut to `lo…hi`: a stop at each end that falls inside them with the color there. */
+  fun clipped(stops: List<Stop>, lo: Double, hi: Double, space: ColorSpaceCode, hue: HueMethod): List<Stop> {
+    if (stops.isEmpty()) return stops
+    val out = ArrayList(stops.filter { it.position in lo..hi })
+    if (stops.first().position < lo) out.add(0, Stop(lo, colorAt(lo, stops, space, hue)))
+    if (stops.last().position > hi) out.add(Stop(hi, colorAt(hi, stops, space, hue)))
+    return out
+  }
+
+  /**
+   * The stops with each run at one position cut to its first and last: CSS's gradient is the
+   * first's color up to the position and the last's after it (CSS Images 3 §3.5.3), and the ones
+   * between show nowhere.
+   */
+  fun edges(stops: List<Stop>): List<Stop> {
+    val out = ArrayList<Stop>(stops.size)
+    for ((k, s) in stops.withIndex()) {
+      val samePrev = k > 0 && kotlin.math.abs(stops[k - 1].position - s.position) <= 1e-9
+      val sameNext = k + 1 < stops.size && kotlin.math.abs(stops[k + 1].position - s.position) <= 1e-9
+      if (samePrev && sameNext) continue
+      out.add(s)
+    }
+    return out
+  }
+
+  private fun inGamut(c: DoubleArray): Boolean = c.all { it >= -1e-4 && it <= 1 + 1e-4 }
+
+  /**
+   * Whether the shader's own interpolation between two stops is CSS's: sRGB, the same alpha
+   * (premultiplied is then straight), both in sRGB's gamut.
+   */
+  fun linear(a: ColorInSpace, b: ColorInSpace, space: ColorSpaceCode): Boolean {
+    if (space != ColorSpaceCode.SRGB) return false
+    val ca = ColorMath.convert(a.channels, a.space, ColorSpaceCode.SRGB)
+    val cb = ColorMath.convert(b.channels, b.space, ColorSpaceCode.SRGB)
+    return kotlin.math.abs(ca.alphaValue - cb.alphaValue) < 1e-6 && inGamut(ca.values) && inGamut(cb.values)
+  }
+
+  /** The ramp a shader draws: positions on the gradient line and their ARGB colors. */
+  class Ramp(val positions: DoubleArray, val colors: IntArray) {
+    val size: Int get() = colors.size
+  }
+
+  /** The stops the shader draws: each stop, and between two whose interpolation it doesn't draw, `SEGMENTS` steps of CSS's. */
+  fun densified(stops: List<Stop>, space: ColorSpaceCode, hue: HueMethod): Ramp {
+    val first = stops.firstOrNull() ?: return Ramp(DoubleArray(0), IntArray(0))
+    val positions = ArrayList<Double>()
+    val colors = ArrayList<Int>()
+    positions.add(first.position)
+    colors.add(argb(mix(first.color, first.color, 0.0, space, hue)))
+    for (k in 1 until max(stops.size, 1)) {
+      val a = stops[k - 1]
+      val b = stops[k]
+      val span = b.position - a.position
+      if (span > 1e-9 && !linear(a.color, b.color, space)) {
+        for (i in 1 until SEGMENTS) {
+          val t = i.toDouble() / SEGMENTS
+          positions.add(a.position + span * t)
+          colors.add(argb(mix(a.color, b.color, t, space, hue)))
+        }
+      }
+      positions.add(b.position)
+      colors.add(argb(mix(b.color, b.color, 0.0, space, hue)))
+    }
+    return Ramp(positions.toDoubleArray(), colors.toIntArray())
+  }
+
+  /**
+   * A color as an Android color int: sRGB; a color out of sRGB gamut-mapped into it (the Swift maps
+   * into display-p3, which Core Animation draws).
+   */
+  fun argb(c: ColorInSpace): Int {
+    val alpha = min(max(c.channels.alphaValue, 0.0), 1.0)
+    val srgb = ColorMath.convert(c.channels, c.space, ColorSpaceCode.SRGB).values
+    val rgb = if (inGamut(srgb)) srgb else ColorMath.gamutMap(ColorMath.toXYZ(c.space, c.channels.values), ColorSpaceCode.SRGB)
+    fun u8(v: Double) = (min(max(v, 0.0), 1.0) * 255).roundToInt()
+    return (u8(alpha) shl 24) or (u8(rgb[0]) shl 16) or (u8(rgb[1]) shl 8) or u8(rgb[2])
+  }
+
+  /**
+   * A mask's stop by its luminance (CSS Masking 1 §7.3: 0.2125 R + 0.7154 G + 0.0721 B of sRGB, times alpha), as the
+   * alpha of black. Between stops the alpha interpolates linearly; the Swift takes the luminance of each densified
+   * point of the interpolated color, which differs a little for stops of different hues.
+   */
+  fun luminance(stop: Stop): Stop {
+    val c = stop.color
+    val alpha = min(max(c.channels.alphaValue, 0.0), 1.0)
+    val v = ColorMath.convert(c.channels, c.space, ColorSpaceCode.SRGB).values.map { min(max(it, 0.0), 1.0) }
+    val l = (0.2125 * v[0] + 0.7154 * v[1] + 0.0721 * v[2]) * alpha
+    return Stop(stop.position, ColorInSpace(ColorSpaceCode.SRGB, ColorChannels(0.0, 0.0, 0.0, alpha = l)))
+  }
+
+  /** The average of the stops' colors, premultiplied in sRGB: a repeating gradient of no length. */
+  fun average(stops: List<Stop>): ColorInSpace {
+    if (stops.isEmpty()) return TRANSPARENT
+    val sum = DoubleArray(4)
+    for (s in stops) {
+      val c = ColorMath.convert(s.color.channels, s.color.space, ColorSpaceCode.SRGB)
+      val a = c.alphaValue
+      val v = c.values
+      for (i in 0 until 3) sum[i] += v[i] * a
+      sum[3] += a
+    }
+    val n = stops.size.toDouble()
+    val a = sum[3] / n
+    return ColorInSpace(
+      ColorSpaceCode.SRGB,
+      ColorChannels(
+        if (a > 0) sum[0] / n / a else 0.0, if (a > 0) sum[1] / n / a else 0.0, if (a > 0) sum[2] / n / a else 0.0, alpha = a,
+      ),
+    )
+  }
+}
+
+/**
+ * One gradient tile as an Android shader takes it (`GradientTile.make` of the Swift), in the tile's
+ * own coordinates (dp, origin at the tile's top-left); positions 0…1.
+ */
+internal sealed class GradientPlan {
+  /** Draws nothing (no stops; an image layer). */
+  data object Empty : GradientPlan()
+
+  /** One color over the tile (a degenerate gradient). */
+  data class Solid(val color: Int) : GradientPlan()
+
+  /** `LinearGradient` from `(x0, y0)` to `(x1, y1)`, clamped. */
+  class Linear(
+    val x0: Double, val y0: Double, val x1: Double, val y1: Double, val colors: IntArray, val positions: FloatArray,
+  ) : GradientPlan()
+
+  /** `RadialGradient` at `(cx, cy)` of radius `rx`, scaled by `ry / rx` vertically about its center. */
+  class Radial(
+    val cx: Double, val cy: Double, val rx: Double, val ry: Double, val colors: IntArray, val positions: FloatArray,
+  ) : GradientPlan()
+
+  /**
+   * `SweepGradient` at `(cx, cy)` starting `fromDegrees` clockwise from up (CSS's `from`); Android's
+   * starts at 3 o'clock, so the painter rotates it by `fromDegrees − 90`.
+   */
+  class Conic(val cx: Double, val cy: Double, val fromDegrees: Double, val colors: IntArray, val positions: FloatArray) :
+    GradientPlan()
+
+  companion object {
+    /** The plan of `layer`'s gradient for a tile `w` × `h`, its stops resolved (`stops`). */
+    fun make(layer: Layer, stops0: List<GradientRamp.Stop>, w0: Double, h0: Double): GradientPlan {
+      val space = ColorSpaceCode.fromWire(layer.space)
+      val hue = HueMethod.fromWire(layer.hue)
+      var stops = stops0
+      val w = max(w0, 1e-6)
+      val h = max(h0, 1e-6)
+      if (stops.isEmpty()) return Empty
+      if (layer.repeating && stops.last().position - stops.first().position <= 1e-9) return Solid(GradientRamp.argb(GradientRamp.average(stops)))
+      val corners = listOf(0.0 to 0.0, w to 0.0, w to h, 0.0 to h)
+      fun solidLast() = Solid(GradientRamp.argb(stops.last().color))
+      return when (val image = layer.image) {
+        is LayerImage.Linear -> {
+          val x1 = image.x1.toDouble()
+          val y1 = image.y1.toDouble()
+          val x2 = image.x2.toDouble()
+          val y2 = image.y2.toDouble()
+          val dx = x2 - x1
+          val dy = y2 - y1
+          val len2 = dx * dx + dy * dy
+          if (!(len2 > 1e-12)) return solidLast()
+          if (layer.repeating) {
+            val ts = corners.map { ((it.first - x1) * dx + (it.second - y1) * dy) / len2 }
+            stops = GradientRamp.repeated(stops, ts.min(), ts.max())
+          }
+          var lo = stops.first().position
+          var hi = stops.last().position
+          if (hi - lo <= 1e-9) {
+            // Every stop at one point (`brand 50%, canvas 50%`): the first color before it, the last
+            // after it, a hard edge between (CSS Images 3 §3.5.3) — over the line's own length, so
+            // the edge stays where it is.
+            lo = min(lo, 0.0)
+            hi = max(hi, lo + 1)
+          }
+          val ramp = ramp(stops, lo, hi, space, hue) ?: return solidLast()
+          Linear(x1 + dx * lo, y1 + dy * lo, x1 + dx * hi, y1 + dy * hi, ramp.first, ramp.second)
+        }
+        is LayerImage.Radial -> {
+          val cx = image.cx.toDouble()
+          val cy = image.cy.toDouble()
+          val rx = image.rx.toDouble()
+          val ry = image.ry.toDouble()
+          if (!(rx > 1e-9 && ry > 1e-9)) return solidLast()
+          if (layer.repeating) {
+            val far = corners.maxOf { sqrt(((it.first - cx) / rx).pow(2) + ((it.second - cy) / ry).pow(2)) }
+            stops = GradientRamp.repeated(stops, 0.0, far)
+          }
+          stops = GradientRamp.clipped(stops, 0.0, Double.MAX_VALUE, space, hue)
+          val hi = stops.last().position
+          if (!(hi > 1e-9)) return solidLast()
+          val ramp = ramp(stops, 0.0, hi, space, hue) ?: return solidLast()
+          Radial(cx, cy, rx * hi, ry * hi, ramp.first, ramp.second)
+        }
+        is LayerImage.Conic -> {
+          if (layer.repeating) stops = GradientRamp.repeated(stops, 0.0, 1.0)
+          stops = GradientRamp.clipped(stops, 0.0, 1.0, space, hue)
+          val ramp = ramp(stops, 0.0, 1.0, space, hue) ?: return solidLast()
+          Conic(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), ramp.first, ramp.second)
+        }
+        is LayerImage.Image -> Empty
+      }
+    }
+
+    /**
+     * The shader's colors and positions over `lo…hi`; `null` for fewer than two (a shader needs two:
+     * the tile is then one color).
+     */
+    private fun ramp(
+      stops: List<GradientRamp.Stop>, lo: Double, hi: Double, space: ColorSpaceCode, hue: HueMethod,
+    ): Pair<IntArray, FloatArray>? {
+      val r = GradientRamp.densified(GradientRamp.edges(stops), space, hue)
+      if (r.size < 2) return null
+      val positions = FloatArray(r.size) { ((r.positions[it] - lo) / (hi - lo)).toFloat() }
+      return r.colors to positions
+    }
+  }
+}
+
+/**
+ * The boxes a layer clips to (CSS Backgrounds 3 §3.7): the border box, the padding box and the
+ * content box, each along its corners.
+ */
+internal class LayerBoxes(
+  val geometry: BoxGeometry,
+  /** The used padding, top, right, bottom, left (only a view that draws its own content knows it). */
+  val padding: List<Double>,
+  val continuous: Boolean,
+) {
+  /** The box of a `CssLayerClip` code (`text` and an unknown one: the border box). */
+  fun box(clip: Int): Pair<Rect, List<CornerRadius>> {
+    val g = geometry
+    return when (CssLayerClip.fromCode(clip)) {
+      CssLayerClip.PADDING_BOX -> g.inner to g.innerRadii
+      CssLayerClip.CONTENT_BOX -> {
+        val d = listOf(g.widths[0] + padding[0], g.widths[1] + padding[1], g.widths[2] + padding[2], g.widths[3] + padding[3])
+        val (origin, inner) = BorderPieces.inset(g, d, List(4) { 0.0 })
+        Rect(origin.x, origin.y, inner.width, inner.height) to inner.radii
+      }
+      else -> Rect(0.0, 0.0, g.width, g.height) to g.radii
+    }
+  }
+
+  fun path(clip: Int): BoxPath {
+    val (r, radii) = box(clip)
+    return BoxPaths.rect(r.x, r.y, r.width, r.height, radii, continuous)
+  }
+}
+
+/** Where a layer's tiles go along one axis: the first instance's index and how many. */
+internal data class TileRun(val first: Int, val count: Int) {
+  companion object {
+    /** The number of tile instances one layer may draw. */
+    const val TILE_LIMIT = 10_000
+
+    /**
+     * The instances of a tile at `origin`, `size` long, `spacing` apart, that cover `lo…hi`: the
+     * first where the tiles start to cover the range; one when the axis doesn't repeat.
+     */
+    fun instances(origin: Double, size: Double, spacing: Double, lo: Double, hi: Double, repeats: Boolean): TileRun {
+      val step = size + max(spacing, 0.0)
+      if (!repeats || !(step > 0)) return TileRun(0, 1)
+      val first = floor((lo - origin - size) / step).toInt() + 1
+      val last = ceil((hi - origin) / step).toInt() - 1
+      return TileRun(first, max(last - first + 1, 1))
+    }
+
+    /** Both axes, kept within [TILE_LIMIT] instances; `true` in `second` when the limit cut them. */
+    fun both(x: TileRun, y: TileRun): Pair<Pair<TileRun, TileRun>, Boolean> {
+      if (x.count.toLong() * y.count <= TILE_LIMIT) return (x to y) to false
+      val cx = min(x.count, TILE_LIMIT)
+      val cy = max(min(y.count, TILE_LIMIT / cx), 1)
+      return (TileRun(x.first, cx) to TileRun(y.first, cy)) to true
+    }
+  }
+}

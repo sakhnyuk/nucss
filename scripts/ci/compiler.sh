@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The CSS compiler as WebAssembly, the bundler plugins' tests against NitroUI's bundler at the pin, and the type
+# checks of the packages.
+source "$(dirname "$0")/common.sh"
+need_nitro
+step "the compiler's WebAssembly module"
+scripts/build-compiler-wasm.sh
+cargo build --locked -q -p nuc-css
+step "nucss: tests"
+(cd packages/core && bun test ./test/)
+step "the bench app's npm dependencies (the bundler test that bundles its gallery reads them)"
+scripts/bench-setup.sh --no-prepare
+step "@nucss/core bundler: tests"
+(cd packages/core/bundler && bun test test/)
+step "@nucss/tailwind: tests"
+(cd packages/tailwind && bun test test/)
+step "type checks"
+TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
+"$TSC" -p packages/core --noEmit
+"$TSC" -p packages/core/bundler --noEmit
+"$TSC" -p packages/tailwind --noEmit

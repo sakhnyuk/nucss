@@ -1,0 +1,18 @@
+/* nuc-bench's probe test (bench/probe.harness.tsx): a box and a text with known values, read back from UIKit. */
+.nbp-root { display: flex; flex-direction: column; padding: 10px; }
+.nbp-box {
+  width: 100px; height: 60px; background-color: #3366cc; opacity: 0.5; border-radius: 8px;
+  border: 2px solid #ff0000; transform: rotate(10deg); box-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+.nbp-text { color: #00ff00; font-size: 20px; font-weight: 700; }
+/* text.android.harness.tsx: a text styled without and with what needs spans. */
+.nbp-plain { color: #ff0000; font-size: 18px; font-weight: 600; }
+.nbp-tall { line-height: 30px; }
+.nbp-upper { text-transform: uppercase; }
+.nbp-ff { font-feature-settings: "tnum"; }
+/* measure.harness.tsx: texts whose label is measured exactly W wide and at most W wide. */
+.nbp-measure { display: flex; flex-direction: column; width: 360px; }
+.nbp-m16 { font-size: 16px; }
+.nbp-m13 { font-size: 13px; line-height: 18px; }
+.nbp-clamp { line-clamp: 2; }
+.nbp-nowrap { white-space: nowrap; }

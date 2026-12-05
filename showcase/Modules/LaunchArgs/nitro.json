@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "launchargs"
+  ],
+  "apple": {
+    "moduleName": "LaunchArgs"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "launchargs"
+    ],
+    "cxxLibName": "LaunchArgs"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

@@ -1,0 +1,69 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: "errors(\"src/app.css\", css)"
+---
+`@property` names a custom property: `@property --brand { … }`
+ --> src/app.css:1:11
+  |
+1 | @property brand { syntax: '<color>'; inherits: true; initial-value: red; }
+  |           ^^^^^
+
+`@property --a` needs `syntax`
+ --> src/app.css:2:1
+  |
+2 | @property --a { inherits: true; initial-value: red; }
+  | ^^^^^^^^^
+  = help: `syntax: '<color>';`, or `'*'` for any value
+
+`'<colour>'` is not a syntax nucss takes
+ --> src/app.css:3:25
+  |
+3 | @property --b { syntax: '<colour>'; inherits: true; initial-value: red; }
+  |                         ^^^^^^^^^^
+  = help: a quoted list of `<color>`, `<length>`, `<length-percentage>`, `<number>`, `<integer>`, `<percentage>`, `<angle>`, `<time>`, `<custom-ident>`, `<transform-list>`, each with `+` or `#`, separated by `|`; or `'*'`
+
+`inherits` is `true` or `false`
+ --> src/app.css:4:46
+  |
+4 | @property --c { syntax: '<color>'; inherits: maybe; initial-value: red; }
+  |                                              ^^^^^
+
+`@property --d` needs `initial-value`
+ --> src/app.css:5:1
+  |
+5 | @property --d { syntax: '<color>'; inherits: true; }
+  | ^^^^^^^^^
+  = help: only the syntax `'*'` goes without one
+
+an `initial-value` depends on nothing: no `var()`, `env()` or relative units
+ --> src/app.css:6:68
+  |
+6 | @property --e { syntax: '<length>'; inherits: true; initial-value: 2em; }
+  |                                                                    ^^^
+  = help: write it in `px`, or as a literal color
+
+`red` doesn't fit the syntax of `--f`
+ --> src/app.css:7:68
+  |
+7 | @property --f { syntax: '<length>'; inherits: true; initial-value: red; }
+  |                                                                    ^^^
+
+`initial` is not a descriptor of `@property`
+ --> src/app.css:8:72
+  |
+8 | @property --g { syntax: '<color>'; inherits: true; initial-value: red; initial: blue; }
+  |                                                                        ^^^^^^^
+  = help: `@property` takes `syntax`, `inherits` and `initial-value`
+
+`@property` stands at the top of a stylesheet
+ --> src/app.css:9:29
+  |
+9 | @media (min-width: 600px) { @property --h { syntax: '*'; inherits: true; } }
+  |                             ^^^^^^^^^
+  = help: a registration doesn't depend on a condition: move it out of the block
+
+`blue` doesn't fit the syntax of `--i` (its `@property`)
+  --> src/app.css:11:11
+   |
+11 | .a { --i: blue; }
+   |           ^^^^

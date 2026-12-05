@@ -1,0 +1,607 @@
+// The painting of CSS on NitroUI's views: the engine computes each view's visual styles and sends
+// the changes as wire values (`WireValues.swift`); this applies them to the view's UIKit properties
+// and layers.
+//
+// A view nothing styles is never touched: the per-view state (`ViewPaint`) is made by the first
+// record for the view. Each part keeps what the view had before the CSS first changed it
+// (`platform`), and a style back to `null` puts that back.
+
+internal import ObjectiveC
+internal import UIKit
+
+enum CssPaint {
+    // The entry points are called synchronously on the main thread, as NitroUI calls its views
+    // (not from `@MainActor` code): they assert it and run main-actor isolated.
+
+    /// Applies a batch of records (`[style id][value]…`, `readRecords`) to a view. Returns whether
+    /// the view is a label whose text metrics changed (its layout node must be measured again).
+    @discardableResult
+    static func apply(records: UnsafeRawBufferPointer, to view: UIView) -> Bool {
+        let (records, error) = readRecords(records)
+        if let error { report("a batch stopped at \(error) after \(records.count) records") }
+        guard !records.isEmpty else { return false }
+        return MainActor.assumeIsolated { ViewPaint.of(view).apply(records, to: view) }
+    }
+
+    /// Sets or removes (`nil`) inline values of a view of ours (`HybridCssView`): its `style` prop's box values, drawn
+    /// by the painter over the view's CSS (`ViewPaint.inline`).
+    static func setInline(_ changes: [(UInt16, StyleValue?)], on view: UIView) {
+        MainActor.assumeIsolated { ViewPaint.of(view).setInline(changes, view: view) }
+    }
+
+    /// Takes a view's motion records (`readMotion`): the transitions of the paint batch that
+    /// follows, cancelled transitions, its keyframe animations.
+    static func motion(records: UnsafeRawBufferPointer, to view: UIView) {
+        let records = readMotion(records)
+        guard !records.isEmpty else { return }
+        MainActor.assumeIsolated { ViewPaint.of(view).motion(records, view: view) }
+    }
+
+    /// The view got a new size: redraw size-dependent paint (borders, radii, shadows drawn by
+    /// layers, gradients, masks, a transform origin away from the center).
+    static func resized(_ view: UIView) {
+        MainActor.assumeIsolated {
+            if MotionStats.on { MotionStats.resized += 1 }
+            ViewPaint.existing(view)?.resized(view)
+        }
+    }
+
+    /// NitroUI set a text field's placeholder again: its `::placeholder` styles go back on.
+    static func reapplyPlaceholder(_ view: UIView) {
+        MainActor.assumeIsolated { ViewPaint.existing(view)?.placeholder?.apply(view) }
+    }
+
+    /// NitroUI set a label's text or font again: re-apply the CSS text styles over it.
+    static func reapplyText(_ label: UILabel) {
+        MainActor.assumeIsolated {
+            guard let paint = ViewPaint.existing(label), let text = paint.text else { return }
+            text.platformChanged(label)
+            text.apply(label)
+            paint.updateDecorations(label)
+            // A color transition shows the text through a mask of it: of the new text now.
+            TextColor.refresh(label, paint: paint)
+            TextColor.refreshDecoration(label, paint: paint)
+        }
+    }
+
+    /// The view's appearance changed (light/dark, contrast, Dynamic Type): colors resolved into
+    /// `CGColor`s and fonts of text styles are made again. On iOS 17 and later every painted view
+    /// observes its own traits; before iOS 17 the host calls this (UIKit has no trait observation
+    /// from outside a view's class there).
+    static func traitsChanged(_ view: UIView) {
+        MainActor.assumeIsolated { ViewPaint.existing(view)?.traitsChanged(view) }
+    }
+
+    /// Whether a label's text takes touches for its runs (a nested text can be pressed, or a rule reads `:active`
+    /// on one): the engine's word, in the label's runs value.
+    static func textTakesTouches(_ label: UILabel) -> Bool {
+        MainActor.assumeIsolated { ViewPaint.existing(label)?.text?.runs?.takesTouches ?? false }
+    }
+
+    /// The character of a label's source string that the character `shown` of its shown string comes from.
+    static func sourceOffset(_ label: UILabel, shown: Int) -> Int {
+        MainActor.assumeIsolated { ViewPaint.existing(label)?.text?.sourceOffset(shown: shown) ?? shown }
+    }
+
+    /// The corner radius the paint last gave the view's layer; `nil` when it never set one.
+    static func layerCornerRadius(_ view: UIView) -> CGFloat? {
+        MainActor.assumeIsolated { ViewPaint.existing(view)?.box?.layerCornerRadius }
+    }
+
+    /// The view's CSS `object-fit` keyword (`CssObjectFit`): `.some(nil)` when the CSS set it
+    /// and no longer does; `nil` when the CSS never set it.
+    static func objectFit(_ view: UIView) -> UInt16?? {
+        MainActor.assumeIsolated {
+            guard let paint = ViewPaint.existing(view), paint.objectFitTouched else { return nil }
+            return .some(paint.objectFit)
+        }
+    }
+
+    /// The label's CSS `text-align` keyword (`CssTextAlign`): `.some(nil)` when the CSS set it
+    /// and no longer does; `nil` when the CSS never set it.
+    static func textAlign(_ label: UILabel) -> UInt16?? {
+        MainActor.assumeIsolated {
+            guard let text = ViewPaint.existing(label)?.text, text.alignTouched else { return nil }
+            guard case .keyword(let k)? = text.align else { return .some(nil) }
+            return .some(k)
+        }
+    }
+
+    /// A problem worth a developer's attention, once per message (debug builds only).
+    static func report(_ message: String) {
+        #if DEBUG
+        Reported.once(message)
+        #endif
+    }
+
+    private enum Reported {
+        nonisolated(unsafe) static var seen: Set<String> = []
+        static let lock = NSLock()
+
+        static func once(_ message: String) {
+            lock.lock()
+            let new = seen.insert(message).inserted
+            lock.unlock()
+            if new { print("[nucss] paint: \(message)") }
+        }
+    }
+}
+
+extension CssPaint {
+    /// The CSS paint of one view, kept on it as an associated object.
+    @MainActor
+    final class ViewPaint {
+        private static var key: UInt8 = 0
+
+        /// The view's paint, made on first use.
+        static func of(_ view: UIView) -> ViewPaint {
+            if let p = existing(view) { return p }
+            let p = ViewPaint()
+            objc_setAssociatedObject(view, &key, p, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return p
+        }
+
+        static func existing(_ view: UIView) -> ViewPaint? {
+            objc_getAssociatedObject(view, &key) as? ViewPaint
+        }
+
+        /// Made by the first box style.
+        private(set) var box: BoxStyle?
+        /// A text field's `::placeholder` (style 194).
+        private(set) var placeholder: PlaceholderStyle?
+        /// Made by the first text style of a label.
+        fileprivate(set) var text: LabelText?
+        private(set) var effects: ViewEffects?
+        private var transform = ViewTransform()
+        /// The view's own transforms before the first transform style.
+        private var platformTransform: (own: CATransform3D, sublayer: CATransform3D)?
+        /// The view's rank among its siblings (`-nuc-stack`; `nil`: tree order), read by `Stacking`.
+        var stackRank: Int32?
+        /// How the view takes presses (`-nuc-hit` bits: 1 not itself, 2 nor its subtree).
+        private(set) var hit: Int32 = 0
+        /// A view not of nucss's own classes whose subtree is off: its own `isUserInteractionEnabled` before.
+        private var platformInteraction: Bool?
+        /// `visibility: hidden` (or `collapse`): the view draws nothing of its own (Visibility.swift).
+        private(set) var hidden = false
+        private var concealment: Concealment?
+        /// `opacity` (`nil`: the view's own alpha).
+        private var opacity: CGFloat?
+        /// The view's own alpha before the first `opacity` or `filter: opacity()`.
+        private var platformAlpha: CGFloat?
+        /// The view's own `overrideUserInterfaceStyle` before the first `color-scheme`.
+        private var platformScheme: UIUserInterfaceStyle?
+        private var observesTraits = false
+        /// `object-fit` (`CssObjectFit`); the host applies it through its image view's own
+        /// prop (`CssPaint.objectFit`). `nil`: not declared.
+        private(set) var objectFit: UInt16?
+        /// The CSS set or set `object-fit`.
+        private(set) var objectFitTouched = false
+
+        /// The view's transform styles (the model: what the layer's matrices were made from).
+        var transformStyles: ViewTransform { transform }
+        /// The transitions the engine announced for the paint batch that follows, by style.
+        private var announced: [UInt16: TransitionSpec] = [:]
+
+        /// The inline values of a view of ours (`HybridCssView`): its `style` prop's box values (background, border,
+        /// corners, shadows, overflow), drawn by this painter as CSS values are. They beat the view's CSS: the engine
+        /// leaves these properties out of its batches (the view's paint mask), and a batch's record for one that holds
+        /// an inline value — the `null` of a CSS value going away as the inline one comes — is dropped.
+        private(set) var inline: [UInt16: StyleValue] = [:]
+
+        /// Sets (a value) or removes (`nil`) inline values and draws them; a removed one draws as `null` until the
+        /// engine's next batch brings the CSS value back.
+        func setInline(_ changes: [(UInt16, StyleValue?)], view: UIView) {
+            var records: [StyleRecord] = []
+            for (id, value) in changes {
+                if let value {
+                    if inline[id] == value { continue }
+                    inline[id] = value
+                    records.append(StyleRecord(id: id, value: value))
+                } else if inline.removeValue(forKey: id) != nil {
+                    records.append(StyleRecord(id: id, value: .null))
+                }
+            }
+            guard !records.isEmpty else { return }
+            UIView.performWithoutAnimation { _ = applyNow(records, to: view) }
+        }
+
+        /// Takes the view's motion records: a transition waits for its paint, a cancel acts now.
+        func motion(_ records: [MotionRecord], view: UIView) {
+            for r in records {
+                switch r {
+                case .transition(let t): announced[t.style] = t
+                case .cancel(let style):
+                    announced[style] = nil
+                    TransitionRunner.cancel(style, view: view, paint: self)
+                case .animations(let list):
+                    // The engine says how far each one is; a base value may still change in the
+                    // paint batch that follows, so they are built after it (or, with no batch,
+                    // at the end of this turn of the run loop).
+                    let now = CACurrentMediaTime()
+                    animations = list
+                    animationRuns = Dictionary(list.map { ($0.id, KeyframeRunner.run($0, now: now)) }, uniquingKeysWith: { a, _ in a })
+                    animationsDirty = true
+                    RunLoop.main.perform(inModes: [.common]) { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        MainActor.assumeIsolated { self.buildAnimations(view) }
+                    }
+                }
+            }
+        }
+
+        /// The view's keyframe animations as the engine last sent them, and where each is.
+        private var animations: [AnimationSpec] = []
+        private var animationRuns: [UInt32: KeyframeRunner.Run] = [:]
+        private var animationsDirty = false
+        /// A keyframe animation of the text's color runs on the color layer.
+        var keyframeInk = false
+
+        /// Builds the keyframe animations if a record or a paint batch came since the last build.
+        private func buildAnimations(_ view: UIView) {
+            guard animationsDirty else { return }
+            animationsDirty = false
+            KeyframeRunner.build(view, paint: self, animations, runs: animationRuns)
+        }
+
+        /// The layer of a running transition of a label's `color`.
+        var colorOverlay: ColorOverlay?
+        /// The layer of a running transition or of key frames of `text-decoration-color`.
+        var decorationOverlay: ColorOverlay?
+        /// The decoration lines' color changes with a transition in this batch: the color on
+        /// screen before.
+        private var pendingDecoration: (from: CGColor, spec: TransitionSpec)?
+        /// A label's `color` changes with a transition in this batch: the color on screen before.
+        private var pendingInk: (from: CGColor, spec: TransitionSpec)?
+
+        /// The label's text styles, made if it has none yet (a color transition lays a color over
+        /// the platform text).
+        func textForInk() -> LabelText {
+            let t = text ?? LabelText()
+            text = t
+            return t
+        }
+
+        /// After the batch: the transition of the text's color noted before it.
+        private func runInk(_ view: UIView) {
+            guard let label = view as? UILabel else { return }
+            if let p = pendingInk {
+                pendingInk = nil
+                TextColor.transition(label, paint: self, from: p.from, p.spec)
+            }
+            if let p = pendingDecoration {
+                pendingDecoration = nil
+                TextColor.decorationTransition(label, paint: self, from: p.from, p.spec)
+            }
+        }
+
+        /// `filter` changes with a transition in this batch: the layer's opacity and shadow on
+        /// screen before it.
+        private var pendingFilter: (opacity: Any?, shadow: ShadowLook, spec: TransitionSpec)?
+
+        /// After the batch: the transition of `filter` noted before it.
+        private func runFilter(_ view: UIView, ownsOpacity: Bool) {
+            guard let p = pendingFilter else { return }
+            pendingFilter = nil
+            EffectMotion.transition(view, opacity: p.opacity, shadow: p.shadow, p.spec, ownsOpacity: ownsOpacity)
+        }
+
+        /// The view's box, made if it has none: key frames of what a box draws need one.
+        func boxForMotion(_ view: UIView) -> BoxStyle {
+            let b = box ?? BoxStyle()
+            box = b
+            b.capturePlatform(view)
+            return b
+        }
+
+        /// The view's `opacity` as its styles say it, without `filter`'s factor.
+        func ownOpacity(_ view: UIView) -> CGFloat {
+            opacity ?? platformAlpha ?? view.alpha
+        }
+
+        /// A style the box or the text draws itself is about to change with a transition.
+        func willTransition(_ style: UInt16, _ spec: TransitionSpec, view: UIView) {
+            if style == SID.filter {
+                let layer = view.layer
+                pendingFilter = (TransitionRunner.onScreen(layer, "opacity"), ShadowLook(layer.presentation() ?? layer), spec)
+                return
+            }
+            if style == SID.color, let label = view as? UILabel {
+                let from = spec.from.flatMap(ColorRoles.color)?.resolvedColor(with: label.traitCollection).cgColor
+                pendingInk = (from ?? TextColor.onScreen(label, paint: self), spec)
+                return
+            }
+            if style == SID.textDecorationColor, let label = view as? UILabel {
+                let from = spec.from.flatMap(ColorRoles.color)?.resolvedColor(with: label.traitCollection).cgColor
+                pendingDecoration = (from ?? TextColor.decorationOnScreen(label, paint: self), spec)
+                return
+            }
+            if BoxStyle.styles.contains(style) {
+                let b = box ?? BoxStyle()
+                box = b
+                b.capturePlatform(view)
+                b.willTransition(style, spec, view: view)
+            }
+        }
+
+        /// The transition of a style the box or the text draws itself stops.
+        func cancelTransition(_ style: UInt16, view: UIView) {
+            if style == SID.filter { EffectMotion.cancel(view) }
+            if style == SID.color, let label = view as? UILabel { TextColor.finish(label, paint: self) }
+            if style == SID.textDecorationColor, let label = view as? UILabel { TextColor.finishDecoration(label, paint: self) }
+            box?.cancelTransition(style, view: view)
+        }
+
+        /// Counts the batches with transitions: the latest one settles the box when it ends.
+        private var motionBatch = 0
+
+        /// Applies a batch: with the transitions announced for it, what is on screen is noted
+        /// first and the animations are added once the model values are final.
+        func apply(_ records: [StyleRecord], to view: UIView) -> Bool {
+            let records = inline.isEmpty ? records : records.filter { inline[$0.id] == nil }
+            // A paint batch may change a base value the animations' implicit frames show, or the
+            // layers they run on: they are built again after it.
+            if !animations.isEmpty { animationsDirty = true }
+            defer { buildAnimations(view) }
+            guard !announced.isEmpty else { return applyNow(records, to: view) }
+            let specs = announced
+            announced = [:]
+            var run = TransitionRun(view: view, paint: self)
+            for r in records {
+                if let spec = specs[r.id] { run.willChange(r.id, spec) }
+            }
+            var metrics = false
+            motionBatch += 1
+            let batch = motionBatch
+            // When every animation added below has ended (or was replaced), the box draws itself
+            // as its styles say then: it kept its layers for them.
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self, weak view] in
+                guard let self, let view, self.motionBatch == batch else { return }
+                self.box?.settle(view)
+            }
+            box?.beginMotion()
+            // Inside an animation block of the app's (NitroUI's `view.animate`) UIKit would add its
+            // own implicit animations to the same properties: the CSS transition is the one that
+            // runs.
+            UIView.performWithoutAnimation { metrics = applyNow(records, to: view) }
+            box?.beginMotion()
+            run.run()
+            box?.runTransitions(view)
+            if hidden { conceal(view) }
+            runFilter(view, ownsOpacity: specs[SID.opacity] != nil)
+            runInk(view)
+            CATransaction.commit()
+            return metrics
+        }
+
+        /// Applies the records in order, then draws the box once.
+        private func applyNow(_ records: [StyleRecord], to view: UIView) -> Bool {
+            var textChanged = false
+            var metricsChanged = false
+            var transformChanged = false
+            var alphaChanged = false
+            var stackChanged = false
+            var visibilityChanged = false
+            for r in records {
+                if BoxStyle.styles.contains(r.id) {
+                    let b = box ?? BoxStyle()
+                    box = b
+                    _ = b.apply(r.id, r.value, to: view)
+                    // A label's `text-overflow` follows its `overflow`.
+                    if r.id == SID.overflow || r.id == SID.overflowY, text != nil, view is UILabel { textChanged = true }
+                    continue
+                }
+                if LabelText.styles.contains(r.id) || TextSpec.notDrawn[r.id] != nil {
+                    // A text style on anything but a label has nothing to draw (the engine sends
+                    // the styles a label inherits to the label itself).
+                    guard let label = view as? UILabel else { continue }
+                    if let name = TextSpec.notDrawn[r.id] {
+                        if r.value != .null { report("\(name) isn't drawn yet") }
+                        continue
+                    }
+                    // The platform text is read when the styles are laid over it (`apply`).
+                    let t = text ?? LabelText()
+                    text = t
+                    _ = t.set(r.id, r.value)
+                    textChanged = true
+                    if LabelText.metrics.contains(r.id) { metricsChanged = true }
+                    continue
+                }
+                switch r.id {
+                case SID.opacity:
+                    if case .number(let n) = r.value { opacity = CGFloat(min(max(n, 0), 1)) } else { opacity = nil }
+                    alphaChanged = true
+                case SID.filter:
+                    let e = effects ?? ViewEffects()
+                    effects = e
+                    e.setFilter(r.value, view: view)
+                    alphaChanged = true
+                case SID.mixBlendMode:
+                    let e = effects ?? ViewEffects()
+                    effects = e
+                    e.setBlend(r.value, view: view)
+                case SID.colorScheme:
+                    setColorScheme(r.value, view: view)
+                case SID.transform, SID.translate, SID.rotate, SID.scale, SID.transformOrigin, SID.perspective, SID.perspectiveOrigin:
+                    _ = transform.set(r.id, r.value)
+                    transformChanged = true
+                case SID.objectFit:
+                    if case .keyword(let k) = r.value { objectFit = k } else { objectFit = nil }
+                    objectFitTouched = true
+                case SID.objectPosition:
+                    if r.value != .null { report("object-position isn't drawn yet") }
+                case SID.backdropFilter:
+                    if r.value != .null { report("backdrop-filter isn't drawn yet") }
+                case SID.transformStyle, SID.backfaceVisibility:
+                    if r.value != .null { report("transform-style and backface-visibility aren't drawn yet") }
+                case SID.visibility:
+                    // `collapse` comes as `hidden`; `visible` as `null`.
+                    hidden = r.value != .null
+                    visibilityChanged = true
+                    alphaChanged = true
+                case SID.placeholder:
+                    let p = placeholder ?? PlaceholderStyle()
+                    placeholder = p
+                    p.set(r.value, view: view)
+                case SID.hit:
+                    if case .int(let bits) = r.value { hit = bits } else { hit = 0 }
+                    applyHit(view)
+                case SID.stack:
+                    if case .int(let rank) = r.value { stackRank = rank } else { stackRank = nil }
+                    stackChanged = true
+                default:
+                    report("style #\(r.id) isn't a painted style")
+                }
+            }
+            if stackChanged, stackRank != nil, let parent = view.superview { Stacking.order(parent) }
+            if alphaChanged { applyAlpha(view) }
+            if transformChanged { applyTransform(view) }
+            box?.finish(view)
+            if visibilityChanged || hidden { conceal(view) }
+            if textChanged, let label = view as? UILabel, let t = text {
+                t.clipsInline = box?.clipsX ?? false
+                t.apply(label)
+                updateDecorations(label)
+            }
+            observeTraits(view)
+            return metricsChanged
+        }
+
+        /// The decoration lines the painter draws itself (`Decorations.swift`), when the text's styles ask for them.
+        private(set) var decorations: DecorationLines?
+
+        func updateDecorations(_ label: UILabel) {
+            guard let t = text, t.spec.drawsOwnLines, let ink = t.decorationInk(label) else {
+                decorations?.remove()
+                decorations = nil
+                return
+            }
+            let d = decorations ?? DecorationLines()
+            decorations = d
+            d.update(label, spec: t.spec, color: ink)
+        }
+
+        func resized(_ view: UIView) {
+            // A sampled matrix and the box's layers follow the size.
+            if !animations.isEmpty {
+                animationsDirty = true
+                buildAnimations(view)
+            }
+            if colorOverlay != nil, let label = view as? UILabel { TextColor.refresh(label, paint: self) }
+            if decorationOverlay != nil, let label = view as? UILabel { TextColor.refreshDecoration(label, paint: self) }
+            if decorations != nil, let label = view as? UILabel { updateDecorations(label) }
+            box?.boundsChanged(view)
+            if hidden { conceal(view) }
+            // The matrix is about the view's center or its origin: both move with its size.
+            if platformTransform != nil { applyTransform(view) }
+        }
+
+        func traitsChanged(_ view: UIView) {
+            box?.resolveColors(view)
+            placeholder?.apply(view)
+            effects?.applyLayerShadow(view)
+            if let label = view as? UILabel, let text, !text.isEmpty {
+                text.apply(label)
+                updateDecorations(label)
+            }
+        }
+
+        // MARK: Parts
+
+        /// `opacity` times `filter`'s `opacity()`; neither set: the view's own alpha.
+        /// `-nuc-hit` on the view: nucss's own view classes take the mode (`CssHitTarget`); another view
+        /// (NitroUI's label, image, text field, scroll view) can only be switched off whole, with its own
+        /// `isUserInteractionEnabled`, which is put back after. A view of another class whose children are targets
+        /// while it is none (bit 1 alone) stays a target: a limit, docs/STACKING.md.
+        private func applyHit(_ view: UIView) {
+            if let target = view as? CssHitTarget {
+                target.cssHitMode = UInt8(truncatingIfNeeded: hit)
+                return
+            }
+            if hit & Int32(CssHit.notSubtree) != 0 {
+                if platformInteraction == nil { platformInteraction = view.isUserInteractionEnabled }
+                view.isUserInteractionEnabled = false
+            } else if let own = platformInteraction {
+                view.isUserInteractionEnabled = own
+                platformInteraction = nil
+            }
+        }
+
+        /// A hidden container draws nothing of its own, its children what they say; it shows its own again when
+        /// visible (Visibility.swift). A hidden leaf is transparent (`applyAlpha`).
+        private func conceal(_ view: UIView) {
+            guard !Concealment.isLeaf(view) else { return }
+            if hidden {
+                let c = concealment ?? Concealment()
+                concealment = c
+                c.conceal(view)
+            } else if let c = concealment {
+                concealment = nil
+                c.reveal(view)
+                box?.redraw(view)
+            }
+        }
+
+        private func applyAlpha(_ view: UIView) {
+            // A hidden leaf: nothing of it shows, and UIKit gives no touch to a view this transparent.
+            let shown: CGFloat = hidden && Concealment.isLeaf(view) ? 0 : 1
+            let f = (effects?.filterOpacity ?? 1) * shown
+            if opacity == nil && f == 1 {
+                if let a = platformAlpha {
+                    view.alpha = a
+                    platformAlpha = nil
+                }
+                return
+            }
+            if platformAlpha == nil { platformAlpha = view.alpha }
+            view.alpha = (opacity ?? platformAlpha ?? 1) * f
+        }
+
+        /// The transform styles on the view's layer: its own matrix as the layer's transform, its
+        /// children's perspective as its `sublayerTransform`. None set: the view's own.
+        private func applyTransform(_ view: UIView) {
+            let layer = view.layer
+            if transform.isEmpty {
+                if let p = platformTransform {
+                    layer.transform = p.own
+                    layer.sublayerTransform = p.sublayer
+                    platformTransform = nil
+                }
+                return
+            }
+            if platformTransform == nil { platformTransform = (layer.transform, layer.sublayerTransform) }
+            let size = view.bounds.size
+            let m = transform.matrix(size: size)
+            if !CATransform3DEqualToTransform(layer.transform, m) { layer.transform = m }
+            let s = transform.sublayer(size: size)
+            if !CATransform3DEqualToTransform(layer.sublayerTransform, s) { layer.sublayerTransform = s }
+        }
+
+        /// `color-scheme` as the view's `overrideUserInterfaceStyle`; `null` the view's own.
+        private func setColorScheme(_ value: StyleValue, view: UIView) {
+            guard let style = ColorSchemes.style(value) else {
+                if case .keyword(let k) = value { report("color-scheme #\(k) is unknown") }
+                if let p = platformScheme {
+                    view.overrideUserInterfaceStyle = p
+                    platformScheme = nil
+                }
+                return
+            }
+            if platformScheme == nil { platformScheme = view.overrideUserInterfaceStyle }
+            view.overrideUserInterfaceStyle = style
+        }
+
+        /// A painted view follows its traits by itself on iOS 17 and later.
+        private func observeTraits(_ view: UIView) {
+            guard !observesTraits else { return }
+            observesTraits = true
+            if #available(iOS 17.0, *) {
+                let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self,
+                                         UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self]
+                view.registerForTraitChanges(traits) { (v: UIView, _: UITraitCollection) in
+                    ViewPaint.existing(v)?.traitsChanged(v)
+                }
+            }
+        }
+    }
+}

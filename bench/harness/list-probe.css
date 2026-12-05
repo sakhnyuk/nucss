@@ -1,0 +1,7 @@
+/* What list.harness.tsx renders: nucss's components as the cells of NitroUI's `List`. */
+.ls-wrap { width: 300px; background-color: rgb(255, 255, 255); }
+.ls-card { box-sizing: border-box; width: 120px; height: 80px; padding: 8px; background-color: rgb(255, 0, 0); }
+.ls-card.ls-on { background-color: rgb(0, 0, 255); }
+.ls-dark .ls-card { background-color: rgb(0, 128, 0); }
+.ls-card > .ls-title { font-size: 20px; color: rgb(255, 255, 255); }
+.ls-card:nth-child(1) > .ls-title { padding-left: 4px; }

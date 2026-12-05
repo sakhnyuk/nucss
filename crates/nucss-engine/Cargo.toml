@@ -1,0 +1,33 @@
+[package]
+name = "nucss-engine"
+description = "nucss's native engine: a NitroUI layout provider on Taffy, behind NitroUI's C contract"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib", "cdylib"]
+
+[dependencies]
+css-schema.workspace = true
+css-match.workspace = true
+css-vars.workspace = true
+css-values.workspace = true
+css-paint.workspace = true
+css-motion.workspace = true
+taffy.workspace = true
+
+[features]
+# Timed phases and counters for nuc-bench (src/trace.rs). Off by default: without it the engine has
+# no trace code at all. Only crates/nuc-bench turns it on, and only when asked (its own `trace`).
+trace = []
+
+[dev-dependencies]
+css-compiler = { workspace = true, features = ["compiler"] }
+postcard.workspace = true
+
+# Not the workspace lints: the C contract is `unsafe` by nature.
+[lints.rust]
+unused_must_use = "deny"

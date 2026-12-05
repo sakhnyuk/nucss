@@ -1,0 +1,2 @@
+cancel 40
+transition 107 200 0 cubic:0.25,0.1,0.25,1 - -

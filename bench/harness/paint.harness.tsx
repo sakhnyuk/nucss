@@ -1,0 +1,262 @@
+// The paint app tests: what the engine sends reaches the views (values read back from UIKit / Android views with
+// the probe, in conformance/css/values.ts's form). Chrome's values for the same rules: conformance/css/paint-chrome.ts.
+import { expect, it, render, waitFor } from 'nitro-ui-harness'
+import { Text, TextInput, View } from '@nucss/core'
+import { useEffect, useState } from 'react'
+import { CssProbe } from '@nucss/bench'
+import { differences, fromBrowser, fromNative, nativeFrame, show, type NativeView, type Values } from '../../conformance/css/values'
+import { redExtent, underline } from '../../conformance/css/lines'
+import './paint-probe.css'
+
+const probe = new CssProbe()
+const read = (view: unknown): NativeView => JSON.parse(probe.read(view as never)) as NativeView
+const values = (v: NativeView): Values => fromNative(v, false)
+/**
+ * Chrome's computed values (`getComputedStyle` strings, conformance/css/paint-chrome.ts) of a box of `width` x `height`
+ * against what the view holds, for the properties named.
+ */
+function expectValues(label: string, actual: Values, chrome: Record<string, string>, size: [number, number]): void {
+  const expected = fromBrowser({ style: chrome, width: size[0], height: size[1], text: false })
+  const picked: Values = {}
+  const named: Values = {}
+  for (const name of Object.keys(chrome)) {
+    if (actual[name] !== undefined) picked[name] = actual[name]!
+    if (expected[name] !== undefined) named[name] = expected[name]!
+  }
+  const diff = differences(named, picked)
+  console.log(`${label}: ${Object.keys(chrome).map((n) => `${n} ${show(picked[n])}`).join(', ')}`)
+  expect(diff.map((d) => `${d.property}: Chrome ${show(d.expected)}, view ${show(d.actual)}`)).toEqual([])
+}
+
+it('light-dark() follows the element’s color-scheme, not the app’s (light app)', async () => {
+  let root: unknown
+  await render(
+    <View ref={(r: unknown) => { root = r }}>
+      <View className="np-ld">
+        <View className="np-ld-child" />
+        <View className="np-ld-light" />
+      </View>
+    </View>,
+  )
+  await waitFor(() => expect(root).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  const ld = read(root).children![0]!
+  expectValues('.np-ld', values(ld), { 'background-color': 'rgb(0, 0, 0)' }, [20, 20])
+  expectValues('.np-ld-child', values(ld.children![0]!), { 'background-color': 'rgb(0, 0, 0)' }, [10, 10])
+  expectValues('.np-ld-light', values(ld.children![1]!), { 'background-color': 'rgb(255, 255, 255)' }, [10, 10])
+})
+
+it('a TextInput draws the author’s border and radius', async () => {
+  let root: unknown
+  await render(
+    <View ref={(r: unknown) => { root = r }}>
+      <TextInput className="np-input" placeholder="x" />
+    </View>,
+  )
+  await waitFor(() => expect(root).toBeDefined())
+  await new Promise((r) => setTimeout(r, 300))
+  // Chrome 158, the same rule on an <input>: getComputedStyle.
+  expectValues(
+    '.np-input',
+    values(read(root).children![0]!),
+    {
+      'background-color': 'rgb(254, 240, 138)',
+      ...Object.fromEntries(
+        ['top', 'right', 'bottom', 'left'].flatMap((side) => [
+          [`border-${side}-width`, '2px'],
+          [`border-${side}-style`, 'solid'],
+          [`border-${side}-color`, 'rgb(239, 68, 68)'],
+        ]),
+      ),
+      ...Object.fromEntries(['top-left', 'top-right', 'bottom-right', 'bottom-left'].map((c) => [`border-${c}-radius`, '6px'])),
+    },
+    [300, 44],
+  )
+})
+
+/** One device pixel in points: a size on a fractional density's pixel grid is within it of the size laid out. */
+const onePixel = (view: unknown): number => 1 / read(view).pixelScale!
+
+function Grow({ onRoot }: { onRoot(r: unknown): void }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setOpen(true), 300)
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <View ref={onRoot as never}>
+      <View className={open ? 'np-grow np-open' : 'np-grow'}>
+        <View className="np-100" />
+      </View>
+    </View>
+  )
+}
+
+it('height: 0 → auto with interpolate-size: allow-keywords is in between halfway (Chrome: 50 at 500 ms)', async () => {
+  let root: unknown
+  await render(<Grow onRoot={(r) => { root = r }} />)
+  await waitFor(() => expect(root).toBeDefined())
+  // Real time on a running app: about halfway, then the end.
+  await new Promise((r) => setTimeout(r, 300 + 500))
+  const half = nativeFrame(read(root).children![0]!)[3]
+  await new Promise((r) => setTimeout(r, 700))
+  const end = nativeFrame(read(root).children![0]!)[3]
+  console.log(`height halfway ${half}, at the end ${end}`)
+  expect(half).toBeGreaterThan(25)
+  expect(half).toBeLessThan(75)
+  expect(Math.abs(end - 100)).toBeLessThanOrEqual(onePixel(root))
+})
+
+function GrowInside({ wrap, onRoot }: { wrap: string; onRoot(r: unknown): void }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setOpen(true), 300)
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <View className="np-wrap-block" ref={onRoot as never}>
+      <View className={wrap}>
+        <View className={open ? 'np-grow np-open' : 'np-grow'}>
+          <View className="np-100" />
+        </View>
+      </View>
+    </View>
+  )
+}
+
+for (const wrap of ['np-wrap-block', 'np-wrap-col']) {
+  it(`height: 0 → auto inside a parent without a height (${wrap}): the box and its parent in between halfway (Chrome: both 50 at 500 ms)`, async () => {
+    let root: unknown
+    await render(<GrowInside wrap={wrap} onRoot={(r) => { root = r }} />)
+    await waitFor(() => expect(root).toBeDefined())
+    const heights = () => {
+      const parent = read(root).children![0]!
+      return [nativeFrame(parent.children![0]!)[3], nativeFrame(parent)[3]]
+    }
+    await new Promise((r) => setTimeout(r, 300 + 500))
+    const [half, parentHalf] = heights()
+    await new Promise((r) => setTimeout(r, 700))
+    const [end, parentEnd] = heights()
+    console.log(`${wrap}: height halfway ${half} (parent ${parentHalf}), at the end ${end} (parent ${parentEnd})`)
+    expect(half).toBeGreaterThan(25)
+    expect(half).toBeLessThan(75)
+    // The parent takes the box's height at every frame (it held 100 before the fix)
+    expect(Math.abs(parentHalf - half)).toBeLessThanOrEqual(onePixel(root))
+    expect([end, parentEnd].map((h) => Math.abs(h - 100) <= onePixel(root))).toEqual([true, true])
+  })
+}
+
+/** A pixel as `0xAARRGGBB` matches Chrome's over a white page: the same color within 16 a channel, or (Chrome white) nothing drawn. */
+function samePixel(view: number, chrome: number): boolean {
+  if (chrome === 0xffffffff && (view >>> 24) < 16) return true
+  return [24, 16, 8, 0].every((s) => Math.abs(((view >>> s) & 0xff) - ((chrome >>> s) & 0xff)) <= 16)
+}
+
+// In a Debug app an SVG comes from the resources the app build packaged (NitroUI's rule, docs/FONTS-AND-IMAGES.md
+// "Images"): these are the gallery's own (bench/src/gallery/css/10-paint.css: css/check.svg and the dots data: SVG), so the app
+// build ships them.
+it('images in CSS: a mask of an SVG shipped with the app (the kit’s icon) and a repeated data: SVG background, pixels as Chrome', async () => {
+  let icon: unknown
+  let bg: unknown
+  await render(
+    <View>
+      <View className="np-icon-big" ref={(r: unknown) => { icon = r }} />
+      <View className="np-bg" ref={(r: unknown) => { bg = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(icon).toBeDefined())
+  // The image loads asynchronously: wait until the check's stroke shows.
+  await waitFor(() => expect(probe.sample(icon as never, 24, 45) >>> 24).toBeGreaterThan(200), { timeout: 3000 })
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts images/*).
+  const cases: [unknown, [number, number][], number[]][] = [
+    [icon, [[24, 45], [38, 30], [5, 5], [60, 60]], [0xffff0000, 0xffff0000, 0xffffffff, 0xffffffff]],
+    [bg, [[6, 6], [1, 1], [18, 6], [6, 18], [11, 11]], [0xffff9f0a, 0xffffffff, 0xffff9f0a, 0xffff9f0a, 0xffffffff]],
+  ]
+  for (const [view, points, chrome] of cases) {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`pixels ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+  }
+})
+
+it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
+  let one: unknown
+  let sides: unknown
+  await render(
+    <View>
+      <View className="np-clip" ref={(r: unknown) => { one = r }}>
+        <View className="np-clip-child" />
+      </View>
+      <View className="np-clip np-sides" ref={(r: unknown) => { sides = r }}>
+        <View className="np-clip-child" />
+      </View>
+    </View>,
+  )
+  await waitFor(() => expect(sides).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts overflow/*): (5, 5) is between the inner arc and the
+  // outer one, the border's.
+  const cases: [unknown, [number, number][], number[]][] = [
+    [one, [[5, 5], [30, 20], [2, 20]], [0xff0000ff, 0xffff0000, 0xff0000ff]],
+    [sides, [[5, 5], [30, 20], [30, 48]], [0xff0000ff, 0xffff0000, 0xff0000ff]],
+  ]
+  for (const [view, points, chrome] of cases) {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`clip pixels ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+  }
+})
+
+it('text-decoration-thickness and text-underline-offset: a 3px line 4px under the baseline (Chrome: the same, by pixels)', async () => {
+  let row: unknown
+  await render(
+    <View className="np-row-start" ref={(r: unknown) => { row = r }}>
+      <Text className="np-deco">mmmm</Text>
+    </View>,
+  )
+  await waitFor(() => expect(row).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // The text's row with room under it: the line lies below the text's box, as in Chrome.
+  const box = read(row)
+  const [, , w] = nativeFrame(box.children![0]!)
+  const [, , , h] = nativeFrame(box)
+  // Chrome 158 (conformance/css/paint-chrome.ts decoration/thickness-and-offset): [3, 4].
+  const got = underline((x, y) => probe.sample(row as never, x, y) >>> 0, w, h, 0.5, 2)
+  console.log(`underline thickness ${got[0]}, under the baseline ${got[1]} (Chrome 3, 4)`)
+  expect(Math.abs(got[0] - 3)).toBeLessThanOrEqual(0.5)
+  expect(Math.abs(got[1] - 4)).toBeLessThanOrEqual(0.75)
+})
+
+it('::placeholder: the hint is drawn red at its own size (Chrome: 15 px of red glyphs, within 2)', async () => {
+  let field: unknown
+  await render(
+    <View>
+      <TextInput className="np-field" placeholder="Search" ref={(r: unknown) => { field = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(field).toBeDefined())
+  await new Promise((r) => setTimeout(r, 300))
+  const [, , w, h] = nativeFrame(read(field))
+  const extent = redExtent((x, y) => probe.sample(field as never, x, y) >>> 0, w, h, 0.5, 2)
+  console.log(`placeholder: red glyphs ${extent} pt high (Chrome 15)`)
+  expect(Math.abs(extent - 15)).toBeLessThanOrEqual(2)
+})
+
+it('a role color (the system background) follows the element’s color-scheme too: dark in a forced-dark box of a light app', async () => {
+  let dark: unknown
+  let light: unknown
+  await render(
+    <View>
+      <View className="np-dark-role" ref={(r: unknown) => { dark = r }} />
+      <View className="np-light-role" ref={(r: unknown) => { light = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(light).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  const luminance = (c: number) => (0.2126 * ((c >>> 16) & 0xff) + 0.7152 * ((c >>> 8) & 0xff) + 0.0722 * (c & 0xff)) / 255
+  const [d, l] = [probe.sample(dark as never, 10, 10) >>> 0, probe.sample(light as never, 10, 10) >>> 0]
+  console.log(`role background: dark box ${d.toString(16)}, light box ${l.toString(16)}`)
+  // Chrome 158: Canvas in color-scheme: dark is dark (#121212), in light white.
+  expect(luminance(d)).toBeLessThan(0.25)
+  expect(luminance(l)).toBeGreaterThan(0.8)
+})

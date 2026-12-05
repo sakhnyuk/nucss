@@ -1,0 +1,5 @@
+/* nucss's optional base: what React Native and Yoga do, and what Tailwind's preflight does on the web. A
+   node with a class otherwise starts from CSS's initial `box-sizing: content-box`. */
+*, ::before, ::after {
+  box-sizing: border-box;
+}

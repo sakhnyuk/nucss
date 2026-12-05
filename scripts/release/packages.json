@@ -1,0 +1,5 @@
+{
+  "layout": "packages/layout",
+  "main": "packages/core",
+  "tailwind": "packages/tailwind"
+}

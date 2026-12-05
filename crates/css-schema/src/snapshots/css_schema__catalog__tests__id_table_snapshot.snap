@@ -1,0 +1,290 @@
+---
+source: crates/css-schema/src/catalog.rs
+expression: out
+---
+component  0 SCREEN
+component  1 BOX
+component  2 ROW
+component  3 COLUMN
+component  4 SCROLL
+component  5 LIST
+component  6 TEXT
+component  7 IMAGE
+component  8 ICON
+component  9 BUTTON
+component 10 TEXT_FIELD
+component 11 TOGGLE
+component 12 PROGRESS
+component 13 DIVIDER
+component 14 SPACER
+component 15 TOOLBAR_ITEM
+component 16 SWIPE_ACTIONS
+component 17 SWIPE_ACTION
+component 18 HTML
+component 19 SPAN
+component 20 SEGMENTED
+component 21 SLIDER
+component 22 STEPPER
+component 23 PICKER
+component 24 DATE_PICKER
+component 25 OPTION
+component 26 PAN
+component 27 PINCH
+component 28 ROTATE
+component 29 TAP
+component 30 LONG_PRESS
+styles TEXT padding-top padding-right padding-bottom padding-left overflow-x color background-color opacity border-top-width border-right-width border-bottom-width border-left-width border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius font-size font-weight text-align line-clamp transform line-height letter-spacing font-style font-family text-decoration-line text-decoration-color text-decoration-style overflow-wrap word-break hyphens box-shadow corner-shape text-transform color-scheme overflow-y visibility pointer-events user-select background-image border-top-style border-right-style border-bottom-style border-left-style outline-width outline-style outline-color outline-offset clip-path mask-image filter mix-blend-mode text-shadow transform-origin translate rotate scale backface-visibility text-wrap-mode white-space-collapse text-wrap-style text-overflow text-indent text-underline-offset text-decoration-thickness text-underline-position font-variant-numeric font-variant-caps font-variant-ligatures font-variant-position font-feature-settings font-variation-settings font-width font-optical-sizing font-kerning tab-size word-spacing cursor -nuc-stack -nuc-hit -nuc-runs
+styles TEXT_FIELD padding-top padding-right padding-bottom padding-left color background-color opacity font-size font-weight text-align accent-color appearance transform line-height letter-spacing font-style font-family color-scheme visibility pointer-events outline-width outline-style outline-color outline-offset filter mix-blend-mode text-shadow transform-origin translate rotate scale backface-visibility font-variant-numeric font-variant-caps font-variant-ligatures font-variant-position font-feature-settings font-variation-settings font-width font-optical-sizing font-kerning word-spacing cursor -nuc-stack -nuc-hit -nuc-placeholder
+styles IMAGE padding-top padding-right padding-bottom padding-left overflow-x color background-color opacity border-top-width border-right-width border-bottom-width border-left-width border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius transform box-shadow corner-shape color-scheme overflow-y visibility pointer-events background-image border-top-style border-right-style border-bottom-style border-left-style outline-width outline-style outline-color outline-offset clip-path mask-image filter mix-blend-mode transform-origin translate rotate scale backface-visibility object-fit object-position cursor -nuc-stack -nuc-hit
+styles BOX overflow-x background-color opacity border-top-width border-right-width border-bottom-width border-left-width border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius transform box-shadow corner-shape color-scheme overflow-y visibility pointer-events background-image border-top-style border-right-style border-bottom-style border-left-style outline-width outline-style outline-color outline-offset clip-path mask-image filter backdrop-filter mix-blend-mode transform-origin translate rotate scale perspective perspective-origin backface-visibility transform-style cursor -nuc-stack -nuc-hit
+styles SCROLL overflow-x background-color opacity border-top-width border-right-width border-bottom-width border-left-width border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius transform box-shadow corner-shape color-scheme overflow-y visibility pointer-events overscroll-behavior-x overscroll-behavior-y background-image border-top-style border-right-style border-bottom-style border-left-style outline-width outline-style outline-color outline-offset clip-path mask-image filter backdrop-filter mix-blend-mode transform-origin translate rotate scale perspective perspective-origin backface-visibility transform-style cursor -nuc-stack -nuc-hit
+styles TEXT_FIELD_CUSTOM padding-top padding-right padding-bottom padding-left overflow-x color background-color opacity border-top-width border-right-width border-bottom-width border-left-width border-top-color border-right-color border-bottom-color border-left-color border-top-left-radius border-top-right-radius border-bottom-right-radius border-bottom-left-radius font-size font-weight text-align accent-color appearance transform line-height letter-spacing font-style font-family box-shadow corner-shape color-scheme overflow-y visibility pointer-events background-image border-top-style border-right-style border-bottom-style border-left-style outline-width outline-style outline-color outline-offset clip-path mask-image filter backdrop-filter mix-blend-mode text-shadow transform-origin translate rotate scale backface-visibility font-variant-numeric font-variant-caps font-variant-ligatures font-variant-position font-feature-settings font-variation-settings font-width font-optical-sizing font-kerning word-spacing cursor -nuc-stack -nuc-hit -nuc-placeholder
+style  0 display
+style  1 position
+style  2 flex-direction
+style  3 flex-wrap
+style  4 justify-content
+style  5 align-items
+style  6 align-self
+style  7 align-content
+style  8 flex-grow
+style  9 flex-shrink
+style 10 flex-basis
+style 11 row-gap
+style 12 column-gap
+style 13 width
+style 14 height
+style 15 min-width
+style 16 min-height
+style 17 max-width
+style 18 max-height
+style 19 aspect-ratio
+style 20 padding-top host-layout
+style 21 padding-right host-layout
+style 22 padding-bottom host-layout
+style 23 padding-left host-layout
+style 24 margin-top
+style 25 margin-right
+style 26 margin-bottom
+style 27 margin-left
+style 28 top
+style 29 right
+style 30 bottom
+style 31 left
+style 32 overflow-x host-layout
+style 33 grid-template-columns
+style 34 grid-template-rows
+style 35 grid-column-start
+style 36 grid-row-start
+style 37 grid-auto-flow
+style 38 color visual inherits animatable
+style 39 background-color visual animatable
+style 40 opacity visual animatable
+style 41 border-top-width visual
+style 42 border-right-width visual
+style 43 border-bottom-width visual
+style 44 border-left-width visual
+style 45 border-top-color visual animatable
+style 46 border-right-color visual animatable
+style 47 border-bottom-color visual animatable
+style 48 border-left-color visual animatable
+style 49 border-top-left-radius visual animatable
+style 50 border-top-right-radius visual animatable
+style 51 border-bottom-right-radius visual animatable
+style 52 border-bottom-left-radius visual animatable
+style 53 font-size visual inherits affects-size
+style 54 font-weight visual inherits affects-size
+style 55 text-align visual inherits
+style 56 line-clamp visual affects-size
+style 57 accent-color visual inherits animatable
+style 58 appearance visual affects-size
+style 59 transform visual animatable
+style 60 transition-property transition
+style 61 transition-duration transition
+style 62 transition-timing-function transition
+style 63 transition-delay transition
+style 64 z-index
+style 65 box-sizing
+style 66 line-height visual inherits affects-size
+style 67 letter-spacing visual inherits affects-size
+style 68 font-style visual inherits affects-size
+style 69 font-family visual inherits affects-size
+style 70 text-decoration-line visual inherits
+style 71 text-decoration-color visual inherits animatable
+style 72 text-decoration-style visual inherits
+style 73 overflow-wrap visual inherits affects-size
+style 74 word-break visual inherits affects-size
+style 75 hyphens visual inherits affects-size
+style 76 box-shadow visual animatable
+style 77 corner-shape visual
+style 78 text-transform visual inherits affects-size
+style 79 color-scheme visual inherits
+style 80 container-type
+style 81 container-name
+style 82 overflow-y host-layout
+style 83 visibility visual inherits
+style 84 pointer-events visual inherits
+style 85 user-select visual
+style 86 overscroll-behavior-x visual
+style 87 overscroll-behavior-y visual
+style 88 background-image visual
+style 89 border-top-style visual
+style 90 border-right-style visual
+style 91 border-bottom-style visual
+style 92 border-left-style visual
+style 93 outline-width visual animatable
+style 94 outline-style visual
+style 95 outline-color visual animatable
+style 96 outline-offset visual animatable
+style 97 clip-path visual animatable
+style 98 mask-image visual
+style 99 filter visual animatable
+style 100 backdrop-filter visual animatable
+style 101 mix-blend-mode visual
+style 102 isolation visual paint
+style 103 text-shadow visual inherits animatable
+style 104 transform-origin visual animatable
+style 105 translate visual animatable
+style 106 rotate visual animatable
+style 107 scale visual animatable
+style 108 perspective visual animatable
+style 109 perspective-origin visual animatable
+style 110 backface-visibility visual
+style 111 transform-style visual
+style 112 object-fit visual
+style 113 object-position visual
+style 114 text-wrap-mode visual inherits affects-size
+style 115 white-space-collapse visual inherits affects-size
+style 116 text-wrap-style visual inherits affects-size
+style 117 text-overflow visual
+style 118 text-indent visual inherits affects-size
+style 119 text-underline-offset visual inherits
+style 120 text-decoration-thickness visual inherits
+style 121 text-underline-position visual inherits
+style 122 font-variant-numeric visual inherits affects-size
+style 123 font-variant-caps visual inherits affects-size
+style 124 font-variant-ligatures visual inherits affects-size
+style 125 font-variant-position visual inherits affects-size
+style 126 font-feature-settings visual inherits affects-size
+style 127 font-variation-settings visual inherits affects-size
+style 128 font-width visual inherits affects-size
+style 129 font-optical-sizing visual inherits affects-size
+style 130 font-kerning visual inherits affects-size
+style 131 tab-size visual inherits affects-size
+style 132 word-spacing visual inherits affects-size
+style 133 vertical-align visual affects-size
+style 134 cursor visual inherits
+style 135 grid-column-end
+style 136 grid-row-end
+style 137 grid-template-areas
+style 138 grid-auto-rows
+style 139 grid-auto-columns
+style 140 justify-items
+style 141 justify-self
+style 142 order
+style 143 background-size visual paint
+style 144 background-position-x visual paint
+style 145 background-position-y visual paint
+style 146 background-repeat visual paint
+style 147 background-origin visual paint
+style 148 background-clip visual paint
+style 149 background-blend-mode visual paint
+style 150 background-attachment visual paint
+style 151 transform-box visual paint
+style 152 scroll-snap-type
+style 153 scroll-snap-align
+style 154 scroll-snap-stop
+style 155 scroll-padding-top
+style 156 scroll-padding-right
+style 157 scroll-padding-bottom
+style 158 scroll-padding-left
+style 159 scroll-margin-top
+style 160 scroll-margin-right
+style 161 scroll-margin-bottom
+style 162 scroll-margin-left
+style 163 mask-mode visual paint
+style 164 mask-repeat visual paint
+style 165 mask-position visual paint
+style 166 mask-clip visual paint
+style 167 mask-origin visual paint
+style 168 mask-size visual paint
+style 169 mask-composite visual paint
+style 170 -nuc-frame
+style 171 animation-name
+style 172 animation-duration
+style 173 animation-delay
+style 174 animation-iteration-count
+style 175 animation-direction
+style 176 animation-fill-mode
+style 177 animation-play-state
+style 178 animation-timing-function
+style 179 animation-timeline
+style 180 animation-range-start
+style 181 animation-range-end
+style 182 scroll-timeline-name
+style 183 scroll-timeline-axis
+style 184 view-timeline-name
+style 185 view-timeline-axis
+style 186 view-timeline-inset
+style 187 timeline-scope
+style 188 view-transition-name
+style 189 transition-behavior transition
+style 190 animation-composition
+style 191 -nuc-stack visual
+style 192 -nuc-hit visual
+style 193 interpolate-size inherits transition
+style 194 -nuc-placeholder visual
+style 195 -nuc-runs visual
+color-role  0 --label
+color-role  1 --secondary-label
+color-role  2 --tertiary-label
+color-role  3 --quaternary-label
+color-role  4 --placeholder
+color-role  5 --link
+color-role  6 --accent
+color-role  7 --separator
+color-role  8 --background
+color-role  9 --secondary-background
+color-role 10 --tertiary-background
+color-role 11 --grouped-background
+color-role 12 --secondary-grouped-background
+color-role 13 --fill
+color-role 14 --secondary-fill
+color-role 15 --system-red
+color-role 16 --system-orange
+color-role 17 --system-yellow
+color-role 18 --system-green
+color-role 19 --system-teal
+color-role 20 --system-blue
+color-role 21 --system-indigo
+color-role 22 --system-purple
+color-role 23 --system-pink
+color-role 24 --system-gray
+color-role 25 --on-accent
+text-style  0 --font-large-title
+text-style  1 --font-title
+text-style  2 --font-title2
+text-style  3 --font-title3
+text-style  4 --font-headline
+text-style  5 --font-subheadline
+text-style  6 --font-body
+text-style  7 --font-callout
+text-style  8 --font-footnote
+text-style  9 --font-caption
+text-style 10 --font-caption2
+text-align 0 start
+text-align 1 end
+text-align 2 left
+text-align 3 right
+text-align 4 center
+text-align 5 justify
+env 0 safe-area-inset-top
+env 1 safe-area-inset-right
+env 2 safe-area-inset-bottom
+env 3 safe-area-inset-left
+env 4 keyboard-inset-top
+env 5 keyboard-inset-right
+env 6 keyboard-inset-bottom
+env 7 keyboard-inset-left
+env 8 keyboard-inset-width
+env 9 keyboard-inset-height

@@ -1,0 +1,4 @@
+/* Platform variants: `ios:pt-4 android:pt-2`. Plain Tailwind variants over nucss's media feature `platform`
+   (the platform the app runs on). */
+@custom-variant ios (@media (platform: ios));
+@custom-variant android (@media (platform: android));

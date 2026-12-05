@@ -1,0 +1,20 @@
+[package]
+name = "css-schema"
+description = "nucss: the compiled stylesheet's types, the codes the painters switch on, component ids and style sets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+postcard.workspace = true
+serde = { workspace = true, features = ["rc"] }
+
+[dev-dependencies]
+insta.workspace = true
+serde_json = { workspace = true, features = ["unbounded_depth"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,160 @@
+# nucss on Android
+
+How to build and run nucss on Android, how the package plugs into NitroUI's Android build, how the Kotlin painter
+is put together, and what NitroUI's Android views force it to work around. For contributors. What an app author
+sees differently on Android is in [PLATFORMS.md](../PLATFORMS.md).
+
+## Tools
+
+`scripts/install-android-tools.sh` installs what the build needs, and `scripts/android-env.sh` sets the
+environment (source it). Everything except the SDK packages and the emulator image lives in `.tools/`, so the
+machine's own Java and Rust are not touched.
+
+| Tool | Where |
+|---|---|
+| JDK 17 (Temurin) | `.tools/jdk-17` |
+| Rust 1.100.0 with `aarch64-linux-android` | `.tools/rustup`, `.tools/cargo` |
+| Gradle home | `.tools/gradle-home` |
+| NDK 29.0.14206865, CMake 3.22.1 | The Android SDK, beside what is there |
+| AVD `nuc-android`: Android 16 (API 36), arm64-v8a, 440 × 956 dp | `~/.android/avd` |
+
+The AVD has the size of the iOS screenshots, so the two platforms' shots compare.
+
+## Build and run
+
+```sh
+source scripts/android-env.sh
+export PATH="$NUC_TOOLS/venv/bin:$PATH"     # cmake and ninja for NitroUI's own `bun install`
+emulator -avd nuc-android -no-snapshot-save -no-boot-anim   # shows up as emulator-5554
+scripts/build-engine-android.sh             # the engine, into packages/layout/android/arm64-v8a
+scripts/bench-setup.sh                      # the bench app (BENCH.md)
+scripts/bench-test.sh android emulator-5554 # its tests
+```
+
+A Debug build by hand loads its JS from a dev server:
+
+```sh
+cd bench
+./node_modules/.bin/nitro-ui android --build-only --abi arm64-v8a
+adb -s emulator-5554 install -r android/app/build/outputs/apk/debug/app-debug.apk
+NITRO_DEV_SERVER_URL=http://localhost:8091 ./node_modules/.bin/nitro-ui start
+adb -s emulator-5554 reverse tcp:8091 tcp:8091
+# launch the app with the intent extra: --es NitroUIDevServerURL http://localhost:8091
+```
+
+A Release build carries its JS: add `--release` and install `apk/release/app-release.apk`. It uses R8 and the
+app's debug key.
+
+- **Symlinks in a worktree.** The app reaches `@nucss/core` and `@nucss/layout` through `node_modules/<name>`
+  symlinks that its setup script makes. They must point at this checkout's `packages/…`. NitroUI's CMake takes the
+  layout provider from that directory, so a link to another checkout silently builds the other checkout's code.
+- **Build times.** The first Debug build compiles Hermes and NitroUI from source: about 4 minutes and 3.8 GB in
+  `.nitro/android`. A Release build takes about 2 minutes the first time and 11–16 s after a Kotlin change. The
+  engine for Android builds in about 25 s from scratch.
+
+## How the package plugs into NitroUI's build
+
+| Part | How |
+|---|---|
+| Layout provider | NitroUI's runtime adds the `layoutEngine` package as a CMake subdirectory and links its target `NitroLayoutProvider`. `packages/layout/CMakeLists.txt` makes it from the prebuilt engine archive of the build's ABI. |
+| Native module | NitroUI compiles the package's C++ into a static library and its Kotlin with the runtime's. |
+| JNI functions | `android/nitro-ui.cmake`, NitroUI's hook, puts `android/jni/NucJni.cpp` into the runtime library itself. |
+| Nodes and views | The painter and the animator are registered by node (`nuc_set_node_painter`, `nuc_set_node_animator`). `NodeViews` finds a node's view through NitroUI's `ViewState`. |
+
+Two reasons behind the table:
+
+- The JNI file cannot be a member of the static library. The JVM finds JNI functions by name, nothing references
+  them at link time, and the linker would drop the member.
+- Registration is by node because NitroUI creates every node with `NLCreate(density)` and binds the node's frames
+  to its own C++ object. On iOS the painter is addressed by the node's owner.
+
+## The painter
+
+The Kotlin painter follows the iOS one (`packages/core/ios/Paint`) part by part, with the same three rules:
+
+- A view that no CSS styles is never touched.
+- Each part remembers what the view had before CSS changed it and puts it back when the style goes.
+- Inline wins: the engine never sends what the `style` prop or a `Text`'s own props set.
+
+| Part | How it is drawn |
+|---|---|
+| Box: backgrounds, gradients, borders, radii, shadows | One `BoxDrawable` becomes the view's background. It wraps the view's own background and draws around it. |
+| Outline | An `OutlineDrawable` in the view's foreground, above the children. |
+| Radius and clipping | A uniform circular radius goes to NitroUI's `cornerRadius` prop, `overflow` to `clipsToBounds`. |
+| Text | `TextView` properties where they exist; line height as a span with CSS's half-leading. |
+| Opacity, transform | `View.alpha`; the transform properties as one matrix through `View.setAnimationMatrix` (API 29+). |
+| Filter | `opacity()` multiplies the alpha; one `drop-shadow()` is a render effect (API 31). |
+
+Details that are easy to get wrong:
+
+- **Drawing order of the box**, bottom to top: outer shadows, the view's own background drawable (NitroUI keeps
+  changing it from its props), the CSS background color and layers, the border, inset shadows. NitroUI's
+  containers set `clipChildren = false`, so an outer shadow is not cut by the parent.
+- **Radius and clipping go through NitroUI's props** because NitroUI applies its own again after every prop
+  change. Radii that differ, are elliptical or round only some corners are drawn by the box drawable, and
+  `cornerRadius` stays 0.
+- **Children of nucss's `View` are clipped to the padding box with the inner radii**, whatever the radii
+  (`CssViewGroup`), as CSS says. One of NitroUI's own views clips its children to one circular radius, and to the
+  rectangle when the radii differ.
+- **`overflow` with a radius cuts the view's outer shadows and outline**: NitroUI clips the whole view to its
+  outline.
+- **Colors are resolved when they are applied**, for the scheme the view has then, and again when the
+  configuration changes. They are sRGB integers: a display-p3 color is converted and clipped.
+- **A style the painter does not draw is reported once** in logcat (tag `nucss`): `clip-path`,
+  `background-clip: text` and others.
+
+The parts without `android.*` (the wire reader, color math, box geometry, under `…/css/paint`) are tested on the
+JVM (`packages/core/android/jvm-tests`). The wire reader and the color math are checked against vectors that Rust
+tests write (`crates/css-paint/tests/vectors`, `crates/css-compiler/tests/vectors`). The Swift tests read the same
+files.
+
+## The black window after a color scheme switch
+
+NitroUI recreates the Activity when the system's dark mode changes. With NitroUI's own components the new window
+can stay black. nucss's `View` avoids it for its own children.
+
+- **Why the window waits.** `NitroActivity` keeps its splash screen while any visible view has a pending layout
+  request, and cancels every frame until then.
+- **Why a view keeps a request forever.** NitroUI's `ViewState.setFrame` lays a view out outside Android's layout
+  pass: it measures the view alone and lays out its children at their last measured sizes. A child whose box
+  stays the same skips its `onLayout` while its own request is cleared. Its children's requests are then left
+  under an ancestor that has none, and no layout pass reaches them again. It takes two solves before Android's
+  first layout pass, the second one moving a container but not its children: a safe-area inset that arrives in a
+  second commit is enough.
+- **What nucss does.** `CssViewGroup.onLayout`: when NitroUI lays the view out outside Android's pass, a child
+  that was laid out before, has a layout request and keeps its box is measured at its size first, so that it lays
+  out its own children. New children are left alone, because the frame that NitroUI gives each one next measures
+  it. Measuring them too makes a mount of 1000 cards about 32 % slower on a phone.
+- **Cost.** None measured: an interleaved A/B on a Galaxy A23 and the emulator shows no step slower.
+- **Limit.** A parent that is one of NitroUI's own classes (its `View`, a scroll view's content view) still lays
+  out its children the old way, and a screen whose views sit directly in such parents can still be held black.
+  [NITRO-UI.md](NITRO-UI.md) lists it among the gaps.
+- **Test.** `bench/harness/layout-requests.harness.tsx` moves a container by a second commit before the first
+  layout pass, and `CssProbe.pendingLayout` must come back empty.
+
+## Motion
+
+Transitions and animations run from the same engine decisions as on iOS. The Kotlin host samples every running
+transition and animation at each frame's time on the UI thread, and this painter draws the values.
+[MOTION.md](MOTION.md), section "Android", has the design, the differences from iOS and the costs.
+
+To see frame statistics, run `adb shell setprop log.tag.NitroCssMotion DEBUG` before the app starts. The log tag
+`NitroCssMotion` then reports each run of frames: the frame callback's time, the gaps between frames and the views
+resized per frame.
+
+## Speed and profiling
+
+- What a mount costs on devices and where the time goes: [ANDROID-PERF.md](ANDROID-PERF.md).
+- Timings in a Release APK and profiles with Perfetto or simpleperf: [BENCH.md](BENCH.md), "Layer 2 on Android".
+
+## Screenshots
+
+`scripts/capture-gallery-android.sh` captures the bench app's gallery on the emulator. `docs/screens/android/`
+holds reference shots that compare page by page with the iOS ones in `docs/screens/`.
+
+The script refuses a system font scale other than 1.0. `rem` follows the font scale on Android, as it follows the
+text size on iOS, and NitroUI's own labels are sized in sp. At a scale of 0.94 every rem size and every line
+height made from it is 6 % smaller, and a shot differs from the reference wherever Tailwind's rem sizes are used.
+
+Two differences from the iOS shots are the platform's and not CSS: the window background is NitroUI's Material
+one, and the text is set in Roboto, whose glyph widths and heights differ from SF's by a few percent.

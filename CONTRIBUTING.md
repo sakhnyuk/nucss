@@ -1,0 +1,75 @@
+# Contributing
+
+Bug reports and requests for CSS help the most during the alpha:
+[open an issue](https://github.com/sakhnyuk/nucss/issues/new/choose).
+
+## Rules for a change
+
+- **CSS first, then React Native, then the platform.** Chrome is the reference for anything CSS defines. A departure
+  from React Native goes into [From React Native](docs/FROM-REACT-NATIVE.md).
+- **Valid CSS that is not supported is a warning** and is dropped, as a browser drops what it lacks. Text that is not
+  CSS is a build error. Nothing is accepted silently and then ignored.
+- **Nothing is styled by default.** A view without visual declarations looks as NitroUI draws it.
+- **Speed and size are never bought by dropping CSS or React Native behavior,** and no change is fitted to a
+  benchmark.
+- **A fix has a test** that fails without it. Checks and tolerances are not loosened to make a change pass.
+- **Both platforms.** A change in what is drawn goes into the iOS painter (Swift) and the Android painter (Kotlin).
+  Where a platform cannot draw it, the compiler's warning and the docs say so.
+- **NitroUI is touched in four places:** the layout provider contract, `registerView`, a view's native object and
+  layout node, and the bundler's plugin hook. Anything beyond them is listed in
+  [NitroUI](docs/internals/NITRO-UI.md). NitroUI's checkout is never patched.
+
+## How a change lands
+
+- **A pull request to `main`.** Work on a branch; `main` takes no direct push.
+- **CI must be green.** It runs the scripts of `scripts/ci/` on the pull request; the same scripts run locally
+  ([Test](#test)).
+- **One topic per pull request.**
+- **Merged as one commit** (squash), so the pull request's title says what changed.
+
+## What you need
+
+macOS with Xcode, CMake and Ninja; [Bun](https://bun.sh); Rust through `rustup`, at the version pinned in
+`rust-toolchain.toml`. Android also needs the tools that `scripts/install-android-tools.sh` puts into `.tools`. The
+comparisons with Chrome need Chrome.
+
+## Build
+
+```sh
+scripts/nitro-checkout.sh           # NitroUI at the pinned commit, into third_party/
+scripts/build-engine.sh             # the engine for iOS (an XCFramework)
+scripts/build-engine-android.sh     # the engine for Android
+scripts/build-compiler-wasm.sh      # the CSS compiler the bundler plugin runs
+```
+
+Two apps: `bench/` for the tests and benchmarks, [`showcase/`](showcase/README.md) for app authors.
+
+```sh
+scripts/showcase-setup.sh                      # then, in showcase/: bun run start, bun run ios --device <UDID>
+scripts/bench-setup.sh                         # makes bench/ ready to build
+scripts/bench-test.sh ios <simulator UDID>     # the app tests; `android <serial>` for Android
+```
+
+## Test
+
+```sh
+cargo test --workspace --all-features                          # compiler, engine, wire format
+(cd packages/core && bun test)                                 # the package's JavaScript
+conformance/build-providers.sh                                 # then:
+(cd conformance && bun compare.ts)                             # layout against Yoga and Starlight
+(cd conformance/css && bun compare.ts)                         # frames against Chrome
+scripts/nuc-bench                                              # speed by stage, and frames still right
+bun scripts/check-docs.ts                                      # links and pages
+```
+
+CI runs the same scripts from `scripts/ci/` ([releasing](docs/internals/RELEASE.md)).
+
+Two generated pages are checked in. Regenerate them when what they describe changes:
+
+```sh
+NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPORT.md
+(cd conformance/css && bun tailwind.ts --out ../../docs/TAILWIND-PARITY.md)
+```
+
+More: [architecture](docs/internals/ARCHITECTURE.md), [conformance](conformance/README.md),
+[Chrome harness](conformance/css/README.md), [benchmarks](docs/internals/BENCH.md).

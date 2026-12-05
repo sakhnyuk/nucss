@@ -1,0 +1,91 @@
+/* Page "Platform": the platform's color and text style roles (docs/JS-VALUES.md), the CSS system colors, and the values
+   JS reads from the root. Every swatch is a role as the platform resolves it: on iOS UIKit's system colors, on Android
+   Material 3's (the wallpaper's dynamic colors where the system has them). */
+@layer components {
+  .pl-swatches { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .pl-swatch {
+    width: 76px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .pl-chip { height: 36px; border-radius: 8px; border: 1px solid var(--separator); }
+  .pl-name { font-size: 10px; color: var(--secondary-label); }
+
+  /* One class per role and per system color: what a stylesheet writes. */
+  .pl-label { background-color: var(--label); }
+  .pl-secondary-label { background-color: var(--secondary-label); }
+  .pl-tertiary-label { background-color: var(--tertiary-label); }
+  .pl-quaternary-label { background-color: var(--quaternary-label); }
+  .pl-placeholder { background-color: var(--placeholder); }
+  .pl-link { background-color: var(--link); }
+  .pl-accent { background-color: var(--accent); }
+  .pl-on-accent { background-color: var(--on-accent); }
+  .pl-separator { background-color: var(--separator); }
+  .pl-background { background-color: var(--background); }
+  .pl-secondary-background { background-color: var(--secondary-background); }
+  .pl-tertiary-background { background-color: var(--tertiary-background); }
+  .pl-grouped-background { background-color: var(--grouped-background); }
+  .pl-secondary-grouped-background { background-color: var(--secondary-grouped-background); }
+  .pl-fill { background-color: var(--fill); }
+  .pl-secondary-fill { background-color: var(--secondary-fill); }
+  .pl-system-red { background-color: var(--system-red); }
+  .pl-system-orange { background-color: var(--system-orange); }
+  .pl-system-yellow { background-color: var(--system-yellow); }
+  .pl-system-green { background-color: var(--system-green); }
+  .pl-system-teal { background-color: var(--system-teal); }
+  .pl-system-blue { background-color: var(--system-blue); }
+  .pl-system-indigo { background-color: var(--system-indigo); }
+  .pl-system-purple { background-color: var(--system-purple); }
+  .pl-system-pink { background-color: var(--system-pink); }
+  .pl-system-gray { background-color: var(--system-gray); }
+
+  .pl-Canvas { background-color: Canvas; }
+  .pl-CanvasText { background-color: CanvasText; }
+  .pl-AccentColor { background-color: AccentColor; }
+  .pl-AccentColorText { background-color: AccentColorText; }
+  .pl-LinkText { background-color: LinkText; }
+  .pl-ButtonFace { background-color: ButtonFace; }
+  .pl-ButtonText { background-color: ButtonText; }
+  .pl-ButtonBorder { background-color: ButtonBorder; }
+  .pl-Field { background-color: Field; }
+  .pl-FieldText { background-color: FieldText; }
+  .pl-GrayText { background-color: GrayText; }
+  .pl-Highlight { background-color: Highlight; }
+  .pl-HighlightText { background-color: HighlightText; }
+  .pl-SelectedItem { background-color: SelectedItem; }
+  .pl-SelectedItemText { background-color: SelectedItemText; }
+  .pl-Mark { background-color: Mark; }
+  .pl-MarkText { background-color: MarkText; }
+
+  /* A button made of system colors only. */
+  .pl-button {
+    align-self: flex-start;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background-color: AccentColor;
+  }
+  .pl-button > .pl-button-text { color: AccentColorText; font-size: var(--font-headline); font-weight: var(--font-headline); }
+  .pl-field { padding: 8px 12px; border-radius: 8px; background-color: Field; border: 1px solid ButtonBorder; }
+  .pl-field > .pl-field-text { color: GrayText; }
+  .pl-mark { align-self: flex-start; background-color: Mark; padding: 2px 4px; }
+  .pl-mark > .pl-mark-text { color: MarkText; }
+
+  /* Text styles. */
+  .pl-large-title { font-size: var(--font-large-title); font-weight: var(--font-large-title); color: var(--label); }
+  .pl-headline { font-size: var(--font-headline); font-weight: var(--font-headline); color: var(--label); }
+  .pl-body { font-size: var(--font-body); color: var(--label); }
+  .pl-footnote { font-size: var(--font-footnote); color: var(--secondary-label); }
+
+  /* Values JS reads: a variable per kind, and one a breakpoint sets. */
+  :root {
+    --pl-brand: #5b8def;
+    --pl-ink: var(--label);
+    --pl-gap: 1.25rem;
+    --pl-columns: 1;
+  }
+  .pl-brand { background-color: var(--pl-brand); }
+}
+@media (min-width: 600px) {
+  :root { --pl-columns: 2; }
+}

@@ -1,0 +1,3998 @@
+//! The cascade: which rules of the app's stylesheet apply to a node, their declarations in
+//! cascade order, custom properties, and the node's computed layout style.
+//!
+//! Matching is `css-match`, custom properties `css-vars`, declarations onto Taffy styles
+//! `css-values`. This module ties them to the layout nodes: the
+//! engine's state (stylesheet, environment, `calc()` table), the tree as matching sees it, and
+//! a restyle pass that runs before every layout and computes only the nodes marked for it.
+//!
+//! A node's style, lowest to highest: its defaults (NitroUI's `layout` prop semantics for a node
+//! without a `className`, CSS initial values for a node with one), the declarations of the
+//! rules that match it (layers, specificity, source order), the `!important` ones (layers in
+//! reverse), and its `layout` prop, which is its inline style ([`crate::style::merge_props`]).
+//! A node that no rule matches and that has no `className` keeps its `layout` prop style as it
+//! is: the engine changes nothing CSS doesn't declare.
+
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use css_match::{FxBuild, FxHasher, MatchCache, MatchTree, Position, Sheet, Siblings};
+use css_values::{Calcs, Lens};
+use css_vars::Vars;
+use css_schema::{ComponentId, CustomDecl, State, Style as Decl};
+use taffy::CalcHandle;
+
+use crate::node::{self, Node};
+use crate::style::{merge_props, nitro_default};
+
+type PaintList = Vec<(css_schema::StyleProp, css_paint::StyleValue)>;
+
+/// A component id no type selector names: the element of NitroUI's own components.
+pub(crate) const NO_ELEMENT: ComponentId = ComponentId {
+    catalog: u16::MAX,
+    index: u16::MAX,
+};
+
+/// The engine's state: one per UI thread, like the tree.
+pub(crate) struct Engine {
+    sheet: Option<Sheet>,
+    cache: MatchCache,
+    /// Where each node is among its siblings, per list, for structural selectors: built once per
+    /// list and dropped when the list changes (`children_changed`), so `:nth-child` on a long list
+    /// costs O(siblings), not O(siblings²).
+    siblings: Siblings<*mut Node>,
+    /// Styles shared in this restyle pass, by what they come from (`ShareKey`).
+    share: HashMap<ShareKey, (u64, Rc<Cascaded>), FxBuild>,
+    /// The last comparison of two custom property maps that aren't shared, in this restyle pass:
+    /// the nodes under a node whose variables changed share its maps, old and new, and compare the
+    /// same pair.
+    vars_compared: Option<(Vars, Vars, bool)>,
+    /// The next `Inherited::id`.
+    next_style_id: u64,
+    /// The kinds of node (element and sorted classes) by their number (`CssNode::kind_id`); 0 is
+    /// a node of NitroUI's own with no class.
+    kinds: HashMap<u64, Vec<Kind>, FxBuild>,
+    /// How many kinds have a number.
+    kind_count: u32,
+    /// The states rules can read on each kind of node (`css_match::Sheet::states_of`), by its
+    /// number; for this stylesheet.
+    kind_states: Vec<Option<u16>>,
+    /// The reader bits of the node being styled (`readers_changed`), kept to allocate once.
+    reader_scratch: Vec<u64>,
+    /// A style read the surface (viewport or container units, `env()`) since the stylesheet was
+    /// loaded: a new window size or safe area restyles every node only then.
+    reads_env: bool,
+    /// Which `@container` conditions of the stylesheet have a `style()` query, by index.
+    style_conditions: Vec<bool>,
+    /// What the root inherits: the registered custom properties at their initial values, for
+    /// a color scheme (`dark`); kept, so every pass hands the same shared map down.
+    top_vars: Option<(bool, Vars)>,
+    media: css_match::Env,
+    units: css_values::Env,
+    /// The `@media` conditions that hold, by index into the stylesheet's `media`.
+    bits: Vec<bool>,
+    /// The environment was set by the native module; until then the viewport of the main root
+    /// (the first root solved with a finite size) stands in for it.
+    env_set: bool,
+    main_root: Option<usize>,
+    /// The roots solved so far and the viewport each was solved in: a change of the stylesheet or
+    /// the environment lays them out again ([`relayout`]), as NitroUI's renderer would after a
+    /// commit. A portal root's viewport is NaN × NaN.
+    roots: Vec<(usize, f32, f32)>,
+    /// What the stylesheet's selectors read of the tree's structure, for marking.
+    reads: Reads,
+    /// The native painter (`nuc_set_painter`).
+    pub(crate) painter: Option<Painter>,
+    /// Nodes with paint changes queued by the restyle pass.
+    paint_queue: Vec<*mut Node>,
+    /// Parents whose views' order (`crate::stacking`) is computed again after the restyle pass.
+    pub(crate) stack_dirty: Vec<*mut Node>,
+    /// Nodes whose `-nuc-hit` bits are computed again after the restyle pass.
+    pub(crate) hit_dirty: Vec<*mut Node>,
+    /// The stacking state of the nodes that have some (`crate::stacking::Stack`), by address.
+    pub(crate) stacks: HashMap<usize, crate::stacking::Stack, FxBuild>,
+    /// Painted texts whose view marked them dirty (`text_dirtied`).
+    text_queue: Vec<*mut Node>,
+    /// Every `calc()` of every node's computed style.
+    pub(crate) calcs: Calcs,
+    /// Bumped when the stylesheet or the environment changes: every node is styled again.
+    generation: u64,
+    /// Transitions and animations: the host's animator (`crate::motion`).
+    pub(crate) motion: crate::motion::Motion,
+    /// Nodes whose `container-type` was set to other than `normal` (some may be `normal` again):
+    /// what a layout checks for a new container box ([`containers_moved`]).
+    containers: Vec<*mut Node>,
+    /// The document root, the web's `document.documentElement`: a node of the engine's own, in no
+    /// tree, never laid out or painted. It takes classes and attributes (`nuc_document_root`), is
+    /// the only node `:root` matches, and is the parent of every tree's root for selectors and
+    /// inheritance: what it computes (custom properties, `color`, fonts) every tree inherits, and
+    /// the values JS reads are its (`crate::values`). Made with the first stylesheet.
+    pub(crate) doc_root: Option<usize>,
+    /// What `rem` is outside the document root: its computed `font-size` (CSS Values 4 §6.1.1),
+    /// which starts as the root font size (16 pt times the user's text scale). `@media` keeps the
+    /// initial one.
+    rem: f32,
+    /// The texts with styled runs (`crate::runs`).
+    pub(crate) runs: crate::runs::Texts,
+}
+
+impl Engine {
+    fn new() -> Engine {
+        Engine {
+            sheet: None,
+            cache: MatchCache::new(),
+            siblings: Siblings::new(),
+            share: HashMap::default(),
+            vars_compared: None,
+            kind_states: Vec::new(),
+            reader_scratch: Vec::new(),
+            next_style_id: 1,
+            kinds: HashMap::from_iter([(
+                kind_hash(NO_ELEMENT, &[]),
+                vec![(NO_ELEMENT, Vec::new(), 0)],
+            )]),
+            kind_count: 1,
+            reads_env: false,
+            style_conditions: Vec::new(),
+            top_vars: None,
+            // css-match's environment starts as an iOS phone's; the platform
+            // is the one this engine is built for.
+            media: css_match::Env {
+                platform: target_platform(),
+                ..css_match::Env::new(0.0, 0.0)
+            },
+            units: css_values::Env::default(),
+            bits: Vec::new(),
+            env_set: false,
+            main_root: None,
+            roots: Vec::new(),
+            reads: Reads::default(),
+            painter: None,
+            paint_queue: Vec::new(),
+            stack_dirty: Vec::new(),
+            hit_dirty: Vec::new(),
+            stacks: HashMap::default(),
+            text_queue: Vec::new(),
+            calcs: Calcs::default(),
+            generation: 0,
+            motion: crate::motion::Motion::default(),
+            containers: Vec::new(),
+            doc_root: None,
+            rem: 0.0,
+            runs: crate::runs::Texts::default(),
+        }
+    }
+
+    /// The root font size: 16 pt times the user's text scale.
+    fn rf(&self) -> f32 {
+        self.media.root_font_size
+    }
+
+    /// `rem` below the document root: its font size once styled, the root font size before.
+    fn rem(&self) -> f32 {
+        if self.rem > 0.0 { self.rem } else { self.rf() }
+    }
+
+    fn refresh_bits(&mut self) {
+        let bits = self
+            .sheet
+            .as_ref()
+            .map(|s| s.condition_bits(&self.media))
+            .unwrap_or_default();
+        if bits != self.bits {
+            self.bits = bits;
+            self.generation += 1;
+        }
+    }
+}
+
+/// The native painter's hooks: `paint(owner, records, length)` applies a node's changed visual
+/// properties, `resized(owner)` says a painted view got a new size.
+#[derive(Clone, Copy)]
+pub(crate) struct Painter {
+    pub(crate) paint: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
+    pub(crate) resized: unsafe extern "C" fn(*mut std::ffi::c_void),
+    /// A painted text's view set its text again (NitroUI builds it from its props): the CSS text
+    /// styles go back over it, before it is measured.
+    pub(crate) text_changed: unsafe extern "C" fn(*mut std::ffi::c_void),
+    /// The hooks above take the node instead of its owner (`nuc_set_node_painter`, Android, where
+    /// NitroUI's frame owner is not its view), and `paint` says whether the view was found.
+    pub(crate) by_node: Option<NodePainter>,
+}
+
+/// The painter's hooks addressed by node (`nuc_set_node_painter`): `paint` returns `false` when it
+/// found no view for the node, and the engine keeps the changes for the next solve.
+#[derive(Clone, Copy)]
+pub(crate) struct NodePainter {
+    pub(crate) paint: unsafe extern "C" fn(*mut Node, *const u8, usize) -> bool,
+    pub(crate) resized: unsafe extern "C" fn(*mut Node),
+    pub(crate) text_changed: unsafe extern "C" fn(*mut Node),
+}
+
+impl Painter {
+    /// Hands a node's records to the painter; `false` if it found no view for the node.
+    ///
+    /// # Safety
+    ///
+    /// `n` is live, on this thread; `owner` is its frame owner.
+    unsafe fn paint(&self, n: *mut Node, owner: *mut std::ffi::c_void, bytes: &[u8]) -> bool {
+        crate::trace::count!(crate::trace::Counter::PaintBuffers);
+        crate::trace::count!(crate::trace::Counter::PaintBytes, bytes.len());
+        // SAFETY: the painter registered these functions for exactly these calls.
+        unsafe {
+            match self.by_node {
+                Some(p) => (p.paint)(n, bytes.as_ptr(), bytes.len()),
+                None => {
+                    (self.paint)(owner, bytes.as_ptr(), bytes.len());
+                    true
+                }
+            }
+        }
+    }
+
+    /// # Safety
+    ///
+    /// As [`Painter::paint`].
+    unsafe fn resized(&self, n: *mut Node, owner: *mut std::ffi::c_void) {
+        // SAFETY: as above.
+        unsafe {
+            match self.by_node {
+                Some(p) => (p.resized)(n),
+                None => (self.resized)(owner),
+            }
+        }
+    }
+
+    /// # Safety
+    ///
+    /// As [`Painter::paint`].
+    unsafe fn text_changed(&self, n: *mut Node, owner: *mut std::ffi::c_void) {
+        // SAFETY: as above.
+        unsafe {
+            match self.by_node {
+                Some(p) => (p.text_changed)(n),
+                None => (self.text_changed)(owner),
+            }
+        }
+    }
+}
+
+pub(crate) fn set_painter(painter: Option<Painter>) {
+    ENGINE.with(|e| e.borrow_mut().painter = painter);
+}
+
+pub(crate) fn painter() -> Option<Painter> {
+    ENGINE.with(|e| e.borrow().painter)
+}
+
+thread_local! {
+    pub(crate) static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
+    /// The document root (`Engine::doc_root`), for matching without a borrow of the engine: the
+    /// parent of every tree's root as selectors see it (`Tree::parent`). Null until made.
+    static DOC: std::cell::Cell<*mut Node> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+/// A `calc()` of a computed style, for Taffy.
+pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
+    ENGINE.with(|e| e.borrow().calcs.resolve(handle, basis))
+}
+
+/// The keys of the stylesheet's image table, in table order (`StyleSheet::images`): what a host
+/// matches the images it ships against (the bundler plugin registers each under its key).
+pub(crate) fn image_keys() -> Vec<String> {
+    ENGINE.with(|e| {
+        e.borrow()
+            .sheet
+            .as_ref()
+            .map_or_else(Vec::new, |s| s.stylesheet().images.iter().map(|i| i.path.clone()).collect())
+    })
+}
+
+/// The `calc-size()` expressions of the tree under `root`: their calc indices and the nodes
+/// they lay out.
+///
+/// # Safety
+///
+/// `root` and the owners of the table's sized expressions are live nodes on this thread.
+pub(crate) unsafe fn sized_in(root: *mut Node) -> Vec<(u32, *mut Node)> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        e.calcs
+            .sized()
+            .iter()
+            .filter(|s| s.owner != 0)
+            .filter_map(|s| {
+                let owner = s.owner as *mut Node;
+                let mut top = owner;
+                // SAFETY: the caller's contract.
+                while !unsafe { node::at(top) }.parent.is_null() {
+                    top = unsafe { node::at(top) }.parent;
+                }
+                (top == root).then_some((s.index, owner))
+            })
+            .collect()
+    })
+}
+
+/// The size keyword a `calc()` handle reads.
+pub(crate) fn size_basis(handle: CalcHandle) -> Option<css_schema::SizeBasis> {
+    ENGINE.with(|e| e.borrow().calcs.expr(handle).and_then(|x| x.size_basis()))
+}
+
+/// Stores the size measured for a `calc-size()`; whether it changed.
+pub(crate) fn set_size(index: u32, size: f32) -> bool {
+    ENGINE.with(|e| e.borrow_mut().calcs.set_size(index, size))
+}
+
+/// Loads the app's stylesheet (`nuc-css`'s output). Every node is styled again.
+pub(crate) fn set_stylesheet(bytes: &[u8]) -> Result<(), String> {
+    crate::trace::span!(crate::trace::Phase::SheetLoad);
+    let (sheet, _diagnostics) = Sheet::from_bytes(bytes).map_err(|d| d.message)?;
+    install(sheet);
+    Ok(())
+}
+
+/// An empty stylesheet until the app loads one, once one of nucss's components exists:
+/// those are CSS boxes whether or not the app has CSS (a tree of NitroUI's own components alone
+/// is never styled).
+pub(crate) fn ensure_sheet() {
+    // The document root is made with the first stylesheet: once it exists there is one (a cell's
+    // read, not a borrow of the engine, at every element set).
+    if !DOC.with(std::cell::Cell::get).is_null() {
+        return;
+    }
+    if ENGINE.with(|e| e.borrow().sheet.is_none()) {
+        install(Sheet::new(&css_schema::StyleSheet::default()).0);
+    }
+}
+
+/// The document root (`Engine::doc_root`), made the first time.
+pub(crate) fn document_root() -> *mut Node {
+    if let Some(n) = ENGINE.with(|e| e.borrow().doc_root) {
+        return n as *mut Node;
+    }
+    let n = crate::ffi::NLCreate(1.0);
+    // SAFETY: just made; the engine's own, in no tree.
+    unsafe { node::at(n) }.css.set(node::CssNode::VALUES_ONLY, true);
+    ENGINE.with(|e| e.borrow_mut().doc_root = Some(n as usize));
+    DOC.with(|d| d.set(n));
+    n
+}
+
+/// Whether `n` is the document root.
+pub(crate) fn is_document_root(n: *mut Node) -> bool {
+    DOC.with(std::cell::Cell::get) == n
+}
+
+/// The document root's classes or attributes changed: every tree is styled and laid out again
+/// (as for a new stylesheet: a theme class on the root reaches anything), and JS's values may
+/// have changed.
+///
+/// # Safety
+///
+/// On the UI thread, outside a layout.
+pub(crate) unsafe fn document_changed() {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.cache = MatchCache::new();
+        e.generation += 1;
+    });
+    // SAFETY: the caller's contract.
+    unsafe { relayout() };
+    crate::values::changed();
+}
+
+fn install(sheet: Sheet) {
+    document_root();
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.reads = Reads::of(sheet.stylesheet());
+        e.style_conditions = style_conditions(sheet.stylesheet());
+        e.top_vars = None;
+        e.motion.sheet = crate::motion::sheet_declares(sheet.stylesheet());
+        e.sheet = Some(sheet);
+        e.cache = MatchCache::new();
+        e.kind_states.clear();
+        e.reads_env = false;
+        e.bits.clear();
+        e.refresh_bits();
+        e.generation += 1;
+    });
+}
+
+/// What `@media`, viewport units and `env()` read.
+pub(crate) struct Environment {
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) dark: bool,
+    /// The user's text scale: `rem` is 16 pt times it.
+    pub(crate) text_scale: f32,
+    /// Safe area: top, right, bottom, left.
+    pub(crate) safe_area: [f32; 4],
+}
+
+/// The color scheme alone (`prefers-color-scheme`, `light-dark()`); whether it changed.
+pub(crate) fn set_dark(dark: bool) -> bool {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.media.dark == dark {
+            return false;
+        }
+        e.media.dark = dark;
+        e.generation += 1;
+        e.refresh_bits();
+        true
+    })
+}
+
+/// The platform this engine is built for: what `@media (platform: …)` answers to. A host has
+/// nothing to say about it: an engine built for Android runs on Android.
+pub const fn target_platform() -> css_schema::Platform {
+    use css_schema::Platform;
+    if cfg!(target_os = "android") {
+        Platform::Android
+    } else if cfg!(any(target_os = "ios", target_os = "tvos", target_os = "visionos")) {
+        Platform::Ios
+    } else if cfg!(target_os = "macos") {
+        Platform::Macos
+    } else if cfg!(target_os = "windows") {
+        Platform::Windows
+    } else if cfg!(target_os = "linux") {
+        Platform::Linux
+    } else {
+        Platform::Web
+    }
+}
+
+/// The platform `@media (platform: …)` reads, for a test of another platform's stylesheet on
+/// this machine.
+pub(crate) fn set_platform(platform: css_schema::Platform) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.media.platform = platform;
+        e.refresh_bits();
+    });
+}
+
+/// `prefers-reduced-motion`; whether a media condition changed with it (only rules under such a
+/// condition read it).
+pub(crate) fn set_reduced_motion(reduce: bool) -> bool {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.media.reduced_motion == reduce {
+            return false;
+        }
+        e.media.reduced_motion = reduce;
+        let before = e.generation;
+        e.refresh_bits();
+        e.generation != before
+    })
+}
+
+/// `prefers-contrast`; whether a media condition changed with it.
+pub(crate) fn set_contrast(contrast: css_schema::Contrast) -> bool {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.media.contrast == contrast {
+            return false;
+        }
+        e.media.contrast = contrast;
+        let before = e.generation;
+        e.refresh_bits();
+        e.generation != before
+    })
+}
+
+/// The window alone: size, text scale and safe area; the color scheme stays as it is. Whether
+/// anything changed.
+pub(crate) fn set_window(width: f32, height: f32, text_scale: f32, safe_area: [f32; 4]) -> bool {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let before = e.generation;
+        e.env_set = true;
+        let env = Environment {
+            width,
+            height,
+            dark: e.media.dark,
+            text_scale,
+            safe_area,
+        };
+        apply_environment(&mut e, &env);
+        e.generation != before
+    })
+}
+
+pub(crate) fn set_environment(env: &Environment) {
+    crate::trace::span!(crate::trace::Phase::Environment);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.env_set = true;
+        apply_environment(&mut e, env);
+    });
+}
+
+fn apply_environment(e: &mut Engine, env: &Environment) {
+    let [top, right, bottom, left] = env.safe_area;
+    let before = (
+        e.media.width,
+        e.media.height,
+        e.media.dark,
+        e.media.root_font_size,
+        e.units,
+    );
+    e.media.width = env.width;
+    e.media.height = env.height;
+    e.media.dark = env.dark;
+    e.media.root_font_size = 16.0 * env.text_scale;
+    e.media.safe_area = css_match::Insets {
+        top,
+        right,
+        bottom,
+        left,
+    };
+    e.units = css_values::Env {
+        width: env.width,
+        height: env.height,
+        safe_area: css_values::Insets {
+            top,
+            right,
+            bottom,
+            left,
+        },
+        keyboard_bottom: 0.0,
+    };
+    let after = (
+        e.media.width,
+        e.media.height,
+        e.media.dark,
+        e.media.root_font_size,
+        e.units,
+    );
+    // Viewport units, `env()`, `rem` and `light-dark()` read the environment beside `@media`
+    // (whose conditions `refresh_bits` follows): the size and the safe area restyle only when a
+    // style read them.
+    let (size_before, size_after) = ((before.0, before.1, before.4), (after.0, after.1, after.4));
+    let rest_changed = (before.2, before.3) != (after.2, after.3);
+    if rest_changed
+        || (size_before != size_after && (e.reads_env || e.reads.viewport_in_containers))
+    {
+        e.generation += 1;
+    }
+    e.refresh_bits();
+}
+
+/// Remembers a root and the viewport it is solved in.
+pub(crate) fn solved(root: *mut Node, width: f32, height: f32) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let key = root as usize;
+        match e.roots.iter_mut().find(|(r, _, _)| *r == key) {
+            Some(entry) => *entry = (key, width, height),
+            None => e.roots.push((key, width, height)),
+        }
+    });
+}
+
+/// Lays out again every root solved so far that is still a root, in the viewport it was last
+/// solved in, and delivers the frames: what changes of the stylesheet or the environment need,
+/// which NitroUI's renderer does not know of (its `requestLayout` is internal to it).
+///
+/// # Safety
+///
+/// Every root remembered is live (a destroyed node is forgotten, see [`forget`]) and the call is
+/// on the UI thread, outside a layout.
+pub(crate) unsafe fn relayout() {
+    crate::ffi::drain_destroys();
+    let roots = ENGINE.with(|e| e.borrow().roots.clone());
+    for (root, width, height) in roots {
+        // A root destroyed (elsewhere) while the others were laid out is forgotten by now.
+        let live = ENGINE.with(|e| e.borrow().roots.iter().any(|(r, _, _)| *r == root));
+        if !live {
+            continue;
+        }
+        let root = root as *mut Node;
+        // SAFETY: the caller's contract.
+        unsafe {
+            if !node::at(root).parent.is_null() {
+                continue;
+            }
+            crate::layout::solve(root, width, height);
+            crate::apply::apply(root);
+        }
+    }
+}
+
+/// Lays out again the tree `n` is in, in the viewport its root was last solved in, and delivers
+/// its frames: what a change NitroUI's renderer doesn't know of needs (a state from a native
+/// observer). Styles never reach across trees, so the other roots wait for their own solves; a
+/// tree whose root was never solved waits for its first.
+///
+/// # Safety
+///
+/// `n` and its ancestors are live, on the UI thread, outside a layout.
+pub(crate) unsafe fn relayout_root_of(n: *mut Node) {
+    if crate::ffi::drain_destroys().contains(&(n as usize)) {
+        return;
+    }
+    let mut root = n;
+    // SAFETY: the caller's contract.
+    unsafe {
+        while !node::at(root).parent.is_null() {
+            root = node::at(root).parent;
+        }
+    }
+    let key = root as usize;
+    let solved = ENGINE.with(|e| {
+        e.borrow()
+            .roots
+            .iter()
+            .find(|(r, _, _)| *r == key)
+            .map(|(_, w, h)| (*w, *h))
+    });
+    if let Some((width, height)) = solved {
+        // SAFETY: the caller's contract.
+        unsafe {
+            crate::layout::solve(root, width, height);
+            crate::apply::apply(root);
+        }
+    }
+}
+
+/// The main root's viewport stands in for the environment's size until the native module sets
+/// it. Only the first root solved with a finite size counts: a modal sheet or another root
+/// laid out at another size must not flip the media conditions back and forth.
+pub(crate) fn viewport_hint(root: *mut Node, width: f32, height: f32) {
+    if !(width.is_finite() && height.is_finite()) {
+        return;
+    }
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let main = *e.main_root.get_or_insert(root as usize);
+        if main != root as usize {
+            return;
+        }
+        if e.env_set || (e.media.width == width && e.media.height == height) {
+            return;
+        }
+        let env = Environment {
+            width,
+            height,
+            dark: e.media.dark,
+            text_scale: e.media.root_font_size / 16.0,
+            safe_area: [0.0; 4],
+        };
+        apply_environment(&mut e, &env);
+    });
+}
+
+/// Before a node is destroyed: its `calc()`s leave the table.
+///
+/// # Safety
+///
+/// `n` is a live node on this thread.
+/// The sizes of the engine's registries of nodes on this thread — roots, size-query containers,
+/// paint and text queues, sibling indexes, motion's holding and animating lists — for tests that
+/// check none keeps a node that is gone.
+pub(crate) fn registry_sizes() -> [usize; 7] {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        [
+            e.roots.len(),
+            e.containers.len(),
+            e.paint_queue.len(),
+            e.text_queue.len(),
+            e.siblings.len(),
+            e.motion.holding_len(),
+            e.motion.animating.len(),
+        ]
+    })
+}
+
+pub(crate) unsafe fn forget(n: *mut Node) {
+    // What the engine keeps for a text with runs or for a run: only such a node has any (read before its flags go).
+    // SAFETY: the caller's contract.
+    let runs = unsafe { node::at(n) }.css.bits & (node::CssNode::RUN | node::CssNode::RUNS) != 0;
+    // SAFETY: the caller's contract.
+    unsafe { node::at(n) }.css.forget_flags();
+    // SAFETY: the caller's contract.
+    let calcs = std::mem::take(&mut unsafe { node::at(n) }.css.calcs);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if !calcs.is_empty() {
+            e.calcs.release(calcs);
+        }
+        if e.main_root == Some(n as usize) {
+            e.main_root = None;
+        }
+        e.roots.retain(|(r, _, _)| *r != n as usize);
+        e.containers.retain(|c| *c != n);
+        e.paint_queue.retain(|q| *q != n);
+        e.text_queue.retain(|q| *q != n);
+        // Nearly always empty: a destroyed node pays nothing for them.
+        if !e.stack_dirty.is_empty() {
+            e.stack_dirty.retain(|q| *q != n);
+        }
+        if !e.hit_dirty.is_empty() {
+            e.hit_dirty.retain(|q| *q != n);
+        }
+        if !e.stacks.is_empty() {
+            e.stacks.remove(&(n as usize));
+        }
+        if runs {
+            e.runs.forget(n);
+        }
+        let e = &mut *e;
+        // SAFETY: the caller's contract.
+        unsafe { crate::motion::forget(&mut e.motion, &mut e.calcs, n) };
+        e.siblings.forget(n);
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tree as matching sees it.
+
+/// The layout nodes, for `css-match`. Valid while the restyle pass holds the tree.
+struct Tree<'a> {
+    siblings: &'a Siblings<*mut Node>,
+    /// The document root, the parent of every tree's root (`DOC`, read once per tree: matching
+    /// asks for parents far more often than a tree is made).
+    doc: *mut Node,
+}
+
+impl<'a> Tree<'a> {
+    fn new(siblings: &'a Siblings<*mut Node>) -> Self {
+        Tree {
+            siblings,
+            doc: DOC.with(std::cell::Cell::get),
+        }
+    }
+
+    /// With the engine at hand: its document root (`Engine::doc_root`), no thread-local read.
+    fn with(siblings: &'a Siblings<*mut Node>, doc: Option<usize>) -> Self {
+        Tree {
+            siblings,
+            doc: doc.map_or(std::ptr::null_mut(), |d| d as *mut Node),
+        }
+    }
+}
+
+impl MatchTree for Tree<'_> {
+    type Key = *mut Node;
+
+    fn component(&self, n: *mut Node) -> ComponentId {
+        // SAFETY: the restyle pass's contract: live nodes, no other references.
+        unsafe { &*n }.css.element.unwrap_or(NO_ELEMENT)
+    }
+
+    fn classes(&self, n: *mut Node) -> &[String] {
+        // SAFETY: as above; the classes are not changed while matching.
+        &unsafe { &*n }.css.classes
+    }
+
+    fn parent(&self, n: *mut Node) -> Option<*mut Node> {
+        // SAFETY: as above.
+        let mut p = unsafe { &*n }.parent;
+        // A scroll view's anonymous content is not an element: its children are the scroll
+        // view's.
+        // SAFETY: as above.
+        if !p.is_null() && unsafe { &*p }.css.anonymous {
+            p = unsafe { &*p }.parent;
+        }
+        if p.is_null() {
+            // A tree's root is a child of the document root (`<body>`'s place under `<html>`).
+            return (!self.doc.is_null() && self.doc != n).then_some(self.doc);
+        }
+        Some(p)
+    }
+
+    fn children(&self, n: *mut Node) -> &[*mut Node] {
+        // SAFETY: as above.
+        let kids = &unsafe { &*n }.children;
+        match kids.as_slice() {
+            // SAFETY: as above.
+            [only] if unsafe { &**only }.css.anonymous => &unsafe { &**only }.children,
+            _ => kids,
+        }
+    }
+
+    fn ancestor_bloom(&self, n: *mut Node) -> [u64; 4] {
+        // SAFETY: as above.
+        unsafe { &*n }.css.ancestor_bloom
+    }
+
+    fn kind_id(&self, n: *mut Node) -> Option<u32> {
+        // SAFETY: as above.
+        Some(unsafe { &*n }.css.kind_id)
+    }
+
+    fn position(&self, n: *mut Node) -> Position {
+        self.siblings.position(self, n)
+    }
+
+    fn states(&self, n: *mut Node) -> u16 {
+        // SAFETY: as above.
+        node_state_bits(&unsafe { &*n }.css)
+    }
+
+    fn attributes(&self, n: *mut Node) -> &[(Box<str>, Box<str>)] {
+        // SAFETY: as above.
+        unsafe { &*n }.css.attrs.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    fn attribute(&self, n: *mut Node, name: &str) -> Option<&str> {
+        // SAFETY: as above.
+        let css = &unsafe { &*n }.css;
+        node_attribute(css, name)
+    }
+}
+
+/// The node's props as flags (`nuc_node_set_flags`).
+pub(crate) mod flag {
+    /// The element takes `disabled` (a `View` given the prop at all; a `TextInput` always): a
+    /// control, which is `:enabled` or `:disabled`.
+    pub(crate) const CONTROL: u8 = 1;
+    pub(crate) const DISABLED: u8 = 2;
+    /// A read-only text field (`readOnly`, `editable={false}`).
+    pub(crate) const READ_ONLY: u8 = 4;
+    pub(crate) const INERT: u8 = 8;
+}
+
+/// Every state bit node `css` is in: its host's, and those the engine evaluates.
+pub(crate) fn node_state_bits(css: &node::CssNode) -> u16 {
+    let field = css.element == Some(css_schema::catalog::component::TEXT_FIELD);
+    let control = field || css.flags & flag::CONTROL != 0;
+    let disabled = control && css.flags & flag::DISABLED != 0;
+    let mut s = u16::from(css.states);
+    if css.focus_within {
+        s |= State::FOCUS_WITHIN;
+    }
+    if disabled {
+        s |= State::DISABLED;
+    } else if control {
+        s |= State::ENABLED;
+    }
+    if field && !disabled && css.flags & flag::READ_ONLY == 0 {
+        s |= State::READ_WRITE;
+    }
+    s
+}
+
+/// The value of node `css`'s attribute `name`: its `data-*` / `aria-*` ones, and the booleans
+/// its props reflect (`disabled`, `readonly`, `inert`), which are there, empty, while true.
+fn node_attribute<'a>(css: &'a node::CssNode, name: &str) -> Option<&'a str> {
+    let reflected = |bit: u8| (css.flags & bit != 0).then_some("");
+    match name {
+        "disabled" => {
+            let field = css.element == Some(css_schema::catalog::component::TEXT_FIELD);
+            (field || css.flags & flag::CONTROL != 0)
+                .then_some(())
+                .and(reflected(flag::DISABLED))
+        }
+        "readonly" => reflected(flag::READ_ONLY),
+        "inert" => reflected(flag::INERT),
+        _ => css
+            .attrs
+            .as_deref()?
+            .iter()
+            .find(|(k, _)| &**k == name)
+            .map(|(_, v)| &**v),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Marking.
+
+/// Marks a node to be styled again, and its ancestors as having one below them.
+///
+/// # Safety
+///
+/// `n` and its ancestors are live nodes on this thread.
+pub(crate) unsafe fn mark(n: *mut Node, subtree: bool) {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    node.css.restyle = true;
+    node.css.subtree |= subtree;
+    let mut p = node.parent;
+    while !p.is_null() {
+        // SAFETY: as above.
+        let up = unsafe { node::at(p) };
+        if up.css.below {
+            break;
+        }
+        up.css.below = true;
+        p = up.parent;
+    }
+}
+
+/// After a node's classes changed from `old`: when no rule reads an added or removed class on
+/// another node (`Sheet::class_read_by_others`), the node alone is matched again (what it hands
+/// down reaches its children through the restyle); otherwise as [`classes_changed`].
+///
+/// # Safety
+///
+/// As [`classes_changed`].
+pub(crate) unsafe fn classes_changed_from(n: *mut Node, old: &[String]) {
+    // SAFETY: the caller's contract.
+    let new = &unsafe { node::at(n) }.css.classes;
+    let local = ENGINE.with(|e| {
+        let e = e.borrow();
+        let Some(sheet) = e.sheet.as_ref() else {
+            return true;
+        };
+        let differ = |a: &[String], b: &[String]| {
+            a.iter()
+                .filter(|c| !b.contains(c))
+                .any(|c| sheet.class_read_by_others(c))
+        };
+        !differ(old, new) && !differ(new, old)
+    });
+    // SAFETY: as above.
+    unsafe {
+        mark(n, false);
+        // A node outside any tree (one being built) reaches nothing else.
+        if local || isolated(n) {
+            return;
+        }
+        let changed: Vec<String> = old
+            .iter()
+            .filter(|c| !new.contains(c))
+            .chain(new.iter().filter(|c| !old.contains(c)))
+            .cloned()
+            .collect();
+        invalidate(n, Change::Classes(&changed));
+        mark_has_anchors(n, reads().is_some_and(|r| r.children));
+    }
+}
+
+/// What changed on a node, for [`invalidate`].
+enum Change<'a> {
+    States(u16),
+    Classes(&'a [String]),
+    Attribute(&'a str),
+}
+
+/// Whether a node has no parent and no children: a change on it reaches no other node.
+///
+/// # Safety
+///
+/// `n` is live, on this thread.
+unsafe fn isolated(n: *mut Node) -> bool {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    node.parent.is_null() && node.children.is_empty()
+}
+
+/// Marks what the sheet's invalidation entries (`css_match::Invalidation`) for `change` reach from node `n`: the
+/// nodes in reach that can be each entry's subject. An entry whose reading compound `n` can't be is skipped.
+///
+/// # Safety
+///
+/// As [`mark`], for `n`, its subtree, its siblings and theirs.
+unsafe fn invalidate(n: *mut Node, change: Change<'_>) {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let Some(sheet) = e.sheet.as_ref() else {
+            return;
+        };
+        let ix = sheet.invalidation();
+        let mut done: Vec<(css_match::Reach, &css_match::Req)> = Vec::new();
+        let entries: Box<dyn Iterator<Item = &css_match::Entry>> = match change {
+            Change::States(bits) => Box::new(ix.states(bits)),
+            Change::Classes(classes) => Box::new(classes.iter().flat_map(|c| ix.class(c))),
+            Change::Attribute(name) => Box::new(ix.attribute(name).iter()),
+        };
+        for entry in entries {
+            // SAFETY: the caller's contract; marking doesn't touch the engine's state.
+            unsafe { apply_entry(n, entry, &mut done, &e.siblings) };
+        }
+    });
+}
+
+/// Whether node `k` can be the compound `r`.
+///
+/// # Safety
+///
+/// `k` is live, on this thread.
+unsafe fn fits(k: *mut Node, r: &css_match::Req) -> bool {
+    // SAFETY: the caller's contract.
+    let css = &unsafe { node::at(k) }.css;
+    !css.anonymous
+        && r.fits(
+            css.element.unwrap_or(NO_ELEMENT),
+            &css.classes,
+            css.attrs.as_deref().map_or(&[][..], Vec::as_slice),
+        )
+}
+
+/// One entry of [`invalidate`]; `done` keeps the reaches already marked.
+///
+/// # Safety
+///
+/// As [`invalidate`].
+unsafe fn apply_entry<'a>(
+    n: *mut Node,
+    entry: &'a css_match::Entry,
+    done: &mut Vec<(css_match::Reach, &'a css_match::Req)>,
+    siblings: &Siblings<*mut Node>,
+) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if !fits(n, &entry.reader) || done.contains(&(entry.reach, &entry.subject)) {
+            return;
+        }
+        done.push((entry.reach, &entry.subject));
+        match entry.reach {
+            css_match::Reach::Own => mark(n, false),
+            css_match::Reach::Subtree => mark_below(n, &entry.subject),
+            css_match::Reach::Siblings { next, subtree } => {
+                let tree = Tree::new(siblings);
+                let Some(p) = tree.parent(n) else { return };
+                let kids = tree.children(p);
+                let Some(i) = kids.iter().position(|k| *k == n) else { return };
+                for &s in &kids[i + 1..] {
+                    if fits(s, &entry.subject) {
+                        mark(s, false);
+                    }
+                    if subtree {
+                        mark_below(s, &entry.subject);
+                    }
+                    if next {
+                        break;
+                    }
+                }
+            }
+            css_match::Reach::Wide => {
+                mark(n, true);
+                let parent = node::at(n).parent;
+                if !parent.is_null() {
+                    for s in node::at(parent).children.clone() {
+                        mark(s, true);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Marks the nodes below `n` that can be the subject `r`: all of them at once when it asks nothing.
+///
+/// # Safety
+///
+/// As [`mark`], for `n` and its subtree.
+unsafe fn mark_below(n: *mut Node, r: &css_match::Req) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        if r.is_any() {
+            for c in node::at(n).children.clone() {
+                mark(c, true);
+            }
+            return;
+        }
+        let mut stack: Vec<*mut Node> = node::at(n).children.clone();
+        while let Some(k) = stack.pop() {
+            if fits(k, r) {
+                mark(k, false);
+            }
+            stack.extend(node::at(k).children.iter().copied());
+        }
+    }
+}
+
+/// The anchors of `:has()` a change on `n` can reach: its ancestors (when `children`: some rule
+/// reads children), and with `:has(+ …)` / `:has(~ …)` the siblings before `n` and before each
+/// ancestor. They are matched again; their reader bits decide what they reach in turn.
+///
+/// # Safety
+///
+/// As [`mark`].
+unsafe fn mark_has_anchors(n: *mut Node, children: bool) {
+    let siblings = reads().is_some_and(|r| r.class_later || r.class_later_far);
+    if !children && !siblings {
+        return;
+    }
+    // SAFETY: the caller's contract.
+    unsafe {
+        let mut at = n;
+        while !node::at(at).parent.is_null() {
+            let p = node::at(at).parent;
+            if siblings {
+                for s in node::at(p).children.clone() {
+                    if s == at {
+                        break;
+                    }
+                    mark(s, false);
+                }
+            }
+            if children {
+                mark(p, false);
+            }
+            at = p;
+        }
+    }
+}
+
+/// After a node's classes or element changed: the node and its subtree (descendant
+/// combinators), its siblings and theirs when rules read siblings, its ancestors when rules read
+/// children (`:has()`, `:empty`).
+///
+/// # Safety
+///
+/// As [`mark`], for the node, its siblings and ancestors.
+pub(crate) unsafe fn classes_changed(n: *mut Node) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        mark(n, true);
+        let Some(reads) = reads() else { return };
+        let parent = node::at(n).parent;
+        if parent.is_null() {
+            return;
+        }
+        if reads.siblings {
+            // `+`, `~` and `:nth-child(… of S)` read the siblings before a node: a change of
+            // `n` reaches the ones after it. Only what reads the siblings after a node
+            // (`:has(+ .b)`, `:nth-last-child(… of S)`) reaches the ones before.
+            let len = node::at(parent).children.len();
+            let i = node::at(parent).children.iter().position(|c| *c == n);
+            let from = match i {
+                Some(_) if reads.class_later_far => 0,
+                Some(i) if reads.class_later => i.saturating_sub(1),
+                Some(i) => i + 1,
+                None => 0,
+            };
+            for k in from..len {
+                let s = node::at(parent).children[k];
+                if s != n {
+                    mark(s, reads.siblings_above);
+                }
+            }
+        }
+        if reads.children {
+            let mut p = parent;
+            while !p.is_null() {
+                mark(p, false);
+                p = node::at(p).parent;
+            }
+        }
+    }
+}
+
+/// After a node's attribute `name` changed: as a class change, by whether a rule reads the
+/// attribute on another node than its subject.
+///
+/// # Safety
+///
+/// As [`classes_changed`].
+pub(crate) unsafe fn attribute_changed(n: *mut Node, name: &str) {
+    let local = ENGINE.with(|e| {
+        e.borrow()
+            .sheet
+            .as_ref()
+            .is_none_or(|sheet| !sheet.attribute_read_by_others(name))
+    });
+    // SAFETY: the caller's contract.
+    unsafe {
+        mark(n, false);
+        if local {
+            return;
+        }
+        invalidate(n, Change::Attribute(name));
+        mark_has_anchors(n, reads().is_some_and(|r| r.children));
+    }
+}
+
+/// After a node's flags changed from `old`: the state bits they decide, and the attributes they
+/// reflect.
+///
+/// # Safety
+///
+/// As [`classes_changed`].
+pub(crate) unsafe fn flags_changed(n: *mut Node, old: u8) {
+    // SAFETY: the caller's contract.
+    let css = &mut unsafe { node::at(n) }.css;
+    let now = css.flags;
+    let after = node_state_bits(css);
+    css.flags = old;
+    let before = node_state_bits(css);
+    css.flags = now;
+    // SAFETY: as above.
+    unsafe {
+        if before != after {
+            states_changed(n, before ^ after);
+        }
+        for (bit, name) in [(flag::DISABLED, "disabled"), (flag::READ_ONLY, "readonly"), (flag::INERT, "inert")] {
+            if (old ^ now) & (bit | flag::CONTROL) != 0 {
+                attribute_changed(n, name);
+            }
+        }
+    }
+}
+
+/// What a stylesheet's selectors read of the tree's structure: which nodes a change of classes
+/// or of a child list can reach.
+#[derive(Clone, Copy, Debug, Default)]
+struct Reads {
+    /// `+` or `~`, a `:has()` argument starting with one, `:nth-child(… of S)`: a node's classes
+    /// decide how its siblings match.
+    siblings: bool,
+    /// One of those on a compound above the subject: the siblings' subtrees too.
+    siblings_above: bool,
+    /// Positions (`:first-child`, `:nth-child()`, `-of-type`…): a child list change moves them.
+    positions: bool,
+    /// Positions on a compound above the subject: the children's subtrees too.
+    positions_above: bool,
+    /// What rules read of the siblings after a node, by how far an insertion or removal reaches
+    /// back: `later`, the sibling just before (`:last-child`, `:only-child`, `:has(+ .b)`);
+    /// `later_type`, the one of the same element before (`:last-of-type`, `:only-of-type`);
+    /// `later_far`, every sibling before (`:nth-last-child()`, `:nth-last-of-type()`,
+    /// `:has(~ .b)`).
+    later: bool,
+    later_type: bool,
+    later_far: bool,
+    /// What rules read of the classes of the siblings after a node, for a class change: the one
+    /// just after (`:has(+ .b)`), or any after (`:has(~ .b)`, `:nth-last-child(… of S)`).
+    class_later: bool,
+    class_later_far: bool,
+    /// Children (`:has()`, `:empty`): a child list change reaches the parent and its ancestors.
+    children: bool,
+    /// Every state bit a selector names anywhere (`:active`, `:hover`, `:focus`…): which native
+    /// observers a view needs.
+    states: u16,
+    /// A `@container` condition reads the viewport (a viewport unit, or a container unit the
+    /// small viewport stands in for): a new viewport restyles.
+    viewport_in_containers: bool,
+    /// A `@container` condition has a `style()` query (which, by index: `Engine::style_conditions`).
+    style_queries: bool,
+    /// A declaration is `revert` or `revert-layer` (a custom property's too): only then does the
+    /// cascade keep where each declaration comes from.
+    rolls_back: bool,
+    /// A rule declares `color-scheme`: only then can a node's used scheme differ from the
+    /// preference, and its declarations are looked through for it.
+    color_scheme: bool,
+}
+
+/// Which `@container` conditions of a stylesheet have a `style()` query, by index.
+fn style_conditions(sheet: &css_schema::StyleSheet) -> Vec<bool> {
+    sheet
+        .containers
+        .iter()
+        .map(|c| {
+            c.queries
+                .iter()
+                .any(|q| css_match::query_reads_style(&q.condition))
+        })
+        .collect()
+}
+
+impl Reads {
+    fn of(sheet: &css_schema::StyleSheet) -> Reads {
+        let mut r = Reads::default();
+        for rule in &sheet.rules {
+            r.selector(&rule.selector, true);
+        }
+        r.viewport_in_containers = sheet
+            .containers
+            .iter()
+            .flat_map(|c| &c.queries)
+            .any(|q| css_match::query_reads_viewport(&q.condition));
+        r.style_queries = style_conditions(sheet).contains(&true);
+        r.color_scheme = sheet.rules.iter().any(|rule| {
+            rule.decls.iter().any(|d| {
+                d.known()
+                    .is_some_and(|d| d.prop() == css_schema::StyleProp::ColorScheme)
+            })
+        });
+        r.rolls_back = sheet.rules.iter().any(|rule| {
+            let rolls = |k: Option<css_schema::CssWide>| {
+                matches!(
+                    k,
+                    Some(css_schema::CssWide::Revert | css_schema::CssWide::RevertLayer)
+                )
+            };
+            rule.decls.iter().any(|d| match d.known() {
+                Some(Decl::Wide(_, k)) => rolls(Some(*k)),
+                _ => false,
+            }) || rule.custom.iter().any(|c| match c.value.as_slice() {
+                [css_schema::Component::Ident(k)] => {
+                    rolls(css_schema::CssWide::from_name(&k.to_ascii_lowercase()))
+                }
+                _ => false,
+            })
+        });
+        r
+    }
+
+    fn selector(&mut self, s: &css_schema::Selector, subject: bool) {
+        use css_schema::Combinator;
+        self.compound(&s.subject, subject);
+        for (i, (comb, c)) in s.rest.iter().enumerate() {
+            if matches!(comb, Combinator::Next | Combinator::Later) {
+                self.siblings = true;
+                if i > 0 || !subject {
+                    self.siblings_above = true;
+                }
+            }
+            self.compound(c, false);
+        }
+    }
+
+    fn compound(&mut self, c: &css_schema::Compound, subject: bool) {
+        use css_schema::{Combinator, Pseudo};
+        self.states |= c.states;
+        for p in c.pseudo.iter().filter_map(|p| p.known()) {
+            let position = |r: &mut Reads| {
+                r.positions = true;
+                r.positions_above |= !subject;
+            };
+            match p {
+                Pseudo::FirstChild | Pseudo::FirstOfType => position(self),
+                Pseudo::LastChild | Pseudo::OnlyChild => {
+                    position(self);
+                    self.later = true;
+                }
+                Pseudo::LastOfType | Pseudo::OnlyOfType => {
+                    position(self);
+                    self.later_type = true;
+                }
+                Pseudo::NthChild(n) | Pseudo::NthOfType(n) => {
+                    position(self);
+                    self.nth_of(n, subject);
+                }
+                Pseudo::NthLastChild(n) | Pseudo::NthLastOfType(n) => {
+                    position(self);
+                    self.later_far = true;
+                    self.class_later_far |= n.of.is_some();
+                    self.nth_of(n, subject);
+                }
+                Pseudo::Empty => self.children = true,
+                Pseudo::Not(list) | Pseudo::Is(list) | Pseudo::Where(list) => {
+                    for s in list {
+                        self.selector(s, subject);
+                    }
+                }
+                Pseudo::Has(list) => {
+                    self.children = true;
+                    for rel in list {
+                        if matches!(rel.combinator, Combinator::Next | Combinator::Later) {
+                            self.siblings = true;
+                            self.siblings_above |= !subject;
+                            // `:has(+ .b)` reads the next sibling; `~`, or a sibling combinator
+                            // further in, reads past it.
+                            let far = rel.combinator == Combinator::Later
+                                || rel.selector.rest.iter().any(|(k, _)| {
+                                    matches!(k, Combinator::Next | Combinator::Later)
+                                });
+                            if far {
+                                self.later_far = true;
+                                self.class_later_far = true;
+                            } else {
+                                self.later = true;
+                                self.class_later = true;
+                            }
+                        }
+                        self.selector(&rel.selector, false);
+                    }
+                }
+                Pseudo::Part(_) | Pseudo::Attr(_) => {}
+            }
+        }
+    }
+
+    fn nth_of(&mut self, n: &css_schema::Nth, subject: bool) {
+        if let Some(list) = &n.of {
+            self.siblings = true;
+            self.siblings_above |= !subject;
+            for s in list {
+                self.selector(s, false);
+            }
+        }
+    }
+}
+
+/// The state bits rules can read on node `n` as it is now (its element and classes): which
+/// native observers its view needs (0 without a stylesheet).
+///
+/// # Safety
+///
+/// `n` is live, on this thread.
+pub(crate) unsafe fn node_states(n: *mut Node) -> u16 {
+    // SAFETY: the caller's contract.
+    let css = &unsafe { node::at(n) }.css;
+    ENGINE.with(|e| node_states_in(&mut e.borrow_mut(), css))
+}
+
+/// [`node_states`] with the engine at hand.
+pub(crate) fn node_states_in(e: &mut Engine, css: &node::CssNode) -> u16 {
+    let Some(sheet) = e.sheet.as_ref() else {
+        return 0;
+    };
+    let at = css.kind_id as usize;
+    if let Some(Some(s)) = e.kind_states.get(at) {
+        return *s;
+    }
+    let s = sheet.states_of(css.element.unwrap_or(NO_ELEMENT), &css.classes);
+    if e.kind_states.len() <= at {
+        e.kind_states.resize(at + 1, None);
+    }
+    e.kind_states[at] = Some(s);
+    s
+}
+
+/// What a run with no declarations of its own would be styled with inside the text `node`: what a text's runs
+/// are compared with (`crate::runs`).
+pub(crate) fn run_base(e: &Engine, node: &Node, inherited: &css_paint::Inherited) -> PaintList {
+    let lens = Lens::new(e.rem(), &e.units).with_em(node.css.em);
+    css_paint::compute(css_paint::NodeKind::Run, &[], inherited, &css_paint::PaintEnv { lens }).0
+}
+
+/// Every state bit the stylesheet's selectors name (0 without a stylesheet).
+pub(crate) fn sheet_states() -> u16 {
+    reads().map_or(0, |r| r.states)
+}
+
+fn reads() -> Option<Reads> {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        e.sheet.as_ref().map(|_| e.reads)
+    })
+}
+
+/// After a node's states changed (`changed`: the bits that flipped), by what the sheet's rules
+/// read of states (`css-match`'s `StateReads`).
+///
+/// # Safety
+///
+/// As [`classes_changed`].
+pub(crate) unsafe fn states_changed(n: *mut Node, changed: u16) {
+    let reads = ENGINE.with(|e| e.borrow().sheet.as_ref().map(|s| s.complex().states));
+    // SAFETY: the caller's contract.
+    unsafe {
+        // The node's own state rules are applied per node: it is always styled again.
+        mark(n, false);
+        let Some(reads) = reads else { return };
+        if changed & reads.other != 0 {
+            invalidate(n, Change::States(changed));
+        }
+        if changed & reads.has != 0 {
+            mark_has_anchors(n, true);
+        }
+    }
+}
+
+/// After a parent's children changed at `at` (the index of an inserted child, or the one a
+/// removed child had; `child` is that child): `:empty` and `:has()` can change for the parent and
+/// its ancestors; positions and sibling combinators for the children from `at` on, and before it
+/// as far as rules read later siblings (`Reads::later`); and for their subtrees when such a
+/// condition is above a selector's subject.
+///
+/// # Safety
+///
+/// As [`mark`], for the parent, its children and ancestors.
+pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut Node) {
+    // The list's sibling index is stale; selectors see a scroll view's anonymous content's
+    // children as the scroll view's, so that list is the scroll view's.
+    // SAFETY: the caller's contract.
+    let owner = match unsafe { node::at(parent) } {
+        p if p.css.anonymous && !p.parent.is_null() => p.parent,
+        _ => parent,
+    };
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.siblings.forget(parent);
+        e.siblings.forget(owner);
+        // Nothing of stacking to keep when no node has stacking state, the parent takes presses and the child left
+        // (a tree being torn down pays nothing more for it).
+        // SAFETY: the caller's contract.
+        let skip = e.stacks.is_empty() && unsafe { !node::at(parent).css.off() && node::at(child).parent != parent };
+        if !skip {
+            // SAFETY: the caller's contract.
+            unsafe { crate::stacking::children_changed(&mut e, parent, child) };
+        }
+    });
+    let Some(reads) = reads() else { return };
+    // SAFETY: the caller's contract.
+    unsafe {
+        if reads.children {
+            let mut p = parent;
+            while !p.is_null() {
+                mark(p, false);
+                p = node::at(p).parent;
+            }
+        }
+        if reads.positions || reads.siblings {
+            // Positions and `+`, `~`, `:nth-child(… of S)` read what is before a node: an
+            // insertion or removal at `at` reaches the children from `at` on. What reads the
+            // siblings after a node reaches back (see `Reads::later`).
+            let subtree = reads.positions_above || reads.siblings_above;
+            let len = node::at(parent).children.len();
+            let at = at.min(len);
+            let child_at = |i: usize| node::at(parent).children[i];
+            let from = if reads.later_far { 0 } else { at };
+            for i in from..len {
+                mark(child_at(i), subtree);
+            }
+            if from > 0 {
+                // The engine has no text nodes between elements: the previous element is the
+                // previous child.
+                if reads.later {
+                    mark(child_at(from - 1), subtree);
+                }
+                if reads.later_type {
+                    let element = node::at(child).css.element;
+                    if let Some(i) = (0..from)
+                        .rev()
+                        .find(|i| node::at(child_at(*i)).css.element == element)
+                    {
+                        mark(child_at(i), subtree);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Recomputes whether each ancestor of `n` has the focus on it or below it, and marks those
+/// whose `:focus-within` flipped.
+///
+/// # Safety
+///
+/// As [`mark`].
+pub(crate) unsafe fn focus_changed(n: *mut Node) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let mut at = n;
+        while !at.is_null() {
+            let node = node::at(at);
+            let within = u16::from(node.css.states) & State::FOCUSED != 0
+                || node.children.iter().any(|c| {
+                    let c = &node::at(*c).css;
+                    c.focus_within
+                });
+            if within != node.css.focus_within {
+                node.css.focus_within = within;
+                states_changed(at, State::FOCUS_WITHIN);
+            }
+            at = node.parent;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The restyle pass.
+
+/// What a node hands its children.
+struct Inherited {
+    /// Identifies the context below (`CssNode::style_id`): equal ids hand down equal values.
+    id: u64,
+    /// The ancestor filter of the nodes below (`MatchTree::ancestor_bloom`).
+    bloom: [u64; 4],
+    vars: Vars,
+    /// Its computed font size, in pt: the children's `em` before their own `font-size`.
+    em: f32,
+    /// Its visual inheritance (text styles, colors).
+    paint: Rc<css_paint::Inherited>,
+    /// Its custom properties or an ancestor's changed in this pass, and the stylesheet has
+    /// `style()` queries: the nodes below that read one are styled again.
+    vars_changed: bool,
+}
+
+/// Styles every node under `root` that is marked, before a layout of it.
+///
+/// # Safety
+///
+/// `root` and every node below it are live, on this thread, with no other references.
+pub(crate) unsafe fn restyle(root: *mut Node) {
+    crate::trace::span!(crate::trace::Phase::Restyle);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.sheet.is_none() {
+            return;
+        }
+        let e = &mut *e;
+        e.share.clear();
+        e.vars_compared = None;
+        e.motion.begin_pass();
+        // Above the root: the registered custom properties at their initial values (CSS
+        // Properties and Values API 1 §2.4), which the root inherits as any node does.
+        let dark = e.media.dark;
+        let vars = match &e.top_vars {
+            Some((d, vars)) if *d == dark => vars.clone(),
+            _ => {
+                let registered = e
+                    .sheet
+                    .as_ref()
+                    .map_or(&[][..], |s| &s.stylesheet().properties);
+                let vars = css_vars::compute::<CustomDecl>(None, &[], registered, dark);
+                e.top_vars = Some((dark, vars.clone()));
+                vars
+            }
+        };
+        let top = Inherited {
+            id: 0,
+            bloom: [0; 4],
+            vars,
+            em: e.rf(),
+            paint: Rc::new(css_paint::Inherited::root(e.rf())),
+            vars_changed: false,
+        };
+        // The document root first, then the tree below it: what it computes, every tree
+        // inherits; when that changed (a class on it, `font-size` for `rem`), the whole tree is
+        // styled again.
+        let doc = e.doc_root.map(|d| d as *mut Node);
+        match doc {
+            Some(d) if d != root => {
+                // SAFETY: the engine's own node, in no tree; the caller's contract for the rest.
+                let before = (unsafe { node::at(d) }.css.style_id, e.rem());
+                unsafe { walk(e, d, &top, Force::None) };
+                let node = unsafe { node::at(d) };
+                e.rem = node.css.em;
+                let here = Inherited {
+                    id: node.css.style_id,
+                    bloom: or_bloom(node.css.ancestor_bloom, node.css.own_bloom),
+                    vars: node.css.vars.clone(),
+                    em: node.css.em,
+                    paint: node
+                        .css
+                        .paint_inherited
+                        .clone()
+                        .unwrap_or_else(|| Rc::clone(&top.paint)),
+                    vars_changed: false,
+                };
+                let force = if (node.css.style_id, e.rem()) == before {
+                    Force::None
+                } else {
+                    Force::Subtree
+                };
+                unsafe { walk(e, root, &here, force) };
+            }
+            _ => {
+                // SAFETY: the caller's contract.
+                unsafe { walk(e, root, &top, Force::None) };
+                if doc == Some(root) {
+                    // SAFETY: as above.
+                    e.rem = unsafe { node::at(root) }.css.em;
+                }
+            }
+        }
+        e.reads_env |= css_values::take_env_read();
+        // SAFETY: as above.
+        unsafe {
+            crate::stacking::flush(e);
+            crate::stacking::flush_hits(e);
+            crate::runs::flush(e);
+        }
+    });
+    // SAFETY: the caller's contract.
+    unsafe {
+        deliver_queued();
+        crate::motion::reschedule();
+    }
+}
+
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn walk(e: &mut Engine, n: *mut Node, parent: &Inherited, force: Force) {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    let stale = node.css.generation != e.generation;
+    // A `style()` query reads an ancestor's custom properties, which may have changed above.
+    let due = force != Force::None
+        || stale
+        || node.css.restyle
+        || (parent.vars_changed && node.css.reads_style_queries);
+    // A whole subtree to restyle (a marked subtree, a new generation) reaches every level below;
+    // a change of what this node hands down reaches its children, which decide for theirs.
+    let subtree = force == Force::Subtree || node.css.subtree || stale;
+    // What matching rules out complex rules with (kept per node: no walk up at each match).
+    node.css.ancestor_bloom = parent.bloom;
+    let mut inherited = false;
+    let mut inheritors = false;
+    let mut vars_changed = parent.vars_changed;
+    // The node's match of a compound left of a subject that reads children changed: what such
+    // rules reach from it is styled again.
+    let mut reached = false;
+    if due {
+        let before = (node.css.computed.as_ref().map(Rc::as_ptr), node.css.order);
+        let stack_before = crate::stacking::inputs(node);
+        let vars_before = e.reads.style_queries.then(|| node.css.vars.clone());
+        // SAFETY: as above.
+        inherited = unsafe { style_one(e, n, parent) };
+        // A key frame's keyword joined or left its cascade in this style change (an animation
+        // of its layout started, or stopped): cascaded once more, with it or without. The
+        // second pass computes the same key frames at the same time and asks for no third.
+        // SAFETY: as above.
+        let again = unsafe { node::at(n) }
+            .css
+            .motion
+            .as_mut()
+            .is_some_and(|m| std::mem::take(&mut m.overrides_due));
+        if again {
+            // SAFETY: as above.
+            unsafe {
+                crate::motion::settle(&mut node::at(n).css);
+                inherited |= style_one(e, n, parent);
+                if let Some(m) = node::at(n).css.motion.as_mut() {
+                    m.overrides_due = false;
+                }
+                crate::motion::settle(&mut node::at(n).css);
+            }
+        }
+        // SAFETY: as above.
+        let node = unsafe { node::at(n) };
+        if (node.css.computed.as_ref().map(Rc::as_ptr), node.css.order) != before {
+            // SAFETY: as above.
+            inheritors = unsafe { mark_inheritors(n) };
+            // SAFETY: as above.
+            unsafe { crate::stacking::inputs_changed(e, n, stack_before) };
+        }
+        vars_changed |= vars_before.is_some_and(|v| v != node.css.vars);
+        // SAFETY: as above.
+        if unsafe { readers_changed(e, n) } && !stale {
+            reached = true;
+        }
+    }
+    let subtree = subtree || reached;
+    // SAFETY: as above.
+    let node = unsafe { node::at(n) };
+    let go_down = subtree || inherited || inheritors || node.css.below || vars_changed;
+    node.css.restyle = false;
+    node.css.subtree = false;
+    node.css.below = false;
+    node.css.generation = e.generation;
+    if !go_down {
+        return;
+    }
+    let here = Inherited {
+        id: node.css.style_id,
+        bloom: or_bloom(node.css.ancestor_bloom, node.css.own_bloom),
+        vars: node.css.vars.clone(),
+        em: node.css.em,
+        paint: node
+            .css
+            .paint_inherited
+            .clone()
+            .unwrap_or_else(|| Rc::clone(&parent.paint)),
+        vars_changed,
+    };
+    let next = if subtree {
+        Force::Subtree
+    } else if inherited {
+        Force::One
+    } else {
+        Force::None
+    };
+    for child in node.children.clone() {
+        // SAFETY: as above.
+        unsafe { walk(e, child, &here, next) };
+    }
+}
+
+/// Recomputes which of the stylesheet's reader compounds (`css_match::ComplexIndex::readers`:
+/// `.card:has(.on)` in `.card:has(.on) .title`) node `n` matches. When that changed, a rule with
+/// such a compound may now match differently below `n` or after it: its later siblings are marked
+/// with their subtrees here, and the caller restyles `n`'s subtree. Whether it changed.
+///
+/// A change inside `n`'s subtree or among its siblings marks `n` (`classes_changed`,
+/// `states_changed`, `children_changed`, by what rules read of children), so its reader compounds
+/// are matched again whenever they can change.
+///
+/// # Safety
+///
+/// As [`restyle`]; `n`'s later siblings are not walked yet in this pass.
+unsafe fn readers_changed(e: &mut Engine, n: *mut Node) -> bool {
+    let mut bits = std::mem::take(&mut e.reader_scratch);
+    let changed = {
+        let Some(sheet) = e.sheet.as_ref() else {
+            return false;
+        };
+        let readers = &sheet.complex().readers;
+        if readers.is_empty() {
+            return false;
+        }
+        let tree = Tree::with(&e.siblings, e.doc_root);
+        css_match::Matcher::new(&tree).reader_bits_into(sheet.stylesheet(), readers, n, &mut bits);
+        // SAFETY: the caller's contract.
+        let node = unsafe { node::at(n) };
+        let changed = *node.css.reader_bits != *bits;
+        if changed {
+            node.css.reader_bits = bits.as_slice().into();
+        }
+        changed
+    };
+    e.reader_scratch = bits;
+    if !changed {
+        return false;
+    }
+    let tree = Tree::with(&e.siblings, e.doc_root);
+    // Its later siblings (`.a:has(.b) ~ .x`), through a scroll view's anonymous content as
+    // selectors see it; they are walked after `n`, so the flags are enough.
+    let parent = tree.parent(n);
+    if let Some(p) = parent {
+        let kids = tree.children(p);
+        if let Some(i) = kids.iter().position(|k| *k == n) {
+            for k in &kids[i + 1..] {
+                // SAFETY: as above.
+                let s = unsafe { node::at(*k) };
+                s.css.restyle = true;
+                s.css.subtree = true;
+            }
+        }
+    }
+    true
+}
+
+/// After a node's own style changed: marks its children whose style takes a value of it
+/// (`inherit` on a property that doesn't inherit), through a scroll view's anonymous content.
+/// Whether it marked any.
+///
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn mark_inheritors(n: *mut Node) -> bool {
+    let mut any = false;
+    // SAFETY: the caller's contract.
+    for c in unsafe { node::at(n) }.children.clone() {
+        // SAFETY: as above.
+        let child = unsafe { node::at(c) };
+        if child.css.anonymous {
+            for cc in child.children.clone() {
+                // SAFETY: as above.
+                let grandchild = unsafe { node::at(cc) };
+                if grandchild.css.inherits_layout {
+                    grandchild.css.restyle = true;
+                    child.css.below = true;
+                    any = true;
+                }
+            }
+        } else if child.css.inherits_layout {
+            child.css.restyle = true;
+            any = true;
+        }
+    }
+    any
+}
+
+/// Why a node is styled again from above.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Force {
+    None,
+    /// What its parent hands down changed: this node, and below it only what that changes.
+    One,
+    /// Its whole subtree.
+    Subtree,
+}
+
+/// Computes one node's style; whether what its children inherit changed.
+///
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
+    crate::trace::count!(crate::trace::Counter::Restyled);
+    crate::trace::per_node!(crate::trace::PerNode::Restyle, n);
+    // SAFETY: the caller's contract.
+    crate::trace::kind_of!(k = unsafe { node::at(n) });
+    crate::trace::lap!(start t = crate::trace::Phase::Match, k);
+    // SAFETY: the caller's contract.
+    if unsafe { node::at(n) }.css.anonymous {
+        // SAFETY: as above.
+        return unsafe { style_anonymous(n, parent) };
+    }
+    let Some(sheet) = e.sheet.as_ref() else {
+        return false;
+    };
+    let tree = Tree::with(&e.siblings, e.doc_root);
+    // `rem`: the document root's font size, except in the document root's own values (its
+    // `font-size: 2rem` is twice the initial one).
+    let rf = if e.doc_root == Some(n as usize) { e.rf() } else { e.rem() };
+    let env = &e.media;
+    // `@container` conditions against the node's containers' boxes of the last layout and
+    // their custom properties of this pass.
+    let mut reads_style = false;
+    let (mut applying, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
+        (sheet.match_node(&mut e.cache, &tree, n, &e.bits), false)
+    } else {
+        let (styled, sized) = (&e.style_conditions, !e.containers.is_empty());
+        sheet.match_node_in(&mut e.cache, &tree, n, &e.bits, |c| {
+            reads_style |= styled.get(usize::from(c)) == Some(&true);
+            // SAFETY: the caller's contract; the ancestors were styled before the node.
+            unsafe { container_condition_holds(sheet, c, n, env, sized) }
+        })
+    };
+    crate::trace::count!(crate::trace::Counter::RulesMatched, applying.len());
+    crate::trace::lap!(t => crate::trace::Phase::Share);
+    // SAFETY: the caller's contract.
+    unsafe { node::at(n) }.css.reads_style_queries = reads_style;
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    // One of nucss's components is a CSS box, with a class or without (its `layout` prop is its inline
+    // style); a node of NitroUI's own follows NitroUI's semantics until CSS reaches it (`Node::follows_css`).
+    let css_box = node.follows_css();
+    // A node with nothing of its own (no `layout` prop, no inline paint) gets the style of an
+    // earlier node of this pass with the same rules, element and context, as browsers share
+    // styles: a list of a thousand alike cards is styled once. So does a node CSS doesn't reach
+    // (no rule, no class), whatever its props: its cascade is its parent's context alone (its
+    // `layout` prop stays its style; its inline paint is left out in `take_style`).
+    let unreached = applying.is_empty() && !css_box;
+    // The declarations of the key frames that show now, which a style in flight can't hold
+    // (`motion_layout`): such a node's cascade is its own.
+    let overrides: Vec<Decl> = node
+        .css
+        .motion
+        .as_ref()
+        .map_or_else(Vec::new, |m| m.overrides.clone());
+    // Its text metrics in flight (`motion_metrics`), which its cascade takes the same way.
+    let metrics: Vec<Decl> = node
+        .css
+        .motion
+        .as_ref()
+        .map_or_else(Vec::new, |m| m.metrics.clone());
+    let had_metrics = node
+        .css
+        .motion
+        .as_ref()
+        .is_some_and(|m| m.metric_last.is_some());
+    // A run's inline style (its component's `color`, `fontSize`, `fontWeight` props).
+    let run_inline: Vec<Decl> = if node.css.run() {
+        e.runs.inline_of(n)
+    } else {
+        Vec::new()
+    };
+    let own = !node.css.inline_paint.is_empty()
+        || node.layout_prop
+        || !overrides.is_empty()
+        || !metrics.is_empty()
+        || !run_inline.is_empty();
+    let key = (unreached || !own).then(|| ShareKey {
+        parent: parent.id,
+        element: node.css.element,
+        css_box,
+        measured: node.measure.is_some(),
+        rules: std::mem::take(&mut applying),
+    });
+    let applying: &[u32] = key.as_ref().map_or(&applying, |k| &k.rules);
+    if let Some(k) = &key
+        && let Some((id, shared)) = e.share.get(k)
+    {
+        let (id, shared) = (*id, Rc::clone(shared));
+        crate::trace::count!(crate::trace::Counter::Shared);
+        // A shared style never reads the parent's own values (see below).
+        node.css.inherits_layout = false;
+        // SAFETY: as above.
+        let inherited = unsafe { take_style(e, n, &shared, Vec::new(), id) };
+        // SAFETY: as above.
+        unsafe { take_container(e, n, &shared, reads_conditions) };
+        return inherited;
+    }
+    crate::trace::lap!(t => crate::trace::Phase::Cascade);
+    let rules = &sheet.stylesheet().rules;
+    // Normal declarations in cascade order, then `!important` ones: an important declaration
+    // beats every normal one, and among important ones an earlier layer wins, the unlayered
+    // ones lose to every layer (CSS Cascade 5 §6.4).
+    // A part's rule (`::placeholder`, `::selection`) styles that part, not the node; the
+    // engine draws no parts yet, so it applies none (the compiler warns).
+    let usable = |i: &u32| {
+        let r = &rules[*i as usize];
+        !r.starting
+            && !r.exit
+            && !r
+                .selector
+                .subject
+                .pseudo
+                .iter()
+                .any(|p| matches!(p.known(), Some(css_schema::Pseudo::Part(_))))
+    };
+    let normal: Vec<u32> = applying
+        .iter()
+        .copied()
+        .filter(usable)
+        .filter(|i| !rules[*i as usize].important)
+        .collect();
+    let mut important: Vec<u32> = applying
+        .iter()
+        .copied()
+        .filter(usable)
+        .filter(|i| rules[*i as usize].important)
+        .collect();
+    important.sort_by_key(|i| {
+        let (layer, specificity, source) = sheet.cascade_key(*i);
+        (Reverse(layer), specificity, source)
+    });
+    // Where each declaration comes from, for `revert` and `revert-layer`: the user agent's, or
+    // an author's layer in layer order. Kept only when the stylesheet has one of them.
+    let rolls_back = e.reads.rolls_back;
+    let group = |i: u32| -> css_vars::Group { 1 + u64::from(sheet.cascade_key(i).0) };
+    // Custom properties cascade as every property: the normal ones, then the important ones.
+    let customs: Vec<&CustomDecl> = if rolls_back {
+        let (customs, custom_groups): (Vec<&CustomDecl>, Vec<css_vars::Group>) = normal
+            .iter()
+            .chain(important.iter())
+            .flat_map(|i| rules[*i as usize].custom.iter().map(|c| (c, group(*i))))
+            .unzip();
+        css_vars::rollback_custom(&customs, &custom_groups)
+    } else {
+        normal
+            .iter()
+            .chain(important.iter())
+            .flat_map(|i| rules[*i as usize].custom.iter())
+            .collect()
+    };
+    crate::trace::lap!(t => crate::trace::Phase::Cascade);
+    // SAFETY: the caller's contract.
+    let reached = !applying.is_empty() || unsafe { node::at(n) }.follows_css();
+    // The element's own defaults first (a browser's UA stylesheet), for a node CSS reaches: a
+    // node nothing of CSS reaches stays exactly as NitroUI makes it.
+    // SAFETY: as above.
+    let ua = if reached {
+        ua_declarations(unsafe { node::at(n) }.css.element)
+    } else {
+        &[]
+    };
+    let mut decls: Vec<Decl> = ua.to_vec();
+    let mut groups: Vec<css_vars::Group> = Vec::new();
+    if rolls_back {
+        groups.resize(ua.len(), css_vars::USER_AGENT);
+    }
+    let rule_decls = |list: &[u32], decls: &mut Vec<Decl>, groups: &mut Vec<css_vars::Group>| {
+        for i in list {
+            let known = rules[*i as usize].decls.iter().filter_map(|d| d.known());
+            if rolls_back {
+                let g = group(*i);
+                for d in known {
+                    decls.push(d.clone());
+                    groups.push(g);
+                }
+            } else {
+                decls.extend(known.cloned());
+            }
+        }
+    };
+    // What motion puts into the cascade: above every normal declaration, below the important
+    // ones, where CSS puts animations (CSS Cascade 5 §6.1).
+    let motion_decls =
+        |list: Vec<Decl>, decls: &mut Vec<Decl>, groups: &mut Vec<css_vars::Group>| {
+            if rolls_back {
+                groups.extend(std::iter::repeat_n(css_vars::Group::MAX, list.len()));
+            }
+            decls.extend(list);
+        };
+    rule_decls(&normal, &mut decls, &mut groups);
+    // A run's inline style beats every normal declaration and loses to the important ones (CSS Cascade 5 §6.1).
+    if !run_inline.is_empty() {
+        motion_decls(run_inline, &mut decls, &mut groups);
+    }
+    motion_decls(overrides, &mut decls, &mut groups);
+    // The same cascade without the text metrics in flight: what the node's CSS says they are,
+    // which their transitions are decided on.
+    let without_metrics = (!metrics.is_empty()).then(|| {
+        let (mut d, mut g) = (decls.clone(), groups.clone());
+        rule_decls(&important, &mut d, &mut g);
+        (d, g)
+    });
+    motion_decls(metrics, &mut decls, &mut groups);
+    rule_decls(&important, &mut decls, &mut groups);
+    let decls = if rolls_back {
+        css_vars::rollback(&decls, &groups)
+    } else {
+        std::borrow::Cow::Borrowed(decls.as_slice())
+    };
+    crate::trace::lap!(t => crate::trace::Phase::Vars);
+    // The node's used color scheme, which `light-dark()` picks by (CSS Color 5) in its custom
+    // properties and its values: its own `color-scheme`, else its parent's, under the
+    // preference. A `color-scheme` read from a custom property is substituted first with the
+    // parent's scheme (`color-scheme` is computed before the colors that depend on it).
+    let registered = &sheet.stylesheet().properties;
+    let prefers = e.media.dark;
+    // No rule declares `color-scheme`: every node is in the preference (the root's `light dark`).
+    let declared_scheme = if e.reads.color_scheme {
+        decls
+            .iter()
+            .rev()
+            .find(|d| d.prop() == css_schema::StyleProp::ColorScheme)
+    } else {
+        None
+    };
+    let parent_dark = if e.reads.color_scheme {
+        css_paint::used_dark(&[], &parent.paint, prefers)
+    } else {
+        prefers
+    };
+    let dark = match declared_scheme {
+        Some(d @ Decl::Pending { .. }) => {
+            let vars = css_vars::compute(Some(&parent.vars), &customs, registered, parent_dark);
+            let own = css_vars::resolve(std::slice::from_ref(d), &vars, parent_dark);
+            css_paint::used_dark(&own.decls, &parent.paint, prefers)
+        }
+        Some(_) => css_paint::used_dark(&decls, &parent.paint, prefers),
+        None => parent_dark,
+    };
+    let vars = css_vars::compute(Some(&parent.vars), &customs, registered, dark);
+    let resolved = css_vars::resolve(&decls, &vars, dark);
+    crate::trace::lap!(t => crate::trace::Phase::Values);
+    // `css-vars` leaves two CSS-wide keywords to the caller: `inherit` on a property that
+    // doesn't inherit (the parent's computed value, below) and `initial` on one that does (its
+    // initial value; of the layout, `font-size`).
+    let wide: Vec<(css_schema::StyleProp, css_schema::CssWide)> = resolved
+        .decls
+        .iter()
+        .filter_map(|d| match d {
+            Decl::Wide(p, k) => Some((*p, *k)),
+            _ => None,
+        })
+        .collect();
+    let decls: Vec<Decl> = resolved
+        .decls
+        .iter()
+        .filter(|d| !matches!(d, Decl::Wide(..)))
+        .cloned()
+        .collect();
+    // `cq*` units: the boxes of the node's nearest containers (CSS Contain 3 §6); with no
+    // container anywhere, the small viewport (no walk up the ancestors).
+    let cq = if e.containers.is_empty() {
+        (None, None)
+    } else {
+        // SAFETY: the caller's contract; the ancestors were styled before the node.
+        unsafe { container_units(n) }
+    };
+    let _ = css_values::take_container_read();
+    let mut parent_lens = Lens::new(rf, &e.units).with_em(parent.em);
+    parent_lens.viewport.container = cq;
+    let initial_font = wide.iter().any(|(p, k)| {
+        *p == css_schema::StyleProp::FontSize && *k == css_schema::CssWide::Initial
+    });
+    let em = if initial_font {
+        rf
+    } else {
+        css_values::font_size(&decls, &parent_lens, &|_| None).unwrap_or(parent.em)
+    };
+    let mut lens = Lens::new(rf, &e.units).with_em(em);
+    lens.viewport.container = cq;
+    // `inherit` takes the parent's own computed value: such a style is the node's own.
+    let inherits_from_parent = wide
+        .iter()
+        .any(|(_, k)| *k == css_schema::CssWide::Inherit);
+
+    // The layout fields an `!important` declaration sets.
+    let important_fields = important
+        .iter()
+        .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
+        .filter_map(|d| crate::style::important_bit(d.prop()))
+        .fold(0u64, |m, b| m | (1u64 << b));
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    let computed = if applying.is_empty() && !css_box {
+        // Nothing of CSS reaches the node: its `layout` prop style stays as it is.
+        None
+    } else {
+        let base = if css_box {
+            css_values::css_initial()
+        } else {
+            nitro_default()
+        };
+        let mut style = css_values::layout_style(base, &decls, &lens, &mut e.calcs);
+        // The parent element: a scroll view's anonymous content is not one.
+        let parent_element = node.layout_parent();
+        if !parent_element.is_null() {
+            // SAFETY: as above; the parent was styled before its children.
+            let from = unsafe { node::at(parent_element) }.styled().clone();
+            for (p, k) in &wide {
+                if *k == css_schema::CssWide::Inherit {
+                    inherit(&mut style, &from, *p, &mut e.calcs);
+                }
+            }
+        }
+        // The `display` of our components' `layout` prop, an inline style as the other fields
+        // (a hidden view's `display: none` below beats it).
+        if let Some(d) = crate::style::inline_display(node.css.inline_mask)
+            && important_fields & (1u64 << crate::style::field::DISPLAY) == 0
+        {
+            style.display = d;
+        }
+        // An `!important` declaration beats the `layout` prop, a normal inline style (CSS
+        // Cascade 5 §6.1: importance before element-attached styles).
+        merge_props(
+            &mut style,
+            node.prop_style(),
+            node.css.inline_mask,
+            important_fields,
+        );
+        Some(style)
+    };
+    // A scroll view: the axes its `overflow` closes to the user, from the values as declared (the layout style has
+    // `visible` beside a scrolling axis as `hidden`, which the user can scroll and `hidden` not).
+    let locks = if node.css.element == Some(css_schema::catalog::component::SCROLL) {
+        let mut declared = css_values::declared_overflow(&decls);
+        if let Some(style) = &computed {
+            // `inherit`: the parent's computed value, as the layout has it.
+            for (p, k) in &wide {
+                if *k == css_schema::CssWide::Inherit {
+                    match p {
+                        css_schema::StyleProp::OverflowX => declared.x = style.overflow.x,
+                        css_schema::StyleProp::OverflowY => declared.y = style.overflow.y,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // The `layout` prop, the inline style.
+        let (x, y) = crate::style::inline_overflow(
+            node.prop_style(),
+            node.css.inline_mask,
+            important_fields,
+        );
+        declared.x = x.unwrap_or(declared.x);
+        declared.y = y.unwrap_or(declared.y);
+        css_values::scroll_locks(declared)
+    } else {
+        (false, false)
+    };
+    let calcs = e.calcs.take_pending();
+    crate::trace::lap!(t => crate::trace::Phase::PaintStyle);
+    // Paint: the visual properties CSS declares or the node inherits.
+    let kind = paint_kind(node);
+    let paint_env = css_paint::PaintEnv { lens };
+    let (mut list, paint_inherited) =
+        css_paint::compute(kind, &resolved.decls, &parent.paint, &paint_env);
+    // A text field's `::placeholder`: its own records, after the field's.
+    let part = (kind == css_paint::NodeKind::TextField)
+        .then(|| placeholder(sheet, applying, &vars, dark, &paint_inherited, &paint_env))
+        .flatten();
+    if let Some(v) = &part {
+        list.push((css_schema::StyleProp::Placeholder, v.clone()));
+        list.sort_by_key(|(p, _)| p.code());
+    }
+    // A run has no box: nothing of its paint waits for one.
+    let needs = if kind == css_paint::NodeKind::Run {
+        // What its rules declare that a run doesn't take, for a debug build's report.
+        let dropped: Vec<css_schema::StyleProp> = normal
+            .iter()
+            .chain(important.iter())
+            .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
+            .map(Decl::prop)
+            .filter(|p| !css_paint::RUN.contains(p) && p.kind() != css_schema::StyleKind::Unknown)
+            .collect();
+        e.runs.set_dropped(n, dropped);
+        css_paint::BoxNeeds::Nothing
+    } else {
+        css_paint::box_needs(&resolved.decls)
+    };
+    let paint_input = (needs != css_paint::BoxNeeds::Nothing).then(|| {
+        Rc::new(PaintInput {
+            kind,
+            decls: resolved.decls.to_vec(),
+            parent: (*parent.paint).clone(),
+            lens,
+            // Only the radii follow the box: after layout they go into this list.
+            before: (needs == css_paint::BoxNeeds::Radii).then(|| list.clone()),
+            part: part.clone(),
+        })
+    });
+    crate::trace::lap!(t => crate::trace::Phase::Values);
+    let mut order = css_values::order(&decls);
+    if wide
+        .iter()
+        .any(|w| *w == (css_schema::StyleProp::Order, css_schema::CssWide::Inherit))
+    {
+        // SAFETY: as above.
+        let p = unsafe { node::at(n) }.layout_parent();
+        // SAFETY: as above; the parent was styled before its children.
+        order = if p.is_null() {
+            0
+        } else {
+            unsafe { node::at(p) }.css.order
+        };
+    }
+    let mut z_index = css_values::z_index(&decls);
+    if wide.contains(&(css_schema::StyleProp::ZIndex, css_schema::CssWide::Inherit)) {
+        // SAFETY: as above.
+        let p = unsafe { node::at(n) }.parent;
+        // SAFETY: as above; the parent was styled before its children.
+        z_index = if p.is_null() {
+            None
+        } else {
+            crate::stacking::z_of(e, p)
+        };
+    }
+    // SAFETY: as above.
+    unsafe { node::at(n) }.css.inherits_layout = inherits_from_parent;
+    crate::trace::lap!(t => crate::trace::Phase::Motion);
+    // Its transitions and animations, when the stylesheet declares any at all.
+    let motion = if e.motion.sheet {
+        css_motion::Declared::of(&resolved.decls).map(Rc::new)
+    } else {
+        None
+    };
+    // The `@keyframes` of its animations, computed as its own values are.
+    let keyframes = match &motion {
+        Some(m) if !m.animations.is_empty() && e.motion.active() => {
+            // What its layout style starts from, as above: a key frame's layout values are
+            // computed as its own are.
+            let frame_base = computed.as_ref().map(|_| {
+                if css_box {
+                    css_values::css_initial()
+                } else {
+                    nitro_default()
+                }
+            });
+            Some(Rc::new(crate::motion::Keyframes::resolve(
+                sheet.stylesheet(),
+                &e.bits,
+                m,
+                &resolved.decls,
+                &vars,
+                dark,
+                kind,
+                &parent.paint,
+                lens,
+                parent.em,
+                frame_base.as_ref(),
+                &mut e.calcs,
+                paint_inherited.interpolates_keywords(),
+            )))
+        }
+        _ => None,
+    };
+    // Its text metrics as its CSS says them, for a node whose declarations can put one in
+    // motion (or that had one): from this cascade, or — with one in flight in it — from the
+    // same cascade without those.
+    let metric_target = if e.motion.active()
+        && (had_metrics || crate::motion_metrics::concerns(motion.as_deref(), keyframes.as_deref()))
+    {
+        Some(Rc::new(match &without_metrics {
+            None => crate::motion_metrics::of(&paint_inherited),
+            Some((d, g)) => {
+                let d = if rolls_back {
+                    css_vars::rollback(d, g)
+                } else {
+                    std::borrow::Cow::Borrowed(d.as_slice())
+                };
+                let plain = css_vars::resolve(&d, &vars, dark);
+                let sized: Vec<Decl> = plain
+                    .decls
+                    .iter()
+                    .filter(|d| !matches!(d, Decl::Wide(..)))
+                    .cloned()
+                    .collect();
+                let em =
+                    css_values::font_size(&sized, &parent_lens, &|_| None).unwrap_or(parent.em);
+                let mut lens = Lens::new(rf, &e.units).with_em(em);
+                lens.viewport.container = cq;
+                let env = css_paint::PaintEnv { lens };
+                crate::motion_metrics::of(
+                    &css_paint::compute(kind, &plain.decls, &parent.paint, &env).1,
+                )
+            }
+        }))
+    } else {
+        None
+    };
+    // `@starting-style` (CSS Transitions 2 §3.3): the rules inside it join the cascade for the
+    // style a node transitions from when it starts being rendered. Computed only for a node
+    // such a rule matches and that has transitions.
+    let starts = |i: &u32| {
+        let r = &rules[*i as usize];
+        r.starting
+            && !r
+                .selector
+                .subject
+                .pseudo
+                .iter()
+                .any(|p| matches!(p.known(), Some(css_schema::Pseudo::Part(_))))
+    };
+    let starting = if e.motion.active()
+        && motion.as_ref().is_some_and(|m| !m.transitions.is_empty())
+        && applying.iter().any(starts)
+    {
+        let normal = applying
+            .iter()
+            .filter(|i| (usable(i) || starts(i)) && !rules[**i as usize].important);
+        let mut important: Vec<&u32> = applying
+            .iter()
+            .filter(|i| (usable(i) || starts(i)) && rules[**i as usize].important)
+            .collect();
+        important.sort_by_key(|i| {
+            let (layer, specificity, source) = sheet.cascade_key(**i);
+            (Reverse(layer), specificity, source)
+        });
+        let decls: Vec<Decl> = ua
+            .iter()
+            .cloned()
+            .chain(
+                normal
+                    .chain(important)
+                    .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
+                    .cloned(),
+            )
+            .collect();
+        let decls = css_vars::resolve(&decls, &vars, dark).decls.into_owned();
+        let (list, _) = css_paint::compute(kind, &decls, &parent.paint, &paint_env);
+        // The layout properties the starting rules declare, each as the node's layout style
+        // would have it with them: what its layout transitions start from. A layout style is
+        // made for it only then, and only to read them out of (its `calc()`s go at once).
+        let mut layout_props: Vec<css_schema::StyleProp> = Vec::new();
+        if computed.is_some() {
+            for d in applying
+                .iter()
+                .filter(|i| starts(i))
+                .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
+            {
+                let p = d.prop();
+                if css_motion::interp::is_layout(p) && !layout_props.contains(&p) {
+                    layout_props.push(p);
+                }
+            }
+        }
+        let layout: PaintList = if layout_props.is_empty() {
+            Vec::new()
+        } else {
+            let base = if css_box {
+                css_values::css_initial()
+            } else {
+                nitro_default()
+            };
+            let plain: Vec<Decl> = decls
+                .iter()
+                .filter(|d| !matches!(d, Decl::Wide(..)))
+                .cloned()
+                .collect();
+            let style = css_values::layout_style(base, &plain, &lens, &mut e.calcs);
+            let values = layout_props
+                .iter()
+                .map(|p| (*p, crate::motion_layout::get(&style, *p, &e.calcs, paint_inherited.interpolates_keywords())))
+                .filter(|(_, v)| *v != css_paint::StyleValue::Null)
+                .collect();
+            let made = e.calcs.take_pending();
+            e.calcs.release(made);
+            values
+        };
+        Some(Rc::new(Starting {
+            list,
+            layout,
+            input: PaintInput {
+                kind,
+                decls,
+                parent: (*parent.paint).clone(),
+                lens,
+                before: None,
+                part: None,
+            },
+        }))
+    } else {
+        None
+    };
+    crate::trace::lap!(t => crate::trace::Phase::Values);
+    let reads_units = css_values::take_container_read();
+    let (container, container_names) = container_of(&decls, &wide, unsafe { node::at(n) });
+    let cascaded = Rc::new(Cascaded {
+        computed: computed.map(Rc::new),
+        vars,
+        em,
+        list,
+        paint_inherited: Rc::new(paint_inherited),
+        paint_input,
+        order,
+        z_index,
+        contents: css_values::is_contents(&decls),
+        contains_oof: css_values::contains_out_of_flow(&decls),
+        locks,
+        motion,
+        keyframes,
+        starting,
+        important: important_fields,
+        metrics: metric_target,
+        container,
+        container_names,
+        reads_units,
+    });
+    let id = e.next_style_id;
+    e.next_style_id += 1;
+    // A `calc()` handle belongs to one node; `inherit` reads the parent's own style; `cq*` units
+    // read the node's own containers, which nodes of one parent context needn't share.
+    if let Some(k) = key
+        && calcs.is_empty()
+        && !inherits_from_parent
+        && !reads_units
+    {
+        e.share.insert(k, (id, Rc::clone(&cascaded)));
+    }
+    // SAFETY: as above.
+    let inherited = unsafe { take_style(e, n, &cascaded, calcs, id) };
+    // SAFETY: as above.
+    unsafe { take_container(e, n, &cascaded, reads_conditions) };
+    inherited
+}
+
+/// What the cascade gives a node from its matched rules and its parent's context alone, which
+/// nodes with the same of both share (`ShareKey`).
+#[derive(Debug)]
+struct Cascaded {
+    /// Its layout style from CSS (`None`: nothing of CSS reaches it).
+    computed: Option<Rc<taffy::Style>>,
+    vars: Vars,
+    em: f32,
+    /// Its visual properties, inline paint not yet left out.
+    list: PaintList,
+    paint_inherited: Rc<css_paint::Inherited>,
+    /// What computing its paint in its box needs, when its paint depends on the box.
+    paint_input: Option<Rc<PaintInput>>,
+    order: i32,
+    /// Its computed `z-index` (`None`: `auto`).
+    z_index: Option<i32>,
+    /// Its computed `display` is `contents`.
+    contents: bool,
+    /// It contains its out-of-flow descendants, `fixed` ones too (`css_values::contains_out_of_flow`).
+    contains_oof: bool,
+    /// A scroll view: its `overflow` closes its x / y axis to the user (`css_values::scroll_locks`).
+    locks: (bool, bool),
+    /// Its `transition-*` and `animation-*` declarations, when they can run anything.
+    motion: Option<Rc<css_motion::Declared>>,
+    /// The `@keyframes` of its animations, when it has any and a host plays them.
+    keyframes: Option<Rc<crate::motion::Keyframes>>,
+    /// Its style with the `@starting-style` rules that match it applied, when some do and it
+    /// has transitions: what it transitions from when it starts being rendered.
+    starting: Option<Rc<Starting>>,
+    /// The layout fields an `!important` declaration of it sets (`style::field` bits).
+    important: u64,
+    /// Its computed `font-size`, `line-height` and `letter-spacing` as its CSS says them, when
+    /// its declarations can put one in motion (`motion_metrics`).
+    metrics: Option<Rc<crate::motion_metrics::Metrics>>,
+    /// Its computed `container-type` and `container-name`.
+    container: css_schema::ContainerType,
+    container_names: Vec<String>,
+    /// Its values read `cq*` units.
+    reads_units: bool,
+}
+
+/// A node's visual styles with its `@starting-style` rules applied.
+#[derive(Debug)]
+pub(crate) struct Starting {
+    /// Computed without the node's box.
+    list: PaintList,
+    /// The layout properties its starting rules declare, with the values that interpolate
+    /// (`motion_layout`): what its layout transitions start from.
+    layout: PaintList,
+    /// What computing them in the box needs.
+    input: PaintInput,
+}
+
+/// What a shared style comes from: the parent's context (`Inherited::id`), the node's matched
+/// rules (in cascade order, with its states and position already decided by matching), its
+/// element, whether it is a CSS box (CSS initial or NitroUI's defaults) and whether it is
+/// measured (a text's paint).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ShareKey {
+    parent: u64,
+    element: Option<css_schema::ComponentId>,
+    css_box: bool,
+    measured: bool,
+    rules: Vec<u32>,
+}
+
+/// Gives a node a cascaded style: its layout style, its paint changes, its order, what it hands
+/// its children. Whether what its children inherit changed.
+///
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn take_style(
+    e: &mut Engine,
+    n: *mut Node,
+    cascaded: &Cascaded,
+    calcs: Vec<u32>,
+    id: u64,
+) -> bool {
+    // SAFETY: the caller's contract.
+    crate::trace::kind_of!(k = unsafe { node::at(n) });
+    crate::trace::span!(crate::trace::Phase::TakeStyle, k);
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    // The `calc()`s of the style it had are released at the end: a layout transition reads
+    // the values it starts from out of them (`motion_layout::changed`).
+    let old_calcs = std::mem::replace(&mut node.css.calcs, calcs);
+    // A `calc-size()` is measured for the node it lays out (`layout::measure_sizes`).
+    e.calcs.claim(&node.css.calcs, n as usize);
+    // The list as it is, unless the node's inline paint takes some of it.
+    let own;
+    let none = PaintList::new();
+    let list: &PaintList = if cascaded.contents && node.measure.is_none() && !node.parent.is_null() {
+        // `display: contents` draws no box (CSS Display 3 §2.5); its children inherit as before.
+        &none
+    } else if node.css.inline_paint.is_empty() {
+        &cascaded.list
+    } else {
+        let mut l = cascaded.list.clone();
+        without_inline(&mut l, &node.css.inline_paint);
+        own = l;
+        &own
+    };
+    // A node styled for the first time has no before-change style: nothing transitions.
+    let first = node.css.paint_inherited.is_none();
+    // Motion: only for a node whose rules declare some, or that has some running, and only
+    // when a host plays it. Every other node goes on as before.
+    if e.motion.active()
+        && !node.css.values_only()
+        && (cascaded.motion.is_some() || node.css.motion.is_some())
+    {
+        crate::motion::set_declared(&mut node.css, cascaded.motion.as_ref());
+    }
+    let moves = node.css.motion.is_some() && e.motion.active();
+    // The style it is laid out with: its own, or — leaving with a `display` transition — its
+    // own with the display it had, for the transition's time.
+    let is_none = |s: Option<&taffy::Style>| s.is_some_and(|s| s.display == taffy::Display::None);
+    let was_hidden = is_none(node.css.computed.as_deref());
+    let target = if moves {
+        let current = node.css.computed.clone();
+        crate::motion::display_held(
+            &mut e.motion,
+            &mut node.css,
+            n,
+            current.as_deref(),
+            cascaded.computed.clone(),
+        )
+    } else {
+        cascaded.computed.clone()
+    };
+    let hidden = is_none(target.as_deref());
+    // A node that starts being rendered has no before-change style: nothing transitions, but
+    // from its `@starting-style` values.
+    let entering = first || (was_hidden && !hidden);
+    if moves {
+        crate::motion::set_hidden(&mut e.motion, &mut node.css, n, hidden);
+    }
+    let moves = node.css.motion.is_some() && e.motion.active();
+    let paint_inherited_changed = match &node.css.paint_inherited {
+        Some(p) => !Rc::ptr_eq(p, &cascaded.paint_inherited) && **p != *cascaded.paint_inherited,
+        None => true,
+    };
+    if paint_inherited_changed {
+        let off_before = crate::stacking::self_off(node);
+        node.css.paint_inherited = Some(Rc::clone(&cascaded.paint_inherited));
+        if node.css.has_runs() {
+            // What its runs differ from changed.
+            crate::runs::changed(e, n);
+        }
+        node.css.set(node::CssNode::NOWRAP, cascaded.paint_inherited.nowrap());
+        crate::stacking::compute_off(node);
+        // SAFETY: as above.
+        unsafe { crate::stacking::off_changed(e, n, off_before) };
+    }
+    let whole = cascaded.paint_input.is_none();
+    let changes = match &cascaded.paint_input {
+        None => {
+            node.css.paint_input = None;
+            css_paint::diff(&node.css.paint, list)
+        }
+        Some(input) => {
+            // The rest waits for the layout, which gives the box; what sizes a text goes now.
+            let old = node.css.paint_input.replace(Rc::clone(input));
+            // What the box paint came from before this style change (the earliest since the
+            // last box paint), for a node with motion: only what the change changed transitions.
+            if let Some(m) = node.css.motion.as_mut() {
+                if m.input_before.is_none() {
+                    m.input_before = old;
+                }
+                m.first_box |= entering;
+                if entering {
+                    m.enter = cascaded.starting.clone();
+                }
+            }
+            node.css.paint_box_due = true;
+            // SAFETY: as above.
+            unsafe { node::touch(n) };
+            let text = |l: &PaintList| -> PaintList {
+                l.iter()
+                    .filter(|(p, _)| css_paint::affects_text_size(*p))
+                    .cloned()
+                    .collect()
+            };
+            css_paint::diff(&text(&node.css.paint), &text(list))
+        }
+    };
+    if moves && entering && whole && cascaded.starting.is_some() && !hidden {
+        // Its transitions from its `@starting-style` values, with its paint.
+        let start = cascaded.starting.as_ref().map_or(&[][..], |s| &s.list[..]);
+        let extra = crate::motion::entered(
+            &mut e.motion,
+            &mut node.css,
+            cascaded.motion.as_ref(),
+            start,
+            list,
+        );
+        let mut all = changes;
+        for (p, v) in extra {
+            if !all.iter().any(|(q, _)| *q == p) {
+                all.push((p, v));
+            }
+        }
+        if node.measure.is_some() && all.iter().any(|(p, _)| css_paint::affects_text_size(*p)) {
+            // SAFETY: as above.
+            unsafe { node::mark_dirty(n) };
+        }
+        if !all.is_empty() {
+            queue(e, n, all);
+        }
+    } else if moves && !entering {
+        let before = std::mem::take(&mut node.css.paint);
+        let now = crate::motion::style_changed(
+            &mut e.motion,
+            &mut node.css,
+            n,
+            cascaded.motion.as_ref(),
+            &before,
+            changes.clone(),
+            whole,
+        );
+        node.css.paint = before;
+        if node.measure.is_some() && now.iter().any(|(p, _)| css_paint::affects_text_size(*p)) {
+            // SAFETY: as above.
+            unsafe { node::mark_dirty(n) };
+        }
+        queue_decided(e, n, &changes, now);
+    } else if !changes.is_empty() {
+        if node.measure.is_some()
+            && changes
+                .iter()
+                .any(|(p, _)| css_paint::affects_text_size(*p))
+        {
+            // SAFETY: as above.
+            unsafe { node::mark_dirty(n) };
+        }
+        queue(e, n, changes);
+    }
+    // Its keyframe animations: a first style starts them too.
+    if moves {
+        if crate::motion::animations_changed(
+            &mut e.motion,
+            &mut node.css,
+            n,
+            cascaded.keyframes.as_ref(),
+        ) {
+            // SAFETY: as above.
+            unsafe { node::touch(n) };
+        }
+        if crate::motion::has_records(&node.css) {
+            queue_once(e, n);
+        }
+    }
+    // SAFETY: as above.
+    unsafe { crate::stacking::set_z(e, n, cascaded.z_index) };
+    // SAFETY: as above.
+    let node = unsafe { node::at(n) };
+    if cascaded.order != node.css.order {
+        node.css.order = cascaded.order;
+        // `order` orders an item's painting too.
+        crate::stacking::mark(e, node.parent);
+        if !node.parent.is_null() {
+            // The parent's layout children sorted again; a `display: contents` parent's are its own parent's.
+            // SAFETY: as above.
+            unsafe { node::relist(node.parent) };
+        }
+    }
+    let vars = &cascaded.vars;
+    let inherited_changed = !same_vars(e, vars, &node.css.vars)
+        || cascaded.em != node.css.em
+        || paint_inherited_changed;
+    node.css.vars = vars.clone();
+    node.css.em = cascaded.em;
+    // An id stands for the values handed down, which never change under it: a node that hands
+    // down what it did keeps its id, so its children aren't styled again for nothing.
+    if inherited_changed {
+        node.css.style_id = id;
+    }
+    // Its layout properties that transition: laid out in flight (`motion_layout`).
+    let target = if moves {
+        let scale = node.scale;
+        crate::motion_layout::changed(
+            &mut e.motion,
+            &mut e.calcs,
+            &mut node.css,
+            n,
+            entering,
+            // A node that starts being rendered transitions from its `@starting-style`.
+            cascaded
+                .starting
+                .as_ref()
+                .map(|s| &s.layout[..])
+                .filter(|l| entering && !hidden && !l.is_empty()),
+            target,
+            scale,
+            cascaded.important,
+        )
+    } else {
+        target
+    };
+    e.calcs.release(old_calcs);
+    // Its text metrics that transition or animate: stepped through its cascade.
+    if moves {
+        crate::motion_metrics::changed(
+            &mut e.motion,
+            &mut node.css,
+            n,
+            entering || hidden,
+            cascaded.metrics.as_ref(),
+        );
+    }
+    // `display: contents`: no box of its own (`crate::node::Node::layout_children`). Where CSS makes it something else:
+    // `none` on a replaced element or a form control (an image, a text field; CSS Display 3 §2.5), a box of its own on
+    // a text (its text would be an anonymous box of the parent: for one text leaf, the same box), a scroll view and the
+    // root (a departure for the scroll view; the root is `block` in CSS).
+    let element = node.css.element;
+    let replaced = element == Some(css_schema::catalog::component::IMAGE)
+        || element == Some(css_schema::catalog::component::TEXT_FIELD);
+    let target = match target {
+        Some(t) if cascaded.contents && replaced => {
+            let mut none = (*t).clone();
+            none.display = taffy::Display::None;
+            Some(Rc::new(none))
+        }
+        t => t,
+    };
+    let contents = cascaded.contents
+        && !replaced
+        && !node.parent.is_null()
+        && node.measure.is_none()
+        && element != Some(css_schema::catalog::component::SCROLL);
+    if cascaded.contains_oof != node.css.contains_oof() {
+        node.css.set(crate::node::CssNode::CONTAINS_OOF, cascaded.contains_oof);
+        // Its out-of-flow descendants are laid out against it, or no more.
+        // SAFETY: as above.
+        unsafe { node::mark_dirty(n) };
+    }
+    if cascaded.locks != node.css.locks() {
+        node.css.set(crate::node::CssNode::LOCK_X, cascaded.locks.0);
+        node.css.set(crate::node::CssNode::LOCK_Y, cascaded.locks.1);
+        // Its content's frame follows (`apply.rs`), also when the layout is the same: to the layout `hidden` and
+        // `visible` beside a scrolling axis are one value.
+        // SAFETY: as above.
+        unsafe { node::touch(n) };
+    }
+    if contents != node.css.contents() {
+        let off_before = crate::stacking::self_off(node);
+        node.css.set(crate::node::CssNode::CONTENTS, contents);
+        crate::stacking::compute_off(node);
+        // SAFETY: as above.
+        unsafe {
+            node::relist(node.parent);
+            crate::stacking::off_changed(e, n, off_before);
+        }
+        crate::stacking::mark(e, node.parent);
+    }
+    // SAFETY: as above.
+    let node = unsafe { node::at(n) };
+    let same = match (&target, &node.css.computed) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+        (None, None) => true,
+        _ => false,
+    };
+    if !same {
+        node.css.computed = target;
+        // SAFETY: as above.
+        unsafe {
+            node::mark_dirty(n);
+            node::refresh(n);
+            for c in node::at(n).layout_children().to_vec() {
+                node::refresh(c);
+            }
+        }
+    }
+    inherited_changed
+}
+
+/// Whether two custom property maps have the same values; a pair of maps compared already in
+/// this pass is not compared again.
+fn same_vars(e: &mut Engine, new: &Vars, old: &Vars) -> bool {
+    if new.ptr_eq(old) {
+        return true;
+    }
+    if let Some((a, b, same)) = &e.vars_compared
+        && a.ptr_eq(new)
+        && b.ptr_eq(old)
+    {
+        return *same;
+    }
+    let same = new == old;
+    e.vars_compared = Some((new.clone(), old.clone(), same));
+    same
+}
+
+/// The declarations an element starts with, before the author's (CSS Cascade 5 §6.1: the user
+/// agent origin), as a browser's UA stylesheet gives them: a scroll view is a scroll container
+/// (`overflow: auto`), an image clips its picture to its box (HTML's `img { overflow: clip }`).
+fn ua_declarations(element: Option<css_schema::ComponentId>) -> &'static [Decl] {
+    use css_schema::Overflow;
+    use css_schema::catalog::component;
+    const SCROLL: &[Decl] = &[
+        Decl::Overflow(Overflow::Scroll),
+        Decl::OverflowY(Overflow::Scroll),
+    ];
+    const IMAGE: &[Decl] = &[
+        Decl::Overflow(Overflow::Clip),
+        Decl::OverflowY(Overflow::Clip),
+    ];
+    match element {
+        Some(c) if c == component::SCROLL => SCROLL,
+        Some(c) if c == component::IMAGE => IMAGE,
+        _ => &[],
+    }
+}
+
+/// A scroll view's anonymous content: no element, so no rule reaches it, and no box of its own
+/// in the layout (see `Node::layout_children`); the scroll view's inheritance passes through.
+///
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn style_anonymous(n: *mut Node, parent: &Inherited) -> bool {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    let inherited_changed = !(parent.vars.ptr_eq(&node.css.vars) || parent.vars == node.css.vars)
+        || parent.em != node.css.em
+        || match &node.css.paint_inherited {
+            Some(p) => !Rc::ptr_eq(p, &parent.paint) && **p != *parent.paint,
+            None => true,
+        };
+    node.css.vars = parent.vars.clone();
+    node.css.em = parent.em;
+    node.css.paint_inherited = Some(Rc::clone(&parent.paint));
+    node.css.set(node::CssNode::NOWRAP, parent.paint.nowrap());
+    crate::stacking::compute_off(node);
+    node.css.style_id = parent.id;
+    inherited_changed
+}
+
+/// `inherit` on a layout property that doesn't inherit: the parent's computed value
+/// (CSS Cascade 4 §7.3.2). A percentage stays a percentage, of this node's containing block; a
+/// `calc()` gets a handle of its own (a handle belongs to one node, see `Cascaded`). `order` is
+/// not in the Taffy style: see [`style_one`].
+fn inherit(
+    style: &mut taffy::Style,
+    parent: &taffy::Style,
+    prop: css_schema::StyleProp,
+    calcs: &mut Calcs,
+) {
+    use css_schema::StyleProp as P;
+    use taffy::{CompactLength, Dimension, LengthPercentage, LengthPercentageAuto};
+    let mut own = |c: CompactLength| -> CompactLength {
+        if !c.has_calc() {
+            return c;
+        }
+        let Some(e) = calcs.expr(c.calc_value()).cloned() else {
+            return c;
+        };
+        let h = calcs.add(e);
+        if c.is_fit_content_calc() {
+            CompactLength::fit_content_calc(h)
+        } else {
+            CompactLength::calc(h)
+        }
+    };
+    // SAFETY (each `from_raw`): the value comes from the same type's `into_raw`, with only its
+    // calc handle replaced by another of the same kind.
+    macro_rules! dim {
+        ($v:expr) => {
+            unsafe { Dimension::from_raw(own($v.into_raw())) }
+        };
+    }
+    macro_rules! lp {
+        ($v:expr) => {
+            unsafe { LengthPercentage::from_raw(own($v.into_raw())) }
+        };
+    }
+    macro_rules! lpa {
+        ($v:expr) => {
+            unsafe { LengthPercentageAuto::from_raw(own($v.into_raw())) }
+        };
+    }
+    match prop {
+        P::Display => style.display = parent.display,
+        P::Position => style.position = parent.position,
+        P::FlexDirection => style.flex_direction = parent.flex_direction,
+        P::FlexWrap => style.flex_wrap = parent.flex_wrap,
+        P::JustifyContent => style.justify_content = parent.justify_content,
+        P::AlignItems => style.align_items = parent.align_items,
+        P::AlignSelf => style.align_self = parent.align_self,
+        P::AlignContent => style.align_content = parent.align_content,
+        P::JustifyItems => style.justify_items = parent.justify_items,
+        P::JustifySelf => style.justify_self = parent.justify_self,
+        P::FlexGrow => style.flex_grow = parent.flex_grow,
+        P::FlexShrink => style.flex_shrink = parent.flex_shrink,
+        P::FlexBasis => style.flex_basis = dim!(parent.flex_basis),
+        P::RowGap => style.gap.height = lp!(parent.gap.height),
+        P::ColumnGap => style.gap.width = lp!(parent.gap.width),
+        P::Width => style.size.width = dim!(parent.size.width),
+        P::Height => style.size.height = dim!(parent.size.height),
+        P::MinWidth => style.min_size.width = lpa!(parent.min_size.width),
+        P::MinHeight => style.min_size.height = lpa!(parent.min_size.height),
+        P::MaxWidth => style.max_size.width = lpa!(parent.max_size.width),
+        P::MaxHeight => style.max_size.height = lpa!(parent.max_size.height),
+        P::AspectRatio => style.aspect_ratio = parent.aspect_ratio,
+        P::PaddingTop => style.padding.top = lp!(parent.padding.top),
+        P::PaddingRight => style.padding.right = lp!(parent.padding.right),
+        P::PaddingBottom => style.padding.bottom = lp!(parent.padding.bottom),
+        P::PaddingLeft => style.padding.left = lp!(parent.padding.left),
+        P::MarginTop => style.margin.top = lpa!(parent.margin.top),
+        P::MarginRight => style.margin.right = lpa!(parent.margin.right),
+        P::MarginBottom => style.margin.bottom = lpa!(parent.margin.bottom),
+        P::MarginLeft => style.margin.left = lpa!(parent.margin.left),
+        P::Top => style.inset.top = lpa!(parent.inset.top),
+        P::Right => style.inset.right = lpa!(parent.inset.right),
+        P::Bottom => style.inset.bottom = lpa!(parent.inset.bottom),
+        P::Left => style.inset.left = lpa!(parent.inset.left),
+        P::OverflowX => style.overflow.x = parent.overflow.x,
+        P::OverflowY => style.overflow.y = parent.overflow.y,
+        P::BorderTopWidth => style.border.top = parent.border.top,
+        P::BorderRightWidth => style.border.right = parent.border.right,
+        P::BorderBottomWidth => style.border.bottom = parent.border.bottom,
+        P::BorderLeftWidth => style.border.left = parent.border.left,
+        P::BoxSizing => style.box_sizing = parent.box_sizing,
+        P::GridTemplateColumns => {
+            style.grid_template_columns = parent.grid_template_columns.clone();
+            style.grid_template_column_names = parent.grid_template_column_names.clone();
+            own_tracks(&mut style.grid_template_columns, &mut own);
+        }
+        P::GridTemplateRows => {
+            style.grid_template_rows = parent.grid_template_rows.clone();
+            style.grid_template_row_names = parent.grid_template_row_names.clone();
+            own_tracks(&mut style.grid_template_rows, &mut own);
+        }
+        P::GridTemplateAreas => style.grid_template_areas = parent.grid_template_areas.clone(),
+        P::GridAutoRows => {
+            style.grid_auto_rows = parent.grid_auto_rows.clone();
+            for t in &mut style.grid_auto_rows {
+                own_track(t, &mut own);
+            }
+        }
+        P::GridAutoColumns => {
+            style.grid_auto_columns = parent.grid_auto_columns.clone();
+            for t in &mut style.grid_auto_columns {
+                own_track(t, &mut own);
+            }
+        }
+        P::GridAutoFlow => style.grid_auto_flow = parent.grid_auto_flow,
+        P::GridColumnStart => style.grid_column.start = parent.grid_column.start.clone(),
+        P::GridColumnEnd => style.grid_column.end = parent.grid_column.end.clone(),
+        P::GridRowStart => style.grid_row.start = parent.grid_row.start.clone(),
+        P::GridRowEnd => style.grid_row.end = parent.grid_row.end.clone(),
+        _ => {
+            // A layout property this engine reads from elsewhere (`order`, `container-*`), or a
+            // visual one (painting): nothing to inherit into the layout style.
+        }
+    }
+}
+
+/// A grid template's tracks with their `calc()` handles made the node's own.
+fn own_tracks(
+    tracks: &mut [taffy::GridTemplateComponent<String>],
+    own: &mut impl FnMut(taffy::CompactLength) -> taffy::CompactLength,
+) {
+    for c in tracks {
+        match c {
+            taffy::GridTemplateComponent::Single(t) => own_track(t, own),
+            taffy::GridTemplateComponent::Repeat(r) => {
+                for t in &mut r.tracks {
+                    own_track(t, own);
+                }
+            }
+        }
+    }
+}
+
+/// A track with its `calc()` handles made the node's own.
+fn own_track(
+    t: &mut taffy::TrackSizingFunction,
+    own: &mut impl FnMut(taffy::CompactLength) -> taffy::CompactLength,
+) {
+    // SAFETY: as in `inherit`.
+    unsafe {
+        t.min = taffy::MinTrackSizingFunction::from_raw(own(t.min.into_raw()));
+        t.max = taffy::MaxTrackSizingFunction::from_raw(own(t.max.into_raw()));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Paint delivery.
+
+/// What computing a node's paint in its laid-out box needs (`css_paint::compute_in_box`).
+#[derive(Clone, Debug)]
+pub(crate) struct PaintInput {
+    kind: css_paint::NodeKind,
+    decls: Vec<Decl>,
+    parent: css_paint::Inherited,
+    lens: Lens,
+    /// When only the radii need the box (`css_paint::BoxNeeds::Radii`): the paint computed
+    /// before layout, which the used radii complete (`css_paint::with_radii_for_size`).
+    before: Option<PaintList>,
+    /// A text field's `::placeholder` records (style 194), which don't depend on the box.
+    part: Option<css_paint::StyleValue>,
+}
+
+impl PaintInput {
+    /// The declaration that gives `prop` its value: the last one of it.
+    fn declared(&self, prop: css_schema::StyleProp) -> Option<&Decl> {
+        self.decls.iter().rev().find(|d| d.prop() == prop)
+    }
+
+    /// Whether everything a declaration is computed against is the same: the font size and
+    /// the units' environment, the node's kind and what it inherits.
+    fn context_eq(&self, other: &PaintInput) -> bool {
+        self.kind == other.kind && self.lens == other.lens && self.parent == other.parent
+    }
+}
+
+/// The paint kind of a node: its element, or a text for one of NitroUI's measured views.
+/// The records of a text field's `::placeholder` (CSS Pseudo 4 §4.5): the field's part rules in
+/// cascade order, with the properties the part takes (`StylePart::takes`), computed against the
+/// field's own values (the part inherits from it). Only what those rules declare: the platform's
+/// placeholder keeps its own look otherwise (its gray, not the field's color). `None` for none.
+fn placeholder(
+    sheet: &Sheet,
+    applying: &[u32],
+    vars: &Vars,
+    dark: bool,
+    field: &css_paint::Inherited,
+    env: &css_paint::PaintEnv,
+) -> Option<css_paint::StyleValue> {
+    use css_schema::StylePart;
+    let rules = &sheet.stylesheet().rules;
+    let of_part = |i: &&u32| {
+        let r = &rules[**i as usize];
+        !r.starting
+            && !r.exit
+            && r.selector.subject.pseudo.iter().any(|p| {
+                matches!(p.known(), Some(css_schema::Pseudo::Part(StylePart::Placeholder)))
+            })
+    };
+    let mut parts: Vec<&u32> = applying.iter().filter(of_part).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    // Normal declarations in cascade order, then the important ones (as a node's).
+    let (normal, mut important): (Vec<&u32>, Vec<&u32>) =
+        parts.drain(..).partition(|i| !rules[**i as usize].important);
+    important.sort_by_key(|i| {
+        let (layer, specificity, source) = sheet.cascade_key(**i);
+        (Reverse(layer), specificity, source)
+    });
+    let decls: Vec<Decl> = normal
+        .into_iter()
+        .chain(important)
+        .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
+        .filter(|d| StylePart::Placeholder.takes(d.prop()))
+        .cloned()
+        .collect();
+    if decls.is_empty() {
+        return None;
+    }
+    let declared: Vec<css_schema::StyleProp> = decls.iter().map(Decl::prop).collect();
+    let resolved = css_vars::resolve(&decls, vars, dark);
+    let (list, _) = css_paint::compute(css_paint::NodeKind::Text, &resolved.decls, field, env);
+    let own: Vec<_> = list.into_iter().filter(|(p, _)| declared.contains(p)).collect();
+    (!own.is_empty()).then(|| css_paint::StyleValue::Records(own.into()))
+}
+
+fn paint_kind(node: &Node) -> css_paint::NodeKind {
+    use css_schema::catalog::component;
+    match node.css.element {
+        Some(c) if c == component::TEXT && node.css.run() => css_paint::NodeKind::Run,
+        Some(c) if c == component::TEXT => css_paint::NodeKind::Text,
+        Some(c) if c == component::TEXT_FIELD => css_paint::NodeKind::TextField,
+        Some(c) if c == component::SCROLL => css_paint::NodeKind::Scroll,
+        Some(c) if c == component::IMAGE => css_paint::NodeKind::Image,
+        Some(_) => css_paint::NodeKind::Box,
+        None if node.measure.is_some() => css_paint::NodeKind::Text,
+        None => css_paint::NodeKind::Box,
+    }
+}
+
+/// Leaves out the properties the node's inline paint sets: they are NitroUI's.
+fn without_inline(list: &mut PaintList, inline: &[css_schema::StyleProp]) {
+    if !inline.is_empty() {
+        list.retain(|(p, _)| !inline.contains(p));
+    }
+}
+
+/// Folds changes into a list: a `Null` removes the property.
+fn fold(list: &mut PaintList, changes: &[(css_schema::StyleProp, css_paint::StyleValue)]) {
+    for (p, v) in changes {
+        list.retain(|(q, _)| q != p);
+        if *v != css_paint::StyleValue::Null {
+            list.push((*p, v.clone()));
+        }
+    }
+    list.sort_by_key(|(p, _)| p.code());
+}
+
+/// Queues changes for a node: they update what the node was sent and wait for delivery.
+fn queue(e: &mut Engine, n: *mut Node, changes: PaintList) {
+    // SAFETY: the restyle pass's contract.
+    let css = &mut unsafe { node::at(n) }.css;
+    fold(&mut css.paint, &changes);
+    // A run's styles go out in its text's runs; a text's own styles are what its runs differ from.
+    if css.bits & (node::CssNode::RUN | node::CssNode::RUNS) != 0 {
+        crate::runs::changed(e, n);
+    }
+    if css.values_only() {
+        return;
+    }
+    if css.paint_pending.is_empty() {
+        e.paint_queue.push(n);
+    }
+    for (p, v) in changes {
+        css.paint_pending.retain(|(q, _)| *q != p);
+        css.paint_pending.push((p, v));
+    }
+}
+
+/// Queues a value the engine computes from the tree rather than from the node's declarations (its
+/// place among its siblings, how it takes presses): it is not part of `paint`, which the node's own
+/// styles are diffed against, so no restyle resets it.
+pub(crate) fn queue_engine_value(
+    e: &mut Engine,
+    n: *mut Node,
+    p: css_schema::StyleProp,
+    v: css_paint::StyleValue,
+) {
+    // SAFETY: the caller's contract: a live node of this thread.
+    let css = &mut unsafe { node::at(n) }.css;
+    if css.values_only() {
+        return;
+    }
+    // On the queue already: with pending paint, or for its motion records (`queue_once`).
+    let queued = css.motion.as_ref().is_some_and(|m| m.queued);
+    if css.paint_pending.is_empty() && !queued {
+        e.paint_queue.push(n);
+    }
+    css.paint_pending.retain(|(q, _)| *q != p);
+    css.paint_pending.push((p, v));
+}
+
+/// Puts a node with motion state on the paint queue, unless it is there: for its pending paint
+/// (`queue`), or since the queue last went out (`NodeMotion::queued`; its records alone don't
+/// show in its pending paint). The queue is never searched for it.
+fn queue_once(e: &mut Engine, n: *mut Node) {
+    // SAFETY: the restyle pass's contract.
+    let css = &mut unsafe { node::at(n) }.css;
+    if css.values_only() {
+        return;
+    }
+    let queued = match css.motion.as_mut() {
+        Some(m) => std::mem::replace(&mut m.queued, true),
+        None => false,
+    };
+    if css.paint_pending.is_empty() && !queued {
+        e.paint_queue.push(n);
+    }
+}
+
+/// Queues the changes of a style change that motion decided on: all of `changes` are what the
+/// node's styles are now, `now` of them go to the painter (the others are held by a
+/// transition), and the node is delivered even with nothing to paint when it has motion
+/// records.
+fn queue_decided(e: &mut Engine, n: *mut Node, changes: &PaintList, now: PaintList) {
+    // SAFETY: the restyle pass's contract.
+    let css = &mut unsafe { node::at(n) }.css;
+    fold(&mut css.paint, changes);
+    if now.is_empty() && !crate::motion::has_records(css) {
+        return;
+    }
+    queue_once(e, n);
+    // SAFETY: as above.
+    let css = &mut unsafe { node::at(n) }.css;
+    for (p, v) in now {
+        css.paint_pending.retain(|(q, _)| *q != p);
+        css.paint_pending.push((p, v));
+    }
+}
+
+/// Delivers a node's pending paint to the painter, if it has one and the node has an owner;
+/// its motion records go to the animator first.
+///
+/// # Safety
+///
+/// `n` is live, on this thread; no engine borrow is held.
+pub(crate) unsafe fn deliver(n: *mut Node) {
+    let Some(painter) = painter() else { return };
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    let Some(sink) = node.sink else { return };
+    // SAFETY: the caller's contract; `sink.context` is the node's owner.
+    if node.css.motion.is_some() && !unsafe { crate::motion::deliver(n, sink.context) } {
+        // The host found no view for the node: its records and its paint wait together.
+        ENGINE.with(|e| {
+            let mut e = e.borrow_mut();
+            if !e.paint_queue.contains(&n) {
+                e.paint_queue.push(n);
+            }
+        });
+        return;
+    }
+    if node.css.paint_pending.is_empty() {
+        return;
+    }
+    let mut pending = std::mem::take(&mut node.css.paint_pending);
+    pending.sort_by_key(|(p, _)| p.code());
+    let bytes = css_paint::encode(&pending);
+    // SAFETY: the caller's contract; `sink.context` is the node's owner.
+    if unsafe { painter.paint(n, sink.context, &bytes) } {
+        node.css.painted = true;
+    } else {
+        // No view for the node yet (a node painter that couldn't find it): the changes wait for
+        // the next solve.
+        node.css.paint_pending = pending;
+        ENGINE.with(|e| {
+            let mut e = e.borrow_mut();
+            if !e.paint_queue.contains(&n) {
+                e.paint_queue.push(n);
+            }
+        });
+    }
+}
+
+/// After the restyle pass: the queued paint goes out before the layout, so a text measures with
+/// its new font.
+///
+/// # Safety
+///
+/// As [`deliver`].
+unsafe fn deliver_queued() {
+    crate::trace::span!(crate::trace::Phase::Deliver);
+    let queued = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().paint_queue));
+    for n in queued {
+        // SAFETY: the caller's contract; a queued node is live (nodes are forgotten on destroy).
+        unsafe {
+            if let Some(m) = node::at(n).css.motion.as_mut() {
+                m.queued = false;
+            }
+            deliver(n);
+        }
+    }
+}
+
+/// At the layout delivery of a node whose frame size is `size`: its paint in the box when that is
+/// due, its pending paint, and `resized` when a painted view changed size.
+///
+/// # Safety
+///
+/// As [`deliver`].
+pub(crate) unsafe fn paint_after_layout(n: *mut Node, resized: bool) {
+    crate::trace::span!(crate::trace::Phase::PaintAfterLayout);
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    if node.css.paint_input.is_some() && (node.css.paint_box_due || resized) {
+        let restyled = node.css.paint_box_due;
+        let (first, input_before, enter) = match node.css.motion.as_mut() {
+            Some(m) => (
+                std::mem::take(&mut m.first_box),
+                m.input_before.take(),
+                m.enter.take(),
+            ),
+            None => (false, None, None),
+        };
+        let has_motion = node.css.motion.is_some();
+        crate::motion::settle(&mut node.css);
+        node.css.paint_box_due = false;
+        let geom = geom_of(node);
+        let input = node.css.paint_input.as_deref();
+        let list = ENGINE.with(|e| {
+            let e = e.borrow();
+            let images = e
+                .sheet
+                .as_ref()
+                .map_or(&[][..], |s| &s.stylesheet().images[..]);
+            input.map(|i| {
+                let env = css_paint::PaintEnv { lens: i.lens };
+                match &i.before {
+                    Some(before) => {
+                        css_paint::with_radii_for_size(before, &i.decls, &i.parent, &env, geom.size)
+                    }
+                    None => {
+                        let paint = css_paint::Paint { geom, images };
+                        let mut list = css_paint::compute_in_box(i.kind, &i.decls, &i.parent, &env, &paint).0;
+                        if let Some(v) = &i.part {
+                            list.push((css_schema::StyleProp::Placeholder, v.clone()));
+                            list.sort_by_key(|(p, _)| p.code());
+                        }
+                        list
+                    }
+                }
+            })
+        });
+        if let Some(mut list) = list {
+            without_inline(&mut list, &node.css.inline_paint);
+            let changes = css_paint::diff(&node.css.paint, &list);
+            // A style change (not a new size alone) of a node with motion: its transitions.
+            let now = if let (true, true, Some(enter)) = (restyled, first, &enter) {
+                // It starts being rendered: its transitions from its `@starting-style` values,
+                // computed in its box as its own are.
+                ENGINE.with(|e| {
+                    let mut e = e.borrow_mut();
+                    let e = &mut *e;
+                    if !e.motion.active() {
+                        return changes.clone();
+                    }
+                    let images = e
+                        .sheet
+                        .as_ref()
+                        .map_or(&[][..], |s| &s.stylesheet().images[..]);
+                    let paint = css_paint::Paint { geom, images };
+                    let env = css_paint::PaintEnv {
+                        lens: enter.input.lens,
+                    };
+                    let mut start = css_paint::compute_in_box(
+                        enter.input.kind,
+                        &enter.input.decls,
+                        &enter.input.parent,
+                        &env,
+                        &paint,
+                    )
+                    .0;
+                    without_inline(&mut start, &node.css.inline_paint);
+                    let declared = node.css.motion.as_ref().and_then(|m| m.declared.clone());
+                    let extra = crate::motion::entered(
+                        &mut e.motion,
+                        &mut node.css,
+                        declared.as_ref(),
+                        &start,
+                        &list,
+                    );
+                    let mut all = changes.clone();
+                    for (p, v) in extra {
+                        if !all.iter().any(|(q, _)| *q == p) {
+                            all.push((p, v));
+                        }
+                    }
+                    all
+                })
+            } else if restyled && !first && has_motion {
+                // A used value that follows the box (a radius in percent) changes with the size
+                // while its computed value stays: only a style whose computed value the style
+                // change could have changed transitions (CSS Transitions 1 §3).
+                let (moved, mut plain): (PaintList, PaintList) = match (&input_before, input) {
+                    (Some(old), Some(new)) if old.context_eq(new) => changes
+                        .iter()
+                        .cloned()
+                        .partition(|(p, _)| old.declared(*p) != new.declared(*p)),
+                    _ => (changes.clone(), PaintList::new()),
+                };
+                ENGINE.with(|e| {
+                    let mut e = e.borrow_mut();
+                    if !e.motion.active() {
+                        return changes.clone();
+                    }
+                    let before = std::mem::take(&mut node.css.paint);
+                    let declared = node.css.motion.as_ref().and_then(|m| m.declared.clone());
+                    let mut now = crate::motion::style_changed(
+                        &mut e.motion,
+                        &mut node.css,
+                        n,
+                        declared.as_ref(),
+                        &before,
+                        moved,
+                        true,
+                    );
+                    node.css.paint = before;
+                    now.append(&mut plain);
+                    now
+                })
+            } else {
+                changes.clone()
+            };
+            fold(&mut node.css.paint, &changes);
+            for (p, v) in now {
+                node.css.paint_pending.retain(|(q, _)| *q != p);
+                node.css.paint_pending.push((p, v));
+            }
+        }
+    }
+    // Key frames that follow the box (a percentage of it) are computed with it, after its own
+    // paint in the box: a key frame may add to the node's own value (`animation-composition`).
+    if crate::motion::animations_at_delivery(&node.css, resized) {
+        let geom = geom_of(node);
+        ENGINE.with(|e| {
+            let mut e = e.borrow_mut();
+            let e = &mut *e;
+            let images = e
+                .sheet
+                .as_ref()
+                .map_or(&[][..], |s| &s.stylesheet().images[..]);
+            let paint = css_paint::Paint { geom, images };
+            crate::motion::build_animations(&mut e.motion, &mut node.css, Some(&paint));
+        });
+    }
+    // SAFETY: the caller's contract.
+    unsafe { deliver(n) };
+    if resized
+        && node.css.painted
+        && let (Some(painter), Some(sink)) = (painter(), node.sink)
+    {
+        // SAFETY: the caller's contract; `sink.context` is the node's owner.
+        unsafe { painter.resized(n, sink.context) };
+    }
+}
+
+/// A node's boxes after layout, as painting takes them.
+fn geom_of(node: &Node) -> css_paint::Geom {
+    let l = &node.layout;
+    css_paint::Geom {
+        size: (l.size.width, l.size.height),
+        border: [l.border.top, l.border.right, l.border.bottom, l.border.left],
+        padding: [
+            l.padding.top,
+            l.padding.right,
+            l.padding.bottom,
+            l.padding.left,
+        ],
+        margin: [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left],
+        clips: !matches!(node.styled().overflow.x, taffy::Overflow::Visible)
+            || !matches!(node.styled().overflow.y, taffy::Overflow::Visible),
+        scale: node.scale,
+    }
+}
+
+/// A measured node's view marked it dirty (`NLMarkDirty`). NitroUI's label does that after
+/// building its text from its props, which drops the CSS text styles laid over it: a painted
+/// text is queued to get them back at the next solve, before it is measured.
+///
+/// # Safety
+///
+/// `n` is live, on this thread.
+pub(crate) unsafe fn text_dirtied(n: *mut Node) {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    // (A text with runs has them laid over its text also when nothing else of it is styled.)
+    if node.measure.is_none() || (node.css.paint.is_empty() && !node.css.has_runs()) {
+        return;
+    }
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if !e.text_queue.contains(&n) {
+            e.text_queue.push(n);
+        }
+    });
+}
+
+/// The fonts a family name resolves to changed on the host: a face of the stylesheet's
+/// `@font-face` rules was registered after texts were styled (a hot update, a stylesheet reached
+/// only through `import()`), or its file was replaced. Every painted text of a laid-out tree gets
+/// its CSS text styles again (`text_changed`), is measured again, and the roots are laid out.
+/// Nothing when no painted text is laid out: fonts registered before the first render cost nothing.
+///
+/// # Safety
+///
+/// As [`relayout`].
+pub(crate) unsafe fn fonts_changed() {
+    crate::ffi::drain_destroys();
+    let roots = ENGINE.with(|e| e.borrow().roots.clone());
+    let mut any = false;
+    let mut stack: Vec<*mut Node> = Vec::new();
+    for (root, _, _) in roots {
+        stack.push(root as *mut Node);
+        while let Some(n) = stack.pop() {
+            // SAFETY: the caller's contract: a remembered root and what is below it are live.
+            let node = unsafe { node::at(n) };
+            stack.extend(node.children.iter().copied());
+            if node.measure.is_some() && !node.css.paint.is_empty() {
+                // SAFETY: as above.
+                unsafe {
+                    node::mark_dirty(n);
+                    text_dirtied(n);
+                }
+                any = true;
+            }
+        }
+    }
+    if any {
+        // SAFETY: the caller's contract.
+        unsafe { relayout() };
+    }
+}
+
+/// At a solve, after the restyle pass: the queued texts get their CSS text styles back.
+///
+/// # Safety
+///
+/// As [`deliver`].
+pub(crate) unsafe fn refresh_texts() {
+    crate::trace::span!(crate::trace::Phase::Texts);
+    let Some(painter) = painter() else { return };
+    let queued = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().text_queue));
+    for n in queued {
+        // SAFETY: the caller's contract; a queued node is live (nodes are forgotten on destroy).
+        let node = unsafe { node::at(n) };
+        if let Some(sink) = node.sink {
+            // SAFETY: the caller's contract; `sink.context` is the node's owner.
+            unsafe { painter.text_changed(n, sink.context) };
+        }
+    }
+}
+
+fn or_bloom(a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+    [a[0] | b[0], a[1] | b[1], a[2] | b[2], a[3] | b[3]]
+}
+
+/// After a node's element or classes changed: its kind's number and the bits it gives its
+/// descendants' ancestor filter.
+///
+/// # Safety
+///
+/// `n` is live, on this thread.
+pub(crate) unsafe fn kind_changed(n: *mut Node) {
+    // SAFETY: the caller's contract.
+    let css = &mut unsafe { node::at(n) }.css;
+    let component = css.element.unwrap_or(NO_ELEMENT);
+    refresh_own_bloom(css);
+    let mut sorted: Vec<&str> = css.classes.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let h = kind_hash(component, &sorted);
+    css.kind_id = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        let e = &mut *e;
+        let bucket = e.kinds.entry(h).or_default();
+        if let Some((_, _, id)) = bucket.iter().find(|(c, k, _)| {
+            *c == component && k.iter().map(String::as_str).eq(sorted.iter().copied())
+        }) {
+            return *id;
+        }
+        let id = e.kind_count;
+        e.kind_count = e.kind_count.saturating_add(1);
+        bucket.push((
+            component,
+            sorted.iter().map(|c| (*c).to_owned()).collect(),
+            id,
+        ));
+        id
+    });
+}
+
+/// The bits a node gives its descendants' ancestor filter: its element, classes and attributes.
+pub(crate) fn refresh_own_bloom(css: &mut node::CssNode) {
+    css.own_bloom = if css.anonymous {
+        [0; 4]
+    } else {
+        let attrs = css.attrs.as_deref().map_or(&[][..], Vec::as_slice);
+        css_match::own_bloom_with(css.element.unwrap_or(NO_ELEMENT), &css.classes, attrs)
+    };
+}
+
+/// A kind's hash: its element and its sorted classes.
+fn kind_hash(component: ComponentId, sorted: &[&str]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = FxHasher::default();
+    component.hash(&mut h);
+    for c in sorted {
+        h.write(c.as_bytes());
+        h.write_u8(0xff);
+    }
+    h.finish()
+}
+
+
+/// A kind of node and its number: its element, its sorted classes.
+type Kind = (ComponentId, Vec<String>, u32);
+
+// ---------------------------------------------------------------------------------------------
+// Query containers (CSS Contain 3): `@container`, `cq*` units, size containment.
+
+/// Whether `@container` condition `c` holds for node `n`: each of its queries against the
+/// query's container ([`find_container`]): its content box of the last layout, its font size,
+/// its own containers' boxes for `cq*` (`sized`: some node is a size container), and for a
+/// `style()` query its custom properties.
+///
+/// # Safety
+///
+/// `n` and its ancestors are live, on this thread; the ancestors were styled in this pass.
+unsafe fn container_condition_holds(
+    sheet: &Sheet,
+    c: u16,
+    n: *mut Node,
+    env: &css_match::Env,
+    sized: bool,
+) -> bool {
+    let Some(cond) = sheet.stylesheet().containers.get(usize::from(c)) else {
+        return false;
+    };
+    cond.queries.iter().all(|q| {
+        // SAFETY: the caller's contract.
+        let Some(p) = (unsafe { find_container(n, q) }) else {
+            return false;
+        };
+        // SAFETY: as above.
+        let a = unsafe { node::at(p) };
+        let plain = css_match::ContainerFacts {
+            size: a.css.container_box,
+            env,
+            font_size: a.css.em,
+            // SAFETY: as above, for the container and its ancestors.
+            container_units: if sized {
+                unsafe { container_units(p) }
+            } else {
+                (None, None)
+            },
+            style: None,
+        };
+        if !css_match::query_reads_style(&q.condition) {
+            return css_match::container_query_holds(&q.condition, &plain);
+        }
+        let registered = &sheet.stylesheet().properties;
+        let len = |l: css_schema::Length| plain.len(l);
+        // `light-dark()` in the query's value is picked by the container's used scheme.
+        let dark = a
+            .css
+            .paint_inherited
+            .as_deref()
+            .map_or(env.dark, |p| css_paint::used_dark(&[], p, env.dark));
+        let style = |name: &str, value: Option<&[css_schema::Component]>| {
+            css_vars::style_query_holds(&a.css.vars, name, value, registered, dark, &len)
+        };
+        css_match::container_query_holds(
+            &q.condition,
+            &css_match::ContainerFacts {
+                style: Some(&style),
+                ..plain
+            },
+        )
+    })
+}
+
+/// The query container of a query of node `n` (CSS Contain 3 §2.1): its nearest ancestor with
+/// the query's name, if it has one, and a `container-type` that fits the size features it
+/// reads (`size` for a height, `inline-size` or `size` for a width alone). A query that reads
+/// no size (only `style()`) takes any element: every element is a style container. A scroll
+/// view's anonymous content node is not an element.
+///
+/// # Safety
+///
+/// `n` and its ancestors are live, on this thread.
+unsafe fn find_container(n: *mut Node, q: &css_schema::ContainerQuery) -> Option<*mut Node> {
+    use css_schema::ContainerType as C;
+    let (reads_width, reads_height) = css_match::query_reads_size(&q.condition);
+    // SAFETY: the caller's contract.
+    let mut p = unsafe { node::at(n) }.layout_parent();
+    while !p.is_null() {
+        // SAFETY: as above.
+        let a = unsafe { node::at(p) };
+        let fits = match a.css.container {
+            _ if !reads_width && !reads_height => !a.css.anonymous,
+            C::Size => true,
+            C::InlineSize => !reads_height,
+            _ => false,
+        };
+        let named = q
+            .name
+            .as_ref()
+            .is_none_or(|name| a.css.container_names.iter().any(|x| x == name));
+        if fits && named {
+            return Some(p);
+        }
+        p = a.layout_parent();
+    }
+    None
+}
+
+/// What `cq*` units of node `n` are of: the width of its nearest `inline-size` or `size`
+/// container, the height of its nearest `size` container (CSS Contain 3 §6); `None` for an axis
+/// without one, or before the container's first layout (the small viewport stands in).
+///
+/// # Safety
+///
+/// As [`find_container`].
+unsafe fn container_units(n: *mut Node) -> (Option<f32>, Option<f32>) {
+    use css_schema::ContainerType as C;
+    let (mut w, mut h) = (None, None);
+    let (mut found_w, mut found_h) = (false, false);
+    // SAFETY: the caller's contract.
+    let mut p = unsafe { node::at(n) }.layout_parent();
+    while !p.is_null() && !(found_w && found_h) {
+        // SAFETY: as above.
+        let a = unsafe { node::at(p) };
+        let b = a.css.container_box;
+        if !found_w && matches!(a.css.container, C::Size | C::InlineSize) {
+            (w, found_w) = (b.map(|b| b.0), true);
+        }
+        if !found_h && a.css.container == C::Size {
+            (h, found_h) = (b.map(|b| b.1), true);
+        }
+        p = a.layout_parent();
+    }
+    (w, h)
+}
+
+/// A node's computed `container-type` and `container-name` from its declarations (`inherit`:
+/// its parent's; neither inherits otherwise).
+fn container_of(
+    decls: &[Decl],
+    wide: &[(css_schema::StyleProp, css_schema::CssWide)],
+    node: &Node,
+) -> (css_schema::ContainerType, Vec<String>) {
+    use css_schema::{CssWide, StyleProp as P};
+    let mut kind = css_schema::ContainerType::Normal;
+    let mut names = Vec::new();
+    for d in decls {
+        match d {
+            Decl::ContainerType(t) => kind = *t,
+            Decl::ContainerName(v) => names.clone_from(v),
+            _ => {}
+        }
+    }
+    let p = node.layout_parent();
+    if !p.is_null() {
+        // SAFETY: a node's parent is live while it is, styled before it.
+        let parent = unsafe { &*p };
+        for (prop, k) in wide {
+            match (prop, k) {
+                (P::ContainerType, CssWide::Inherit) => kind = parent.css.container,
+                (P::ContainerName, CssWide::Inherit) => {
+                    names.clone_from(&parent.css.container_names);
+                }
+                _ => {}
+            }
+        }
+    }
+    (kind, names)
+}
+
+/// Gives a node its container type and names from its cascade, and whether its style read a
+/// container. A new type changes its size containment (a new layout) and, with new names, what
+/// its descendants' queries find (they are styled again).
+///
+/// # Safety
+///
+/// As [`restyle`].
+unsafe fn take_container(e: &mut Engine, n: *mut Node, cascaded: &Cascaded, conditions: bool) {
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
+    node.css.reads_containers = conditions || cascaded.reads_units;
+    let kind_changed = node.css.container != cascaded.container;
+    if !kind_changed && node.css.container_names == cascaded.container_names {
+        return;
+    }
+    node.css.container = cascaded.container;
+    node.css
+        .container_names
+        .clone_from(&cascaded.container_names);
+    if cascaded.container != css_schema::ContainerType::Normal && !e.containers.contains(&n) {
+        e.containers.push(n);
+    }
+    // SAFETY: as above.
+    unsafe {
+        if kind_changed {
+            node::mark_dirty(n);
+        }
+        mark_container_readers(n);
+    }
+}
+
+/// Marks the descendants of `n` whose style read a container for restyle. Whether it marked
+/// any.
+///
+/// # Safety
+///
+/// As [`mark`], for `n` and its descendants.
+unsafe fn mark_container_readers(n: *mut Node) -> bool {
+    let mut any = false;
+    // SAFETY: the caller's contract.
+    for c in unsafe { node::at(n) }.children.clone() {
+        // SAFETY: as above.
+        unsafe {
+            if node::at(c).css.reads_containers {
+                mark(c, false);
+                any = true;
+            }
+            any |= mark_container_readers(c);
+        }
+    }
+    any
+}
+
+/// After a layout of `root`: each container in it whose content box changed takes the new box,
+/// and the descendants whose style read a container are marked for restyle. Whether any was:
+/// the caller styles and lays out once more (CSS Contain 3 §2: style and layout interleave; a
+/// second change waits for the next layout, the loop guard browsers have).
+///
+/// # Safety
+///
+/// `root` and every node below it are live, on this thread, laid out.
+pub(crate) unsafe fn containers_moved(root: *mut Node) -> bool {
+    crate::trace::span!(crate::trace::Phase::Containers);
+    let containers = ENGINE.with(|e| e.borrow().containers.clone());
+    let mut any = false;
+    for c in containers {
+        // SAFETY: a registered container is live (forgotten when destroyed).
+        let node = unsafe { node::at(c) };
+        if node.css.container == css_schema::ContainerType::Normal {
+            continue;
+        }
+        // In this tree only.
+        let mut top = c;
+        // SAFETY: as above.
+        unsafe {
+            while !node::at(top).parent.is_null() {
+                top = node::at(top).parent;
+            }
+        }
+        if top != root {
+            continue;
+        }
+        let l = node.layout;
+        let content = (
+            (l.size.width
+                - l.padding.left
+                - l.padding.right
+                - l.border.left
+                - l.border.right
+                - l.scrollbar_size.width)
+                .max(0.0),
+            (l.size.height
+                - l.padding.top
+                - l.padding.bottom
+                - l.border.top
+                - l.border.bottom
+                - l.scrollbar_size.height)
+                .max(0.0),
+        );
+        let same = node
+            .css
+            .container_box
+            .is_some_and(|(w, h)| (w - content.0).abs() < 0.001 && (h - content.1).abs() < 0.001);
+        if same {
+            continue;
+        }
+        node.css.container_box = Some(content);
+        // SAFETY: as above.
+        any |= unsafe { mark_container_readers(c) };
+    }
+    any
+}
+
+/// A stylesheet is loaded.
+pub(crate) fn has_stylesheet() -> bool {
+    ENGINE.with(|e| e.borrow().sheet.is_some())
+}
+
+/// The preferred color scheme (`prefers-color-scheme`).
+pub(crate) fn dark() -> bool {
+    ENGINE.with(|e| e.borrow().media.dark)
+}
+
+/// What lengths at a root resolve against: the root font size and the window.
+pub(crate) fn root_lens() -> Lens {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        Lens::new(e.rf(), &e.units).with_em(e.rf())
+    })
+}
+
+/// The window as `@media` and the units read it: size, root font size, safe area. What the values
+/// JS reads may depend on beyond a restyle (a variable in `vw`, read as a length).
+pub(crate) fn window_key() -> [f32; 7] {
+    ENGINE.with(|e| {
+        let m = &e.borrow().media;
+        let s = m.safe_area;
+        [m.width, m.height, m.root_font_size, s.top, s.right, s.bottom, s.left]
+    })
+}
+
+/// `prefers-contrast` as the engine has it.
+pub(crate) fn contrast() -> css_schema::Contrast {
+    ENGINE.with(|e| e.borrow().media.contrast)
+}
+
+#[cfg(test)]
+mod fx_hasher_tests {
+    use std::hash::BuildHasher;
+
+    /// css-match's FxHasher, which the engine's maps use too: node addresses a node's size apart
+    /// spread over a table's low bits (32 of 1024 buckets without the rotation at `finish`).
+    #[test]
+    fn aligned_keys_spread() {
+        let build = css_match::FxBuild::default();
+        let stride = std::mem::size_of::<crate::node::Node>();
+        let low: std::collections::HashSet<u64> = (0..1024usize)
+            .map(|i| build.hash_one(0x1_0000_0000usize + i * stride) & 1023)
+            .collect();
+        assert!(low.len() > 256, "{} distinct buckets of 1024", low.len());
+    }
+}

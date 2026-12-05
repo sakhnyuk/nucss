@@ -1,0 +1,14 @@
+/* What bench/harness/attributes.harness.tsx reads back from the views: attributes and form states laid out. */
+.ap-root { display: flex; flex-direction: column; align-items: flex-start; }
+.ap-n { width: 10px; height: 10px; }
+.ap-n[data-state=open] { width: 20px; }
+.ap-n[aria-checked="true"] { height: 20px; }
+.ap-c { width: 10px; height: 10px; }
+.ap-c:enabled { width: 30px; }
+.ap-c:disabled { width: 40px; }
+.ap-group[data-state=open] .ap-k { width: 50px; }
+.ap-k { width: 10px; height: 10px; }
+.ap-f { width: 10px; height: 10px; padding: 0; border-width: 0; }
+.ap-f:read-write { width: 60px; }
+.ap-f:read-only { width: 70px; }
+.ap-f:disabled { height: 20px; }

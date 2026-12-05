@@ -1,0 +1,136 @@
+/* The kit's theme: shadcn/ui's token names (https://ui.shadcn.com/docs/theming), mapped into Tailwind's theme below.
+
+   Where the tokens live:
+   - `:root`: each token as `light-dark(<light>, <dark>)`, shadcn's light and dark values. CSS takes the branch of the
+     element that reads the token (CSS Color 5: its used `color-scheme`), so the root's `color-scheme: light dark`
+     follows the app's scheme (NitroUI's `Appearance`, src/theme/ThemeProvider.tsx), and a view with `.light` /
+     `.dark` (`color-scheme`) is in that scheme with all it holds: a preview forced to the other one.
+   - The document root has `.dark` while the app is dark (`documentElement.classList`, as a web app's <html>), for
+     Tailwind's `dark:` variant; every tree and `useCSSVariable` see the tokens there.
+   - A color theme (`.theme-blue`, …) changes the accent tokens, light-dark() too, so a forced preview takes it
+     without repeating the class.
+   - `.theme-system` builds every token from the platform: CSS system colors and the platform's roles
+     (docs/JS-VALUES.md), so UIKit's colors on iOS and Material 3's on Android, which follow the element's scheme
+     too.
+
+   shadcn's `--background` and `--accent` replace the platform roles of the same names for this app (an author's
+   declaration takes a role's place); the system theme reaches the platform through `Canvas` and `AccentColor`. */
+
+:root {
+  color-scheme: light dark;
+  --radius: 0.625rem;
+  --background: light-dark(oklch(1 0 0), oklch(0.145 0 0));
+  --foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --card: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+  --card-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --popover: light-dark(oklch(1 0 0), oklch(0.205 0 0));
+  --popover-foreground: light-dark(oklch(0.145 0 0), oklch(0.985 0 0));
+  --primary: light-dark(oklch(0.205 0 0), oklch(0.922 0 0));
+  --primary-foreground: light-dark(oklch(0.985 0 0), oklch(0.205 0 0));
+  --secondary: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --secondary-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+  --muted: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --muted-foreground: light-dark(oklch(0.556 0 0), oklch(0.708 0 0));
+  --accent: light-dark(oklch(0.97 0 0), oklch(0.269 0 0));
+  --accent-foreground: light-dark(oklch(0.205 0 0), oklch(0.985 0 0));
+  --destructive: light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216));
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%));
+  --input: light-dark(oklch(0.922 0 0), oklch(1 0 0 / 15%));
+  --ring: light-dark(oklch(0.708 0 0), oklch(0.556 0 0));
+  --chart-1: light-dark(oklch(0.646 0.222 41.116), oklch(0.488 0.243 264.376));
+  --chart-2: light-dark(oklch(0.6 0.118 184.704), oklch(0.696 0.17 162.48));
+  --chart-3: light-dark(oklch(0.398 0.07 227.392), oklch(0.769 0.188 70.08));
+  --chart-4: light-dark(oklch(0.828 0.189 84.429), oklch(0.627 0.265 303.9));
+  --chart-5: light-dark(oklch(0.769 0.188 70.08), oklch(0.645 0.246 16.439));
+}
+
+/* A view forced to a scheme (a preview), and the document root while the app is in one: every token above takes
+   that branch of its light-dark() there and below. */
+.light {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+
+/* Color themes: the primary and the ring from Tailwind's palette. */
+.theme-blue {
+  --primary: light-dark(var(--color-blue-600), var(--color-blue-500));
+  --primary-foreground: var(--color-blue-50);
+  --ring: light-dark(var(--color-blue-400), var(--color-blue-800));
+}
+.theme-rose {
+  --primary: light-dark(var(--color-rose-600), var(--color-rose-500));
+  --primary-foreground: var(--color-rose-50);
+  --ring: light-dark(var(--color-rose-400), var(--color-rose-800));
+}
+.theme-green {
+  --primary: light-dark(var(--color-green-600), var(--color-green-500));
+  --primary-foreground: light-dark(var(--color-green-50), var(--color-green-950));
+  --ring: light-dark(var(--color-green-400), var(--color-green-800));
+}
+
+/* The platform's own look: CSS system colors and the platform roles. */
+.theme-system {
+  --background: Canvas;
+  --foreground: CanvasText;
+  --card: var(--secondary-grouped-background);
+  --card-foreground: CanvasText;
+  --popover: var(--secondary-grouped-background);
+  --popover-foreground: CanvasText;
+  --primary: AccentColor;
+  --primary-foreground: AccentColorText;
+  --secondary: var(--fill);
+  --secondary-foreground: CanvasText;
+  --muted: var(--secondary-background);
+  --muted-foreground: var(--secondary-label);
+  --accent: var(--secondary-fill);
+  --accent-foreground: CanvasText;
+  --destructive: var(--system-red);
+  --destructive-foreground: white;
+  --border: var(--separator);
+  --input: var(--separator);
+  --ring: AccentColor;
+}
+
+.radius-0 { --radius: 0rem; }
+.radius-sm { --radius: 0.3rem; }
+.radius-md { --radius: 0.5rem; }
+.radius-lg { --radius: 0.75rem; }
+.radius-xl { --radius: 1rem; }
+
+/* `dark:` follows the nearest scheme class: `.dark` on the view or an ancestor, unless a `.light` is nearer (a preview
+   forced light inside a dark app). The document root never has `.light`. */
+@custom-variant dark (&:where(.dark, .dark *):not(:where(.light, .light *)));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}

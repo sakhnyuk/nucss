@@ -1,0 +1,28 @@
+/* The clean-install proof's stylesheet (scripts/clean-install.sh): a custom property, a grid, a state and Tailwind. */
+@import "__TAILWIND__";
+
+:root {
+  --brand: #0a84ff;
+  --cell: 40px;
+}
+
+/* In Tailwind's `components` layer, so a utility class on the same view wins, as in any Tailwind project. */
+@layer components {
+  .board {
+    display: grid;
+    grid-template-columns: 100px 1fr;
+    gap: 10px;
+    width: 300px;
+    padding: 8px;
+  }
+
+  .cell {
+    height: var(--cell);
+    background-color: var(--brand);
+    border-radius: 6px;
+  }
+
+  .cell:active {
+    background-color: #ff375f;
+  }
+}

@@ -1,0 +1,116 @@
+# @nucss/tailwind
+
+Tailwind CSS 4 in a NitroUI app. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
+[nucss](https://github.com/sakhnyuk/nucss) runs that CSS as written.
+
+```tsx
+<View className="flex flex-row items-center gap-3 rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-900 ios:pt-6">
+  <Text className="text-base font-semibold text-zinc-900 dark:text-white">Hello</Text>
+</View>
+```
+
+## Setup
+
+1. Install it beside `@nucss/core`, with Tailwind at exactly this version:
+
+   ```sh
+   bun add @nucss/core@0.1.0-alpha.0 @nucss/tailwind@0.1.0-alpha.0 tailwindcss@4.3.5
+   # npm: npm install --save-exact …
+   ```
+
+2. In `app.json`, list its plugin in place of `@nucss/core/bundler`, and restart the dev server:
+
+   ```json
+   {
+     "layoutEngine": "@nucss/layout",
+     "bundler": { "plugins": ["@nucss/tailwind/bundler"] }
+   }
+   ```
+
+3. Write one stylesheet and import it once, before the app's first render:
+
+   ```css
+   /* src/app.css */
+   @import "@nucss/tailwind";
+   ```
+
+   ```tsx
+   import './app.css'
+   import { Text, View } from '@nucss/core'
+   ```
+
+With the dev server running, a class added in a TSX file is on screen when the file is saved, without a reload.
+
+## What the import is
+
+`@import "@nucss/tailwind";` is Tailwind's own entry with one difference: no preflight.
+
+| Layer | Tailwind's `@import "tailwindcss"` | `@import "@nucss/tailwind"` |
+|---|---|---|
+| `theme` | `tailwindcss/theme.css` | the same |
+| `base` | `tailwindcss/preflight.css`, a reset of a browser's default styles | `@nucss/core/base.css`: `box-sizing: border-box` |
+| `utilities` | `tailwindcss/utilities.css` | the same |
+| | | `variants.css`: the `ios:` and `android:` variants |
+
+A native view has no default margins, list bullets or form chrome to reset.
+
+`@import "tailwindcss";` also works, with preflight: its universal rule (`border-box`, no margin or padding,
+`border: 0 solid`) applies to every view, and its rules for HTML elements select nothing. Add
+`@import "@nucss/tailwind/variants.css";` beside it for the platform variants.
+
+Everything else is configured in CSS as Tailwind documents: `@theme`, `@utility`, `@custom-variant`, `@apply`,
+`@plugin`, `@config`, `@source`. The plugin takes no options.
+
+## Which files are scanned
+
+Tailwind's automatic source detection, from the app's folder: every file except those ignored by `.gitignore`,
+those in `node_modules`, stylesheets and binaries. Narrow or widen it as in Tailwind:
+
+```css
+@import "@nucss/tailwind" source("../src");   /* only this folder */
+@source "../node_modules/my-ui-kit";                /* and a package's components */
+```
+
+A class removed from a file leaves the stylesheet at the next save. Tailwind's own dev plugins keep it until the
+dev server restarts.
+
+## Variants
+
+| Variant | In nucss |
+|---|---|
+| `dark:` | the system's color scheme (`prefers-color-scheme`), followed live |
+| `sm:` `md:` `lg:` …, `max-md:`, `min-[420px]:` | the window's width |
+| `@md:` … | container queries (`@container` on an ancestor) |
+| `active:` | while the view is pressed |
+| `focus:` `focus-visible:` `focus-within:` | a focused `TextInput`, or one inside |
+| `disabled:` `enabled:` `read-only:` | a `View` or `TextInput` with `disabled`, a `TextInput` that is `readOnly` |
+| `checked:` `invalid:` | compile and never apply: no component of `@nucss/core` sets these states |
+| `group-*:` `peer-*:` `has-[…]:` `not-*:` `in-*:` | as selectors, as written |
+| `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
+| `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
+| `contrast-more:` `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS; on Android, and for `contrast-less:`, never applies |
+| `ios:` `android:` | the platform the app runs on |
+| `hover:` | never on a touch screen: Tailwind writes it inside `@media (hover: hover)`, as on the mobile web. Use `active:` |
+| `data-*:` `aria-*:` `inert:` | the components' `data-*` / `aria-*` props and `inert` |
+| `rtl:` | never applies (`ltr:` always does): layout is left to right |
+| `before:` `after:` `marker:` `file:` `backdrop:` `print:` `visited:` `open:` … | compile and select nothing: a native screen has nothing they could select |
+
+## What works
+
+A utility works when its CSS does. Every class of Tailwind's list is compiled, laid out and painted in Chrome and in
+nucss's engine, and compared by value:
+[the parity table](https://github.com/sakhnyuk/nucss/blob/main/docs/TAILWIND-PARITY.md). How it works and what is
+missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/docs/TAILWIND.md).
+
+- A class whose CSS has no meaning on a native screen (`float-left`, `cursor-pointer`, `table-cell`) or is not
+  supported is a warning in the dev server's terminal and has no effect. The build succeeds.
+- A class that is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`), is a build error that names the class.
+
+## Versions
+
+Tailwind CSS 4.3.5 exactly. `@nucss/tailwind` brings `@tailwindcss/node` and `@tailwindcss/oxide` at that version,
+the app installs `tailwindcss` at it, and the plugin stops with a message when they differ. It uses the same entry as
+Tailwind's Vite plugin: `compile` of `@tailwindcss/node`, `Scanner` of `@tailwindcss/oxide`.
+
+Not supported: Tailwind 3, and NativeWind's or Uniwind's own class names and APIs. Nothing rewrites `className` at
+build time: the class names in the stylesheet are the ones in the TSX.

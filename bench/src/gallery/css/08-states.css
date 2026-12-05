@@ -1,0 +1,63 @@
+/* Page 8, States: :active from a native touch observer and :hover from a pointer observer, on the view itself, on an
+   ancestor (.group:active .child), with sibling combinators and inside :has(). */
+@layer components {
+  /* A button that grows while pressed. */
+  .st-btn { align-self: flex-start; padding: 12px 16px; }
+  .st-btn:active { padding: 18px 32px; }
+
+  /* A card pressed down: a relative offset, so nothing around it moves. */
+  .st-card { position: relative; padding: 14px; }
+  .st-card:active { top: 4px; left: 4px; }
+
+  /* The group is pressed; its children react. */
+  .st-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+  }
+  .st-meter { width: 15%; height: 10px; }
+  .st-group:active .st-meter { width: 100%; }
+  .st-group:active .st-idle { display: none; }
+  .st-busy { display: none; }
+  .st-group:active .st-busy { display: block; }
+
+  /* A pressed item moves right; every item after it moves down. */
+  .st-list { display: flex; flex-direction: column; }
+  .st-item { min-height: 36px; margin-top: 4px; }
+  .st-item:active { margin-left: 24px; }
+  .st-item:active ~ .st-item { margin-top: 14px; }
+
+  /* :has() with a state: the parent reacts to a pressed child. */
+  .st-parent { display: flex; gap: 8px; padding: 8px; }
+  .st-parent:has(.st-knob:active) { padding: 28px 8px; }
+  .st-knob { flex: 1 1 0; }
+
+  /* :hover needs a pointer: an iPad's trackpad or mouse, Apple Pencil hover, a Mac. */
+  .st-hover { padding: 12px; }
+  .st-hover:hover { padding: 12px 12px 12px 48px; }
+
+  /* :focus from a text field's editing, :focus-within on the form around it. */
+  .st-form { padding: 8px; }
+  .st-form:focus-within { padding: 24px; }
+  .st-input { height: 44px; padding: 0 10px; }
+  .st-input:focus { height: 64px; }
+
+  /* Attributes from React state: an accordion. */
+  .st-acc { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .st-head { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+  .st-chev { width: 12px; height: 12px; }
+  .st-chev[aria-expanded="true"] { rotate: 90deg; }
+  .st-panel { display: none; padding: 12px; }
+  .st-acc[data-state=open] .st-panel { display: flex; }
+
+  /* A View given `disabled`: a control. */
+  .st-act { align-self: flex-start; padding: 10px 14px; margin-top: 8px; border-color: rgb(255 255 255 / 0.6); }
+  .st-act:enabled { border-width: 2px; border-style: solid; }
+  .st-act:disabled { opacity: 0.35; }
+
+  /* A read-only text field. */
+  .st-ro { border-width: 2px; border-color: #8e8e93; }
+  .st-ro:read-only { border-style: dashed; }
+  .st-ro:read-write { border-style: solid; }
+}

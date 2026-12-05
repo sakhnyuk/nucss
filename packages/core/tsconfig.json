@@ -1,0 +1,8 @@
+{
+  "extends": "../../third_party/nitro-ui/packages/nitro-mmkv/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "experimentalDecorators": true
+  },
+  "include": ["src"]
+}

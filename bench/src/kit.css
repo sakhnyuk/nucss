@@ -1,0 +1,8 @@
+/* The showcase's stylesheet (showcase/src/app.css) for the bench app's flavor `kit` (src/dashboard.tsx) and its tests
+   (harness/kit): Tailwind (no preflight: @nucss/tailwind), tw-animate-css and the kit's theme; its icons are
+   ./kit-icons.css, imported after this file. Tailwind scans the showcase's sources and the kit tests, not the bench's
+   gallery (whose plain CSS has class names that are also Tailwind utilities: `grid`, `hidden`). */
+@import "@nucss/tailwind" source("../../showcase/src");
+@source "../harness/kit";
+@import "tw-animate-css";
+@import "../../showcase/src/theme.css";

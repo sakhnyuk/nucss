@@ -1,0 +1,286 @@
+import {
+  processColor,
+  registerView,
+  viewPropsSetters,
+  type SharedViewProps,
+  type StyleProps,
+  type TextProps as NitroTextProps,
+} from 'nitro-ui-renderer'
+import { Label } from 'nitro-ui-renderer/hybrids'
+import { CssView } from './CssView.nitro'
+import { createElement, useContext, type ReactNode } from 'react'
+import { Element, engine, followEnvironment } from './engine'
+import { layoutMask } from './layoutMask'
+import { motionEventSetters, type MotionEventProps } from './motionEvents'
+import { paintMask } from './paintMask'
+import { controlSetters, withAttributes, type AttributeProps, type DisabledProps } from './attributes'
+import { tracker } from './tracker'
+import { layoutPaintMask, setPaintMask, viewStyle } from './viewStyle'
+import type { CssRichText } from './CssRichText.nitro'
+import {
+  hasElement,
+  joined,
+  newRichText,
+  onPress,
+  richTextSetters,
+  runInline,
+  split,
+  TextRunHost,
+  TextSlot,
+} from './textRuns'
+
+/**
+ * The `layout` prop of nucss's components: NitroUI's, and `display` (NitroUI's has none). Every component of
+ * ours is a CSS box, `display: block` unless CSS or this says otherwise; the prop is its inline style.
+ */
+export type CssLayoutProps = NonNullable<SharedViewProps['layout']> & { display?: 'block' | 'flex' | 'grid' | 'none' }
+
+/** A component's props with nucss's {@link CssLayoutProps}. */
+export type WithCssLayout<P> = Omit<P, 'layout'> & { layout?: CssLayoutProps }
+
+/**
+ * A view, a CSS box (`display: block` unless its CSS or `layout` say otherwise), its classes matched by the app's
+ * stylesheet. Its `layout` and `style` props are its inline style: they beat CSS for what they set.
+ */
+export type ViewProps = WithCssLayout<Omit<SharedViewProps, 'style'>> & { style?: StyleProps } & { className?: string } &
+  MotionEventProps &
+  AttributeProps &
+  DisabledProps
+
+/**
+ * A text with a `className`. Its children are text (strings and numbers) and nested texts: a `Text` inside a `Text`,
+ * written directly or rendered by any component, is a run of the same paragraph, styled by CSS as an inline element.
+ */
+export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children'> & {
+  className?: string
+  children?: ReactNode
+  /**
+   * Called when the text is pressed: a nested text's characters, or for a text that is not nested its whole box
+   * but its nested texts that have a handler of their own.
+   */
+  onPress?: () => void
+} & MotionEventProps &
+  AttributeProps
+
+/** The host props of {@link Text}: the inline paint it computes from its props, and its text. */
+type CssTextProps = Omit<TextProps, 'children'> & { inlinePaint?: string; text?: string }
+
+/** The host props of a text with nested texts: its strings as `content`, its nested texts as children. */
+type CssRichTextProps = Omit<TextProps, 'children' | 'text'> & {
+  inlinePaint?: string
+  content?: string[]
+  children?: ReactNode
+}
+
+/** The native view of {@link View}: our own class (src/CssView.nitro.ts). */
+type ContainerView = CssView
+
+declare module 'nitro-ui-renderer' {
+  interface ViewDefinitionMap {
+    CssView: { view: ContainerView; props: ViewProps }
+    CssText: { view: Label; props: CssTextProps }
+    CssRichText: { view: CssRichText; props: CssRichTextProps }
+  }
+}
+
+/**
+ * The `layout` prop: NitroUI's setter, then the fields the object has, so that on a view CSS
+ * reaches the prop beats CSS on exactly those fields.
+ */
+export const layout = (
+  view: Parameters<NonNullable<typeof viewPropsSetters.layout>>[0],
+  next: CssLayoutProps | undefined,
+  previous?: CssLayoutProps,
+): void => {
+  // NitroUI's setter takes no `display` (it skips a field it doesn't know).
+  viewPropsSetters.layout?.(view, next, previous)
+  engine.setInlineMask(view.layoutNodePtr, layoutMask(next))
+  if (next?.display !== previous?.display) engine.setDisplay(view.layoutNodePtr, DISPLAY[next?.display ?? 'unset'])
+}
+
+const DISPLAY = { unset: 0, block: 1, flex: 2, grid: 3, none: 4 } as const
+
+const PRESSED = 1
+const HOVER = 16
+let windowObserved = 0
+
+/**
+ * `:active` and `:hover` observers for a view, once a rule can read them on it (`states`: what
+ * the engine says rules read on the node with its element and classes now, `.btn:active` on a
+ * `.btn`, `.group:hover .x` on a `.group`). The tracker adds them once per view.
+ */
+function trackStates(view: { layoutNodePtr: number }, states: number): void {
+  if ((states & (PRESSED | HOVER)) !== 0) tracker.track(view as ContainerView)
+}
+
+/**
+ * Native observers for a new view: its states (see {@link trackStates}); the window (size, safe
+ * area, text size) from the first views on (each window is observed once natively; a few early
+ * calls cover a view created before it is in a window).
+ */
+function observe(view: ContainerView, states: number): void {
+  trackStates(view, states)
+  if (windowObserved < 8) {
+    windowObserved++
+    tracker.observeWindow(view)
+  }
+}
+
+/** The `style` prop: NitroUI's setter, then the properties it sets, which CSS leaves to it. */
+export const style: NonNullable<typeof viewPropsSetters.style> = (view, next, previous) => {
+  viewPropsSetters.style?.(view, next, previous)
+  engine.setInlinePaint(view.layoutNodePtr, paintMask(next))
+}
+
+/** Hands a view's `className` to the engine. */
+export function className(view: { layoutNodePtr: number }, value: string | undefined): void {
+  engine.setClassName(view.layoutNodePtr, value ?? '')
+}
+
+/** {@link className} for a `View`: its state observers follow its classes. */
+function viewClassName(view: { layoutNodePtr: number }, value: string | undefined): void {
+  trackStates(view, engine.setClassName(view.layoutNodePtr, value ?? ''))
+}
+
+/**
+ * The setters of {@link View}: NitroUI's, its `className` and inline styles, attributes, and `disabled` (see
+ * {@link controlSetters}).
+ */
+const viewSetters = withAttributes(
+  {
+    ...viewPropsSetters,
+    layout: (view: ContainerView, next: CssLayoutProps | undefined, previous?: CssLayoutProps) => {
+      layout(view, next, previous)
+      setPaintMask(view, { layout: layoutPaintMask(next) })
+    },
+    style: viewStyle,
+    className: viewClassName,
+    ...motionEventSetters,
+    ...controlSetters(engine, (view: ContainerView, recognizers: GestureRecognizers) =>
+      viewPropsSetters.gestureRecognizers?.(view, recognizers),
+    ),
+  },
+  engine,
+)
+
+type GestureRecognizers = Parameters<NonNullable<typeof viewPropsSetters.gestureRecognizers>>[1]
+
+/** A view with a `className`, on a native view class of our own (src/CssView.nitro.ts). */
+export const View = registerView(
+  'CssView',
+  () => {
+    followEnvironment()
+    const view = new CssView()
+    observe(view, engine.setElement(view.layoutNodePtr, Element.View))
+    return view
+  },
+  viewSetters,
+)
+
+/**
+ * The host component behind {@link Text}. Its text props are NitroUI's own (`Text.tsx`), repeated
+ * here because NitroUI does not export its setters (copied from NitroUI, Copyright (c) 2026 Margelo, MIT: the
+ * licence is in this package's THIRD-PARTY-NOTICES.md).
+ */
+const CssText = registerView(
+  'CssText',
+  () => {
+    followEnvironment()
+    const label = new Label()
+    engine.setElement(label.layoutNodePtr, Element.Text)
+    // Its min-content width (its widest word), which CSS keeps it from shrinking below.
+    tracker.trackMinContent(label)
+    return label
+  },
+  withAttributes({
+    ...viewPropsSetters,
+    layout,
+    className,
+    ...motionEventSetters,
+    // The text's inline paint: its `style` prop and its own text props (computed by `Text`).
+    inlinePaint: (view, names) => {
+      engine.setInlinePaint(view.layoutNodePtr, names ?? '')
+    },
+    text: (view, newText) => {
+      view.text = newText
+    },
+    color(view, value) {
+      view.color = value === undefined ? 0x000000ff : processColor(value)
+    },
+    fontSize(view, value) {
+      view.fontSize = value ?? 17
+    },
+    fontWeight(view, value) {
+      view.fontWeight = value ?? 'regular'
+    },
+    font(view, value) {
+      view.font = value
+    },
+    textAlign(view, value) {
+      view.textAlign = value
+    },
+    lineHeight(view, value) {
+      view.lineHeight = value
+    },
+    numberOfLines(view, value) {
+      view.numberOfLines = value ?? 0
+    },
+    ellipsizeMode(view, value) {
+      view.ellipsizeMode = value ?? 'tail'
+    },
+    gestureRecognizers(view, propValue) {
+      const enableInteractions = propValue !== undefined && propValue != null
+      // UILabel has gesture recognizers but its user interaction must be enabled explicitly.
+      view.isUserInteractionEnabled = enableInteractions
+      viewPropsSetters.gestureRecognizers?.(view, propValue)
+    },
+    onPress,
+  }, engine),
+)
+
+/** The host behind a {@link Text} that has nested texts: a label of our own that takes them (src/textRuns.ts). */
+const CssRichTextHost = registerView(
+  'CssRichText',
+  newRichText,
+  withAttributes({
+    ...viewPropsSetters,
+    layout,
+    className,
+    ...motionEventSetters,
+    inlinePaint: (view: CssRichText, names: string | undefined) => {
+      engine.setInlinePaint(view.layoutNodePtr, names ?? '')
+    },
+    ...richTextSetters,
+  }, engine),
+)
+
+
+/**
+ * NitroUI's `Text` with a `className`, and with nested texts.
+ *
+ * NitroUI's renderer takes string children as text only for its own `Text` type (`shouldSetTextContent`), so this
+ * component hands a text's strings to its native label as a prop. Three cases:
+ *
+ * - only strings and numbers, not inside another text: NitroUI's label, with the strings joined as its `text`;
+ * - element children (nested texts, written directly or through any component): a label of our own that takes run
+ *   children, with the strings around them as its `content`;
+ * - inside another text: a run of that text's paragraph. It takes `className`, attributes, `onPress`, and `color`,
+ *   `fontSize` and `fontWeight` as its inline style; a paragraph's or a view's props (`layout`, `style`,
+ *   `textAlign`, `lineHeight`, `numberOfLines`, …) are the outer text's and do nothing on it.
+ */
+export function Text({ children, ...props }: TextProps) {
+  const slot = useContext(TextSlot)
+  if (slot !== undefined) {
+    const { color, fontSize, fontWeight, text, ...run } = props as TextProps & { text?: string }
+    const { content, elements } = split(children ?? text)
+    return createElement(TextRunHost, { ...run, content, slot, inline: runInline(color, fontSize, fontWeight) }, ...elements)
+  }
+  const { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode } = props
+  const own = { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode }
+  const inlinePaint = paintMask(props.style, own)
+  if (!hasElement(children)) {
+    return createElement(CssText, { ...props, text: joined(children) ?? (props as { text?: string }).text, inlinePaint })
+  }
+  const { content, elements } = split(children)
+  return createElement(CssRichTextHost, { ...props, content, inlinePaint }, ...elements)
+}

@@ -1,0 +1,99 @@
+/* Page 3, Flexbox: wrap and gap, grow and shrink, justify and align, order and direction, auto margins. */
+@layer components {
+  /* Chips that wrap, with a row gap and a column gap. */
+  .fx-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .fx-chip { padding: 6px 12px; }
+
+  /* A row whose items share the free space 1 : 2 : 3. */
+  .fx-row {
+    display: flex;
+    gap: 6px;
+  }
+  .fx-row > .box { height: 36px; }
+  /* From a zero basis, so the whole row is shared 1 : 2 : 3 (with an auto basis only the leftover is). */
+  .fx-grow > .box { flex-basis: 0; }
+  .fx-g1 { flex-grow: 1; }
+  .fx-g2 { flex-grow: 2; }
+  .fx-g3 { flex-grow: 3; }
+
+  /* Three 160px items in a row that is too narrow: they give up the overflow weighted by flex-shrink × basis. */
+  .fx-shrink > .box { flex-basis: 160px; }
+  .fx-s0 { flex-shrink: 0; }
+  .fx-s1 { flex-shrink: 1; }
+  .fx-s2 { flex-shrink: 2; }
+
+  /* justify-content: one row per value. */
+  .fx-justify {
+    display: flex;
+    padding: 4px;
+    margin-bottom: 4px;
+  }
+  .fx-justify > .box { width: 40px; min-height: 24px; }
+  .fx-j-start { justify-content: flex-start; }
+  .fx-j-center { justify-content: center; }
+  .fx-j-end { justify-content: flex-end; }
+  .fx-j-between { justify-content: space-between; }
+  .fx-j-around { justify-content: space-around; }
+  .fx-j-evenly { justify-content: space-evenly; }
+
+  /* align-items: one column per value, side by side. */
+  .fx-aligns {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .fx-align {
+    display: flex;
+    gap: 4px;
+    height: 84px;
+    padding: 4px;
+  }
+  .fx-a-start { align-items: flex-start; }
+  .fx-a-center { align-items: center; }
+  .fx-a-end { align-items: flex-end; }
+  .fx-a-stretch { align-items: stretch; }
+  .fx-bar { flex: 1; }
+  .fx-h1 { height: 20px; }
+  .fx-h2 { height: 40px; }
+  .fx-h3 { height: 60px; }
+  /* Stretch needs an auto height: this beats .fx-h1–3 by specificity. */
+  .fx-a-stretch > .fx-bar { height: auto; }
+  .fx-align-caption { margin-top: 2px; }
+  .fx-align-cell { display: flex; flex-direction: column; }
+
+  /* order and flex-direction. */
+  .fx-order {
+    display: flex;
+    gap: 6px;
+  }
+  .fx-order > .box { flex: 1; height: 36px; }
+  .fx-order.reorder > :first-child { order: 9; }
+  .fx-order.reorder > :nth-child(3) { order: -1; }
+  .fx-order.reverse { flex-direction: row-reverse; }
+
+  /* margin: auto takes the free space: on one side it pushes, on all sides it centers. */
+  .fx-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+  }
+  .fx-nav > .box { padding: 0 10px; }
+  .fx-nav > .push { margin-left: auto; }
+  .fx-center {
+    display: flex;
+    height: 96px;
+    margin-top: 8px;
+  }
+  .fx-center > .box { margin: auto; width: 96px; }
+
+  /* A text's automatic minimum in a flex row: its widest word. */
+  .fx-words { display: flex; width: 200px; height: 44px; align-items: center; margin-top: 8px; }
+  .fx-word { flex: 1; font-size: 15px; }
+  .fx-word.fx-shrink { min-width: 0; }
+  .fx-fixed { width: 120px; height: 24px; flex-shrink: 0; }
+}

@@ -1,0 +1,7 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: text(&c.sheet)
+---
+:root { --a: [Dimension(1.0, "px")]; --b: [Function("var", [[Ident("--a")]])] }
+:root @Contrast(More) { --a: [Dimension(2.0, "px")] }
+.x { Pending { prop: PaddingTop, from: "padding-top", value: [Function("var", [[Ident("--b")]])] }; MarginTop(Length(Length { value: 0.0, unit: Px })); MarginRight(Length(Length { value: 0.0, unit: Px })); MarginBottom(Length(Length { value: 0.0, unit: Px })); MarginLeft(Length(Length { value: 0.0, unit: Px })) }

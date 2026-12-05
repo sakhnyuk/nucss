@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/nucss-engine", "crates/css-compiler", "crates/css-schema", "crates/nuc-css", "crates/css-match", "crates/css-vars", "crates/css-values", "crates/css-paint", "crates/css-motion", "crates/nuc-css-wasm", "crates/nuc-paint-dump", "crates/nuc-bench"]
+exclude = ["vendor/taffy"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "MIT"
+repository = "https://github.com/sakhnyuk/nucss"
+
+[workspace.dependencies]
+# The CSS compiler and the compiled stylesheet's types.
+css-schema = { path = "crates/css-schema" }
+css-compiler = { path = "crates/css-compiler" }
+css-match = { path = "crates/css-match" }
+css-vars = { path = "crates/css-vars" }
+css-values = { path = "crates/css-values" }
+css-paint = { path = "crates/css-paint" }
+css-motion = { path = "crates/css-motion" }
+# Our fork of Taffy 0.16.1 with patches 0001–0012 (vendor/taffy/FORK.md).
+taffy = { path = "vendor/taffy", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "content_size", "calc"] }
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+cssparser = "0.38.0"
+insta = "1.49.0"
+proptest = "1.12.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[profile.release]
+# The library is linked into an iOS app and called through a C ABI: a panic must never unwind into C++ or Swift.
+# A panic aborts the process (nothing unwinds out of an `extern "C"` function).
+panic = "abort"
+# One code generation unit per crate: the engine 246 KB smaller in an iPhone app and 360 KB in an Android APK, and
+# faster (native bench 5–14 % on layout); release builds of the engine take ~35 s instead of ~10 s (docs/internals/SIZE.md).
+codegen-units = 1
+
+[profile.release-android]
+# The Android build of the engine (scripts/build-engine-android.sh): the release profile plus whole-program
+# optimisation across crates. The APK 1.18 MB smaller (the engine's Rust symbols are no longer exported from
+# NitroUI's runtime library); on a phone and a tablet the in-app bench within its noise (docs/internals/SIZE.md). Not for
+# iOS: there it saves about 100 KB and slows layout on the native bench by 5-13 %.
+inherits = "release"
+lto = "fat"

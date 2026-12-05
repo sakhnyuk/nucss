@@ -1,0 +1,20 @@
+[package]
+name = "css-match"
+description = "nucss: a compiled stylesheet's rule index, selector matching over a host tree, media conditions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-schema.workspace = true
+postcard.workspace = true
+
+[dev-dependencies]
+# The tests compile real CSS with the compiler the app's stylesheets come from.
+css-compiler = { workspace = true, features = ["compiler"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "environment": "bare",
+  "cxxNamespace": ["cssbench"],
+  "apple": {
+    "moduleName": "NitroCssBench"
+  },
+  "android": {
+    "namespace": ["cssbench"],
+    "cxxLibName": "NitroCssBench"
+  },
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+}

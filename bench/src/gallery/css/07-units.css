@@ -1,0 +1,68 @@
+/* Page 7, Units and math: percentages, calc(), min()/max()/clamp(), em/rem, viewport units, aspect-ratio, env(). */
+@layer components {
+  .un-bar { display: flex; height: 26px; padding-left: 8px; margin-bottom: 4px; }
+  .un-bar > .label { margin: auto 0; }
+
+  /* Percentages of the container's width. */
+  .un-p25 { width: 25%; }
+  .un-p50 { width: 50%; }
+  .un-p75 { width: 75%; }
+
+  /* calc() mixes units. */
+  .un-calc1 { width: calc(100% - 64px); }
+  .un-calc2 { width: calc(50% + 2rem); }
+  .un-calc3 { width: calc((100% - 3 * 8px) / 4); }
+
+  /* min(), max(), clamp() against a container that can be narrowed. */
+  .un-box { width: 100%; padding: 6px; }
+  .un-box.narrow { width: 50%; }
+  .un-min { width: min(100%, 220px); }
+  .un-max { width: max(40%, 120px); }
+  .un-clamp { width: clamp(100px, 60%, 240px); }
+
+  /* em is the element's font size (inherited from the host here), rem the root's: 16px times the system text
+     size (Dynamic Type). */
+  .un-em-host { font-size: 16px; }
+  .un-em-host.big { font-size: 24px; }
+  .un-em { width: 8em; }
+  .un-rem { width: 8rem; }
+  .un-em-pad { padding: 0.5em; }
+
+  /* Viewport units: the window's size (they change on rotation and in split view). */
+  .un-vw { width: 50vw; }
+  .un-vh { width: 20vh; }
+  .un-vmin { width: 25vmin; height: 25vmin; }
+
+  /* aspect-ratio: the height follows the width. */
+  .un-squares {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .un-squares > .box { aspect-ratio: 1; }
+  .un-video { aspect-ratio: 16 / 9; width: 100%; margin-top: 8px; }
+  .un-video.narrow { width: 50%; }
+
+  /* env(): the safe area insets, with a floor from max(). */
+  .un-safe-top { height: max(4px, env(safe-area-inset-top)); }
+  .un-safe-bottom { height: max(4px, env(safe-area-inset-bottom)); }
+
+  /* A query container: its descendants ask its width (@container) and size against it (cq units). */
+  .un-cq { container-type: inline-size; width: 100%; padding: 6px; }
+  .un-cq.narrow { width: 50%; }
+  .un-cq-card { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+  .un-cq-thumb { height: 40px; }
+  .un-cq-text { font-size: 14px; color: var(--gray); }
+  .un-cq-bar { width: 50cqw; }
+  @container (min-width: 260px) {
+    .un-cq-card { flex-direction: row; align-items: center; }
+    .un-cq-thumb { width: 60px; }
+  }
+
+  /* Intrinsic size keywords. */
+  .un-fit { padding: 4px 8px; margin-bottom: 4px; }
+  .un-fit-text { color: white; font-size: 14px; }
+  .un-fit-min { width: min-content; }
+  .un-fit-max { width: max-content; }
+  .un-fit-fit { width: fit-content; }
+}

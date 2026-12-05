@@ -1,0 +1,75 @@
+/* Page 13, Motion frozen: keyframe animations stopped at exact moments, with CSS alone. `animation-play-state:
+   paused` with a negative `animation-delay` shows an animation at that time, through the engine's own `elapsed`, on
+   every platform: five boxes per row at 0, 25, 50, 75 and 99.9 % of one second (or of two iterations); the first
+   row is the ends of an animation's time, where its fill decides. Screenshots of this page on two platforms are
+   compared box by box (scripts/motion-frozen.py). Nothing here has text: fonts differ. The magenta bar is the mark
+   the script finds the rows from. */
+@layer components {
+  .fz-mark { height: 6px; background-color: #ff00ff; }
+  .fz-row { display: flex; height: 30px; background-color: #ffffff; }
+  .fz-row.fz-odd { background-color: #eeeeee; }
+  .fz-cell { width: 80px; height: 30px; padding: 5px 0 0 8px; }
+  .fz-box {
+    width: 20px;
+    height: 20px;
+    background-color: #2563eb;
+    animation-duration: 1s;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-play-state: paused;
+  }
+  .fz-t0 { animation-delay: 0s; }
+  .fz-t1 { animation-delay: -250ms; }
+  .fz-t2 { animation-delay: -500ms; }
+  .fz-t3 { animation-delay: -750ms; }
+  .fz-t4 { animation-delay: -999ms; }
+  /* Two iterations: the same five moments of two seconds. */
+  .fz-u0 { animation-delay: 0s; }
+  .fz-u1 { animation-delay: -500ms; }
+  .fz-u2 { animation-delay: -1s; }
+  .fz-u3 { animation-delay: -1500ms; }
+  .fz-u4 { animation-delay: -1998ms; }
+
+  .fz-move { animation-name: fz-move; }
+  .fz-turn { animation-name: fz-turn; }
+  .fz-scale { animation-name: fz-scale; }
+  .fz-list { animation-name: fz-list; }
+  .fz-fade { animation-name: fz-fade; }
+  .fz-tint { animation-name: fz-tint; }
+  .fz-glass { animation-name: fz-glass; }
+  .fz-round { animation-name: fz-round; }
+  .fz-leaf { animation-name: fz-leaf; }
+  .fz-shadow { animation-name: fz-shadow; }
+  .fz-ring { outline: 1px solid #f97316; animation-name: fz-ring; }
+  .fz-ease { animation-name: fz-move; animation-timing-function: ease-in-out; }
+  .fz-steps { animation-name: fz-move; animation-timing-function: steps(3); }
+  .fz-alt { animation-name: fz-move; animation-iteration-count: 2; animation-direction: alternate; }
+  /* Reversed, no fill: at its end the box is its own again. */
+  .fz-rev { animation-name: fz-move; animation-direction: reverse; animation-fill-mode: none; }
+  /* Function lists that don't match: CSS interpolates their matrices. */
+  .fz-mix { animation-name: fz-mix; }
+  .fz-add { translate: 10px 0; animation-name: fz-add; animation-composition: add; }
+
+  /* The ends of an animation's time: exactly at its end with a fill (its last frame) and without one (its own
+     value), past its end with `forwards`, before its start with `backwards` (its first frame) and without. */
+  .fz-e0 { animation-name: fz-move; animation-delay: -1s; }
+  .fz-e1 { animation-name: fz-move; animation-delay: -1s; animation-fill-mode: none; }
+  .fz-e2 { animation-name: fz-move; animation-delay: -1500ms; animation-fill-mode: forwards; }
+  .fz-e3 { animation-name: fz-back; animation-delay: 1s; animation-fill-mode: backwards; }
+  .fz-e4 { animation-name: fz-back; animation-delay: 1s; animation-fill-mode: none; }
+}
+
+@keyframes fz-move { from { translate: 0 0 } to { translate: 40px 0 } }
+@keyframes fz-turn { from { rotate: 0deg } to { rotate: 180deg } }
+@keyframes fz-scale { from { scale: 0.5 } to { scale: 1.5 } }
+@keyframes fz-list { from { transform: translate(0, 0) rotate(0deg) } to { transform: translate(30px, 0) rotate(90deg) } }
+@keyframes fz-fade { from { opacity: 1 } to { opacity: 0.1 } }
+@keyframes fz-tint { from { background-color: #2563eb } to { background-color: #f97316 } }
+@keyframes fz-glass { from { background-color: rgba(255, 0, 0, 0.25) } to { background-color: #0000ff } }
+@keyframes fz-round { from { border-radius: 0 } to { border-radius: 10px } }
+@keyframes fz-leaf { from { border-radius: 2px } to { border-radius: 10px 2px 10px 2px } }
+@keyframes fz-shadow { from { box-shadow: none } to { box-shadow: 0 3px 4px rgba(0, 0, 0, 0.6) } }
+@keyframes fz-ring { from { outline-width: 1px; outline-offset: 0 } to { outline-width: 3px; outline-offset: 2px } }
+@keyframes fz-mix { from { transform: rotate(90deg) } to { transform: scale(1.4, 0.7) } }
+@keyframes fz-add { to { translate: 30px 0 } }
+@keyframes fz-back { from { translate: 20px 0 } to { translate: 40px 0 } }

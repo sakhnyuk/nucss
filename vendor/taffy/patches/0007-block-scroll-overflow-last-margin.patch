@@ -1,0 +1,29 @@
+Patch 7 of nucss's Taffy fork: branch fix/block-scroll-overflow-last-margin of the fork https://github.com/sakhnyuk/taffy.
+Apply in order with `git apply` (or `patch -p1`) to the published taffy 0.16.1 with patches 0001-0006.
+
+    Block: a scroll container's scrollable overflow reaches its last in-flow child's bottom margin
+
+    A scroll container is a BFC root: its last in-flow child's bottom margin does not collapse through it and
+    stays in its content height. Chrome counts that margin, then the bottom padding, in the scrollable overflow
+    (scrollHeight); the block algorithm stopped at the child's border box. Checked against Chrome 158 with
+    nucss's conformance/css scenarios scroll/block-flow (scrollHeight 260, was 250) and
+    scroll/block-last-margin. Taffy's hand-written test block_end_margins_do_not_extend_scrollable_overflow
+    expects the margin left out; the fork branch fix/block-scroll-overflow-last-margin changes it to Chrome's numbers.
+
+diff --git a/src/compute/block.rs b/src/compute/block.rs
+index fa59fb9f..c560c320 100644
+--- a/src/compute/block.rs
++++ b/src/compute/block.rs
+@@ -918,6 +918,12 @@ fn compute_inner(
+                 top: 0.0,
+                 bottom: resolved_padding.bottom,
+             });
++            // The block-end edge of the in-flow content: a scroll container's last in-flow child's
++            // bottom margin doesn't collapse through it, so it stays in its content height, and
++            // the bottom padding follows it (Chrome; CSS Overflow 3 §2.2).
++            let content_bottom =
++                intrinsic_outer_height - resolved_border.vertical_axis_sum() - scrollbar_gutter.vertical_axis_sum();
++            inflow_overflow_rect = inflow_overflow_rect.union(Rect { bottom: content_bottom, ..Rect::ZERO });
+         }
+         output.scrollable_overflow_rect = finalize_scrollable_overflow(
+             inflow_overflow_rect,

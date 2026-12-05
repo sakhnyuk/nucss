@@ -1,0 +1,5 @@
+/* nuc-bench app test of a live color scheme switch (bench/harness/scheme.harness.tsx): a box whose background
+   depends on the scheme through light-dark(), one through a platform role. */
+.ns-root { display: flex; flex-direction: row; gap: 4px; padding: 4px; }
+.ns-light-dark { width: 40px; height: 40px; background-color: light-dark(#ffd60a, #8e4ec6); }
+.ns-role { width: 40px; height: 40px; background-color: var(--background); }

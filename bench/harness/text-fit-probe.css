@@ -1,0 +1,4 @@
+/* What bench/harness/text-fit.harness.tsx lays out: a padded text in a column, at many widths. */
+.tf-col { display: flex; flex-direction: column; }
+.tf-text { padding: 0 16px; font-size: var(--font-footnote); font-weight: var(--font-footnote); }
+.tf-plain { padding: 0 16px; font-size: 13px; }

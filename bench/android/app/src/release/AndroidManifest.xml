@@ -1,0 +1,7 @@
+<!-- The Release app is profileable from the shell (simpleperf, Perfetto's app trace sections), as nuc-bench's app run
+     and its profiling need (docs/internals/BENCH.md); debuggable stays off. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <profileable android:shell="true" tools:targetApi="29" />
+  </application>
+</manifest>

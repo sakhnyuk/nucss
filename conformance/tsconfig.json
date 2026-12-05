@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "types": ["bun"],
+    "typeRoots": ["../third_party/nitro-ui/node_modules/@types"]
+  },
+  "include": ["*.ts", "lib/**/*.ts", "scenarios/**/*.ts", "bench/**/*.ts"]
+}

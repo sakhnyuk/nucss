@@ -1,0 +1,47 @@
+# A tag v<version>: every binary from scratch, the three tarballs attached to a DRAFT GitHub release. Nothing is
+# published to npm here: that is .github/workflows/publish.yml, started by hand.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  BUN_VERSION: 1.4.4
+
+jobs:
+  tarballs:
+    name: Tarballs and a draft release
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: scripts/ci/setup.sh rust ios android wasm
+      - name: The tag is the packages' version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/ci/release-tag.sh "$TAG"
+      - run: scripts/ci/rust.sh
+      - run: scripts/ci/pack.sh --publishable
+      - name: The engine archives with debug information
+        run: tar -czf "dist/npm/engine-debug-${GITHUB_REF_NAME}.tar.gz" -C dist/npm debug
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: >-
+          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG"
+          --notes "Tarballs built from $(cat dist/npm/COMMIT). Publish them with the Publish workflow."
+          dist/npm/*.tgz dist/npm/SHA256SUMS dist/npm/sizes.json "dist/npm/engine-debug-${TAG}.tar.gz"

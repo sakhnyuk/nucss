@@ -1,0 +1,16 @@
+[package]
+name = "nuc-css"
+description = "nucss's build-time CSS compiler: .css files to the binary stylesheet the engine loads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-compiler = { workspace = true, features = ["compiler"] }
+postcard.workspace = true
+
+[lints]
+workspace = true

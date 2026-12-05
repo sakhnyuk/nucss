@@ -1,0 +1,78 @@
+/* Page 4, Selectors: structural pseudo-classes, :not(), :has(), sibling combinators, :empty, type selectors. Every
+   effect is a size or an offset. */
+@layer components {
+  /* :nth-child(odd) indents, :nth-child(3n) is taller, the first and the last are shorter. */
+  .sl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sl-list > .box { min-height: 24px; }
+  .sl-list > :nth-child(odd) { margin-left: 32px; }
+  .sl-list > :nth-child(3n) { min-height: 44px; }
+  .sl-list > :first-child { margin-right: 64px; }
+  .sl-list > :last-child { margin-right: 128px; }
+
+  /* :not() and :nth-child(An+B of S): tap rows to mark them. */
+  .sl-of {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sl-of > .box { min-height: 30px; }
+  .sl-of > :not(.marked) { margin-right: 96px; }
+  .sl-of > :nth-child(2 of .marked) { margin-left: 48px; }
+
+  /* :first-child, :last-child, :only-child: the ends of a row of 1 to 5. */
+  .sl-ends {
+    display: flex;
+    gap: 6px;
+  }
+  .sl-ends > .box { flex: 1 1 0; }
+  .sl-ends > :first-child { flex-grow: 2; }
+  .sl-ends > :last-child { flex-grow: 3; }
+  .sl-ends > :only-child { flex: 0 0 50%; margin: 0 auto; }
+
+  /* :has(): the card reacts to what it holds, and a slot to the sibling after it. */
+  .sl-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px;
+  }
+  .sl-card:has(.flag) { padding: 24px 8px; }
+  .sl-slot { flex: 1 1 0; height: 40px; }
+  .sl-slot.flag { height: 64px; }
+  .sl-slot:has(+ .flag) { margin-top: 24px; }
+
+  /* Sibling combinators: the picked item, the one right after it (+), all after it (~). */
+  .sl-sib {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .sl-sib > .box { flex: 1 1 0; height: 36px; }
+  .sl-sib > .picked { height: 72px; }
+  .sl-sib > .picked + * { height: 54px; }
+  .sl-sib > .picked ~ * { margin-top: 18px; }
+
+  /* :empty: a box with no child collapses to a thin line. */
+  .sl-empties {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .sl-holder { flex: 1 1 0; padding: 12px; }
+  .sl-holder:empty { padding: 3px; }
+
+  /* Type selectors: View and Text are the element names; *-of-type counts within one type. */
+  .sl-types {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sl-types > View { height: 16px; }
+  .sl-types > Text { margin-left: 24px; }
+  .sl-types > View:last-of-type { margin-right: 50%; }
+  .sl-types > Text:first-of-type { margin-left: 64px; }
+}

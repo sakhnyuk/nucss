@@ -1,0 +1,14 @@
+node_modules/
+.nitro/
+.DS_Store
+*.tsbuildinfo
+**/xcuserdata/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/**/build/
+android/**/.cxx/
+# Written by scripts/bench-setup.sh from flavors.json (the flavor being built).
+/app.json
+# Written by conformance/bench/app-scenarios.ts from nuc-bench's fixtures.
+/harness/gen/

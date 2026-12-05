@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "classes": {
+    "CssProbe": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssProbe"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssProbe"
+        },
+        "language": "swift"
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+/* The nested-text variant of the cards bench (NestedTexts.tsx): two parts of each card's subtitle styled as nested
+   texts. Not a gallery sheet: the cards' own classes are the gallery's (gallery/css/12-bench.css). */
+.bn-strong { font-weight: 700; color: #1c2024; }
+.bn-link { color: #3e63dd; text-decoration-line: underline; }

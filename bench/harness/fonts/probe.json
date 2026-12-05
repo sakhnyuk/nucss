@@ -1,0 +1,33 @@
+{
+  "note": "The cases of ../fonts-probe.css: a text with the classes `ff` and `className`, its width in em of its font size (advance widths of the test fonts, scripts/gen-test-fonts.py) and its font size. A line is 1em high. `inherit`: the classes are on a parent view and the text has none. `listFallback`: a character comes from a later family of the list (Android: from API 29). `slanted`: the glyphs are drawn slanted past their advances (Android 15+ measures a text by what it draws).",
+  "cases": [
+    { "name": "one face", "className": "ff-regular", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "the bold face at 700", "className": "ff-bold", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "100 goes to the regular face", "className": "ff-100", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "500 goes to the regular face", "className": "ff-500", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "600 goes to the bold face", "className": "ff-600", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "900 goes to the bold face", "className": "ff-900", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "the italic face", "className": "ff-italic", "text": "abcde", "em": 2.75, "size": 20 },
+    { "name": "the condensed face", "className": "ff-condensed", "text": "abcde", "em": 2, "size": 20 },
+    { "name": "a variable face at 100", "className": "ff-var-100", "text": "abcde", "em": 2.25, "size": 20 },
+    { "name": "a variable face at 400", "className": "ff-var-400", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "a variable face at 650", "className": "ff-var-650", "text": "abcde", "em": 3.625, "size": 20 },
+    { "name": "a variable face at 900", "className": "ff-var-900", "text": "abcde", "em": 4.25, "size": 20 },
+    { "name": "font-variation-settings over the weight", "className": "ff-var-settings", "text": "abcde", "em": 2.75, "size": 20 },
+    { "name": "a feature off", "className": "ff-feat", "text": "aaaa", "em": 2, "size": 20 },
+    { "name": "font-feature-settings on the element", "className": "ff-feat-on", "text": "aaaa", "em": 3.6, "size": 20 },
+    { "name": "font-feature-settings of the face", "className": "ff-feat-face", "text": "aaaa", "em": 3.6, "size": 20 },
+    { "name": "the element's setting over the face's", "className": "ff-feat-face-off", "text": "aaaa", "em": 2, "size": 20 },
+    { "name": "an icon font's private-use glyphs", "className": "ff-icons", "text": "", "em": 1.8, "size": 20 },
+    { "name": "the next family of the list", "className": "ff-fallback", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "a character the first family lacks", "className": "ff-mixed", "text": "ab", "em": 2, "size": 20, "listFallback": true },
+    { "name": "local() that is not there, then the file", "className": "ff-local", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "a format no platform loads, then the file", "className": "ff-skip", "text": "abcde", "em": 2, "size": 20 },
+    { "name": "the font shorthand", "className": "ff-shorthand", "text": "abcde", "em": 3, "size": 20 },
+    { "name": "a family name in another case", "className": "ff-case", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "another size", "className": "ff-size", "text": "abcde", "em": 2.5, "size": 30 },
+    { "name": "inherited from a parent", "className": "ff-inherited", "text": "abcde", "em": 3, "size": 20, "inherit": true },
+    { "name": "a bold synthesized from the regular face", "className": "ff-synth-bold", "text": "abcde", "em": 2.5, "size": 20 },
+    { "name": "an italic synthesized from the upright face", "className": "ff-synth-italic", "text": "abcde", "em": 2.5, "size": 20, "slanted": true }
+  ]
+}

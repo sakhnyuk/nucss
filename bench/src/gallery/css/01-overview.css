@@ -1,0 +1,45 @@
+/* Page 1, Overview: the first demo, kept. Layout from CSS; the colors are the gallery's palette. The layer
+   order is the gallery's (00-gallery.css). */
+
+@layer base {
+  :root { --gap: 8px; --pad: 16px; }
+  .demo { padding: var(--pad); display: flex; flex-direction: column; }
+  .caption { margin: 16px 0 6px; }
+}
+
+@layer components {
+  /* A grid whose gap is a custom property. */
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--gap); }
+  .tiles > .tile { height: 56px; }
+  .tiles > .tile.wide { grid-column: span 2; }
+
+  /* A roomier variant, switched by a class on the container. */
+  .demo.roomy { --gap: 20px; --pad: 28px; }
+
+  /* calc() with a custom property. */
+  .split { display: flex; gap: var(--gap); }
+  .split > .half { width: calc(50% - var(--gap) / 2); height: 40px; }
+
+  /* Structural pseudo-classes. */
+  .list > .row { height: 28px; margin-bottom: 4px; }
+  .list > .row:nth-child(odd) { margin-left: 24px; }
+  .list > .row:last-child { margin-bottom: 0; }
+
+  /* :has(): the card grows padding when it holds a badge. */
+  .card { padding: 8px; }
+  .card:has(.badge) { padding: 24px; }
+  .badge { height: 20px; width: 60px; }
+
+  /* :active from the native touch observer. The shared .button is in
+     00-gallery.css; on this page a pressed button moves down by 8px. */
+  .demo > .button:active { margin-top: 20px; }
+}
+
+@media (min-width: 600px) {
+  .tiles { grid-template-columns: repeat(4, 1fr); }
+}
+
+/* The color scheme reaches @media: a wider gap in dark mode. */
+@media (prefers-color-scheme: dark) {
+  :root { --gap: 14px; }
+}

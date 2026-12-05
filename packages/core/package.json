@@ -1,0 +1,68 @@
+{
+  "name": "@nucss/core",
+  "version": "0.1.0-alpha.0",
+  "description": "Real CSS for NitroUI: className on views, a compiled stylesheet, the cascade and CSS layout",
+  "keywords": ["nitro-ui", "css", "react-native", "layout", "cascade", "stylesheet"],
+  "author": "sakhnyuk",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sakhnyuk/nucss.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/sakhnyuk/nucss#readme",
+  "bugs": "https://github.com/sakhnyuk/nucss/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "module": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./base.css": "./base.css",
+    "./bundler": "./bundler/index.ts",
+    "./css": {
+      "types": "./css.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "imports": {
+    "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
+  },
+  "files": [
+    "src",
+    "ios",
+    "cpp",
+    "android/src/main",
+    "android/jni",
+    "android/nitro-ui.cmake",
+    "nitrogen/generated",
+    "bundler/index.ts",
+    "bundler/compiler.ts",
+    "bundler/nuc_css.wasm",
+    "base.css",
+    "css.d.ts",
+    "nitro.json",
+    "Package.swift",
+    "THIRD-PARTY-NOTICES.md",
+    "!ios/Paint/Tests"
+  ],
+  "dependencies": {
+    "@nucss/layout": "0.1.0-alpha.0"
+  },
+  "peerDependencies": {
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "nitro-ui-renderer": "~0.3.0",
+    "nitro-ui-bundler": ">0.3.0",
+    "react": "*"
+  },
+  "peerDependenciesMeta": {
+    "nitro-ui-bundler": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "specs": "bun run --bun nitrogen"
+  }
+}

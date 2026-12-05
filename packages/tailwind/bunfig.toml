@@ -1,0 +1,5 @@
+# For work in this repository only (not part of the published package). The peer on the main package is this
+# repository's own folder, which scripts/link-package-deps.sh links into node_modules after the install: Bun must
+# not look for it on npm.
+[install]
+peer = false

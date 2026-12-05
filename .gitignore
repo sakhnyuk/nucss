@@ -1,0 +1,12 @@
+/third_party/
+/.tools
+node_modules/
+target/
+build/
+DerivedData/
+.DS_Store
+/packages/layout/NucssEngine.xcframework/
+/packages/layout/android/
+/packages/core/bundler/nuc_css.wasm
+/dist/
+/CLAUDE.local.md

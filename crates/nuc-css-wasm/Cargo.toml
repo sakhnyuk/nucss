@@ -1,0 +1,25 @@
+[package]
+name = "nuc-css-wasm"
+description = "nucss's CSS compiler as a WebAssembly module, for the bundler plugin (packages/core/bundler)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# `cdylib` is the module (scripts/build-compiler-wasm.sh, target wasm32-unknown-unknown); `rlib` lets the host's
+# `cargo test` run the request and response code.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+css-compiler = { workspace = true, features = ["compiler"] }
+postcard.workspace = true
+
+[dev-dependencies]
+css-schema.workspace = true
+
+# Not the workspace lints: the module's boundary is raw pointers into its memory.
+[lints.rust]
+unused_must_use = "deny"

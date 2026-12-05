@@ -1,0 +1,5 @@
+@keyframes slide {
+  0%, 100% { margin-left: 0; }
+  50% { margin-left: calc(100% - 3rem); }
+}
+.slide { animation: slide 2.4s ease-in-out infinite; }

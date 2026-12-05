@@ -1,0 +1,57 @@
+{
+  "//": "The bench app's app.json per flavor: scripts/bench-setup.sh --flavor <name> [--platform android] writes app.json from `base`, the flavor's entries and, for Android, the flavor's `android` entries (docs/internals/BENCH.md, \"The bench app\").",
+  "base": {
+    "name": "NucBench"
+  },
+  "flavors": {
+    "css": {
+      "layoutEngine": "@nucss/layout",
+      "bundler": {
+        "plugins": [
+          "@nucss/tailwind/bundler"
+        ]
+      },
+      "modules": [
+        "node_modules/@nucss/core",
+        "node_modules/@nucss/bench",
+        "node_modules/nitro-ui-glass"
+      ],
+      "entry": "src/index.tsx"
+    },
+    "yoga": {
+      "layoutEngine": "nitro-ui-layout-yoga",
+      "modules": [
+        "node_modules/@nucss/bench"
+      ],
+      "entry": "src/yoga.tsx",
+      "android": {
+        "modules": []
+      }
+    },
+    "starlight": {
+      "modules": [
+        "node_modules/@nucss/bench"
+      ],
+      "entry": "src/starlight.tsx",
+      "android": {
+        "modules": []
+      }
+    },
+    "kit": {
+      "layoutEngine": "@nucss/layout",
+      "bundler": {
+        "plugins": [
+          "@nucss/tailwind/bundler",
+          "../showcase/bundler/source.ts"
+        ]
+      },
+      "modules": [
+        "node_modules/@nucss/core",
+        "node_modules/@nucss/bench"
+      ],
+      "entry": "src/dashboard.tsx"
+    }
+  },
+  "//kit": "The showcase's code measured and tested in the bench app (src/dashboard.tsx, harness/kit): its own bundle and stylesheet (src/kit.css), apart from the gallery's; the showcase's `?source` plugin, which its Docs pages import with. Needs scripts/showcase-setup.sh (the showcase's own npm packages).",
+  "//android": "The probe's Android side reads nucss's own classes (its box drawable, its painter) and is compiled into one Kotlin module with it, so it can't be in an Android build without nucss: there the yoga and starlight flavors run without it (no -NucBench auto-run; open Bench, tap Run). On iOS it reads views by name and is in all three."
+}

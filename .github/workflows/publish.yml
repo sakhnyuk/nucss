@@ -1,0 +1,54 @@
+# Publishes the tarballs of a GitHub release to npm. Started by hand only; needs the repository secret NPM_TOKEN
+# (an npm automation token that may publish the three packages). The tarballs are the ones the Release workflow
+# built and attached: nothing is built here.
+name: Publish to npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag whose tarballs are published (v0.1.0-alpha.0)
+        required: true
+        type: string
+      dist-tag:
+        description: The npm dist-tag
+        required: true
+        default: alpha
+        type: string
+      dry-run:
+        description: Only show what would be published
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: npm publish
+    runs-on: ubuntu-24.04
+    environment: npm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: The release's tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p dist/npm
+          gh release download "$TAG" --dir dist/npm --pattern '*.tgz' --pattern SHA256SUMS
+          (cd dist/npm && sha256sum --check SHA256SUMS)
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ inputs.dist-tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: scripts/ci/publish.sh dist/npm "$DIST_TAG" "$DRY_RUN"

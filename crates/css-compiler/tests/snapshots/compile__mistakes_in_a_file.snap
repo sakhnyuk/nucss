@@ -1,0 +1,30 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: "errors(\"src/app.css\", css)"
+---
+unknown property `colr`
+ --> src/app.css:2:3
+  |
+2 |   colr: red;
+  |   ^^^^
+  = help: did you mean `color`?
+
+unknown property `backgroundColor`
+ --> src/app.css:3:3
+  |
+3 |   backgroundColor: blue;
+  |   ^^^^^^^^^^^^^^^
+  = help: CSS names are kebab-case: `background-color`
+
+`qq` is not a length unit
+ --> src/app.css:5:10
+  |
+5 |   width: 10qq;
+  |          ^^^^
+
+`@import` comes before the other rules of its file
+  --> src/app.css:16:1
+   |
+16 | @import "other.css";
+   | ^^^^^^^^^^^^^^^^^^^
+   = help: CSS ignores a later `@import`: move it to the top

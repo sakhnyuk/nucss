@@ -1,0 +1,19 @@
+/* nuc-bench layer 2, the values JS reads (bench/harness/values.harness.tsx): root variables of every kind, and boxes
+   painted with the same values, so UIKit's own resolution of a role is what the hook is compared with. */
+:root {
+  --nv-fg: var(--label);
+  --nv-bg: Canvas;
+  --nv-accent-text: AccentColorText;
+  --nv-brand: #5b8def;
+  --nv-ink: light-dark(#000, #fff);
+  --nv-gap: 1rem;
+  --nv-weight: bold;
+  --nv-columns: 1;
+}
+@media (min-width: 300px) {
+  :root { --nv-columns: 2; }
+}
+.nv-root { display: flex; flex-direction: row; gap: 4px; padding: 4px; }
+.nv-fg { width: 20px; height: 20px; background-color: var(--nv-fg); }
+.nv-bg { width: 20px; height: 20px; background-color: var(--nv-bg); }
+.nv-on { width: 20px; height: 20px; background-color: var(--nv-accent-text); }

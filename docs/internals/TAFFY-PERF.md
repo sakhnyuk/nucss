@@ -1,0 +1,149 @@
+# Layout performance
+
+What a first layout costs inside the engine: how many times each layout algorithm runs on a node, how many times
+each text is measured, where every call comes from, and what keeps the counts low. For contributors who change the
+layout code or the Taffy fork. Timings and the benchmark itself are in [BENCH.md](BENCH.md).
+
+Two terms:
+
+- A **run** is one execution of a layout algorithm on a node. A **size run** computes only the node's size, and a
+  **layout run** also places its children. One layout asks a node several questions, so a node has several runs.
+- A **measure callback** is one call of a view's native measure function, like Yoga's `measure` function of a
+  React Native `<Text>`. It shapes text, so it is the most expensive single step.
+
+## The call log
+
+```sh
+scripts/nuc-bench explain cards-css/1000 card0
+```
+
+`explain <scenario> <node label>` prints every layout call and every measurement in one node's subtree during the
+scenario's first layout, as a call tree. Each call shows:
+
+- the inputs as the parent's algorithm asked them;
+- the inputs after the engine's own adjustments (`→ fitted`): a min-content height is asked as max-content, and a
+  node without CSS gets Yoga's `FitContent` bound;
+- how it was answered: by Taffy's layout cache, by a size kept under another height bound (`bounded`, Yoga's
+  rule), or by the algorithm that ran.
+
+A measurement shows its constraints in NitroUI's modes (undefined, exactly, at-most) and whether it was a callback
+or an earlier measurement reused. The log is part of the engine's trace (`crates/nucss-engine/src/trace.rs`),
+compiled only with the `trace` feature.
+
+## A card's first layout
+
+The card is the one every speed check uses (`conformance/bench/cards.ts`): a row that holds a 40 × 40 avatar, a
+column with `flex: 1` that holds a title and a subtitle, and on every third card a badge.
+
+### With classes (`cards-css`)
+
+| Node | Runs | Where they come from |
+|---|---|---|
+| card | 2 | Its size as an item of the list's column. Its layout. |
+| column | 3 | Its height in the card's size run. The same in the card's layout run, where the available height is definite: another cache key. Its layout. |
+| avatar, badge | 2 | Its size as a row item. Its layout. |
+| text | 2, with 1 measure callback | Its size run measures its height at the column's width. Its layout run asks for its content size, answered without a callback. |
+
+1000 cards: 3,000 flex size runs and 2,001 flex layout runs, 3,334 leaf size runs and 3,334 leaf layout runs,
+2,000 measure callbacks. Taffy's size cache answers 12,334 questions and misses 6,334.
+
+### With NitroUI's `layout` prop (`cards-props`)
+
+The same tree without CSS is laid out with NitroUI's semantics, which are Yoga's. Every max-content question
+becomes a question under the parent's definite inner size (`Run::fit_to_parent`). No two levels ask the same
+question, so Taffy's size cache never hits. `Node::bounded` answers the repeats instead: Yoga's rule that a size
+computed under one bound is reused under another bound it still fits.
+
+| Node | Runs | Where they come from |
+|---|---|---|
+| column (`flexGrow: 1`) | 3 | Its content width, bounded to the card's inner width. Its height at its flexed width. Its layout. `bounded` answers the repeats in the card's layout run. |
+| text | 4 measure callbacks | Its height at the bound width. Its width. Its height at the column's final width. Its content size in its box. |
+
+1000 cards: 3,001 flex size runs and 2,002 flex layout runs, 6,000 leaf size runs and 3,334 leaf layout runs,
+5,000 sizes reused by `bounded`, 8,000 measure callbacks.
+
+Both sets of totals are counters of the traced build, printed under the phase table of a scenario's first layout
+(`scripts/nuc-bench --filter cards`).
+
+## What keeps the counts and the cost low
+
+### Texts: one measurement answers both questions
+
+Taffy's leaf algorithm asks a measured leaf twice. The size run asks for its height at a known width
+(`exactly W × undefined`). The layout run asks again with nothing known and the leaf's box as the available space
+(`at-most W × at-most H`), for the content size that scrollable overflow is computed from. Yoga has no second
+question, and Yoga's reuse rule, which NitroUI's measure functions are written against, cannot answer an at-most
+question from an exactly one.
+
+The engine answers the second question itself (`as_wide` in `crates/nucss-engine/src/layout.rs`) when all of this
+holds:
+
+- The view tells the engine its min-content width (`nuc_node_set_min_content`). nucss's `Text` does, on iOS and
+  on Android.
+- It is the node's layout run and its box is known.
+- An earlier measurement was made exactly `W` wide, and its height fits the box's height.
+
+The rule relies on one property of NitroUI's label: it has the same height at most `W` wide as exactly `W` wide.
+That is true of text and not of every measure function (an image scaled to its width breaks it), so the rule is
+limited to views that tell their min-content width. NitroUI's own `Label` is measured twice.
+
+### The `layout` prop: sizes reused across parent heights
+
+Inside a card's layout run the column's parent size has a height that it did not have in the card's size run.
+Taffy reads a node's parent size only for the node's own size, limits, padding and border. A node whose `height`,
+`min-height` and `max-height` are lengths or `auto` therefore cannot depend on its parent's height, and `bounded`
+reuses its size across the two questions. This saves two flex size runs per card in `cards-props`.
+
+### Paint after layout: only the radii
+
+Some paint values depend on the node's laid-out box. When the only such value of a node is its `border-radius`,
+the engine keeps the paint it computed before layout and writes the used radii into it
+(`css_paint::with_radii_for_size`). It does not compute the node's visual properties a second time.
+
+### `Node` is 1,120 bytes
+
+The engine creates a node for every view, so a node's size is paid at every creation and in the memory a tree
+holds: 5,336 nodes take 6.0 MB. Data that few nodes have is kept out of line:
+
+- `taffy::Style` of the `layout` prop (552 bytes) is allocated when a prop is first set. A node without props
+  reads one shared default.
+- `effective`, the style that a `layout`-prop item with an `aspectRatio` gets inside a flex line (552 bytes), is
+  boxed.
+- The list of out-of-flow boxes a node contains and the `order` list are allocated on first use.
+
+### Hash maps keyed by node address
+
+The engine's maps use css-match's `FxHasher`, not the standard library's SipHash. The hasher rotates its state in
+`finish`. A hash table takes its bucket from the low bits of the hash, and the low bits of an aligned address
+multiplied by a constant are zero: without the rotation 1024 node addresses reach 32 of 1024 buckets, with it 410.
+
+## Two layout passes in one solve
+
+`nuc-bench` reports two layout passes and one solve for "restyle all (sheet reloaded)" and "window resize". The
+first pass is the engine's own: `nuc_set_stylesheet` and `nuc_set_environment` lay out every root themselves,
+because NitroUI's renderer does not know that a stylesheet or the environment changed. The second pass is the
+host's `NLSolve` that follows. It finds nothing to do, and its cost is a walk that stops at the root.
+
+## Known costs
+
+| Cost | Where | Why it stays |
+|---|---|---|
+| The column's second size run | `cards-css` | Taffy keys its cache on the exact inputs, and some of its algorithms read the available height. |
+| 4 measure callbacks per text | `cards-props`, NitroUI's own `Label` | Yoga's bound makes every level ask under a bound of its own. |
+| The flex algorithm's own time | About half of `cards-css/1000`'s traced first layout | It is Taffy's `compute_preliminary`. Fewer runs is what lowers it. |
+
+The column's two size questions differ only in the available height, which an auto-height box's content does not
+read in CSS. Taffy does read it in places: line breaking of a column with `flex-wrap`, grid `auto-fill`
+repetitions, a leaf's at-most measurement. A reused size is therefore not the same answer by construction.
+
+None of the fork's patches is for speed.
+
+## How it is tested
+
+| What | By |
+|---|---|
+| The runs and measure callbacks of the tables above | `crates/nucss-engine/tests/calls.rs`, on a list of three cards. A change that lowers a count changes the test. |
+| The size of `Node` | `crates/nucss-engine/tests/size.rs`. |
+| A reuse rule changes no frame | `scripts/nuc-bench verify`: every replayed frame is bit-equal to the recorded one. |
+| The label property behind the text rule | `bench/harness/measure.harness.tsx`, on iOS and Android: the label's own measure function called both ways at five widths. |
+| The radii written into earlier paint | A css-paint test: equal to the full computation for 8 declaration sets at 5 sizes. |

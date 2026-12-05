@@ -1,0 +1,17 @@
+[package]
+name = "css-motion"
+description = "nucss: CSS transitions and animations decided in Rust — easing math, the transition and animation state of a node, and the motion records a host plays"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-schema.workspace = true
+# The computed visual values (`StyleValue`) and their wire encoding, which motion records carry.
+css-paint.workspace = true
+
+[lints]
+workspace = true

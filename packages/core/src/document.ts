@@ -1,0 +1,127 @@
+import { engine } from './engine'
+
+/**
+ * The document root's class list, as the web's `DOMTokenList` of `document.documentElement.classList`.
+ */
+export interface DocumentClassList {
+  /** Adds the classes not there yet. */
+  add(...names: string[]): void
+  /** Removes the classes. */
+  remove(...names: string[]): void
+  /** Adds the class when absent, removes it when present (or as `force` says); whether it is there after. */
+  toggle(name: string, force?: boolean): boolean
+  /** Whether the class is there. */
+  contains(name: string): boolean
+  /** Replaces `name` with `next`; whether `name` was there. */
+  replace(name: string, next: string): boolean
+  /** The classes, in order. */
+  readonly length: number
+  /** The class at `index`, or `null`. */
+  item(index: number): string | null
+  /** The classes, space separated. */
+  toString(): string
+}
+
+/**
+ * The document root, as the web's `document.documentElement`: classes and `data-*` / `aria-*` attributes that the
+ * stylesheet's `:root` rules (`:root.theme-blue`), descendant rules (`.dark .card`, Tailwind's
+ * `@custom-variant dark (&:where(.dark, .dark *))`) and attribute rules (`[data-theme="blue"] .x`) match, for every
+ * tree of the app. Its custom properties, `color` and fonts are what every tree inherits, its `font-size` is `rem`,
+ * and {@link useCSSVariable} reads its values: a class change renders those hooks again.
+ *
+ * Plain functions over the engine, callable anywhere (a theme store, app start, an effect):
+ * `useEffect(() => { documentElement.classList.toggle('dark', dark) }, [dark])`.
+ */
+export interface DocumentElement {
+  readonly classList: DocumentClassList
+  /** The classes, space separated; setting it replaces them all. */
+  className: string
+  /** Sets a `data-*` or `aria-*` attribute (other names are ignored, as on our components). */
+  setAttribute(name: string, value: string): void
+  /** The attribute's value, or `null`. */
+  getAttribute(name: string): string | null
+  removeAttribute(name: string): void
+  hasAttribute(name: string): boolean
+  /** Adds the attribute (empty) when absent, removes it when present (or as `force` says); whether it is there. */
+  toggleAttribute(name: string, force?: boolean): boolean
+}
+
+let classes: string[] = []
+const attributes = new Map<string, string>()
+let rootPtr: number | undefined
+
+const root = (): number => (rootPtr ??= engine.documentRoot())
+
+function setClasses(next: string[]): void {
+  const unique = [...new Set(next.filter((c) => c !== ''))]
+  if (unique.length === classes.length && unique.every((c, i) => c === classes[i])) return
+  classes = unique
+  engine.setClassName(root(), classes.join(' '))
+}
+
+function tokens(names: string[]): string[] {
+  for (const n of names) {
+    if (n === '' || /\s/.test(n)) throw new Error(`nucss: "${n}" is not a class name (a token without white space).`)
+  }
+  return names
+}
+
+const isAttribute = (name: string): boolean => /^(data|aria)-/i.test(name)
+
+const classList: DocumentClassList = {
+  add: (...names) => setClasses([...classes, ...tokens(names)]),
+  remove: (...names) => {
+    const gone = new Set(tokens(names))
+    setClasses(classes.filter((c) => !gone.has(c)))
+  },
+  toggle(name, force) {
+    tokens([name])
+    const on = force ?? !classes.includes(name)
+    setClasses(on ? [...classes, name] : classes.filter((c) => c !== name))
+    return on
+  },
+  contains: (name) => classes.includes(name),
+  replace(name, next) {
+    tokens([name, next])
+    const i = classes.indexOf(name)
+    if (i < 0) return false
+    const list = [...classes]
+    list[i] = next
+    setClasses(list)
+    return true
+  },
+  get length() {
+    return classes.length
+  },
+  item: (index) => classes[index] ?? null,
+  toString: () => classes.join(' '),
+}
+
+export const documentElement: DocumentElement = {
+  classList,
+  get className() {
+    return classes.join(' ')
+  },
+  set className(value: string) {
+    setClasses(value.split(/\s+/))
+  },
+  setAttribute(name, value) {
+    const key = name.toLowerCase()
+    if (!isAttribute(key) || attributes.get(key) === value) return
+    attributes.set(key, value)
+    engine.setAttribute(root(), key, value)
+  },
+  getAttribute: (name) => attributes.get(name.toLowerCase()) ?? null,
+  removeAttribute(name) {
+    const key = name.toLowerCase()
+    if (!attributes.delete(key)) return
+    engine.setAttribute(root(), key, undefined)
+  },
+  hasAttribute: (name) => attributes.has(name.toLowerCase()),
+  toggleAttribute(name, force) {
+    const on = force ?? !documentElement.hasAttribute(name)
+    if (on && !documentElement.hasAttribute(name)) documentElement.setAttribute(name, '')
+    if (!on) documentElement.removeAttribute(name)
+    return on
+  },
+}

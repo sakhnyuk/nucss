@@ -1,0 +1,110 @@
+# The showcase app
+
+`showcase/` shows what nucss can do: a page for every CSS feature, with live examples and the code that draws them,
+and a small component kit in the manner of shadcn/ui, written with Tailwind (`@nucss/tailwind`). It is written as an
+app author would write it. Benchmarks and test screens are in the bench app, `bench/`
+([benchmarks](../docs/internals/BENCH.md)).
+
+## Run
+
+From the repository root:
+
+```sh
+scripts/nitro-checkout.sh                  # NitroUI at the pinned commit, once
+scripts/build-engine.sh                    # the engine for iOS (scripts/build-engine-android.sh for Android)
+scripts/build-compiler-wasm.sh             # the CSS compiler the bundler plugin runs
+scripts/showcase-setup.sh                  # showcase/'s packages, then `nitro-ui prepare`
+cd showcase
+bun run start                              # the dev server (NITRO_DEV_SERVER_URL=http://localhost:<port> for another port)
+bun run ios --device <simulator UDID>      # or: bun run android --device <adb serial>
+```
+
+The setup links NitroUI's packages (`third_party/nitro-ui`), NitroUI's copy of React and nucss's packages
+(`packages/`) into `showcase/node_modules`, so an edit in `packages/` reaches the app. The bundle id and application
+id are `com.sakhnyuk.nucss.showcase`.
+
+**A Release build for a simulator.** `nitro-ui ios --release` also builds x86_64, and the engine's simulator slice is
+arm64 unless `scripts/build-engine.sh` runs with `NUC_IOS_SIM_X86_64=1`. Build arm64 only:
+
+```sh
+xcodebuild -project showcase/ios/NitroUI.xcodeproj -scheme NitroUI -configuration Release \
+  -destination id=<UDID> -derivedDataPath showcase/.nitro/build \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+```
+
+**As an app author installs it.** Neither nucss nor a NitroUI release with `bundler.plugins` is on npm. To install
+what `showcase/package.json` lists from npm tarballs, through a registry on localhost and with no link into the
+checkout:
+
+```sh
+scripts/release/pack.sh --publishable --out dist/npm         # nucss's three packages, every binary built from scratch
+scripts/clean-install/nitro-pack.sh dist/nitro               # NitroUI at the pinned commit, as 0.3.1
+scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from the tarballs
+```
+
+## What is in it
+
+| Tab | Content | Code |
+|---|---|---|
+| Docs | One page per feature: layout, stacking and presses, box model, scrolling, units and the safe area, typography, colors, borders, shadows and gradients, transforms, transitions and animations, selectors and states, media and container queries, platform variants, cascade and layers, values in JS | `src/docs/` |
+| Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
+| Blocks | Screens made of the kit: Dashboard, Settings, Inbox, Sign-up form | `src/blocks/` |
+| Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
+
+**Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below. The preview can be put in the
+other color scheme, and chips switch a class or a value. The code shown is the code that runs:
+`import code from './Row.tsx?source'` goes through the app's bundler plugin `showcase/bundler/source.ts`, which gives
+the file's text, or the region between `// #region example` and `// #endregion`.
+
+**Theme** (`src/theme.css`, `src/theme/ThemeProvider.tsx`). shadcn/ui's tokens (`--background`, `--primary`,
+`--radius`, …) are on `:root`, each as `light-dark(<light>, <dark>)`, and mapped into Tailwind with `@theme inline`.
+
+- The app's scheme is set through NitroUI's `Appearance.setColorScheme`, so native bars, sheets and the keyboard
+  follow it. A preview forced to a scheme is a view with `.light` or `.dark` (`color-scheme`).
+- The theme's classes (`dark`, `theme-blue`, `radius-lg`) are on `documentElement`, as a web app puts them on
+  `<html>` ([values in JS](../docs/JS-VALUES.md)), so `useCSSVariable` reads them too.
+- The System theme builds every token from CSS system colors and the platform's color roles.
+- shadcn's `--background` and `--accent` replace the platform's roles of the same names in this app.
+
+**Icons** (`src/kit/icon.tsx`, `src/kit/icons.css`). Lucide's SVGs are masks over a box painted `bg-current`, so an
+icon has the color of its text.
+
+**No overlays.** The kit has no Dialog, Alert dialog, Sheet, Popover, Tooltip, Dropdown menu or Toast: components on the
+platform's own controls are planned as a separate package. The CSS that overlays use is on the Docs pages "Stacking
+and presses" (`fixed`, `z-index`, `pointer-events`, `visibility`) and "Transitions and animations" (enter and exit by
+`data-state`). The platform's own sheet (NitroUI's `presentation: 'modal'`) is on "Platform variants".
+
+## Tests
+
+| Test | Command | Checks |
+|---|---|---|
+| `harness/pages.harness.tsx`, in the app | `bun run test:ios -- --device <UDID>` (or `test:android`) | Every page of Docs and Components mounts and lays out |
+| `test/*.test.ts` | `bun test test/` | The `?source` plugin; `cn()` with the platform's theme names |
+| `bench/harness/kit/`, in the bench app | `scripts/bench-test.sh ios <UDID> --kit`, after `scripts/bench-setup.sh` | The kit's values read back from UIKit and Android views, some against Chrome |
+
+`scripts/capture-showcase.sh <ios|android> <agent-device command> <dir> [dev server URL] [filter]` takes a screenshot
+of every page, light and dark. It opens each page by launch arguments (`ShowcaseRoute docs/grid`,
+`ShowcaseScheme dark`), so the device's settings are not changed.
+
+## The Dashboard as a benchmark
+
+```sh
+scripts/showcase-bench.sh ios <UDID> [--json run.json] [--no-build] [--runs n]      # or: android <serial>
+```
+
+The script builds the bench app's flavor `kit` in Release: the showcase's Dashboard block with the showcase's
+stylesheet (`bench/src/dashboard.tsx`, `bench/src/kit.css`). A run mounts the Dashboard, switches it to the dark
+theme and unmounts it, 7 times. Run it with the system in light appearance: in dark appearance the switch changes
+nothing. Each step is timed from the start of React's render to its layout effect. The result
+is a nuc-bench run file (scenario `app/dashboard/1`; operations `mount`, `theme dark`, `unmount`) for
+`scripts/nuc-bench compare` ([benchmarks](../docs/internals/BENCH.md)).
+
+## Gaps
+
+What the kit needs and nucss or NitroUI does not do. Each page that meets a gap says so.
+
+| Gap | Where it shows | Whose |
+|---|---|---|
+| Transitions of inline values (the `layout` prop) | Progress | The engine ([motion internals](../docs/internals/MOTION.md)) |
+| A Debug app shows a new SVG icon only after an app build | Icons, while editing | NitroUI's dev server ([NitroUI](../docs/internals/NITRO-UI.md)) |
+| A gesture's touch location | Slider (a tap on the track) | NitroUI |

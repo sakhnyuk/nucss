@@ -1,0 +1,53 @@
+name: Bug
+description: Something looks or behaves differently from the same CSS in a browser, or crashes
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Some differences are intended. Check [CSS support](../blob/main/docs/CSS-SUPPORT.md) and
+        [From React Native](../blob/main/docs/FROM-REACT-NATIVE.md) first.
+  - type: textarea
+    id: css
+    attributes:
+      label: CSS
+      description: The smallest stylesheet that shows it.
+      render: css
+    validations:
+      required: true
+  - type: textarea
+    id: component
+    attributes:
+      label: Component
+      description: The TSX that uses it.
+      render: tsx
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+      description: A screenshot helps. Include warnings from the dev server's terminal.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What a browser does
+      description: What Chrome shows for the same CSS and structure, or what you expected and why.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and OS version
+      placeholder: iOS 26.1, iPhone 16 / Android 14, Galaxy A23
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Package versions
+      description: "@nucss/core, @nucss/layout, @nucss/tailwind if used, and NitroUI."
+    validations:
+      required: true

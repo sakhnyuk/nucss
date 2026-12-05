@@ -1,0 +1,81 @@
+# Images and fonts
+
+An image or a font file that the CSS names ships with the app: the bundler plugin finds it in the stylesheet. There
+is no asset catalog to edit, no `Info.plist` entry and no call from JavaScript.
+
+## Images
+
+```css
+.hero { background-image: url("./images/hero.webp"); background-size: cover; }
+.icon { background-color: currentColor; mask-image: url("./icons/check.svg"); }
+```
+
+`url()` works in `background-image` and `mask-image`, in their shorthands and in `image-set()`. It names a file by
+its path from the CSS file, or holds a `data:` URL.
+
+| | |
+|---|---|
+| Types | `.svg`, `.png`, `.jpg`, `.jpeg`, `.webp`. Other types (GIF) and remote URLs are not shipped |
+| iOS | An asset catalog. An SVG keeps its vector data and is drawn at any size |
+| Android | Drawable resources. An SVG becomes a `VectorDrawable` at build time; a feature that can't be converted fails the app's build |
+| Sizes | Read from the files at build time, so `background-size`, `-position` and `-repeat` are resolved before a file is loaded |
+| An SVG's size | Its root `width` and `height` in absolute units, else its `viewBox` ratio |
+| Development | A new bitmap shows at once. A new SVG shows after the app is built again |
+
+## Fonts
+
+`@font-face` is the whole declaration of an app's fonts:
+
+```css
+@font-face { font-family: "Brand"; src: url("./fonts/Brand-Regular.ttf"); }
+@font-face { font-family: "Brand"; src: url("./fonts/Brand-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Brand"; src: url("./fonts/Brand-Italic.ttf"); font-style: italic; }
+@font-face { font-family: "Inter"; src: url("./fonts/Inter-Variable.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Icons"; src: url("./fonts/icons.ttf"); }
+
+.title { font-family: "Brand", system-ui; font-weight: 700; }
+.icon { font-family: "Icons"; }            /* a glyph of a private-use code point, as text */
+```
+
+- **Files** are `.ttf` and `.otf`, named by a path from the CSS file that holds the rule. A file that doesn't exist
+  fails the build at its `url()`.
+- **The first render** already has the faces: no fallback font first, no second layout. A face that arrives later (a
+  hot update, a `.css` file reached only through `import()`) restyles and measures the texts on screen again.
+- **Matching** follows CSS Fonts 4 on both platforms. A family that `@font-face` declares stands for its name before
+  an installed family. Among its faces the width decides first, then the style, then the weight.
+- **A variable font** is a face with a range (`font-weight: 100 900`, `font-stretch: 75% 125%`): its `wght` or `wdth`
+  axis is set to what the text asks for.
+- **The `font-family` list** is walked as on the web. A character that the first family lacks comes from the next
+  `@font-face` families of the list (on Android from Android 10), then from the system's fonts.
+- **`src`** is walked in order, and the first entry the platform loads is the face. `format()` is read: an entry of
+  another format is skipped.
+- **`local("Name")`** is an installed font: by its full or PostScript name on iOS, by a family name on Android.
+- **The face's own `font-feature-settings` and `font-variation-settings`** apply under the element's.
+- **Development.** A new font, a replaced file and an edited `@font-face` reach a running app with no app build.
+- **Tailwind.** A theme's `--font-*` families (`font-sans`, `font-brand`) and `font-[family-name:Brand]` name the
+  faces as any `font-family` does.
+
+## Limits
+
+| What | Result |
+|---|---|
+| `.woff`, `.woff2` | Skipped: neither platform loads them from an app's files |
+| A remote or `data:` URL in `src`, a face under `@media` or `@supports` | A warning; the rule is dropped |
+| `unicode-range` | A warning; the face is kept and covers every character it has |
+| `size-adjust`, `ascent-override`, `descent-override`, `line-gap-override`, `font-named-instance` | A warning; the descriptor is dropped |
+| `font-display` | Accepted, no effect: an app's font has nothing to load |
+| A missing italic | An upright face is slanted, on both platforms. An oblique face stands in for italic |
+| A missing bold | Android emboldens a lighter face for a weight of 600 or more. iOS doesn't: give the bold face |
+| Text width on Android | Each glyph's advance is on whole device pixels. From Android 15 a synthesized slant widens the text's box |
+| The `nuc-css` CLI | Ships nothing: the app imports its images itself and has no `@font-face` fonts |
+
+## How it is tested
+
+- The matcher runs 65 requests on iOS, on Android and in Chrome 158, with the same answers
+  (`packages/core/test/vectors/font-match.txt`, `conformance/css/fonts.ts`).
+- A probe stylesheet of 28 texts is rendered in Chrome and in the bench app on iOS 27, Android 16 and Android 9. Each
+  text has its face's width right after its first render (`bench/harness/fonts.harness.tsx`).
+- The plugin's builds and hot updates, and Tailwind's families, have their own tests (`packages/core/bundler/test`,
+  `packages/tailwind/test/fonts.test.ts`).
+
+How the plugin ships the files: [how CSS reaches the app](CSS-LOADING.md).

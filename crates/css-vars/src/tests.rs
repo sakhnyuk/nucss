@@ -1,0 +1,739 @@
+use css_schema::{
+    Color, ColorRole, Component, CssWide, CustomDecl, Dimension, Length, LengthPercentage,
+    PropertyRule, Style, StyleProp, SyntaxMultiplier, SyntaxTerm, SyntaxType,
+};
+
+use crate::{Vars, compute, resolve};
+
+fn decl(name: &str, value: Vec<Component>) -> CustomDecl {
+    CustomDecl {
+        name: name.into(),
+        value,
+    }
+}
+
+fn var(n: &str, fallback: Option<Component>) -> Component {
+    let mut args = vec![vec![Component::Ident(n.into())]];
+    args.extend(fallback.map(|f| vec![f]));
+    Component::Function("var".into(), args)
+}
+
+fn px(v: f32) -> Component {
+    Component::Dimension(v, "px".into())
+}
+
+fn ident(s: &str) -> Component {
+    Component::Ident(s.into())
+}
+
+fn hash(s: &str) -> Component {
+    Component::Hash(s.into())
+}
+
+fn light_dark(light: Component, dark: Component) -> Component {
+    Component::Function("light-dark".into(), vec![vec![light], vec![dark]])
+}
+
+fn pending(prop: StyleProp, from: &str, value: Vec<Component>) -> Style {
+    Style::Pending {
+        prop,
+        from: from.into(),
+        value,
+    }
+}
+
+fn rgba(r: u8, g: u8, b: u8) -> Color {
+    Color::Rgba { r, g, b, a: 255 }
+}
+
+fn term(ty: SyntaxType) -> SyntaxTerm {
+    SyntaxTerm {
+        ty,
+        multiplier: SyntaxMultiplier::One,
+    }
+}
+
+fn reg(name: &str, ty: SyntaxType, inherits: bool, initial: Vec<Component>) -> PropertyRule {
+    PropertyRule {
+        name: name.into(),
+        syntax: vec![term(ty)],
+        inherits,
+        initial: Some(initial),
+    }
+}
+
+fn get(v: &Vars, n: &str) -> Option<Vec<Component>> {
+    v.get(n).map(<[Component]>::to_vec)
+}
+
+#[test]
+fn inheritance_shadowing_references_and_cycles() {
+    let root_decls = [
+        decl("--a", vec![px(4.0)]),
+        decl("--b", vec![var("--a", None)]),
+    ];
+    let root = compute(None, &root_decls, &[], false);
+    assert_eq!(get(&root, "--b"), Some(vec![px(4.0)]));
+    // A child that redeclares `--a`: its `--b` is the inherited, computed one (CSS).
+    let child_decls = [decl("--a", vec![px(8.0)])];
+    let child = compute(Some(&root), &child_decls, &[], false);
+    assert_eq!(get(&child, "--a"), Some(vec![px(8.0)]));
+    assert_eq!(get(&child, "--b"), Some(vec![px(4.0)]));
+    // Nothing declared: the parent's, by pointer.
+    let same = compute::<CustomDecl>(Some(&root), &[], &[], false);
+    assert!(same.ptr_eq(&root));
+    // A cycle is guaranteed-invalid; a `var()` of it takes its fallback.
+    let cyc = [
+        decl("--x", vec![var("--y", None)]),
+        decl("--y", vec![var("--x", None)]),
+        decl("--z", vec![var("--x", Some(px(1.0)))]),
+    ];
+    let m = compute(None, &cyc, &[], false);
+    assert_eq!(get(&m, "--x"), None);
+    assert_eq!(get(&m, "--y"), None);
+    assert_eq!(get(&m, "--z"), Some(vec![px(1.0)]));
+    // `initial` is guaranteed-invalid; `inherit` the parent's.
+    let kw = [
+        decl("--a", vec![ident("initial")]),
+        decl("--b", vec![ident("inherit")]),
+    ];
+    let m = compute(Some(&root), &kw, &[], false);
+    assert_eq!(get(&m, "--a"), None);
+    assert_eq!(get(&m, "--b"), get(&root, "--b"));
+}
+
+#[test]
+fn declarations_are_substituted_built_or_unset() {
+    let root_decls = [
+        decl("--pad", vec![px(8.0), px(16.0)]),
+        decl("--brand", vec![light_dark(hash("fff"), hash("000"))]),
+    ];
+    let vars = compute(None, &root_decls, &[], true);
+    let decls = vec![
+        Style::Opacity(0.5),
+        pending(StyleProp::PaddingTop, "padding", vec![var("--pad", None)]),
+        pending(StyleProp::PaddingRight, "padding", vec![var("--pad", None)]),
+        pending(StyleProp::Color, "color", vec![var("--brand", None)]),
+        pending(StyleProp::Width, "width", vec![var("--nope", None)]),
+        Style::Wide(StyleProp::Opacity, CssWide::Unset),
+    ];
+    let out = resolve(&decls, &vars, true);
+    assert!(out.reads_vars && out.reads_scheme);
+    let props: Vec<StyleProp> = out.decls.iter().map(Style::prop).collect();
+    // The opacity is unset; the width is invalid at computed-value time.
+    assert_eq!(
+        props,
+        [
+            StyleProp::PaddingTop,
+            StyleProp::PaddingRight,
+            StyleProp::Color
+        ]
+    );
+    assert_eq!(out.decls[2], Style::Color(rgba(0, 0, 0)));
+    assert_eq!(out.invalid, [StyleProp::Width]);
+}
+
+#[test]
+fn inheritance_down_a_tree_shares_unchanged_subtrees() {
+    let root = compute(None, &[decl("--a", vec![px(1.0)])], &[], false);
+    let mid = compute::<CustomDecl>(Some(&root), &[], &[], false);
+    let leaf = compute::<CustomDecl>(Some(&mid), &[], &[], false);
+    assert!(mid.ptr_eq(&root) && leaf.ptr_eq(&root));
+    assert_eq!(get(&leaf, "--a"), Some(vec![px(1.0)]));
+    // A root that declares nothing has nothing.
+    let empty = compute::<CustomDecl>(None, &[], &[], false);
+    assert!(empty.is_empty());
+    // Later declarations of a name win.
+    let m = compute(
+        None,
+        &[decl("--a", vec![px(1.0)]), decl("--a", vec![px(2.0)])],
+        &[],
+        false,
+    );
+    assert_eq!(get(&m, "--a"), Some(vec![px(2.0)]));
+    // References: `&[&CustomDecl]` works as well.
+    let d = decl("--b", vec![var("--a", None), px(3.0)]);
+    let child = compute(Some(&m), &[&d], &[], false);
+    assert_eq!(get(&child, "--b"), Some(vec![px(2.0), px(3.0)]));
+}
+
+#[test]
+fn registered_properties_initial_and_inherits_false() {
+    let regs = [
+        reg("--gap", SyntaxType::Length, false, vec![px(4.0)]),
+        reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")]),
+    ];
+    // At the root both start at their initial values, even with nothing declared.
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    assert_eq!(get(&root, "--gap"), Some(vec![px(4.0)]));
+    assert_eq!(get(&root, "--tint"), Some(vec![hash("ff0000")]));
+    let mid = compute(
+        Some(&root),
+        &[
+            decl("--gap", vec![px(10.0)]),
+            decl("--tint", vec![hash("00ff00")]),
+        ],
+        &regs,
+        false,
+    );
+    // `inherits: false` starts from its initial value again on the child; the other inherits.
+    let child = compute::<CustomDecl>(Some(&mid), &[], &regs, false);
+    assert_eq!(get(&child, "--gap"), Some(vec![px(4.0)]));
+    assert_eq!(get(&child, "--tint"), Some(vec![hash("00ff00")]));
+    // `inherit` on an `inherits: false` property reads the parent's value, not the initial one.
+    let child = compute(
+        Some(&mid),
+        &[decl("--gap", vec![ident("inherit")])],
+        &regs,
+        false,
+    );
+    assert_eq!(get(&child, "--gap"), Some(vec![px(10.0)]));
+    // `unset` on it is the initial value; `initial` is the registered initial value.
+    let child = compute(
+        Some(&mid),
+        &[
+            decl("--gap", vec![ident("unset")]),
+            decl("--tint", vec![ident("initial")]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(get(&child, "--gap"), Some(vec![px(4.0)]));
+    assert_eq!(get(&child, "--tint"), Some(vec![hash("ff0000")]));
+}
+
+#[test]
+fn a_node_that_declares_nothing_shares_its_parents_map_when_the_resets_change_nothing() {
+    let regs = [
+        reg("--gap", SyntaxType::Length, false, vec![px(4.0)]),
+        reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")]),
+    ];
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    // The root's `--gap` is its initial value: a child that declares nothing has the same map.
+    let child = compute::<CustomDecl>(Some(&root), &[], &regs, false);
+    assert!(child.ptr_eq(&root));
+    // A parent that declares `--gap`: its child is reset, a map of its own.
+    let mid = compute(Some(&root), &[decl("--gap", vec![px(10.0)])], &regs, false);
+    let child = compute::<CustomDecl>(Some(&mid), &[], &regs, false);
+    assert!(!child.ptr_eq(&mid));
+    assert_eq!(get(&child, "--gap"), Some(vec![px(4.0)]));
+    // Equal maps compare equal whether shared or not.
+    assert_eq!(child, root);
+    assert_ne!(child, mid);
+}
+
+#[test]
+fn registered_syntax_mismatch_falls_back() {
+    let regs = [
+        reg("--gap", SyntaxType::Length, false, vec![px(4.0)]),
+        reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")]),
+    ];
+    let root = compute(None, &[decl("--tint", vec![hash("00ff00")])], &regs, false);
+    let child = compute(
+        Some(&root),
+        &[
+            // Not a length: the initial value (it doesn't inherit).
+            decl("--gap", vec![ident("red")]),
+            // Not a color after substitution: the inherited value.
+            decl("--tint", vec![var("--gap", None)]),
+            // A `var()` of a mismatched registered property reads its computed value.
+            decl("--copy", vec![var("--gap", None)]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(get(&child, "--gap"), Some(vec![px(4.0)]));
+    assert_eq!(get(&child, "--tint"), Some(vec![hash("00ff00")]));
+    assert_eq!(get(&child, "--copy"), Some(vec![px(4.0)]));
+    // A value that fits stays.
+    let ok = compute(Some(&root), &[decl("--gap", vec![px(2.0)])], &regs, false);
+    assert_eq!(get(&ok, "--gap"), Some(vec![px(2.0)]));
+}
+
+#[test]
+fn cycles_invalidate_their_members_only() {
+    // `--a` sorts before the cycle's members and is resolved first; it only references the
+    // cycle, so it takes its fallback.
+    let m = compute(
+        None,
+        &[
+            decl("--a", vec![var("--x", Some(px(1.0)))]),
+            decl("--x", vec![var("--y", Some(px(2.0)))]),
+            decl("--y", vec![var("--x", Some(px(3.0)))]),
+            decl("--self", vec![var("--self", Some(px(4.0)))]),
+        ],
+        &[],
+        false,
+    );
+    assert_eq!(get(&m, "--a"), Some(vec![px(1.0)]));
+    // Fallbacks inside a cycle don't save it.
+    assert_eq!(get(&m, "--x"), None);
+    assert_eq!(get(&m, "--y"), None);
+    assert_eq!(get(&m, "--self"), None);
+    // A registered property in a cycle is invalid at computed-value time: its initial value.
+    let regs = [reg("--len", SyntaxType::Length, true, vec![px(9.0)])];
+    let m = compute(
+        None,
+        &[
+            decl("--len", vec![var("--other", None)]),
+            decl("--other", vec![var("--len", None)]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(get(&m, "--len"), Some(vec![px(9.0)]));
+    assert_eq!(get(&m, "--other"), None);
+}
+
+#[test]
+fn fallbacks() {
+    let root = compute(None, &[decl("--set", vec![px(5.0)])], &[], false);
+    let fb_list = Component::Function(
+        "var".into(),
+        vec![vec![ident("--none")], vec![px(1.0)], vec![px(2.0)]],
+    );
+    let nested = Component::Function(
+        "var".into(),
+        vec![vec![ident("--none")], vec![var("--set", None)]],
+    );
+    let m = compute(
+        Some(&root),
+        &[
+            decl("--list", vec![fb_list]),
+            decl("--nested", vec![nested]),
+            decl("--used", vec![var("--set", Some(px(7.0)))]),
+            decl("--missing", vec![var("--none", None)]),
+        ],
+        &[],
+        false,
+    );
+    // The fallback is everything after the first comma, commas included.
+    assert_eq!(
+        get(&m, "--list"),
+        Some(vec![px(1.0), Component::Comma, px(2.0)])
+    );
+    assert_eq!(get(&m, "--nested"), Some(vec![px(5.0)]));
+    assert_eq!(get(&m, "--used"), Some(vec![px(5.0)]));
+    assert_eq!(get(&m, "--missing"), None);
+    // A declaration with a fallback for a missing property.
+    let decls = [pending(
+        StyleProp::Width,
+        "width",
+        vec![var("--none", Some(px(12.0)))],
+    )];
+    let out = resolve(&decls, &m, false);
+    assert_eq!(
+        out.decls.as_ref(),
+        [Style::Width(Dimension::Length(Length::px(12.0)))]
+    );
+}
+
+#[test]
+fn limits_bound_hostile_values() {
+    // A doubling chain: 2^20 components. The budget makes it invalid instead of huge.
+    let mut decls = vec![decl("--v0", vec![px(1.0)])];
+    for i in 1..=20 {
+        let p = format!("--v{}", i - 1);
+        decls.push(decl(&format!("--v{i}"), vec![var(&p, None), var(&p, None)]));
+    }
+    let m = compute(None, &decls, &[], false);
+    assert_eq!(get(&m, "--v5").map(|v| v.len()), Some(32));
+    assert_eq!(get(&m, "--v20"), None);
+    // A chain deeper than the limit, declared on one node, is invalid rather than a deep
+    // recursion.
+    let mut decls = vec![decl("--c0", vec![px(1.0)])];
+    for i in 1..=100 {
+        decls.push(decl(
+            &format!("--c{i}"),
+            vec![var(&format!("--c{}", i - 1), None)],
+        ));
+    }
+    let m = compute(None, &decls, &[], false);
+    assert_eq!(get(&m, "--c100"), None);
+}
+
+#[test]
+fn light_dark_in_unregistered_values_is_picked_where_used() {
+    let vars = compute(
+        None,
+        &[decl(
+            "--brand",
+            vec![light_dark(hash("ffffff"), hash("000000"))],
+        )],
+        &[],
+        false,
+    );
+    // The custom property keeps both branches, whatever `dark` is.
+    assert_eq!(
+        get(&vars, "--brand"),
+        Some(vec![light_dark(hash("ffffff"), hash("000000"))])
+    );
+    let decls = [pending(
+        StyleProp::Color,
+        "color",
+        vec![var("--brand", None)],
+    )];
+    let light = resolve(&decls, &vars, false);
+    let dark = resolve(&decls, &vars, true);
+    assert_eq!(light.decls.as_ref(), [Style::Color(rgba(255, 255, 255))]);
+    assert_eq!(dark.decls.as_ref(), [Style::Color(rgba(0, 0, 0))]);
+    assert!(light.reads_scheme && light.reads_vars);
+    // A `light-dark()` the build left pending without any `var()`.
+    let decls = [pending(
+        StyleProp::BackgroundColor,
+        "background-color",
+        vec![light_dark(hash("ff0000"), hash("0000ff"))],
+    )];
+    let out = resolve(&decls, &Vars::new(), true);
+    assert_eq!(
+        out.decls.as_ref(),
+        [Style::BackgroundColor(rgba(0, 0, 255))]
+    );
+    assert!(out.reads_scheme && !out.reads_vars);
+}
+
+#[test]
+fn light_dark_in_registered_colors_is_computed_on_the_element() {
+    let regs = [reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")])];
+    let value = vec![light_dark(hash("ffffff"), hash("000000"))];
+    let light = compute(None, &[decl("--tint", value.clone())], &regs, false);
+    let dark = compute(None, &[decl("--tint", value)], &regs, true);
+    assert_eq!(get(&light, "--tint"), Some(vec![hash("ffffff")]));
+    assert_eq!(get(&dark, "--tint"), Some(vec![hash("000000")]));
+}
+
+#[test]
+fn a_shorthand_pending_builds_its_longhands() {
+    let vars = compute(None, &[decl("--p", vec![px(8.0)])], &[], false);
+    let sides = [
+        StyleProp::PaddingTop,
+        StyleProp::PaddingRight,
+        StyleProp::PaddingBottom,
+        StyleProp::PaddingLeft,
+    ];
+    let decls: Vec<Style> = sides
+        .iter()
+        .map(|p| pending(*p, "padding", vec![var("--p", None)]))
+        .collect();
+    let out = resolve(&decls, &vars, false);
+    let eight = LengthPercentage::Length(Length::px(8.0));
+    assert_eq!(
+        out.decls.as_ref(),
+        [
+            Style::PaddingTop(eight),
+            Style::PaddingRight(eight),
+            Style::PaddingBottom(eight),
+            Style::PaddingLeft(eight),
+        ]
+    );
+    assert!(out.invalid.is_empty());
+}
+
+#[test]
+fn invalid_at_computed_value_time_is_unset() {
+    let vars = compute(None, &[decl("--c", vec![ident("red")])], &[], false);
+    let width = || Style::Width(Dimension::Length(Length::px(10.0)));
+    // The winning declaration is the invalid one: the earlier `10px` doesn't come back.
+    let decls = [
+        width(),
+        pending(StyleProp::Width, "width", vec![var("--c", None)]),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert!(out.decls.is_empty(), "{:?}", out.decls);
+    assert_eq!(out.invalid, [StyleProp::Width]);
+    // A later valid declaration wins over the invalid one.
+    let decls = [
+        pending(StyleProp::Width, "width", vec![var("--c", None)]),
+        width(),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(out.decls.as_ref(), [width()]);
+    assert!(out.invalid.is_empty());
+    // So does a later CSS-wide keyword.
+    let decls = [
+        pending(StyleProp::Width, "width", vec![var("--c", None)]),
+        Style::Wide(StyleProp::Width, CssWide::Unset),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert!(out.decls.is_empty() && out.invalid.is_empty());
+    // An inherited property invalid at computed-value time: also no declaration (it inherits).
+    let decls = [pending(
+        StyleProp::Color,
+        "color",
+        vec![var("--none", None)],
+    )];
+    let out = resolve(&decls, &vars, false);
+    assert!(out.decls.is_empty());
+    assert_eq!(out.invalid, [StyleProp::Color]);
+}
+
+#[test]
+fn css_wide_keywords() {
+    let red = || Style::Color(rgba(255, 0, 0));
+    let wide = |p, k| Style::Wide(p, k);
+    let vars = Vars::new();
+    // `initial` on an inherited property stays for the caller; on another it leaves nothing.
+    let decls = [
+        red(),
+        wide(StyleProp::Color, CssWide::Initial),
+        Style::Opacity(0.5),
+        wide(StyleProp::Opacity, CssWide::Initial),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(
+        out.decls.as_ref(),
+        [wide(StyleProp::Color, CssWide::Initial)]
+    );
+    // `inherit` on a property that doesn't inherit stays; on an inherited one it leaves nothing.
+    let decls = [
+        Style::Opacity(0.5),
+        wide(StyleProp::Opacity, CssWide::Inherit),
+        red(),
+        wide(StyleProp::Color, CssWide::Inherit),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(
+        out.decls.as_ref(),
+        [wide(StyleProp::Opacity, CssWide::Inherit)]
+    );
+    // `unset`, `revert`, `revert-layer` leave nothing; a later declaration wins again.
+    for k in [CssWide::Unset, CssWide::Revert, CssWide::RevertLayer] {
+        let decls = [red(), wide(StyleProp::Color, k), Style::Opacity(0.5)];
+        let out = resolve(&decls, &vars, false);
+        assert_eq!(out.decls.as_ref(), [Style::Opacity(0.5)], "{k:?}");
+        let decls = [wide(StyleProp::Color, k), red()];
+        assert_eq!(resolve(&decls, &vars, false).decls.as_ref(), [red()]);
+    }
+    // Nothing to do: the list is borrowed as it is.
+    let plain = [red(), Style::Opacity(0.5)];
+    assert!(matches!(
+        resolve(&plain, &vars, false).decls,
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+#[test]
+fn platform_roles_stay_roles_unless_declared() {
+    let decls = [pending(
+        StyleProp::Color,
+        "color",
+        vec![var("--label", None)],
+    )];
+    let out = resolve(&decls, &Vars::new(), false);
+    assert_eq!(
+        out.decls.as_ref(),
+        [Style::Color(Color::Role(ColorRole::Label))]
+    );
+    // Through a custom property too.
+    let vars = compute(
+        None,
+        &[decl("--fg", vec![var("--label", None)])],
+        &[],
+        false,
+    );
+    assert_eq!(get(&vars, "--fg"), Some(vec![var("--label", None)]));
+    let decls = [pending(StyleProp::Color, "color", vec![var("--fg", None)])];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(
+        out.decls.as_ref(),
+        [Style::Color(Color::Role(ColorRole::Label))]
+    );
+    // The author's `--label` wins over the role.
+    let vars = compute(None, &[decl("--label", vec![hash("00ff00")])], &[], false);
+    let decls = [pending(
+        StyleProp::Color,
+        "color",
+        vec![var("--label", None)],
+    )];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(out.decls.as_ref(), [Style::Color(rgba(0, 255, 0))]);
+}
+
+#[test]
+fn a_substituted_comma_separates_function_arguments() {
+    // `--stops: red, blue` read as all of a function's arguments: `linear-gradient(var(--stops))`
+    // is `linear-gradient(red, blue)`, two arguments (Tailwind's gradients are built this way).
+    let vars = compute(
+        None,
+        &[decl(
+            "--stops",
+            vec![ident("red"), Component::Comma, ident("blue")],
+        )],
+        &[],
+        false,
+    );
+    let mut lookup = |n: &str| vars.value(n);
+    let mut s = crate::subst::Subst::new(&mut lookup, None);
+    let out = s
+        .run(&[Component::Function(
+            "f".into(),
+            vec![vec![var("--stops", None)], vec![ident("green")]],
+        )])
+        .unwrap();
+    assert_eq!(
+        out,
+        [Component::Function(
+            "f".into(),
+            vec![
+                vec![ident("red")],
+                vec![ident("blue")],
+                vec![ident("green")]
+            ]
+        )]
+    );
+}
+
+fn width(v: f32) -> Style {
+    Style::Width(Dimension::Length(Length::px(v)))
+}
+
+#[test]
+fn revert_goes_back_to_the_user_agent_origin() {
+    use crate::{USER_AGENT, rollback};
+    // UA, then two author groups.
+    let ua = Style::Width(Dimension::Auto);
+    let decls = [
+        ua.clone(),
+        width(10.0),
+        width(20.0),
+        Style::Wide(StyleProp::Width, CssWide::Revert),
+    ];
+    assert_eq!(&*rollback(&decls, &[USER_AGENT, 1, 2, 2]), &[ua]);
+    // No user-agent value: unset.
+    let decls = [
+        width(10.0),
+        Style::Wide(StyleProp::Width, CssWide::Revert),
+        width(5.0),
+    ];
+    assert_eq!(
+        &*rollback(&decls, &[1, 1, 1]),
+        &[Style::Wide(StyleProp::Width, CssWide::Unset), width(5.0)]
+    );
+    // Nothing to do: borrowed as it is.
+    let plain = [width(1.0)];
+    assert!(matches!(
+        rollback(&plain, &[1]),
+        std::borrow::Cow::Borrowed(_)
+    ));
+}
+
+#[test]
+fn revert_layer_drops_its_own_and_later_layers() {
+    use crate::rollback;
+    let rl = Style::Wide(StyleProp::Width, CssWide::RevertLayer);
+    // Layer 1 says 80, layer 2 says 120 then reverts: 80 stands.
+    let decls = [
+        width(80.0),
+        width(120.0),
+        rl.clone(),
+        Style::Height(Dimension::Auto),
+    ];
+    assert_eq!(
+        &*rollback(&decls, &[1, 2, 2, 2]),
+        &[width(80.0), Style::Height(Dimension::Auto)]
+    );
+    // Alone in its group with nothing earlier: unset.
+    assert_eq!(
+        &*rollback(&[width(80.0), rl.clone()], &[3, 3]),
+        &[Style::Wide(StyleProp::Width, CssWide::Unset)]
+    );
+    // `!important` in layer 1: a later layer's important declaration, earlier in cascade order,
+    // goes too (Chrome); a later declaration in cascade order still wins.
+    let decls = [width(60.0), width(30.0), rl.clone(), width(7.0)];
+    assert_eq!(
+        &*rollback(&decls, &[2, 1, 1, 0]),
+        &[Style::Wide(StyleProp::Width, CssWide::Unset), width(7.0)]
+    );
+    // An unlayered `revert-layer` keeps the layers' declarations, not the unlayered ones.
+    let decls = [width(30.0), width(20.0), rl.clone()];
+    assert_eq!(&*rollback(&decls, &[1, 9, 9]), &[width(30.0)]);
+    // Another property of the same group stays.
+    let decls = [Style::Height(Dimension::Auto), rl];
+    assert_eq!(
+        &*rollback(&decls, &[2, 2]),
+        &[
+            Style::Height(Dimension::Auto),
+            Style::Wide(StyleProp::Width, CssWide::Unset)
+        ]
+    );
+}
+
+#[test]
+fn revert_layer_and_revert_on_custom_properties() {
+    use crate::rollback_custom;
+    let a = decl("--x", vec![px(1.0)]);
+    let b = decl("--x", vec![px(2.0)]);
+    let rl = decl("--x", vec![ident("revert-layer")]);
+    let rv = decl("--x", vec![ident("revert")]);
+    let y = decl("--y", vec![px(3.0)]);
+    assert_eq!(rollback_custom(&[&a, &b, &rl, &y], &[1, 2, 2, 2]), [&a, &y]);
+    assert_eq!(rollback_custom(&[&a, &y, &rv], &[1, 1, 2]), [&y]);
+    // The values computed: --x from layer 1, --y as declared.
+    let vars = compute(
+        None,
+        &rollback_custom(&[&a, &b, &rl, &y], &[1, 2, 2, 2]),
+        &[],
+        false,
+    );
+    assert_eq!(vars.value("--x"), Some(vec![px(1.0)].into()));
+}
+
+/// `@container style()` (CSS Contain 3 §5.2) against a container's computed custom properties.
+#[test]
+fn style_queries() {
+    use crate::style_query_holds;
+    let regs = [reg("--size", SyntaxType::Length, true, vec![px(0.0)])];
+    let decls = [
+        decl("--mode", vec![ident("dense")]),
+        decl("--pair", vec![ident("a"), ident("b")]),
+        decl("--ref", vec![var("--mode", None)]),
+        decl("--size", vec![Component::Dimension(2.0, "em".into())]),
+    ];
+    let vars = compute(None, &decls, &regs, false);
+    // `em` is the container's 10 pt.
+    let len = |l: Length| match l.unit {
+        css_schema::LengthUnit::Em => l.value * 10.0,
+        _ => l.value,
+    };
+    let q = |name: &str, value: Option<Vec<Component>>| {
+        style_query_holds(&vars, name, value.as_deref(), &regs, false, &len)
+    };
+    // Unregistered: tokens, a `var()` of the query substituted on the container.
+    assert!(q("--mode", Some(vec![ident("dense")])));
+    assert!(!q("--mode", Some(vec![ident("roomy")])));
+    assert!(q("--pair", Some(vec![ident("a"), ident("b")])));
+    assert!(!q("--pair", Some(vec![ident("a")])));
+    assert!(q("--ref", Some(vec![ident("dense")])));
+    assert!(q(
+        "--pair",
+        Some(vec![ident("a"), var("--b-part", Some(ident("b")))])
+    ));
+    assert!(q("--mode", Some(vec![var("--ref", None)])));
+    // A query value whose `var()` has no value matches nothing.
+    assert!(!q("--mode", Some(vec![var("--none", None)])));
+    // Registered: computed values, `2em` = 20 pt.
+    assert!(q("--size", Some(vec![px(20.0)])));
+    assert!(q(
+        "--size",
+        Some(vec![Component::Function(
+            "calc".into(),
+            vec![vec![
+                px(10.0),
+                Component::Delim('*'),
+                Component::Number(2.0)
+            ]]
+        )])
+    ));
+    assert!(!q("--size", Some(vec![px(21.0)])));
+    assert!(!q("--size", Some(vec![ident("dense")])));
+    // `style(--x)`: a value other than the initial one.
+    assert!(q("--mode", None));
+    assert!(!q("--none", None));
+    assert!(q("--size", None));
+    let initial = compute::<CustomDecl>(None, &[], &regs, false);
+    assert!(!style_query_holds(
+        &initial, "--size", None, &regs, false, &len
+    ));
+    // A property without a value matches no value.
+    assert!(!q("--none", Some(vec![ident("dense")])));
+}

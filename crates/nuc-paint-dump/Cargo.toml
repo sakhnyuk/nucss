@@ -1,0 +1,16 @@
+[package]
+name = "nuc-paint-dump"
+description = "nucss's conformance tool: the paint records the engine sends a native painter, as JSON"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-paint.workspace = true
+css-schema.workspace = true
+
+[lints]
+workspace = true

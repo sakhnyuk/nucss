@@ -1,0 +1,332 @@
+//! Easing functions and the spring of `-nuc-spring()`, in closed form: what the engine
+//! evaluates to know how far a transition is (reversing, CSS Transitions 1 §3.1), to step the
+//! properties it animates itself (layout), to give a spring its settle time and its start
+//! velocity, and to turn a spring segment of a keyframe animation into `linear()` points.
+//!
+//! Times in seconds.
+
+use std::f64::consts::PI;
+
+use css_schema::{Easing, LinearPoint, StepPosition};
+
+/// A spring by Apple's two numbers: the perceptual duration and the bounce, −1 … 1
+/// (`UISpringTimingParameters(duration:bounce:)`). Mass 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub duration: f64,
+    pub bounce: f64,
+}
+
+impl Spring {
+    pub const fn new(duration: f64, bounce: f64) -> Self {
+        Self { duration, bounce }
+    }
+
+    /// ω₀ = 2π / duration.
+    pub fn omega(self) -> f64 {
+        2.0 * PI / self.duration.max(1e-3)
+    }
+
+    /// ζ: 1 − bounce for a bounce ≥ 0, 1 / (1 + bounce) below.
+    pub fn damping_ratio(self) -> f64 {
+        let b = self.bounce.clamp(-0.99, 0.99);
+        if b >= 0.0 { 1.0 - b } else { 1.0 / (1.0 + b) }
+    }
+
+    /// Stiffness ω₀² (Core Animation's and Android's, for mass 1).
+    pub fn stiffness(self) -> f64 {
+        self.omega().powi(2)
+    }
+
+    /// Damping 2ζω₀ (Core Animation's `damping` for mass 1).
+    pub fn damping(self) -> f64 {
+        2.0 * self.damping_ratio() * self.omega()
+    }
+
+    /// The displacement from the target `t` s after the start, from `x0` with velocity `v0`.
+    pub fn displacement(self, x0: f64, v0: f64, t: f64) -> f64 {
+        let t = t.max(0.0);
+        let w = self.omega();
+        let z = self.damping_ratio();
+        if (z - 1.0).abs() < 1e-6 {
+            (-w * t).exp() * (x0 + (v0 + w * x0) * t)
+        } else if z < 1.0 {
+            let wd = w * (1.0 - z * z).sqrt();
+            (-z * w * t).exp() * (x0 * (wd * t).cos() + (v0 + z * w * x0) / wd * (wd * t).sin())
+        } else {
+            let s = (z * z - 1.0).sqrt();
+            let (r1, r2) = (-w * (z - s), -w * (z + s));
+            let b = (v0 - r1 * x0) / (r2 - r1);
+            let a = x0 - b;
+            a * (r1 * t).exp() + b * (r2 * t).exp()
+        }
+    }
+
+    /// Its velocity `t` s after the start.
+    pub fn velocity(self, x0: f64, v0: f64, t: f64) -> f64 {
+        let h = 1e-5;
+        let a = (t - h).max(0.0);
+        (self.displacement(x0, v0, t + h) - self.displacement(x0, v0, a)) / (t + h - a)
+    }
+
+    /// When a spring over a unit distance, started with velocity `v0` (in distances per
+    /// second, towards the target), is at rest: within `epsilon` of its end and slower than
+    /// `epsilon` × 2 per second. At most 60 s.
+    pub fn settle_time(self, v0: f64, epsilon: f64) -> f64 {
+        let mut t = 0.0;
+        while t < 60.0 {
+            if self.displacement(1.0, -v0, t).abs() < epsilon
+                && self.velocity(1.0, -v0, t).abs() < epsilon * 2.0
+            {
+                return t;
+            }
+            t += 1.0 / 240.0;
+        }
+        t
+    }
+
+    /// The spring's progress from 0 to 1 `t` s after it started at rest (it may pass 1).
+    pub fn progress(self, t: f64) -> f64 {
+        1.0 - self.displacement(1.0, 0.0, t)
+    }
+
+    /// The spring as the easing of a keyframe segment: its progress normalized to reach 1 at
+    /// the segment's end, `t` from 0 to 1.
+    pub fn ease(self, t: f64) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        let end = self.progress(self.duration);
+        let at = self.progress(t * self.duration);
+        if end.abs() < 1e-9 { at } else { at / end }
+    }
+}
+
+/// A cubic Bézier easing with control points `(x1, y1)`, `(x2, y2)` at progress `t`.
+pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    let bez = |a: f64, b: f64, u: f64| {
+        3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
+    };
+    // The `u` whose x is `t`, by bisection (x is monotone for x1, x2 in 0 … 1).
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        if bez(x1, x2, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bez(y1, y2, (lo + hi) / 2.0)
+}
+
+/// `steps(n, position)` at progress `t` (CSS Easing 1 §3).
+pub fn steps(n: u16, position: StepPosition, t: f64) -> f64 {
+    let n = f64::from(n.max(1));
+    let t = t.clamp(0.0, 1.0);
+    let (jumps, offset) = match position {
+        StepPosition::JumpStart => (n, 1.0),
+        StepPosition::JumpNone => (n - 1.0, 0.0),
+        StepPosition::JumpBoth => (n + 1.0, 1.0),
+        _ => (n, 0.0),
+    };
+    let step = (t * n).floor() + offset;
+    let step = if t >= 1.0 { jumps } else { step };
+    (step / jumps.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// `linear(…)` at progress `t`: the line between the points around it (CSS Easing 2).
+pub fn linear_points(points: &[LinearPoint], t: f64) -> f64 {
+    let Some(first) = points.first() else {
+        return t;
+    };
+    let t = t as f32;
+    if t <= first.input {
+        return f64::from(first.output);
+    }
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if t <= b.input {
+            if b.input == a.input {
+                return f64::from(b.output);
+            }
+            let u = (t - a.input) / (b.input - a.input);
+            return f64::from(a.output + (b.output - a.output) * u);
+        }
+    }
+    f64::from(points[points.len() - 1].output)
+}
+
+/// The control points of a cubic easing; `None` for `steps()`, `linear()` and a spring.
+pub fn control_points(e: &Easing) -> Option<[f32; 4]> {
+    Some(match e {
+        Easing::Linear => [0.0, 0.0, 1.0, 1.0],
+        Easing::Ease => [0.25, 0.1, 0.25, 1.0],
+        Easing::EaseIn => [0.42, 0.0, 1.0, 1.0],
+        Easing::EaseOut => [0.0, 0.0, 0.58, 1.0],
+        Easing::EaseInOut => [0.42, 0.0, 0.58, 1.0],
+        Easing::CubicBezier(a, b, c, d) => [*a, *b, *c, *d],
+        Easing::Steps(..) | Easing::Spring(_) | Easing::Points(_) => return None,
+    })
+}
+
+/// An easing's output at progress `t` (0 … 1) of its time. A spring here is the keyframe
+/// segment's form: its curve normalized to reach 1 at the end.
+pub fn ease(e: &Easing, t: f64) -> f64 {
+    match e {
+        Easing::Linear => t.clamp(0.0, 1.0),
+        Easing::Steps(n, p) => steps(*n, *p, t),
+        Easing::Spring(b) => Spring::new(1.0, f64::from(*b)).ease(t),
+        Easing::Points(p) => linear_points(p, t),
+        cubic => {
+            let [x1, y1, x2, y2] = control_points(cubic).unwrap_or([0.25, 0.1, 0.25, 1.0]);
+            cubic_bezier(
+                f64::from(x1),
+                f64::from(y1),
+                f64::from(x2),
+                f64::from(y2),
+                t,
+            )
+        }
+    }
+}
+
+/// How many `linear()` points a sampled spring segment gets.
+pub const SPRING_SAMPLES: usize = 48;
+
+/// A spring segment as `linear()` points: what a host plays as linear key frames, with no
+/// spring math of its own.
+pub fn spring_points(bounce: f32) -> Vec<LinearPoint> {
+    let s = Spring::new(1.0, f64::from(bounce));
+    (0..=SPRING_SAMPLES)
+        .map(|i| {
+            let t = i as f64 / SPRING_SAMPLES as f64;
+            LinearPoint {
+                input: t as f32,
+                output: s.ease(t) as f32,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64, eps: f64) -> bool {
+        (a - b).abs() <= eps
+    }
+
+    #[test]
+    fn cubic_ends_and_linear() {
+        for e in [
+            Easing::Ease,
+            Easing::EaseIn,
+            Easing::EaseOut,
+            Easing::EaseInOut,
+        ] {
+            assert!(close(ease(&e, 0.0), 0.0, 1e-9));
+            assert!(close(ease(&e, 1.0), 1.0, 1e-9));
+        }
+        // cubic-bezier(0, 0, 1, 1) is the identity.
+        for t in [0.1, 0.37, 0.5, 0.9] {
+            assert!(close(cubic_bezier(0.0, 0.0, 1.0, 1.0, t), t, 1e-6));
+        }
+    }
+
+    #[test]
+    fn ease_matches_the_browsers() {
+        // `ease` at half time: 0.8024 (Chrome's and WebKit's value, to four places).
+        assert!(close(ease(&Easing::Ease, 0.5), 0.8024, 5e-4));
+        // `ease-in-out` is symmetric about its middle.
+        assert!(close(ease(&Easing::EaseInOut, 0.5), 0.5, 1e-6));
+        let (a, b) = (
+            ease(&Easing::EaseInOut, 0.25),
+            ease(&Easing::EaseInOut, 0.75),
+        );
+        assert!(close(a + b, 1.0, 1e-6));
+        // `ease-in` starts slow, `ease-out` fast.
+        assert!(ease(&Easing::EaseIn, 0.25) < 0.25);
+        assert!(ease(&Easing::EaseOut, 0.25) > 0.25);
+    }
+
+    #[test]
+    fn steps_positions() {
+        use StepPosition::*;
+        // CSS Easing 1 §3.1's figures: steps(4, …) at 0, just inside the first step, the end.
+        assert_eq!(steps(4, JumpEnd, 0.0), 0.0);
+        assert_eq!(steps(4, JumpEnd, 0.26), 0.25);
+        assert_eq!(steps(4, JumpEnd, 1.0), 1.0);
+        assert_eq!(steps(4, JumpStart, 0.0), 0.25);
+        assert_eq!(steps(4, JumpStart, 0.26), 0.5);
+        assert_eq!(steps(4, JumpNone, 0.0), 0.0);
+        assert!(close(steps(4, JumpNone, 0.26), 1.0 / 3.0, 1e-9));
+        assert_eq!(steps(4, JumpNone, 0.99), 1.0);
+        assert!(close(steps(4, JumpBoth, 0.0), 0.2, 1e-9));
+        assert!(close(steps(4, JumpBoth, 0.99), 0.8, 1e-9));
+        assert_eq!(steps(4, JumpBoth, 1.0), 1.0);
+    }
+
+    #[test]
+    fn linear_points_interpolate() {
+        // linear(0, 0.25 75%, 1)
+        let p = [
+            LinearPoint {
+                input: 0.0,
+                output: 0.0,
+            },
+            LinearPoint {
+                input: 0.75,
+                output: 0.25,
+            },
+            LinearPoint {
+                input: 1.0,
+                output: 1.0,
+            },
+        ];
+        assert!(close(linear_points(&p, 0.375), 0.125, 1e-6));
+        assert!(close(linear_points(&p, 0.75), 0.25, 1e-6));
+        assert!(close(linear_points(&p, 0.875), 0.625, 1e-6));
+        assert!(close(linear_points(&p, 1.0), 1.0, 1e-6));
+    }
+
+    #[test]
+    fn spring_physics() {
+        // Critically damped (bounce 0): never passes its target.
+        let s = Spring::new(0.5, 0.0);
+        assert!(close(s.damping_ratio(), 1.0, 1e-12));
+        let mut t = 0.0;
+        while t < 3.0 {
+            assert!(s.progress(t) <= 1.0 + 1e-9);
+            t += 0.01;
+        }
+        // A bouncy one overshoots, then settles.
+        let b = Spring::new(0.5, 0.5);
+        let peak = (0..300)
+            .map(|i| b.progress(f64::from(i) * 0.01))
+            .fold(0.0, f64::max);
+        assert!(peak > 1.05);
+        let settle = b.settle_time(0.0, 1e-3);
+        assert!(settle > 0.5 && settle < 5.0);
+        assert!(close(b.progress(settle), 1.0, 1e-3));
+        // Core Animation's numbers for mass 1.
+        let w = 2.0 * PI / 0.5;
+        assert!(close(b.stiffness(), w * w, 1e-9));
+        assert!(close(b.damping(), 2.0 * 0.5 * w, 1e-9));
+        // A start velocity towards the target settles no sooner than it would at rest when it
+        // overshoots more; the settle time stays finite.
+        assert!(b.settle_time(8.0, 1e-3) < 60.0);
+    }
+
+    #[test]
+    fn spring_segment_reaches_its_end() {
+        for bounce in [-0.5f32, 0.0, 0.3, 0.8] {
+            let p = spring_points(bounce);
+            assert_eq!(p.len(), SPRING_SAMPLES + 1);
+            assert_eq!(p[0].output, 0.0);
+            assert!((p[SPRING_SAMPLES].output - 1.0).abs() < 1e-5);
+            assert!(p.windows(2).all(|w| w[0].input < w[1].input));
+        }
+    }
+}

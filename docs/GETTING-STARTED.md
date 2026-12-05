@@ -1,0 +1,63 @@
+# Getting started
+
+Adding nucss to a NitroUI app. For a new app from nothing, see [Install in the README](../README.md#install).
+
+## Install
+
+The app needs a NitroUI release that has bundler plugins, and iOS 16.0 or Android API 26 and up. No Rust toolchain.
+
+```sh
+bun add @nucss/core@0.1.0-alpha.0     # npm: npm install --save-exact @nucss/core@0.1.0-alpha.0
+```
+
+`@nucss/core` has the components and the CSS loader. It brings `@nucss/layout`, the layout engine NitroUI loads.
+Under pnpm, Bun's isolated linker or in a workspace, also add `@nucss/layout` to the app's own dependencies.
+
+In `app.json`, select the layout engine and add the bundler plugin:
+
+```json
+{
+  "layoutEngine": "@nucss/layout",
+  "bundler": { "plugins": ["@nucss/core/bundler"] }
+}
+```
+
+Run `bun run nitro-ui prepare` and build the app again. After any change to `app.json`, restart the dev server.
+
+## Write CSS
+
+Import `.css` files and use nucss's components, which take `className`:
+
+```tsx
+import { Image, ScrollView, Text, TextInput, View } from '@nucss/core'
+import '@nucss/core/base.css'
+import './app.css'
+
+export function Card() {
+  return (
+    <View className="card">
+      <Text className="title">Hello</Text>
+    </View>
+  )
+}
+```
+
+- `base.css` is optional. It makes every box `border-box`, as in React Native and Tailwind's preflight. Without it
+  a box is CSS's `content-box`.
+- Type selectors are the component names: `View`, `Text`, `ScrollView`, `Image`, `TextInput`.
+- Every `.css` file the app imports is compiled into one stylesheet, in the order the imports run.
+- With the dev server running, saving a `.css` file changes the app without a reload; component state and scroll
+  positions stay.
+- TypeScript: the declaration for `import './app.css'` comes with `@nucss/core`. A project that never imports
+  `@nucss/core` itself adds `/// <reference types="@nucss/core/css" />` to one of its files.
+
+Loading, `@import`, images and errors: [how CSS reaches the app](CSS-LOADING.md).
+
+## Next
+
+- [From React Native](FROM-REACT-NATIVE.md): the defaults differ.
+- [Layout](LAYOUT.md), [selectors and states](SELECTORS.md), [motion](MOTION.md).
+- [Values in JS and theming](JS-VALUES.md).
+- [Images and fonts](FONTS-AND-IMAGES.md), [nested text](TEXT.md), [scrolling](SCROLL.md).
+- [Tailwind CSS](TAILWIND.md).
+- [CSS support](CSS-SUPPORT.md) and [troubleshooting](TROUBLESHOOTING.md).

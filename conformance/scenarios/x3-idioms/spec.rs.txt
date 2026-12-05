@@ -1,0 +1,573 @@
+//! Engine-independent description of an RN-style flexbox tree, a seeded generator and a printer.
+use std::fmt::Write;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dim {
+    /// `auto` for sizes/margins/insets/flex-basis, "undefined" for min/max.
+    Auto,
+    Pt(f32),
+    /// 0..100
+    Pct(f32),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct St {
+    pub display_none: bool,
+    /// 0 column (RN default), 1 column-reverse, 2 row, 3 row-reverse
+    pub dir: u8,
+    /// 0 flex-start, 1 center, 2 flex-end, 3 space-between, 4 space-around, 5 space-evenly
+    pub justify: u8,
+    /// 0 stretch (RN default), 1 flex-start, 2 center, 3 flex-end
+    pub align_items: u8,
+    /// 0 auto, 1 stretch, 2 flex-start, 3 center, 4 flex-end
+    pub align_self: u8,
+    /// 0 flex-start (RN default), 1 center, 2 flex-end, 3 stretch, 4 space-between, 5 space-around, 6 space-evenly
+    pub align_content: u8,
+    /// 0 nowrap, 1 wrap, 2 wrap-reverse
+    pub wrap: u8,
+    pub grow: f32,
+    pub shrink: f32,
+    pub basis: Dim,
+    /// RN's `flex: n` shorthand (only n > 0 is generated)
+    pub flex: Option<f32>,
+    pub w: Dim,
+    pub h: Dim,
+    pub minw: Dim,
+    pub minh: Dim,
+    pub maxw: Dim,
+    pub maxh: Dim,
+    /// left, top, right, bottom
+    pub margin: [Dim; 4],
+    pub padding: [Dim; 4],
+    pub border: [f32; 4],
+    /// column-gap, row-gap
+    pub gap: [f32; 2],
+    pub absolute: bool,
+    pub inset: [Dim; 4],
+    pub aspect: Option<f32>,
+    /// `overflow: 'scroll'` (ScrollView); used by the benchmark trees only, never generated randomly
+    pub scroll: bool,
+}
+
+impl Default for St {
+    fn default() -> Self {
+        St {
+            display_none: false,
+            dir: 0,
+            justify: 0,
+            align_items: 0,
+            align_self: 0,
+            align_content: 0,
+            wrap: 0,
+            grow: 0.0,
+            shrink: 0.0,
+            basis: Dim::Auto,
+            flex: None,
+            w: Dim::Auto,
+            h: Dim::Auto,
+            minw: Dim::Auto,
+            minh: Dim::Auto,
+            maxw: Dim::Auto,
+            maxh: Dim::Auto,
+            margin: [Dim::Pt(0.0); 4],
+            padding: [Dim::Pt(0.0); 4],
+            border: [0.0; 4],
+            gap: [0.0; 2],
+            absolute: false,
+            inset: [Dim::Auto; 4],
+            aspect: None,
+            scroll: false,
+        }
+    }
+}
+
+pub const NPROPS: usize = 37;
+const EDGE: [&str; 4] = ["Left", "Top", "Right", "Bottom"];
+
+fn dim_kind(d: Dim) -> &'static str {
+    match d {
+        Dim::Auto => ":auto",
+        Dim::Pt(v) if v < 0.0 => ":neg",
+        Dim::Pt(_) => "",
+        Dim::Pct(_) => ":%",
+    }
+}
+
+impl St {
+    /// Resets property `i` to its default; returns the property's signature name if it was non-default.
+    pub fn reset(&mut self, i: usize) -> Option<String> {
+        let d = St::default();
+        macro_rules! r {
+            ($f:ident, $name:expr) => {{
+                if self.$f != d.$f {
+                    let n = $name;
+                    self.$f = d.$f;
+                    Some(n)
+                } else {
+                    None
+                }
+            }};
+        }
+        macro_rules! ra {
+            ($f:ident, $k:expr, $name:expr) => {{
+                if self.$f[$k] != d.$f[$k] {
+                    let n = $name;
+                    self.$f[$k] = d.$f[$k];
+                    Some(n)
+                } else {
+                    None
+                }
+            }};
+        }
+        match i {
+            0 => r!(display_none, "display:none".to_string()),
+            1 => r!(dir, format!("flexDirection:{}", ["column", "column-reverse", "row", "row-reverse"][self.dir as usize])),
+            2 => r!(justify, "justifyContent".to_string()),
+            3 => r!(align_items, "alignItems".to_string()),
+            4 => r!(align_self, "alignSelf".to_string()),
+            5 => r!(align_content, "alignContent".to_string()),
+            6 => r!(wrap, format!("flexWrap:{}", ["nowrap", "wrap", "wrap-reverse"][self.wrap as usize])),
+            7 => r!(grow, "flexGrow".to_string()),
+            8 => r!(shrink, "flexShrink".to_string()),
+            9 => r!(basis, format!("flexBasis{}", dim_kind(self.basis))),
+            10 => r!(flex, "flex".to_string()),
+            11 => r!(w, format!("width{}", dim_kind(self.w))),
+            12 => r!(h, format!("height{}", dim_kind(self.h))),
+            13 => r!(minw, format!("minWidth{}", dim_kind(self.minw))),
+            14 => r!(minh, format!("minHeight{}", dim_kind(self.minh))),
+            15 => r!(maxw, format!("maxWidth{}", dim_kind(self.maxw))),
+            16 => r!(maxh, format!("maxHeight{}", dim_kind(self.maxh))),
+            17..=20 => ra!(margin, i - 17, format!("margin{}", dim_kind(self.margin[i - 17]))),
+            21..=24 => ra!(padding, i - 21, format!("padding{}", dim_kind(self.padding[i - 21]))),
+            25..=28 => ra!(border, i - 25, "border".to_string()),
+            29..=30 => ra!(gap, i - 29, "gap".to_string()),
+            31 => r!(absolute, "position:absolute".to_string()),
+            32..=35 => ra!(inset, i - 32, format!("inset{}", dim_kind(self.inset[i - 32]))),
+            36 => r!(aspect, "aspectRatio".to_string()),
+            _ => None,
+        }
+    }
+
+    pub fn nondefault(&self) -> Vec<String> {
+        let mut c = self.clone();
+        (0..NPROPS).filter_map(|i| c.reset(i)).collect()
+    }
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Node {
+    pub st: St,
+    pub kids: Vec<Node>,
+    /// A measured text leaf with this many words.
+    pub text: Option<u32>,
+}
+
+impl Node {
+    pub fn count(&self) -> usize {
+        1 + self.kids.iter().map(|k| k.count()).sum::<usize>()
+    }
+}
+
+pub const WORD_W: f32 = 30.0;
+pub const LINE_H: f32 = 18.0;
+
+/// Simulated wrapped text: `words` words of fixed width; `wrap_at = None` means unconstrained.
+#[inline]
+pub fn text_size(words: u32, wrap_at: Option<f32>) -> (f32, f32) {
+    let words = words.max(1);
+    let per_line = match wrap_at {
+        None => words,
+        Some(w) => (((w + 0.001) / WORD_W).floor() as i64).clamp(1, words as i64) as u32,
+    };
+    let lines = (words + per_line - 1) / per_line;
+    (per_line as f32 * WORD_W, lines as f32 * LINE_H)
+}
+
+// ---------------------------------------------------------------------------------------------
+// RNG (splitmix64) — no external crates, reproducible across machines.
+
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    pub fn below(&mut self, n: u32) -> u32 {
+        (self.next() % n as u64) as u32
+    }
+    pub fn chance(&mut self, p: f32) -> bool {
+        (self.next() >> 40) as f32 / (1u64 << 24) as f32 <= p
+    }
+    pub fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+        xs[self.below(xs.len() as u32) as usize]
+    }
+}
+
+/// Which property groups the generator may use. Layers are cumulative.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Feat {
+    pub shrink_basis: bool,
+    pub wrap: bool,
+    pub pct: bool,
+    pub minmax: bool,
+    pub abs: bool,
+    pub aspect: bool,
+    pub text: bool,
+    pub extras: bool,
+}
+
+pub const LAYERS: [(&str, &str); 9] = [
+    ("L1", "base: flexDirection row/column, justifyContent, alignItems, alignSelf, flexGrow, width/height pt, padding, margin"),
+    ("L2", "+ flexShrink, flexBasis pt, flex: n"),
+    ("L3", "+ flexWrap wrap, alignContent, gap"),
+    ("L4", "+ percentages (width/height/flexBasis/margin/padding)"),
+    ("L5", "+ minWidth/minHeight/maxWidth/maxHeight"),
+    ("L6", "+ position absolute with insets"),
+    ("L7", "+ aspectRatio"),
+    ("L8", "+ measured text leaves"),
+    ("L9", "+ extras: margin auto, negative margin, border, display none, *-reverse, wrap-reverse"),
+];
+
+pub fn layer_feat(layer: usize) -> Feat {
+    Feat {
+        shrink_basis: layer >= 2,
+        wrap: layer >= 3,
+        pct: layer >= 4,
+        minmax: layer >= 5,
+        abs: layer >= 6,
+        aspect: layer >= 7,
+        text: layer >= 8,
+        extras: layer >= 9,
+    }
+}
+
+pub const ROOT_W: f32 = 390.0;
+pub const ROOT_H: f32 = 844.0;
+
+const SIZES: [f32; 12] = [16.0, 24.0, 32.0, 40.0, 48.0, 60.0, 80.0, 100.0, 120.0, 160.0, 200.0, 300.0];
+const SPACES: [f32; 7] = [2.0, 4.0, 8.0, 10.0, 12.0, 16.0, 24.0];
+const PCTS: [f32; 7] = [10.0, 20.0, 25.0, 33.0, 50.0, 75.0, 100.0];
+
+fn gen_size(r: &mut Rng, f: Feat, p_set: f32, depth: u32) -> Dim {
+    if !r.chance(p_set) {
+        return Dim::Auto;
+    }
+    if f.pct && r.chance(0.25) {
+        Dim::Pct(r.pick(&PCTS))
+    } else {
+        // deeper nodes draw from smaller sizes, as in real screens
+        let hi = match depth {
+            0 | 1 => SIZES.len(),
+            2 => SIZES.len() - 2,
+            3 => SIZES.len() - 4,
+            _ => SIZES.len() - 5,
+        };
+        Dim::Pt(r.pick(&SIZES[..hi]))
+    }
+}
+
+fn gen_space(r: &mut Rng, f: Feat) -> Dim {
+    if f.pct && r.chance(0.12) {
+        Dim::Pct(r.pick(&[5.0, 10.0, 20.0]))
+    } else {
+        Dim::Pt(r.pick(&SPACES))
+    }
+}
+
+fn gen_edges(r: &mut Rng, f: Feat, p: f32, out: &mut [Dim; 4]) {
+    if !r.chance(p) {
+        return;
+    }
+    match r.below(4) {
+        0 => {
+            let v = gen_space(r, f);
+            *out = [v; 4];
+        }
+        1 => {
+            let h = gen_space(r, f);
+            out[0] = h;
+            out[2] = h;
+        }
+        2 => {
+            let v = gen_space(r, f);
+            out[1] = v;
+            out[3] = v;
+        }
+        _ => {
+            let k = r.below(4) as usize;
+            out[k] = gen_space(r, f);
+        }
+    }
+}
+
+pub fn gen_style(r: &mut Rng, f: Feat, depth: u32, is_leaf: bool, is_text: bool) -> St {
+    let is_root = depth == 0;
+    let mut s = St::default();
+    // container properties
+    if !is_leaf {
+        if r.chance(0.4) {
+            s.dir = 2;
+        }
+        if f.extras && r.chance(0.06) {
+            s.dir = if s.dir == 2 { 3 } else { 1 };
+        }
+        if r.chance(0.3) {
+            s.justify = 1 + r.below(5) as u8;
+        }
+        if r.chance(0.35) {
+            s.align_items = 1 + r.below(3) as u8;
+        }
+        if f.wrap {
+            if r.chance(0.15) {
+                s.wrap = 1;
+                if f.extras && r.chance(0.15) {
+                    s.wrap = 2;
+                }
+                if r.chance(0.4) {
+                    s.align_content = 1 + r.below(6) as u8;
+                }
+            }
+            if r.chance(0.2) {
+                let g = r.pick(&SPACES);
+                match r.below(3) {
+                    0 => s.gap = [g, g],
+                    1 => s.gap[0] = g,
+                    _ => s.gap[1] = g,
+                }
+            }
+        }
+    }
+    gen_edges(r, f, 0.3, &mut s.padding);
+    if f.extras && r.chance(0.12) {
+        let b = r.pick(&[1.0, 2.0, 4.0]);
+        s.border = [b; 4];
+    }
+    if is_root {
+        s.w = Dim::Pt(ROOT_W);
+        s.h = Dim::Pt(ROOT_H);
+        return s;
+    }
+    // item properties
+    if f.extras && r.chance(0.03) {
+        s.display_none = true;
+    }
+    if r.chance(0.12) {
+        s.align_self = 1 + r.below(4) as u8;
+    }
+    if f.shrink_basis && r.chance(0.12) {
+        s.flex = Some(r.pick(&[1.0, 1.0, 1.0, 2.0, 3.0]));
+    } else {
+        if r.chance(0.25) {
+            s.grow = r.pick(&[1.0, 1.0, 1.0, 2.0, 3.0]);
+        }
+        if f.shrink_basis {
+            if r.chance(0.2) {
+                s.shrink = r.pick(&[1.0, 1.0, 1.0, 2.0]);
+            }
+            if r.chance(0.1) {
+                s.basis = if f.pct && r.chance(0.3) { Dim::Pct(r.pick(&PCTS)) } else { Dim::Pt(r.pick(&SIZES)) };
+            }
+        }
+    }
+    let (pw, ph) = if is_text {
+        (0.12, 0.06)
+    } else if is_leaf {
+        (0.6, 0.6)
+    } else {
+        (0.3, 0.25)
+    };
+    s.w = gen_size(r, f, pw, depth);
+    s.h = gen_size(r, f, ph, depth);
+    if f.minmax {
+        if r.chance(0.07) {
+            s.minw = gen_size(r, f, 1.0, depth);
+        }
+        if r.chance(0.07) {
+            s.minh = gen_size(r, f, 1.0, depth);
+        }
+        if r.chance(0.07) {
+            s.maxw = gen_size(r, f, 1.0, depth);
+        }
+        if r.chance(0.07) {
+            s.maxh = gen_size(r, f, 1.0, depth);
+        }
+    }
+    gen_edges(r, f, 0.3, &mut s.margin);
+    if f.extras {
+        if r.chance(0.05) {
+            let k = r.below(4) as usize;
+            s.margin[k] = Dim::Auto;
+            if r.chance(0.5) {
+                s.margin[(k + 2) % 4] = Dim::Auto;
+            }
+        }
+        if r.chance(0.03) {
+            let k = r.below(4) as usize;
+            s.margin[k] = Dim::Pt(-r.pick(&SPACES));
+        }
+    }
+    if f.abs && r.chance(0.08) {
+        s.absolute = true;
+        for k in 0..4 {
+            if r.chance(0.45) {
+                s.inset[k] = if f.pct && r.chance(0.2) { Dim::Pct(r.pick(&[0.0, 10.0, 50.0])) } else { Dim::Pt(r.pick(&[0.0, 0.0, 8.0, 16.0, 40.0])) };
+            }
+        }
+    } else if f.abs && r.chance(0.02) {
+        // relative offsets
+        let k = r.below(4) as usize;
+        s.inset[k] = Dim::Pt(r.pick(&[4.0, 10.0, 20.0]));
+    }
+    if f.aspect && !is_text && r.chance(0.08) {
+        s.aspect = Some(r.pick(&[1.0, 1.0, 1.5, 0.5, 16.0 / 9.0, 2.0]));
+    }
+    s
+}
+
+pub fn gen_node(r: &mut Rng, f: Feat, depth: u32, max_depth: u32) -> Node {
+    let is_root = depth == 0;
+    let leaf = !is_root && (depth >= max_depth || r.chance(0.45));
+    if leaf {
+        let is_text = f.text && r.chance(0.45);
+        let st = gen_style(r, f, depth, true, is_text);
+        let text = if is_text { Some(r.pick(&[1u32, 2, 3, 4, 6, 8, 12, 20, 40])) } else { None };
+        return Node { st, kids: vec![], text };
+    }
+    let st = gen_style(r, f, depth, false, false);
+    let n = r.pick(&[1u32, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 6]);
+    let kids = (0..n).map(|_| gen_node(r, f, depth + 1, max_depth)).collect();
+    Node { st, kids, text: None }
+}
+
+pub fn gen_tree(seed: u64, layer: usize) -> Node {
+    let mut r = Rng(seed.wrapping_mul(0x2545F4914F6CDD1D) ^ ((layer as u64) << 56));
+    gen_node(&mut r, layer_feat(layer), 0, 5)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Printer (JSX-ish)
+
+fn dim_s(d: Dim) -> String {
+    match d {
+        Dim::Auto => "'auto'".into(),
+        Dim::Pt(v) => format!("{}", v),
+        Dim::Pct(v) => format!("'{}%'", v),
+    }
+}
+
+pub fn style_string(s: &St) -> String {
+    let d = St::default();
+    let mut o = String::new();
+    macro_rules! p {
+        ($($a:tt)*) => {{ if !o.is_empty() { o.push_str(", "); } write!(o, $($a)*).unwrap(); }};
+    }
+    if s.display_none {
+        p!("display: 'none'");
+    }
+    if s.scroll {
+        p!("overflow: 'scroll'");
+    }
+    if s.absolute {
+        p!("position: 'absolute'");
+    }
+    if s.dir != 0 {
+        p!("flexDirection: '{}'", ["column", "column-reverse", "row", "row-reverse"][s.dir as usize]);
+    }
+    if s.wrap != 0 {
+        p!("flexWrap: '{}'", ["nowrap", "wrap", "wrap-reverse"][s.wrap as usize]);
+    }
+    if s.justify != 0 {
+        p!("justifyContent: '{}'", ["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"][s.justify as usize]);
+    }
+    if s.align_items != 0 {
+        p!("alignItems: '{}'", ["stretch", "flex-start", "center", "flex-end"][s.align_items as usize]);
+    }
+    if s.align_self != 0 {
+        p!("alignSelf: '{}'", ["auto", "stretch", "flex-start", "center", "flex-end"][s.align_self as usize]);
+    }
+    if s.align_content != 0 {
+        p!("alignContent: '{}'", ["flex-start", "center", "flex-end", "stretch", "space-between", "space-around", "space-evenly"][s.align_content as usize]);
+    }
+    if let Some(f) = s.flex {
+        p!("flex: {}", f);
+    }
+    if s.grow != 0.0 {
+        p!("flexGrow: {}", s.grow);
+    }
+    if s.shrink != 0.0 {
+        p!("flexShrink: {}", s.shrink);
+    }
+    if s.basis != d.basis {
+        p!("flexBasis: {}", dim_s(s.basis));
+    }
+    for (n, v) in [("width", s.w), ("height", s.h), ("minWidth", s.minw), ("minHeight", s.minh), ("maxWidth", s.maxw), ("maxHeight", s.maxh)] {
+        if v != Dim::Auto {
+            p!("{}: {}", n, dim_s(v));
+        }
+    }
+    if let Some(a) = s.aspect {
+        p!("aspectRatio: {}", a);
+    }
+    for k in 0..4 {
+        if s.margin[k] != d.margin[k] {
+            p!("margin{}: {}", EDGE[k], dim_s(s.margin[k]));
+        }
+    }
+    for k in 0..4 {
+        if s.padding[k] != d.padding[k] {
+            p!("padding{}: {}", EDGE[k], dim_s(s.padding[k]));
+        }
+    }
+    for k in 0..4 {
+        if s.border[k] != 0.0 {
+            p!("border{}Width: {}", EDGE[k], s.border[k]);
+        }
+    }
+    if s.gap[0] != 0.0 {
+        p!("columnGap: {}", s.gap[0]);
+    }
+    if s.gap[1] != 0.0 {
+        p!("rowGap: {}", s.gap[1]);
+    }
+    for k in 0..4 {
+        if s.inset[k] != Dim::Auto {
+            p!("{}: {}", ["left", "top", "right", "bottom"][k], dim_s(s.inset[k]));
+        }
+    }
+    o
+}
+
+/// Prints the tree; `frames` (pre-order) are appended per node as `yoga [x y w h] taffy [x y w h]`.
+pub fn print_tree(n: &Node, frames: Option<(&[[f32; 4]], &[[f32; 4]])>) -> String {
+    fn rec(n: &Node, depth: usize, idx: &mut usize, frames: Option<(&[[f32; 4]], &[[f32; 4]])>, o: &mut String) {
+        let pad = "  ".repeat(depth);
+        let tag = match n.text {
+            Some(w) => format!("Text words={}", w),
+            None => "View".to_string(),
+        };
+        write!(o, "{}<{} style={{{{{}}}}}>", pad, tag, style_string(&n.st)).unwrap();
+        if let Some((a, b)) = frames {
+            let (fa, fb) = (a[*idx], b[*idx]);
+            let differs = (0..4).any(|k| !close(fa[k], fb[k]));
+            write!(o, "   // yoga [{} {} {} {}] taffy [{} {} {} {}]{}", fa[0], fa[1], fa[2], fa[3], fb[0], fb[1], fb[2], fb[3], if differs { "  <-- DIFF" } else { "" }).unwrap();
+        }
+        o.push('\n');
+        *idx += 1;
+        for k in &n.kids {
+            rec(k, depth + 1, idx, frames, o);
+        }
+    }
+    let mut o = String::new();
+    let mut idx = 0;
+    rec(n, 0, &mut idx, frames, &mut o);
+    o
+}
+
+pub const TOL: f32 = 0.01;
+#[inline]
+pub fn close(a: f32, b: f32) -> bool {
+    (a.is_nan() && b.is_nan()) || (a - b).abs() <= TOL
+}

@@ -1,0 +1,14 @@
+{
+  "name": "NucShowcase",
+  "layoutEngine": "@nucss/layout",
+  "bundler": {
+    "plugins": [
+      "@nucss/tailwind/bundler",
+      "./bundler/source.ts"
+    ]
+  },
+  "modules": [
+    "Modules/*",
+    "node_modules/@nucss/core"
+  ]
+}

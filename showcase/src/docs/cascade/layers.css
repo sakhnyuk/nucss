@@ -1,0 +1,11 @@
+@layer one, two;
+@layer one {
+  .cascade-a { color: red; }
+  .cascade-b { color: red; }
+  .cascade-c { color: #059669 !important; }
+}
+@layer two {
+  .cascade-b { color: #059669; }
+  .cascade-c { color: red !important; }
+}
+.cascade-a { color: #059669; }

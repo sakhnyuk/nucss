@@ -1,0 +1,158 @@
+value 260000 Color Null
+value 28000100004841 Opacity Number(12.5)
+value 380002fdffffff LineClamp Int(-3)
+value 3700030400 TextAlign Keyword(4)
+value 270004ff001080 BackgroundColor Rgba { r: 255, g: 0, b: 16, a: 128 }
+value 2d00050700 BorderTopColor ColorRole(Separator)
+value 3500060600 FontSize TextStyle(Body)
+value 3b000703000000803f000000c001000000400000003f020000b44200000000 Transform Transform(TransformValue { len: 3, ops: [Translate(1.0, -2.0), Scale(2.0, 0.5), Rotate(90.0), Scale(1.0, 1.0)] })
+value 26000804ffff04000000ff010004ffffffff0101050600010204ffffffff Color ColorSet(ColorSet([Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 255, g: 255, b: 255, a: 255 }, Role(Accent), Rgba { r: 255, g: 255, b: 255, a: 255 }]))
+value 4200093333b33f LineHeight Em(1.4)
+value 31000a0000c04100004041 BorderTopLeftRadius Pair(24.0, 12.0)
+value 4c000b02000000000000204000000041000080bf010804ffff04000000ff010004ffffffff0101050600010204ffffffff0000803f0000803f0000000000000000000e03010000803e0000003f0506000401020304 BoxShadow Shadows([Shadow { x: 0.0, y: 2.5, blur: 8.0, spread: -1.0, inset: true, color: Set(ColorSet([Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 255, g: 255, b: 255, a: 255 }, Role(Accent), Rgba { r: 255, g: 255, b: 255, a: 255 }])) }, Shadow { x: 1.0, y: 1.0, blur: 0.0, spread: 0.0, inset: false, color: Color(Mix(ColorMix { space: Oklch, hue: Longer, share: 0.25, alpha: 0.5, a: Role(Accent), b: Rgba { r: 1, g: 2, b: 3, a: 4 } })) }])
+value 67000b00 TextShadow Shadows([])
+value 45000c02011100000053c3a9616e63652022446973706c6179220004 FontFamily Families([Named("Séance \"Display\""), Generic(UiRounded)])
+value 26000d0000803f000000000000803e0000003f Color P3([1.0, 0.0, 0.25, 0.5])
+value 27000e03010000803e0000003f0506000401020304 BackgroundColor Mix(ColorMix { space: Oklch, hue: Longer, share: 0.25, alpha: 0.5, a: Role(Accent), b: Rgba { r: 1, g: 2, b: 3, a: 4 } })
+value 26000f010e03010000803e0000003f050600040102030401000003000101000000400401000200 Color From(ColorFrom { model: Hsl, origin: Mix(ColorMix { space: Oklch, hue: Longer, share: 0.25, alpha: 0.5, a: Role(Accent), b: Rgba { r: 1, g: 2, b: 3, a: 4 } }), channels: [[Channel(0)], [Channel(1), Number(Num(2.0)), Apply(Mul)], [Channel(2)], []] })
+value 58001004800000803f0000004000004040000080400000003f0000803e000102030102000000000000803f00000040000040400a020200000000000506000000c03f0804ffff04000000ff010004ffffffff0101050600010204ffffffff810000803f0000004000004040000080400000003f0000803e0001020301020000803f0000004000004040000080400a020000820000803f0000004000004040000080400000003f0000803e0001020301020000803f00000040000034420a020000030000803f0000004000004040000080400000003f0000803e00010203010207000000 BackgroundImage Layers([Layer { image: Linear { x1: 0.0, y1: 1.0, x2: 2.0, y2: 3.0 }, repeating: true, tile: [1.0, 2.0, 3.0, 4.0], spacing: [0.5, 0.25], repeat: [0, 1], clip: 2, blend: 3, mode: 1, composite: 2, space: DisplayP3, hue: Increasing, stops: [Stop { position: 0.0, color: Color(Role(Accent)) }, Stop { position: 1.5, color: Set(ColorSet([Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 255, g: 255, b: 255, a: 255 }, Role(Accent), Rgba { r: 255, g: 255, b: 255, a: 255 }])) }] }, Layer { image: Radial { cx: 1.0, cy: 2.0, rx: 3.0, ry: 4.0 }, repeating: true, tile: [1.0, 2.0, 3.0, 4.0], spacing: [0.5, 0.25], repeat: [0, 1], clip: 2, blend: 3, mode: 1, composite: 2, space: DisplayP3, hue: Increasing, stops: [] }, Layer { image: Conic { cx: 1.0, cy: 2.0, from: 45.0 }, repeating: true, tile: [1.0, 2.0, 3.0, 4.0], spacing: [0.5, 0.25], repeat: [0, 1], clip: 2, blend: 3, mode: 1, composite: 2, space: DisplayP3, hue: Increasing, stops: [] }, Layer { image: Image { index: 7 }, repeating: false, tile: [1.0, 2.0, 3.0, 4.0], spacing: [0.5, 0.25], repeat: [0, 1], clip: 2, blend: 3, mode: 1, composite: 2, space: Srgb, hue: Shorter, stops: [] }])
+value 3b001107000000803f0000004000004040010000803f000000400000404002000000000000803f000000000000f04103000020410000a041040000fa43050000803f0000004000004040000080400000a0400000c04006000000000000803f0000004000004040000080400000a0400000c0400000e0400000004100001041000020410000304100004041000050410000604100007041 Transform Transform3([Translate(1.0, 2.0, 3.0), Scale(1.0, 2.0, 3.0), Rotate(0.0, 1.0, 0.0, 30.0), Skew(10.0, 20.0), Perspective(500.0), Matrix([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), Matrix3d([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0])])
+value 680012030000803f0000004000000000 TransformOrigin Numbers([1.0, 2.0, 0.0])
+value 610013010400000000000000000000010000204100000000020000803f0000004000004040000080400000a0400000c04003 ClipPath Path(PathValue { even_odd: true, commands: [Move(0.0, 0.0), Line(10.0, 0.0), Cubic([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), Close] })
+value 7f00140277676874008022446c69676100000000 FontVariationSettings TagValues([([119, 103, 104, 116], 650.0), ([108, 105, 103, 97], 0.0)])
+value 710015020000004040010000c841 ObjectPosition Lengths([Pt(3.0), Percent(25.0)])
+value 6300160c0000000040019a99993f020000003f030000803f00000040000040400804ffff04000000ff010004ffffffff0101050600010204ffffffff040000803f050000b442060000003f070000803e0800000040090000403f0a05010506000a0100 Filter Filters([Blur(2.0), Brightness(1.2), Contrast(0.5), DropShadow { x: 1.0, y: 2.0, blur: 3.0, color: Set(ColorSet([Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 0, g: 0, b: 0, a: 255 }, Rgba { r: 255, g: 255, b: 255, a: 255 }, Role(Accent), Rgba { r: 255, g: 255, b: 255, a: 255 }])) }, Grayscale(1.0), HueRotate(90.0), Invert(0.5), Opacity(0.25), Saturate(2.0), Sepia(0.75), Material { material: Glass, tint: Some(Color(Role(Accent))) }, Material { material: Thin, tint: None }])
+value c200170326000500002800010000003f35000100007041 Placeholder Records([(Color, ColorRole(Label)), (Opacity, Number(0.5)), (FontSize, Number(15.0))])
+value c3001801021400370002000d000000120000000136000100002f441600000070110100022600050500430000 Runs Runs(Runs { flags: 1, dropped: [PaddingTop, TextAlign], spans: [RunSpan { start: 13, end: 18, styles: [(FontWeight, Number(700.0))] }, RunSpan { start: 22, end: 70000, styles: [(Color, ColorRole(Link)), (LetterSpacing, Null)] }] })
+value c3001800000000 Runs Runs(Runs { flags: 0, dropped: [], spans: [] })
+value 2700040a84ffff BackgroundColor Rgba { r: 10, g: 132, b: 255, a: 255 }
+value 2800019a99593f Opacity Number(0.85)
+value 260004ffffff99 Color Rgba { r: 255, g: 255, b: 255, a: 153 }
+value 2700050800 BackgroundColor ColorRole(Background)
+value 2600050100 Color ColorRole(SecondaryLabel)
+value 27000d00000000f6c2f53e0000803f0000803f BackgroundColor P3([0.0, 0.48000306, 1.0, 1.0])
+value 26000d0000803fcdcc4c3ecdd0cc3d8000003f Color P3([1.0, 0.2, 0.10000763, 0.5000076])
+value 27000e02009a99593f0000803f05060004ffffffff BackgroundColor Mix(ColorMix { space: Oklab, hue: Shorter, share: 0.85, alpha: 1.0, a: Role(Accent), b: Rgba { r: 255, g: 255, b: 255, a: 255 } })
+value 260004800080ff Color Rgba { r: 128, g: 0, b: 128, a: 255 }
+value 27000f00050600010000010001010002030003010000003f04 BackgroundColor From(ColorFrom { model: Rgb, origin: Role(Accent), channels: [[Channel(0)], [Channel(1)], [Channel(2)], [Channel(3), Number(Num(0.5)), Apply(Mul)]] })
+value 26000f0605000003000001cdcccc3d02010001010002010003 Color From(ColorFrom { model: Oklch, origin: Role(Label), channels: [[Channel(0), Number(Num(0.1)), Apply(Add)], [Channel(1)], [Channel(2)], [Channel(3)]] })
+value 27000e03010000003f0000803f050600050700 BackgroundColor Mix(ColorMix { space: Oklch, hue: Longer, share: 0.5, alpha: 1.0, a: Role(Accent), b: Role(Separator) })
+value 26000dd452543f00000000e965693f0000803f Color P3([0.82938886, 0.0, 0.9117113, 1.0])
+value 2900010000803f BorderTopWidth Number(1.0)
+value 2a00010000803f BorderRightWidth Number(1.0)
+value 2b00010000803f BorderBottomWidth Number(1.0)
+value 2c00010000803f BorderLeftWidth Number(1.0)
+value 2d00050700 BorderTopColor ColorRole(Separator)
+value 2e00050700 BorderRightColor ColorRole(Separator)
+value 2f00050700 BorderBottomColor ColorRole(Separator)
+value 3000050700 BorderLeftColor ColorRole(Separator)
+value 31000100004041 BorderTopLeftRadius Number(12.0)
+value 32000100004041 BorderTopRightRadius Number(12.0)
+value 33000100004041 BorderBottomRightRadius Number(12.0)
+value 34000100004041 BorderBottomLeftRadius Number(12.0)
+value 35000100008841 FontSize Number(17.0)
+value 36000100001644 FontWeight Number(600.0)
+value 2a000100000040 BorderRightWidth Number(2.0)
+value 2b000100004040 BorderBottomWidth Number(3.0)
+value 2c000100008040 BorderLeftWidth Number(4.0)
+value 2d0004ff0000ff BorderTopColor Rgba { r: 255, g: 0, b: 0, a: 255 }
+value 2e0004008000ff BorderRightColor Rgba { r: 0, g: 128, b: 0, a: 255 }
+value 2f00040000ffff BorderBottomColor Rgba { r: 0, g: 0, b: 255, a: 255 }
+value 300004000000ff BorderLeftColor Rgba { r: 0, g: 0, b: 0, a: 255 }
+value 5a00030100 BorderRightStyle Keyword(1)
+value 5b00030200 BorderBottomStyle Keyword(2)
+value 5c00030300 BorderLeftStyle Keyword(3)
+value 35000100007041 FontSize Number(15.0)
+value 3600010000c843 FontWeight Number(400.0)
+value 4200093333b33f LineHeight Em(1.4)
+value 45000c010004 FontFamily Families([Generic(UiRounded)])
+value 31000a000020410000a040 BorderTopLeftRadius Pair(10.0, 5.0)
+value 32000a000020410000a040 BorderTopRightRadius Pair(10.0, 5.0)
+value 33000a000020410000a040 BorderBottomRightRadius Pair(10.0, 5.0)
+value 34000a000020410000a040 BorderBottomLeftRadius Pair(10.0, 5.0)
+value 5d000100000040 OutlineWidth Number(2.0)
+value 5e00030100 OutlineStyle Keyword(1)
+value 5f00050600 OutlineColor ColorRole(Accent)
+value 60000100000040 OutlineOffset Number(2.0)
+value 3700030400 TextAlign Keyword(4)
+value 31000a0000a04100002041 BorderTopLeftRadius Pair(20.0, 10.0)
+value 32000a0000c84200004842 BorderTopRightRadius Pair(100.0, 50.0)
+value 33000a0000c84200004842 BorderBottomRightRadius Pair(100.0, 50.0)
+value 34000a0000c84200004842 BorderBottomLeftRadius Pair(100.0, 50.0)
+value 38000202000000 LineClamp Int(2)
+value 430009cdcc4c3d LetterSpacing Em(0.05)
+value 4c000b03000000000000803f0000004000000000000400000033000000000000804000004041000000c0000507000000000000000000000000000000803f0104ff0000ff BoxShadow Shadows([Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Rgba { r: 0, g: 0, b: 0, a: 51 }) }, Shadow { x: 0.0, y: 4.0, blur: 12.0, spread: -2.0, inset: false, color: Color(Role(Separator)) }, Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 1.0, inset: true, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }])
+value 67000b01000000000000803f0000803f0000000000050000 TextShadow Shadows([Shadow { x: 0.0, y: 1.0, blur: 1.0, spread: 0.0, inset: false, color: Color(Role(Label)) }])
+value 4c000b01000000400000004000000000000000000004ff0000ff BoxShadow Shadows([Shadow { x: 2.0, y: 2.0, blur: 0.0, spread: 0.0, inset: false, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }])
+value 45000c03010b0000004176656e6972204e65787400000002 FontFamily Families([Named("Avenir Next"), Generic(SystemUi), Generic(Serif)])
+value 58001001000000000000000000000048430000c84200000000000000000000000000000000c842000000800000c8420000c84200000200000000000506000000803f0400000000 BackgroundImage Layers([Layer { image: Linear { x1: 100.0, y1: -0.0, x2: 100.0, y2: 100.0 }, repeating: false, tile: [0.0, 0.0, 200.0, 100.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 0, blend: 0, mode: 0, composite: 0, space: Srgb, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Role(Accent)) }, Stop { position: 1.0, color: Color(Rgba { r: 0, g: 0, b: 0, a: 0 }) }] }])
+value 4400030100 FontStyle Keyword(1)
+value 580010018000000000000000000000484200004842000000000000000000000000000000000000000048420000484200000000000004000000000004ff0000ffabd0103e04ff0000ffabd0103e040000ffffccd0903e040000ffff BackgroundImage Layers([Layer { image: Linear { x1: 0.0, y1: 50.0, x2: 50.0, y2: 0.0 }, repeating: true, tile: [0.0, 0.0, 50.0, 50.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 0, blend: 0, mode: 0, composite: 0, space: Srgb, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }, Stop { position: 0.141421, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }, Stop { position: 0.141421, color: Color(Rgba { r: 0, g: 0, b: 255, a: 255 }) }, Stop { position: 0.282843, color: Color(Rgba { r: 0, g: 0, b: 255, a: 255 }) }] }])
+value 4600030100 TextDecorationLine Keyword(1)
+value 4700050000 TextDecorationColor ColorRole(Label)
+value 58001001010000000000000000000048430000c8420000000000000000000000000000000048420000c84180b4274380b42743000002000000000004ffffffffcdcc4c3f050600 BackgroundImage Layers([Layer { image: Radial { cx: 50.0, cy: 25.0, rx: 167.70508, ry: 167.70508 }, repeating: false, tile: [0.0, 0.0, 200.0, 100.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 0, blend: 0, mode: 0, composite: 0, space: Srgb, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Rgba { r: 255, g: 255, b: 255, a: 255 }) }, Stop { position: 0.8, color: Color(Role(Accent)) }] }])
+value 3500060400 FontSize TextStyle(Headline)
+value 4e00030100 TextTransform Keyword(1)
+value 58001001020000000000000000000048430000c84200000000000000000000000000000000c842000048420000b442030003000000000004ff0000ff0000003f04ffff00ff0000803f04ff0000ff BackgroundImage Layers([Layer { image: Conic { cx: 100.0, cy: 50.0, from: 90.0 }, repeating: false, tile: [0.0, 0.0, 200.0, 100.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 0, blend: 0, mode: 0, composite: 0, space: Oklch, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }, Stop { position: 0.5, color: Color(Rgba { r: 255, g: 255, b: 0, a: 255 }) }, Stop { position: 1.0, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }] }])
+value 7200030100 TextWrapMode Keyword(1)
+value 270004ff0000ff BackgroundColor Rgba { r: 255, g: 0, b: 0, a: 255 }
+value 29000100008040 BorderTopWidth Number(4.0)
+value 2a000100008040 BorderRightWidth Number(4.0)
+value 2b000100008040 BorderBottomWidth Number(4.0)
+value 2d000400000000 BorderTopColor Rgba { r: 0, g: 0, b: 0, a: 0 }
+value 2e000400000000 BorderRightColor Rgba { r: 0, g: 0, b: 0, a: 0 }
+value 2f000400000000 BorderBottomColor Rgba { r: 0, g: 0, b: 0, a: 0 }
+value 30000400000000 BorderLeftColor Rgba { r: 0, g: 0, b: 0, a: 0 }
+value 58001001000000000000000000000048430000c84200000000000000000000010000000000c842000000800000c8420000c8420a0002000000000004ff0000ff0000803f040000ffff BackgroundImage Layers([Layer { image: Linear { x1: 100.0, y1: -0.0, x2: 100.0, y2: 100.0 }, repeating: false, tile: [0.0, 0.0, 200.0, 100.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 1, blend: 0, mode: 0, composite: 0, space: DisplayP3, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Rgba { r: 255, g: 0, b: 0, a: 255 }) }, Stop { position: 1.0, color: Color(Rgba { r: 0, g: 0, b: 255, a: 255 }) }] }])
+value 36000100002f44 FontWeight Number(700.0)
+value 3b00110300000020410000a041000000000200000000000000000000803f00003442010000c03f0000c03f0000803f Transform Transform3([Translate(10.0, 20.0, 0.0), Rotate(0.0, 0.0, 1.0, 45.0), Scale(1.5, 1.5, 1.0)])
+value 7a00030800 FontVariantNumeric Keyword(8)
+value 3b001103040000484402000000000000803f00000000000034430000000000000000000000a0c1 Transform Transform3([Perspective(800.0), Rotate(0.0, 1.0, 0.0, 180.0), Translate(0.0, 0.0, -20.0)])
+value 68001203000000000000000000000000 TransformOrigin Numbers([0.0, 0.0, 0.0])
+value 7e0014026c69676100000000746e756d0000803f FontFeatureSettings TagValues([([108, 105, 103, 97], 0.0), ([116, 110, 117, 109], 1.0)])
+value 3b001102050000803f0000003f000000bf0000803f000020410000a04103000020410000a040 Transform Transform3([Matrix([1.0, 0.5, -0.5, 1.0, 10.0, 20.0]), Skew(10.0, 5.0)])
+value 69001101000000a0400000000000000000 Translate Transform3([Translate(5.0, 0.0, 0.0)])
+value 6a001101020000803f0000803f000000000000f041 Rotate Transform3([Rotate(1.0, 1.0, 0.0, 30.0)])
+value 6b0011010100000040000000400000803f Scale Transform3([Scale(2.0, 2.0, 1.0)])
+value 7f0014017767687400802244 FontVariationSettings TagValues([([119, 103, 104, 116], 650.0)])
+value 3b001101060000803f000000000000000000000000000000000000803f000000000000000000000000000000000000803f00000000000020410000a0410000f0410000803f Transform Transform3([Matrix3d([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 20.0, 30.0, 1.0])])
+value 6c00010000fa43 Perspective Number(500.0)
+value 6d0012020000484200009642 PerspectiveOrigin Numbers([50.0, 75.0])
+value 760012030000a0410000000000000000 TextIndent Numbers([20.0, 0.0, 0.0])
+value 61001300060000c03e23430000484202c03e234300dca94200ee0643807de2420000c842807de2420200248242807de2420005134200dca94200051342000048420200051342002071410024824200ec53c10000c84200ec53c10200ee064300ec53c1c03e234300207141c03e23430000484203 ClipPath Path(PathValue { even_odd: false, commands: [Move(163.24512, 50.0), Cubic([163.24512, 84.92969, 134.92969, 113.24512, 100.0, 113.24512]), Cubic([65.07031, 113.24512, 36.754883, 84.92969, 36.754883, 50.0]), Cubic([36.754883, 15.0703125, 65.07031, -13.245117, 100.0, -13.245117]), Cubic([134.92969, -13.245117, 163.24512, 15.0703125, 163.24512, 50.0]), Close] })
+value 2600040080ffff Color Rgba { r: 0, g: 128, b: 255, a: 255 }
+value 610013010400000000000000000000010000484300000000010000c8420000c84203 ClipPath Path(PathValue { even_odd: true, commands: [Move(0.0, 0.0), Line(200.0, 0.0), Line(100.0, 100.0), Close] })
+value 2600041acc1aff Color Rgba { r: 26, g: 204, b: 26, a: 255 }
+value 610013000a00000000e041000020410100002c430000204102006b3043000020410000344300505941000034430000904101000034430000a442020000344300d6ac42006b30430000b44200002c430000b442010000e0410000b4420200a8bc410000b4420000a04100d6ac420000a0410000a442010000a04100009041020000a0410050594100a8bc41000020410000e0410000204103 ClipPath Path(PathValue { even_odd: false, commands: [Move(28.0, 10.0), Line(172.0, 10.0), Cubic([176.41797, 10.0, 180.0, 13.582031, 180.0, 18.0]), Line(180.0, 82.0), Cubic([180.0, 86.41797, 176.41797, 90.0, 172.0, 90.0]), Line(28.0, 90.0), Cubic([23.582031, 90.0, 20.0, 86.41797, 20.0, 82.0]), Line(20.0, 18.0), Cubic([20.0, 13.582031, 23.582031, 10.0, 28.0, 10.0]), Close] })
+value 2600050000 Color ColorRole(Label)
+value 610013000400000000000000000000010000c8420000000002000020410000a0410000f04100002042000048420000704203 ClipPath Path(PathValue { even_odd: false, commands: [Move(0.0, 0.0), Line(100.0, 0.0), Cubic([10.0, 20.0, 30.0, 40.0, 50.0, 60.0]), Close] })
+value 2600046fb07dff Color Rgba { r: 111, g: 176, b: 125, a: 255 }
+value 630016090000000040019a99993f020000003f040000803f050000b442060000003f070000803e0800000040090000403f Filter Filters([Blur(2.0), Brightness(1.2), Contrast(0.5), Grayscale(1.0), HueRotate(90.0), Invert(0.5), Opacity(0.25), Saturate(2.0), Sepia(0.75)])
+value 26000d00000000f95c793fc0b6bf3e0000803f Color P3([0.0, 0.9740749, 0.37444115, 1.0])
+value 630016010300000000000000400000c040040000004d Filter Filters([DropShadow { x: 0.0, y: 2.0, blur: 6.0, color: Color(Rgba { r: 0, g: 0, b: 0, a: 77 }) }])
+value 64001602000000a041086666e63f BackdropFilter Filters([Blur(20.0), Saturate(1.8)])
+value 26000d0000803f9618963ededc5d3e0000803f Color P3([1.0, 0.29315633, 0.21666285, 1.0])
+value 27000dafec2e3ea6ec253fbb893a3f0000803f BackgroundColor P3([0.17082475, 0.6481422, 0.7286641, 1.0])
+value 7000030200 ObjectFit Keyword(2)
+value 7100150200000080400100004842 ObjectPosition Lengths([Pt(4.0), Percent(50.0)])
+value 62001001000000000000000000000048430000c84200000000000000000000000000000000c842000000800000c8420000c842000002000000000004000000ff0000803f0400000000 MaskImage Layers([Layer { image: Linear { x1: 100.0, y1: -0.0, x2: 100.0, y2: 100.0 }, repeating: false, tile: [0.0, 0.0, 200.0, 100.0], spacing: [0.0, 0.0], repeat: [0, 0], clip: 0, blend: 0, mode: 0, composite: 0, space: Srgb, hue: Shorter, stops: [Stop { position: 0.0, color: Color(Rgba { r: 0, g: 0, b: 0, a: 255 }) }, Stop { position: 1.0, color: Color(Rgba { r: 0, g: 0, b: 0, a: 0 }) }] }])
+value 260004929292ff Color Rgba { r: 146, g: 146, b: 146, a: 255 }
+value 27000e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f04000000ff050600050600050600050600050600050600 BackgroundColor Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Mix(ColorMix { space: Srgb, hue: Shorter, share: 0.5, alpha: 1.0, a: Rgba { r: 0, g: 0, b: 0, a: 255 }, b: Role(Accent) }), b: Role(Accent) }), b: Role(Accent) }), b: Role(Accent) }), b: Role(Accent) }), b: Role(Accent) })
+value 4c000b05000000000000803f000000400000000000050000000000000000803f000000400000000000050000000000000000803f000000400000000000050000000000000000803f000000400000000000050000000000000000803f000000400000000000050000 BoxShadow Shadows([Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Role(Label)) }, Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Role(Label)) }, Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Role(Label)) }, Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Role(Label)) }, Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, inset: false, color: Color(Role(Label)) }])
+value 45000c0200c8010100000041 FontFamily Families([Generic(Unknown(200)), Named("A")])
+reject 2600c801020304 unknown tag 200
+reject c2001701c2001700 records: a part's records nested in a record of a part
+reject 3b000701090000000000000000 transform: an unknown function
+reject 26000802ffff04000000ff01ff060000 color set: an entry's color is not a color (tag 6)
+reject 2600080101ff04000000ff color set: no entry for every appearance
+reject 4c000b01000000000000803f000000400000000001060000 shadow: its color is not a color (tag 6)
+reject 45000c09000000000000000000000000000000000000 font-family: an unknown family kind
+reject 45000c0200010200 font-family: an unknown family kind
+reject 26000802ffff04000000ff01ff0801ffff04000000ff color set: an entry is a color set
+reject 620010010000000000000000000000c8420000c842000000000000000001010000010200000000000048420000c8420000484200000200cdcc4c3f04ffffffff0000803f63000000ff layers: a stop's color has an unknown tag
+reject 5f000e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f0e00000000003f0000803f04000000ff050600050600050600050600050600050600050600050600 a color nested deeper than a reader goes (a mix eight deep)
+reject 630016012a00008040 filters: an unknown filter
+reject 3b001101090000803f transform: an unknown 3D function
+reject 620010010500000000000000000000c8420000c842000000000000000001010000010200000000000048420000c8420000484200000200cdcc4c3f04ffffffff0000803f04000000ff layers: an unknown image kind
+reject 610013000600070000b44200004842020000b4421a2f90421a2f90420000b442000048420000b442029643df410000b442000020411a2f9042000020410000484202000020419643df419643df41000020410000484200002041021a2f9042000020410000b4429643df410000b4420000484203 clip-path: an unknown path command
+reject 710015010900000000 lengths: an unknown length kind

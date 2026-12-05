@@ -1,0 +1,141 @@
+package com.margelo.nitro.css
+
+import androidx.annotation.Keep
+import com.facebook.proguard.annotations.DoNotStrip
+
+/**
+ * The engine's C functions Kotlin calls, and the Kotlin functions the engine calls back
+ * (`android/jni/NucJni.cpp`, linked into NitroUI's runtime library with the engine). A node is its
+ * view's `layoutNodePtr` as a `Long` (the address of the engine's node).
+ *
+ * Everything runs on the main thread, as NitroUI's layout does.
+ */
+@DoNotStrip
+@Keep
+internal object NucNative {
+  private var installed = false
+
+  /** Registers the painter, the animator and the min-content hook with the engine, once. */
+  fun install() {
+    if (installed) return
+    installed = true
+    installNative()
+    MotionBridge.start()
+  }
+
+  @JvmStatic private external fun installNative()
+
+  /** `nuc_node_set_state`: switches one state bit of a node and lays out again. */
+  @JvmStatic external fun setNodeState(node: Long, bit: Int, on: Boolean)
+
+  /** `nuc_set_window`: the window in dp, the user's text scale, the safe area in dp. */
+  @JvmStatic
+  external fun setWindow(
+    width: Float,
+    height: Float,
+    textScale: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    left: Float,
+  )
+
+  /** `nuc_motion_tick`: the tick the engine asked for; `now` is the frame's time, seconds on [motionNow]'s clock. */
+  @JvmStatic external fun motionTick(now: Double)
+
+  /** The animator's clock as the engine reads it: seconds of `CLOCK_MONOTONIC`. */
+  @JvmStatic external fun motionNow(): Double
+
+  /** `nuc_set_reduced_motion`: the `prefers-reduced-motion` media feature. */
+  @JvmStatic external fun setReducedMotion(reduce: Boolean)
+
+  /** `nuc_node_set_min_content`: from now on the engine asks [minContent] for this node. */
+  @JvmStatic external fun trackMinContent(node: Long)
+
+  /** `nuc_text_set_pieces`: which pieces of a text's string (UTF-16 units) are in which run's node. */
+  @JvmStatic external fun setTextPieces(node: Long, starts: IntArray, ends: IntArray, runs: LongArray)
+
+  /** `nuc_text_touch`: a touch on a text with runs, by the character under it (-1: none); `phase` 0 down … 3 cancel. */
+  @JvmStatic external fun textTouch(node: Long, offset: Int, phase: Int): Boolean
+
+  /** The engine asks a text's min-content width, in dp. */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun minContent(node: Long): Float {
+    val label = NodeViews.textView(node) ?: return 0f
+    return TextMinContent.width(label)
+  }
+
+  /** The engine hands a node's changed visual properties (paint records). */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun paint(node: Long, records: java.nio.ByteBuffer): Boolean {
+    val view = NodeViews.view(node) ?: return false
+    val painted = Painter.paint(view, records)
+    TextHit.sync(view, node)
+    return painted
+  }
+
+  /** A painted view got a new size. */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun resized(node: Long) {
+    val view = NodeViews.view(node) ?: return
+    Painter.resized(view)
+  }
+
+  /** A painted text's view built its text again: the CSS text styles go back over it. */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun textChanged(node: Long) {
+    val view = NodeViews.view(node) ?: return
+    Painter.textChanged(view)
+  }
+
+  /**
+   * The engine hands a node's motion records (docs/internals/MOTION.md "Motion records"), immediately before
+   * the paint batch they belong to. `false`: no view for the node yet; the engine keeps them.
+   */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun motion(node: Long, records: java.nio.ByteBuffer): Boolean {
+    val view = NodeViews.view(node) ?: return false
+    MotionBridge.motion(view, records)
+    return true
+  }
+
+  /** The engine wants [motionTick]: mode 0 no longer, 1 every display frame, 2 once in `delay` seconds. */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun schedule(mode: Int, delay: Double) = MotionClock.engineSchedule(mode, delay)
+
+  /** `nuc_values_changed`: what a role resolves to may differ now (a configuration change). */
+  @JvmStatic external fun valuesChanged()
+
+  /**
+   * `nuc_fonts_changed`: a face of `@font-face` was registered after texts were styled (a hot update), or its file
+   * replaced; the painted texts get their styles again and are measured again.
+   */
+  @JvmStatic external fun fontsChanged()
+
+  /**
+   * The engine asks a color value (a role, an expression of one) resolved in the scheme [dark], for the values JS
+   * reads: `0xRRGGBBAA`, 0 for none.
+   */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun resolveColor(value: java.nio.ByteBuffer, dark: Boolean): Int {
+    // Before any view was painted, NitroUI's application context (the colors are the application's either way).
+    val context = Colors.appContext ?: com.margelo.nitro.renderer.AndroidHost.context.applicationContext
+    val v = com.margelo.nitro.css.paint.StyleValueReader.styleValue(com.margelo.nitro.css.paint.ByteCursor(value))
+    val argb = Colors.color(v, Colors.traits(context, dark)) ?: return 0
+    return (argb shl 8) or (argb ushr 24)
+  }
+}

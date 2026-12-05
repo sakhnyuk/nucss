@@ -1,0 +1,6 @@
+/* The showcase kit's icons (showcase/src/kit/icons.css: one class per icon naming its SVG as a mask), for the bench
+   app's flavor `kit` and its tests, imported after ./kit.css as the showcase's app.css imports them after Tailwind.
+   Read through `src/showcase`, a link to `../showcase/src`: nucss ships only the images inside the app's folder
+   (a `url()` that leaves it is a mistake), so the SVGs are reached from inside. Not through Tailwind (kit.css), whose
+   @import follows the link to the real folder. */
+@import "./showcase/kit/icons.css";

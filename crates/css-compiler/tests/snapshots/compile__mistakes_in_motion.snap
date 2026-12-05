@@ -1,0 +1,41 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: "errors(\"src/motion.css\", css)"
+---
+`!important` in a keyframe makes CSS ignore the declaration
+ --> src/motion.css:2:34
+  |
+2 | @keyframes fade { 50% { opacity: 0 !important } 120% { opacity: 1 } }
+  |                                  ^
+  = help: remove `!important`: a keyframe's values are not part of the cascade
+
+`120%` is not a keyframe selector: `from`, `to` or a percentage from 0% to 100%
+ --> src/motion.css:2:49
+  |
+2 | @keyframes fade { 50% { opacity: 0 !important } 120% { opacity: 1 } }
+  |                                                 ^
+
+`-nuc-spring()` takes one number, its bounce, now
+ --> src/motion.css:5:29
+  |
+5 | .b { transition: opacity 1s -nuc-spring(0.5, 10); }
+  |                             ^^^^^^^^^^^^^^^^^^^^
+  = help: the duration is the transition's: `transition: translate 500ms -nuc-spring(0.25)`
+
+`@-nuc-exit-style` rules take no states
+ --> src/motion.css:8:20
+  |
+8 | @-nuc-exit-style { .e:pressed { opacity: 0; } }
+  |                    ^^^^^^^^^^
+
+`@starting-style` and `@-nuc-exit-style` don't nest in each other
+  --> src/motion.css:10:19
+   |
+10 | @starting-style { @-nuc-exit-style { .g { opacity: 0; } } }
+   |                   ^
+
+`steps()` with `jump-none` takes at least 2 steps
+  --> src/motion.css:11:29
+   |
+11 | .h { transition: opacity 1s steps(1, jump-none); }
+   |                             ^^^^^^^^^^^^^^^^^^^

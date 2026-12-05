@@ -1,0 +1,4 @@
+# A pinned toolchain. No components and no targets here: rustup keeps one copy of a toolchain for every project on a
+# machine, and would add what this file lists to that shared copy. Where the targets come from: scripts/ci/setup.sh.
+[toolchain]
+channel = "1.100.0"

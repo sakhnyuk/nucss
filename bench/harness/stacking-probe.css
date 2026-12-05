@@ -1,0 +1,33 @@
+/* Stacking in the real app (bench/harness/stacking.harness.tsx): the overlaps of conformance/css/scenarios/stacking.ts,
+   hit-tested on the platform's views. */
+.sp-root { position: relative; width: 300px; height: 300px; }
+.sp-a { position: absolute; top: 0; left: 0; width: 100px; height: 100px; }
+.sp-s { width: 100px; height: 100px; }
+.sp-t { width: 100px; height: 100px; margin-top: -100px; }
+.sp-lift { position: relative; z-index: 1; }
+.sp-b { position: relative; width: 100px; height: 100px; }
+.sp-b + .sp-b { margin-top: -50px; }
+.sp-z2 { z-index: 2; }
+.sp-z1 { z-index: 1; }
+.sp-flex { display: flex; align-items: flex-start; width: 300px; height: 100px; }
+.sp-i { width: 100px; height: 100px; }
+.sp-late { order: 2; margin-left: -50px; }
+.sp-early { order: 1; }
+.sp-paper { background-color: rgb(255, 255, 255); }
+.sp-hid { visibility: hidden; width: 200px; height: 100px; background-color: rgb(255, 0, 0); border: 4px solid rgb(0, 0, 255); }
+.sp-vis { visibility: visible; width: 50px; height: 50px; background-color: rgb(0, 128, 0); }
+.sp-hid-text { visibility: hidden; color: rgb(255, 0, 0); }
+.sp-press { width: 100px; height: 100px; }
+.sp-press:active { width: 120px; }
+.sp-cover { position: absolute; top: 0; left: 0; width: 100px; height: 100px; }
+.sp-blue { background-color: rgb(0, 0, 255); }
+.sp-under { width: 200px; height: 200px; }
+.sp-over { position: absolute; top: 0; left: 0; width: 200px; height: 200px; pointer-events: none; }
+.sp-over-hidden { position: absolute; top: 0; left: 0; width: 200px; height: 200px; visibility: hidden; }
+.sp-auto { pointer-events: auto; visibility: visible; width: 50px; height: 50px; }
+.sp-inherit { width: 50px; height: 50px; }
+.sp-host { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }
+.sp-contents { display: contents; }
+.sp-dialog { position: absolute; top: 0; left: 0; width: 50px; height: 50px; pointer-events: auto; z-index: 50; }
+.sp-narrow { width: 80px; }
+.sp-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

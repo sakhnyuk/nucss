@@ -1,0 +1,26 @@
+[package]
+name = "css-compiler"
+description = "nucss's CSS compiler: stylesheets to the compiled sheet the engine loads, and the value grammar the engine re-reads substituted declarations with"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The compiler: `cssparser`, used by `nuc-css` and the tests. Without it the crate is what the
+# engine links: the value grammar `var()` substitution re-parses declarations with and the colour
+# math; it never reads CSS text.
+compiler = ["dep:cssparser"]
+
+[dependencies]
+css-schema.workspace = true
+cssparser = { workspace = true, optional = true }
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

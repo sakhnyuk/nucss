@@ -1,0 +1,16 @@
+---
+source: crates/css-compiler/tests/compile.rs
+expression: "errors(\"src/app.css\", bad)"
+---
+`::placeholder` is a part of a `TextField`
+ --> src/app.css:1:1
+  |
+1 | Text::placeholder { color: red; }
+  | ^^^^^^^^^^^^^^^^^
+  = help: write `TextField::placeholder`, or a class of a field
+
+`::placeholder` ends a selector, outside `:is()` and the like
+ --> src/app.css:3:19
+  |
+3 | .f::placeholder .x { color: red; }
+  |                   ^

@@ -1,0 +1,167 @@
+# Every job is one script in scripts/ci/: the same command runs locally (scripts/ci/setup.sh first).
+# Every job runs on a pull request, on a push to main (a merged pull request), on a tag, and when started by hand.
+# A branch is checked through its pull request, so a push to it starts nothing by itself. No job reads a secret or
+# writes to the repository: a pull request from a fork runs the same jobs.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that pull request's older run. Runs of main and of tags are one per commit
+# and are never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: 1.4.4
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: scripts/ci/setup.sh rust
+      - run: scripts/ci/rust.sh
+
+  licenses:
+    name: Licences and workflow lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: scripts/ci/setup.sh rust
+      - run: scripts/ci/licenses.sh
+      - run: scripts/ci/lint.sh
+
+  compiler:
+    name: Compiler, plugins, types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: third_party/nitro-ui
+          key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - run: scripts/ci/setup.sh rust wasm nitro
+      - run: scripts/ci/compiler.sh
+      - run: scripts/ci/licenses.sh
+
+  chrome:
+    name: Chrome and provider harnesses
+    # macOS: the harness's text measures are the Mac's.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            third_party/nitro-ui
+            .tools/chrome
+          key: nitro-ui-chrome-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**', 'scripts/ci/chrome-version') }}
+      - run: scripts/ci/setup.sh rust wasm nitro chrome
+      - run: scripts/ci/chrome.sh
+
+  pack:
+    name: Packages
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: scripts/ci/setup.sh rust ios android wasm
+      # Every Rust test on the Mac, the motion vectors too (scripts/ci/rust.sh leaves that one out on Linux).
+      - run: scripts/ci/rust.sh
+      - run: scripts/ci/pack.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tarballs
+          path: |
+            dist/npm/*.tgz
+            dist/npm/SHA256SUMS
+            dist/npm/sizes.json
+            dist/npm/COMMIT
+          retention-days: 14
+
+  app-ios:
+    name: App for an iOS simulator
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: third_party/nitro-ui
+          key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - run: scripts/ci/setup.sh rust ios wasm nitro
+      - run: scripts/ci/app-ios.sh
+
+  app-android:
+    name: App for Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: third_party/nitro-ui
+          key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - run: scripts/ci/setup.sh rust android wasm nitro
+      - run: scripts/ci/app-android.sh

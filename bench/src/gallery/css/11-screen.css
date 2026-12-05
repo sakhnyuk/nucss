@@ -1,0 +1,57 @@
+/* Page 11, A real screen: a feed written only with classes. Scroll views with className (horizontal rails), images
+   sized and fitted by CSS (aspect-ratio, object-fit), text that wraps and clamps. The page itself scrolls in the
+   gallery's CSS ScrollView (.gallery-scroll in 00-gallery.css). */
+@layer components {
+  .sc-page { display: flex; flex-direction: column; gap: 20px; padding: 12px 0 48px; }
+  .sc-pad { padding: 0 16px; }
+
+  /* The header: a round avatar, a name, a line under it. */
+  .sc-header { display: flex; align-items: center; gap: 12px; padding: 0 16px; }
+  .sc-avatar { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
+  .sc-who { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+  .sc-name { font-size: 17px; font-weight: 600; }
+  .sc-sub { font-size: 13px; color: var(--gray); }
+
+  /* A horizontal rail of chips: overflow-x scrolls, the row is a flex line with a gap. */
+  .sc-chips { overflow-x: auto; overflow-y: hidden; display: flex; gap: 8px; padding: 0 16px; }
+  .sc-chip {
+    padding: 6px 12px;
+    border-radius: 16px;
+    background-color: var(--soft);
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+  .sc-chip.on { background-color: var(--blue); color: white; }
+
+  /* The hero card: a full-width 16:9 picture, a title that wraps to two lines at most. */
+  .sc-hero { margin: 0 16px; border-radius: 16px; background-color: light-dark(white, #1c1c1e);
+             box-shadow: 0 4px 16px rgb(0 0 0 / 12%); }
+  .sc-hero-img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px 16px 0 0; }
+  .sc-hero-body { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 14px; }
+  .sc-title { font-size: 20px; font-weight: 700; line-clamp: 2; }
+  .sc-meta { display: flex; gap: 6px; align-items: center; }
+  .sc-dot { width: 6px; height: 6px; border-radius: 3px; background-color: var(--green); }
+
+  /* A rail of cards: fixed-width cards with a square picture each. */
+  .sc-rail { overflow-x: auto; overflow-y: hidden; display: flex; gap: 12px; padding: 0 16px; }
+  .sc-card { width: 140px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+  .sc-card-img { width: 140px; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+  .sc-card-title { font-size: 14px; font-weight: 600; line-clamp: 1; }
+
+  /* A grid of thumbnails: three columns, square cells. */
+  .sc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 0 16px; }
+  .sc-thumb { width: 100%; aspect-ratio: 1; object-fit: cover; }
+  .sc-grid > :first-child { border-top-left-radius: 12px; }
+  .sc-grid > :nth-child(3) { border-top-right-radius: 12px; }
+
+  /* object-fit side by side: the same portrait picture in a wide box. */
+  .sc-fits { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; padding: 0 16px; }
+  .sc-fit { display: flex; flex-direction: column; gap: 4px; }
+  .sc-fit-img { width: 100%; height: 64px; background-color: var(--soft); border-radius: 8px; }
+  .sc-fit-fill { object-fit: fill; }
+  .sc-fit-contain { object-fit: contain; }
+  .sc-fit-cover { object-fit: cover; }
+  .sc-fit-none { object-fit: none; }
+  .sc-fit-scale-down { object-fit: scale-down; }
+  .sc-caption { font-size: 12px; color: var(--gray); }
+}

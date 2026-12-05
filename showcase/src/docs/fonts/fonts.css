@@ -1,0 +1,15 @@
+/* The fonts of this page ship with the app: the files are beside this stylesheet. */
+@font-face {
+  font-family: "Inter";
+  src: url("./Inter-Latin.ttf");
+  font-weight: 100 900; /* a variable font: one file for every weight */
+}
+@font-face {
+  font-family: "Shapes";
+  src: url("./Shapes.ttf");
+}
+
+.inter { font-family: "Inter", system-ui; }
+.shapes { font-family: "Shapes"; }
+.inter-with-shapes { font-family: "Inter", "Shapes", system-ui; }
+.inter-alternates { font-family: "Inter", system-ui; font-feature-settings: "ss01", "zero"; }

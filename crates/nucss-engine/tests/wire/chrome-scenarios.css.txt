@@ -1,0 +1,506 @@
+# The CSS of every scenario of conformance/css (Chrome harness) when the guard was written, one section per scenario:
+# a line `=== <name>`, then its CSS. A fixed corpus for tests/wire_guard.rs; not regenerated when scenarios change.
+=== block/stack
+.a { height: 50px } .b { height: 30px; width: 120px } .c { height: 20px }
+=== block/margin-collapse-siblings
+.a { height: 20px; margin-bottom: 30px } .b { height: 20px; margin-top: 20px; margin-bottom: 5px }
+          .c { height: 20px; margin-top: 15px }
+=== block/margin-collapse-negative
+.a { height: 20px; margin-bottom: 30px } .b { height: 20px; margin-top: -10px }
+          .c { height: 20px; margin-top: -25px } .d { height: 20px }
+=== block/margin-collapse-parent-first-child
+.first { height: 10px } .outer { margin-top: 10px } .inner { margin-top: 25px; height: 20px }
+=== block/margin-collapse-blocked-by-padding
+.first { height: 10px } .outer { margin-top: 10px; padding-top: 1px } .inner { margin-top: 25px; height: 20px }
+=== block/margin-collapse-blocked-by-border
+.first { height: 10px } .outer { margin-top: 10px; border-top: 2px solid } .inner { margin-top: 25px; height: 20px }
+=== block/margin-collapse-parent-last-child
+.outer { margin-bottom: 5px } .inner { height: 20px; margin-bottom: 30px } .after { height: 10px }
+=== block/margin-collapse-through-empty
+.a { height: 10px; margin-bottom: 10px } .empty { margin-top: 20px; margin-bottom: 15px }
+          .b { height: 10px; margin-top: 5px }
+=== block/margin-collapse-nested-chain
+.first { height: 10px } .l1 { margin-top: 10px } .l2 { margin-top: 30px } .l3 { margin-top: 20px; height: 10px }
+=== block/auto-margins
+.a { width: 200px; margin: 0 auto; height: 10px } .b { width: 100px; margin-left: auto; height: 10px }
+          .c { width: 100px; margin-right: auto; margin-left: 30px; height: 10px }
+=== block/percent-width
+.box { width: 300px } .a { width: 50%; height: 10px } .b { width: 25%; padding-left: 10%; height: 10px }
+          .c { margin-left: 20%; height: 10px }
+=== block/percent-padding-margin-of-width
+.box { width: 200px; height: 100px } .a { padding: 10% 5%; height: 0 } .b { margin: 10% 0; height: 10px }
+=== block/box-sizing
+.a { width: 100px; padding: 10px; border: 5px solid; height: 50px }
+          .b { width: 100px; padding: 10px; border: 5px solid; height: 50px; box-sizing: border-box }
+          .c { width: 10px; padding: 10px; box-sizing: border-box; height: 10px }
+=== block/min-max-width
+.a { width: 50%; max-width: 150px; height: 10px } .b { width: 10px; min-width: 30%; height: 10px }
+          .c { max-width: 100px; min-width: 200px; height: 10px } .d { max-width: 60px; height: 10px }
+=== block/min-max-height
+.a { min-height: 40px } .b { height: 100px; max-height: 60px } .c { height: 20% }
+          .d { height: 10px; min-height: 15% }
+=== block/percent-height-in-auto-parent
+.box { width: 100px } .a { height: 50%; } .b { height: 30px }
+=== block/text-wrap
+.box { width: 100px } .p { padding: 5px } .q { width: 50px }
+=== block/padding-border-content-height
+.box { padding: 10px 20px; border: 3px solid } .a { height: 30px }
+=== order/block-ignores
+.i { height: 10px } .a { order: 2; width: 30px } .b { order: -1; width: 60px }
+=== block/flow-root-margins
+.k { height: 10px; margin: 15px 0 } .b { margin-top: 5px } .f { display: flow-root; margin-top: 5px }
+=== block/flow-root-empty
+.a { height: 10px; margin-bottom: 20px } .e { margin: 10px 0 } .f { display: flow-root; margin: 10px 0 } .z { height: 10px; margin-top: 5px }
+=== flex/row-stretch
+.root { display: flex } .a { width: 50px; height: 20px } .b { width: 60px } .c { padding: 10px }
+=== flex/column
+.col { display: flex; flex-direction: column; height: 200px; width: 150px }
+          .a { height: 30px } .b { height: 40px; width: 50px } .c { flex-grow: 1 }
+=== flex/row-reverse
+.row { display: flex; width: 300px; height: 50px } .row { flex-direction: row-reverse } .a { width: 50px } .b { width: 70px; margin-left: 10px }
+=== flex/column-reverse
+.col { display: flex; flex-direction: column-reverse; height: 200px } .a { height: 30px } .b { height: 50px }
+=== flex/grow
+.row { display: flex; width: 300px; height: 50px } .a { flex-grow: 1 } .b { flex-grow: 2 } .c { width: 30px }
+=== flex/shrink-weighted-by-basis
+.row { display: flex; width: 300px; height: 50px } .a { width: 200px } .b { width: 100px; flex-shrink: 2 } .c { width: 100px; flex-shrink: 0 }
+=== flex/shorthand-numbers
+.row { display: flex; width: 300px; height: 50px } .a { flex: 1 } .b { flex: 2 } .c { flex: 1 50px }
+=== flex/shorthand-keywords
+.row { display: flex; width: 400px; height: 40px }
+          .a { flex: auto; width: 50px } .b { flex: none; width: 100px } .c { flex: initial; width: 100px }
+          .d { flex: 0 0 60px }
+=== flex/shorthand-shrink-overflow
+.row { display: flex; width: 200px; height: 40px }
+          .a { flex: auto; width: 150px } .b { flex: initial; width: 150px } .c { flex: none; width: 50px }
+=== flex/basis
+.row { display: flex; width: 300px; height: 50px } .a { flex-basis: 100px; width: 50px } .b { flex-basis: 25% } .c { flex-basis: auto; width: 40px }
+          .d { flex-basis: 0; flex-grow: 1 }
+=== flex/wrap
+.row { display: flex; flex-wrap: wrap; width: 250px } .i { width: 100px; height: 30px }
+=== flex/wrap-reverse
+.row { display: flex; flex-wrap: wrap-reverse; width: 250px; height: 100px } .i { width: 100px; height: 30px }
+=== flex/wrap-column
+.col { display: flex; flex-direction: column; flex-wrap: wrap; height: 100px; width: 200px }
+          .i { width: 40px; height: 40px }
+=== flex/align-items
+.r { display: flex; height: 60px; width: 200px } .s { align-items: flex-start } .c { align-items: center }
+          .e { align-items: flex-end } .i { width: 30px; height: 20px } .j { width: 30px; height: 40px }
+=== flex/align-items-baseline
+.r { display: flex; align-items: baseline; width: 300px } .a { height: 20px; width: 30px }
+          .b { height: 40px; width: 30px; margin-top: 10px } .c { height: 10px; width: 60px; padding-bottom: 5px }
+=== flex/align-items-baseline-nested-block
+.r { display: flex; align-items: baseline; width: 300px } .a { height: 30px; width: 30px }
+          .d { width: 50px } .e { height: 10px; margin-top: 5px } .f { height: 20px }
+=== flex/align-self
+.r { display: flex; height: 80px; width: 300px; align-items: center } .i { width: 30px; height: 20px }
+          .a { align-self: flex-start } .b { align-self: flex-end } .c { align-self: stretch; height: auto }
+          .d { align-self: auto }
+=== flex/align-content
+.r { display: flex; flex-wrap: wrap; width: 200px; height: 200px } .i { width: 80px; height: 30px }
+          .c { align-content: center } .sb { align-content: space-between }
+=== flex/align-content-stretch
+.r { display: flex; flex-wrap: wrap; width: 200px; height: 200px } .i { width: 80px; min-height: 30px }
+=== flex/justify-center-end
+.r { display: flex; width: 300px; height: 20px } .c { justify-content: center } .e { justify-content: flex-end }
+          .i { width: 50px }
+=== flex/justify-space-between
+.r { display: flex; width: 300px; height: 20px; justify-content: space-between } .i { width: 50px }
+=== flex/justify-space-around
+.r { display: flex; width: 300px; height: 20px; justify-content: space-around } .i { width: 50px }
+=== flex/justify-space-evenly
+.r { display: flex; width: 310px; height: 20px; justify-content: space-evenly } .i { width: 50px }
+=== flex/gap
+.r { display: flex; flex-wrap: wrap; gap: 10px 20px; width: 250px } .i { width: 70px; height: 30px }
+=== flex/gap-percent-column
+.r { display: flex; column-gap: 10%; width: 300px; height: 30px } .i { flex: 1 }
+=== flex/order
+.row { display: flex; width: 300px; height: 50px } .i { width: 40px } .a { order: 2 } .b { order: -1 } .c { order: 1 }
+=== flex/nested
+.r { display: flex; width: 300px; height: 100px } .col { display: flex; flex-direction: column; flex: 1 }
+          .inner { display: flex; flex: 1 } .x { flex: 1 } .y { width: 20px } .side { width: 50px } .top { height: 30px }
+=== flex/auto-margins
+.row { display: flex; width: 300px; height: 50px } .i { width: 40px; height: 20px } .push { margin-left: auto } .center { margin: auto }
+=== flex/max-width-redistribution
+.row { display: flex; width: 300px; height: 50px } .i { flex: 1 } .m { max-width: 50px } .n { min-width: 150px }
+=== flex/text-items-shrink
+.r { display: flex; width: 300px }
+=== flex/text-item-flex-1
+.r { display: flex; width: 300px } .a { flex: 1 } .b { width: 100px; flex-shrink: 0 }
+=== flex/text-min-width-auto
+.r { display: flex; width: 100px } .a { flex: 1 } .b { width: 80px; flex-shrink: 0 }
+=== text/min-content-grid-track
+.g { display: grid; grid-template-columns: min-content 1fr; width: 300px } .b { height: 10px }
+=== text/width-min-content
+.a { width: min-content }
+=== text/fit-content-in-narrow-box
+.w { width: 40px } .a { width: fit-content }
+=== text/flex-wrap-items-at-min-content
+.r { display: flex; flex-wrap: wrap; width: 70px; gap: 5px } .a { flex: 1 }
+=== flex/text-min-width-zero
+.r { display: flex; width: 100px } .a { flex: 1; min-width: 0 } .b { width: 80px; flex-shrink: 0 }
+=== flex/column-text-fit
+.c { display: flex; flex-direction: column; align-items: flex-start; width: 200px }
+=== flex/column-flex-1-auto-height
+.c { display: flex; flex-direction: column; width: 200px } .a { flex: 1; height: 48px } .b { height: 10px }
+=== flex/row-aspect-ratio-flex-1
+.r { display: flex; width: 300px } .i { flex: 1; aspect-ratio: 1 }
+=== grid/fixed-tracks
+.g { display: grid; grid-template-columns: 100px 50px; grid-template-rows: 30px 40px }
+=== grid/fr
+.g { display: grid; grid-template-columns: 1fr 2fr 1fr; grid-template-rows: 1fr 3fr; height: 100px }
+=== grid/auto-and-fr-with-text
+.g { display: grid; grid-template-columns: auto 1fr; width: 300px }
+=== grid/minmax
+.g { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(50px, 80px) minmax(0, 2fr); height: 20px }
+=== grid/percent-tracks
+.g { display: grid; grid-template-columns: 25% 50%; grid-template-rows: 10% 20px; width: 200px; height: 100px }
+=== grid/repeat
+.g { display: grid; grid-template-columns: repeat(2, 50px 1fr); grid-template-rows: repeat(2, 25px) }
+=== grid/repeat-auto-fill
+.g { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); width: 450px; grid-auto-rows: 20px }
+=== grid/repeat-auto-fit
+.g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 450px; grid-auto-rows: 20px }
+=== grid/repeat-auto-fill-gap
+.g { display: grid; grid-template-columns: repeat(auto-fill, 70px); gap: 10px; width: 300px; grid-auto-rows: 20px }
+=== grid/span
+.g { display: grid; grid-template-columns: repeat(3, 60px); grid-auto-rows: 30px }
+          .w { grid-column: span 2 } .t { grid-row: span 2 }
+=== grid/line-placement
+.g { display: grid; grid-template-columns: repeat(4, 50px); grid-template-rows: repeat(3, 20px) }
+          .a { grid-column: 2 / 4; grid-row: 1 / 3 } .b { grid-column: -2 / -1; grid-row: 3 } .c { grid-column-start: 1 }
+=== grid/named-areas
+.g { display: grid; grid-template-columns: 80px 1fr; grid-template-rows: 30px 1fr 20px; height: 200px;
+               grid-template-areas: "head head" "side main" "foot foot" }
+          .h { grid-area: head } .s { grid-area: side } .m { grid-area: main } .f { grid-area: foot }
+=== grid/auto-flow-column
+.g { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, 40px); grid-auto-columns: 60px }
+=== grid/auto-flow-dense
+.g { display: grid; grid-template-columns: repeat(3, 50px); grid-auto-rows: 20px; grid-auto-flow: row dense }
+          .w { grid-column: span 2 }
+=== grid/auto-flow-sparse
+.g { display: grid; grid-template-columns: repeat(3, 50px); grid-auto-rows: 20px }
+          .w { grid-column: span 2 }
+=== grid/gap
+.g { display: grid; grid-template-columns: 1fr 1fr 1fr; grid-auto-rows: 30px; gap: 10px 20px; width: 340px }
+=== grid/justify-align-items
+.g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 60px 60px;
+               justify-items: center; align-items: end } .i { width: 40px; height: 20px } .s { width: auto; height: auto }
+=== grid/justify-align-self
+.g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 60px 60px }
+          .i { width: 40px; height: 20px } .a { justify-self: end } .b { align-self: center }
+          .c { justify-self: center; align-self: start } .d { justify-self: stretch; width: auto }
+=== grid/justify-align-content
+.g { display: grid; grid-template-columns: 50px 50px; grid-template-rows: 20px 20px; width: 300px; height: 100px;
+               justify-content: space-between; align-content: center }
+=== grid/implicit-rows
+.g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 30px; grid-auto-rows: minmax(25px, auto) }
+=== grid/fr-min-content
+.g { display: grid; grid-template-columns: 1fr 1fr; width: 100px }
+=== grid/item-margins-padding
+.g { display: grid; grid-template-columns: 100px 100px; grid-auto-rows: 50px; padding: 10px; border: 2px solid }
+          .i { margin: 5px 10px } .p { padding: 4px; margin-left: auto; width: 20px }
+=== order/grid
+.g { display: grid; grid-template-columns: repeat(3, 40px); grid-auto-rows: 10px } .a { order: 1 } .b { order: -2 } .c { order: -1 }
+=== position/relative-offsets
+.a { position: relative; top: 10px; left: 20px; height: 20px; width: 50px }
+          .b { position: relative; right: 15px; bottom: 5px; height: 20px; width: 50px } .c { height: 20px }
+=== position/relative-percent
+.box { width: 200px; height: 100px } .a { position: relative; left: 10%; top: 10%; height: 20px }
+=== position/absolute-insets
+.p { position: relative; width: 300px; height: 200px } .a { position: absolute; top: 10px; left: 20px; right: 30px; bottom: 40px }
+=== position/absolute-size-right-bottom
+.p { position: relative; width: 300px; height: 200px } .a { position: absolute; right: 10px; bottom: 20px; width: 50px; height: 30px }
+=== position/absolute-percent-insets
+.p { position: relative; width: 300px; height: 200px } .a { position: absolute; top: 10%; left: 25%; width: 50%; height: 20% }
+=== position/absolute-in-static-parent
+.gp { position: relative; width: 300px; height: 200px; padding: 10px } .s { margin: 20px; height: 50px }
+          .a { position: absolute; top: 5px; left: 5px; width: 30px; height: 30px }
+=== position/absolute-padding-box
+.p { position: relative; width: 200px; height: 100px; border: 5px solid; padding: 20px }
+          .a { position: absolute; top: 0; left: 0; width: 10px; height: 10px }
+          .b { position: absolute; right: 0; bottom: 0; width: 10px; height: 10px }
+          .c { position: absolute; top: 0; left: 0; right: 0; bottom: 0 }
+=== position/absolute-static-position-block
+.p { position: relative; width: 200px; padding: 10px } .x { height: 30px } .a { position: absolute; width: 20px; height: 20px }
+          .y { height: 10px }
+=== position/absolute-static-position-flex
+.p { position: relative; display: flex; justify-content: center; align-items: center; width: 200px; height: 100px }
+          .a { position: absolute; width: 20px; height: 20px } .b { width: 50px; height: 50px }
+=== position/absolute-auto-margins-center
+.p { position: relative; width: 300px; height: 200px }
+          .a { position: absolute; left: 0; right: 0; top: 0; bottom: 0; width: 100px; height: 50px; margin: auto }
+=== position/absolute-shrink-to-fit
+.p { position: relative; width: 300px; height: 200px } .a { position: absolute; top: 0; left: 10px; padding: 5px }
+          .c { width: 70px; height: 10px }
+=== position/absolute-nested-relative
+.outer { position: relative; width: 300px; height: 200px } .mid { margin-left: 40px; position: relative; top: 10px; height: 100px }
+          .a { position: absolute; bottom: 0; right: 0; width: 25%; height: 50% }
+=== calc/px-and-percent
+.box { width: 300px } .a { width: calc(50% - 20px); margin-left: calc(10px + 5%); height: 10px }
+          .b { width: calc(100% / 3); height: calc(10px * 2) }
+=== calc/nested
+.box { width: 320px } .a { width: calc((100% - 2 * 10px) / 3); height: calc(1px + 2px * 7) }
+=== calc/nested-number-arithmetic
+.a { width: 50px; height: calc(1px + (2px * (3 + 4))) }
+=== calc/min-max-clamp
+.box { width: 300px } .a { width: min(50%, 120px); height: 10px } .b { width: max(50%, 120px); height: 10px }
+          .c { width: clamp(100px, 20%, 300px); height: 10px } .d { width: clamp(10px, 80%, 200px); height: 10px }
+=== calc/padding-margin
+.box { width: 200px } .a { padding: calc(5% + 2px); margin-top: max(10px, 10%); height: 10px }
+=== calc/grid-track-in-minmax
+.g { display: grid; grid-template-columns: 100px minmax(calc(10px + 10%), 60px) 1fr; width: 300px; grid-auto-rows: 10px }
+=== calc/grid-track
+.g { display: grid; grid-template-columns: calc(50% - 5px) 1fr minmax(calc(10px + 10%), 60px); width: 300px; grid-auto-rows: 10px }
+=== calc/grid-track-rows-and-clamp
+.g { display: grid; width: 300px; height: 200px; grid-template-columns: clamp(50px, 10%, 80px) calc(10% - 100px) 1fr;
+          grid-template-rows: clamp(10px, 10%, 40px) calc(100% / (2 + 2)) max(5px, 5%) }
+=== calc/grid-track-auto-fill
+.g { display: grid; width: 300px; grid-template-columns: repeat(auto-fill, calc(20% + 10px)); grid-auto-rows: max(10px, 2px * 3); gap: 2px }
+=== calc/grid-track-fit-content
+.g { display: grid; width: 300px; grid-template-columns: fit-content(calc(10% + 20px)) 1fr; grid-auto-rows: 40px }
+          .w { display: flex; flex-wrap: wrap } .b { width: 40px; height: 10px; flex: none }
+=== calc/number-terms
+.box { width: 300px } .a { width: calc(100% / (2 + 1)); height: calc((3 + 4) * 2px) }
+          .b { width: calc(min(2, 3) * 25px); height: calc(30px / calc(4 / 2)) } .c { width: calc(5px * clamp(1, 7, (2 * 2))); height: 3px }
+=== calc/flex-basis
+.r { display: flex; width: 300px; height: 20px } .a { flex: 0 0 calc(25% + 10px) } .b { flex: 1 1 calc(10% - 5px) }
+=== calc/inset
+.p { position: relative; width: 200px; height: 100px } .a { position: absolute; left: calc(50% - 15px); top: calc(100% - 30px); width: 30px; height: 30px }
+=== var/basic
+.root { --w: 120px; --h: 30px } .a { width: var(--w); height: var(--h) }
+=== var/fallback
+.a { width: var(--missing, 80px); height: 10px } .b { width: var(--nope, var(--also-nope, 33px)); height: 10px }
+          .c { --set: 50px; width: var(--set, 10px); height: 10px }
+=== var/inheritance
+.root { --gap: 10px; --size: 40px } .mid { --size: 60px } .i { width: var(--size); height: 10px; margin-top: var(--gap) }
+=== var/in-calc
+.root { --n: 3; --unit: 8px } .a { width: calc(var(--n) * var(--unit) * 5); height: calc(var(--unit) + 2px) }
+=== var/invalid-at-computed-time
+.root { --w: red } .a { width: 70px } .a { width: var(--w); height: 10px }
+=== var/grid-template
+.root { --cols: 60px 1fr 60px } .g { display: grid; grid-template-columns: var(--cols); grid-auto-rows: 10px }
+=== units/em
+.p { font-size: 20px } .a { width: 5em; padding: 0.5em; height: 1em } .q { font-size: 1.5em } .b { width: 2em; height: 2em }
+=== units/em-font-size-percent
+.p { font-size: 10px } .q { font-size: 150% } .r { font-size: 2em } .b { width: 10em; height: 1em }
+=== units/rem
+.p { font-size: 30px } .a { width: 10rem; height: 1rem; margin-left: 0.5rem }
+=== units/vw-vh
+.a { width: 50vw; height: 10vh } .b { width: calc(100vw - 40px); height: 5vh; margin-left: 2vw }
+=== aspect-ratio/block
+.a { width: 100px; aspect-ratio: 16 / 9 } .b { height: 50px; width: 40px; aspect-ratio: 2 } .c { width: 50%; aspect-ratio: 1 }
+          .d { aspect-ratio: 4 / 1 }
+=== aspect-ratio/min-height-and-padding
+.a { width: 100px; aspect-ratio: 2; min-height: 80px } .b { width: 100px; aspect-ratio: 1; padding: 10px }
+          .c { width: 100px; aspect-ratio: 1; padding: 10px; box-sizing: border-box }
+=== aspect-ratio/min-height-container
+.a { width: 100px; aspect-ratio: 2; min-height: 80px } .k { height: 10px }
+=== aspect-ratio/max-height-definite-width
+.a { width: 100px; aspect-ratio: 2; max-height: 30px } .b { width: 60px; aspect-ratio: 2; max-height: 20px }
+          .c { height: 50px; aspect-ratio: 2; min-width: 200px } .d { height: 50px; aspect-ratio: 2; max-width: 40px }
+=== aspect-ratio/flex-items-definite-size
+.r { display: flex; flex-wrap: wrap; width: 400px; align-items: flex-start } .r > * { flex-shrink: 0 }
+          .a { width: 100px; aspect-ratio: 2; min-height: 80px } .b { width: 100px; aspect-ratio: 2; max-height: 30px }
+          .c { height: 100px; aspect-ratio: 1; max-width: 80px } .d { height: 50px; aspect-ratio: 2; min-width: 150px }
+=== aspect-ratio/grid-item-definite-width
+.g { display: grid; grid-template-columns: 300px; align-items: start; justify-items: start }
+          .a { width: 100px; aspect-ratio: 2; min-height: 80px } .b { width: 100px; aspect-ratio: 2; max-height: 30px }
+=== aspect-ratio/grid-item
+.g { display: grid; grid-template-columns: 100px 150px; align-items: start } .i { aspect-ratio: 1 }
+=== display-none/block
+.a { height: 20px } .gone { display: none; height: 50px }
+=== display-none/flex-and-grid
+.r { display: flex; gap: 10px; width: 300px; height: 20px } .i { flex: 1 } .gone { display: none }
+          .g { display: grid; grid-template-columns: repeat(3, 50px); grid-auto-rows: 10px }
+=== overflow-hidden/bfc-stops-margin-collapse
+.first { height: 10px } .outer { margin-top: 10px; overflow: hidden } .inner { margin-top: 25px; height: 20px }
+=== overflow-hidden/flex-item-min-size
+.r { display: flex; width: 100px; height: 20px } .a { flex: 1; overflow: hidden } .w { width: 150px } .b { width: 50px; flex-shrink: 0 }
+=== overflow-hidden/flex-item-min-size-visible
+.r { display: flex; width: 100px; height: 20px } .a { flex: 1 } .w { width: 150px } .b { width: 50px; flex-shrink: 0 }
+=== overflow-hidden/text-clipped-height
+.a { height: 30px; overflow: hidden; width: 60px } .b { height: 10px }
+=== cascade/specificity-and-order
+.a.b { width: 100px } .b { width: 50px; height: 10px } .c { width: 30px; height: 10px } .c { width: 40px }
+=== cascade/nth-child
+.list > :nth-child(2n) { width: 100px } .i { height: 10px; width: 50px } .list > .i:nth-child(3) { width: 75px }
+          .i:nth-last-child(1) { height: 20px } .i:first-child { margin-left: 5px }
+=== cascade/not
+.i { height: 10px } .i:not(.x) { width: 60px } .i:not(.x, .y) { margin-left: 10px }
+=== cascade/has
+.card { padding: 4px } .card:has(.badge) { padding: 12px } .card:has(> .big) { width: 200px } .x { height: 10px }
+          .badge { height: 5px } .big { height: 20px }
+=== cascade/combinators
+.i { height: 10px } .a + .i { width: 50px } .a ~ .c { width: 70px } .p > .i { margin-left: 5px } .p .deep { width: 20px }
+=== cascade/layer-order
+@layer base, theme;
+          @layer theme { .a { width: 80px } }
+          @layer base { .a { width: 40px; height: 10px } .b.b { width: 200px; height: 10px } }
+          .b { width: 120px }
+=== cascade/layer-important-reversal
+@layer base, theme;
+          @layer base { .a { width: 40px !important; height: 10px } }
+          @layer theme { .a { width: 80px !important } }
+          .a { width: 160px !important }
+=== cascade/important
+.a { width: 50px !important; height: 10px } .a.b { width: 100px } .c { height: 10px !important } .c.c.c { height: 40px }
+=== cascade/where-zero-specificity
+:where(.box .a) { width: 100px; height: 30px } .a { width: 50px } :where(.box) .b { width: 60px; height: 10px } .b { width: 20px }
+=== cascade/is-specificity
+:is(.box, .x.y.z) .a { width: 100px; height: 10px } .box .a.a { width: 50px }
+=== cascade/inherit-initial-keywords
+.p { width: 150px; height: 40px; padding: 5px; box-sizing: border-box } .a { width: inherit; height: 10px }
+          .c { width: 30px } .c.d { width: initial; height: 10px }
+=== cascade/inherit-box-longhands
+.p { width: 150px; padding: 5px; margin: 0 0 0 7px } .a { padding-left: inherit; padding-top: inherit; height: 10px }
+          .b { margin-left: inherit; height: 10px } .c { margin: inherit; height: 10px }
+=== cascade/media-query
+.a { width: 10px; height: 10px } @media (min-width: 300px) { .a { width: 100px } } @media (max-width: 299px) { .a { width: 200px } }
+=== cascade/inherit-grid-placement
+.g { display: grid; grid-template-columns: [a] 50px [b] 60px [c]; grid-auto-rows: 20px; justify-items: end; width: 110px }
+          .p { display: grid; grid-column: a / c; grid-template-columns: inherit; grid-auto-rows: inherit; justify-items: inherit }
+          .k { grid-column: b; width: 10px; height: 5px } .m { grid-column: inherit; width: 20px; height: 5px }
+=== cascade/order-inherit
+.r { display: flex; width: 300px } .i { width: 40px; height: 10px } .w { display: flex; order: -1 } .w > .x { order: inherit }
+=== cascade/revert-layer
+@layer base, top;
+          @layer base { .a { width: 80px; height: 10px } }
+          @layer top { .a { width: 120px } .a.b { width: revert-layer } }
+          .c { width: 50px; height: 10px } .c.d { width: revert-layer }
+          @layer base { .e { width: 30px !important; height: 10px } .e.f { width: revert-layer !important } } @layer top { .e { width: 60px !important } }
+          .g { width: 20px; height: 10px } .g.h { width: revert-layer !important } @layer base { .g { width: 40px } }
+=== cascade/revert-and-unset
+.p { width: 120px; padding-left: 6px } .a { width: 40px; height: 10px } .a.r { width: revert } .a.u { width: unset }
+          .k { padding-left: inherit; height: 10px } .k.u { padding-left: unset }
+=== cascade/custom-property-important
+.k { width: var(--w); height: 10px } .a { --w: 10px !important } .a.b { --w: 20px }
+          .c { --w: 30px !important; --w: 40px } .p { --w: 50px !important } .p > .q { --w: 60px }
+=== cascade/custom-property-important-layers
+@layer one, two; .k { width: var(--w); height: 10px }
+          @layer one { .l { --w: 30px !important } } @layer two { .l { --w: 40px !important } } .l { --w: 50px }
+          @layer one { .r { --w: 60px } } @layer two { .r { --w: revert-layer !important } } .r { --w: 70px }
+=== cascade/registered-initial-value
+@property --w { syntax: '<length>'; inherits: true; initial-value: 40px }
+          @property --h { syntax: '<length>'; inherits: false; initial-value: 15px }
+          .k { width: var(--w); height: var(--h) } .p { --w: 60px; --h: 30px }
+=== scroll/column-items-shrink
+.s { overflow: auto; height: 100px; display: flex; flex-direction: column; gap: 10px; padding: 8px }
+          .c { height: 40px }
+=== scroll/column-gap-padding
+.s { overflow: auto; height: 100px; display: flex; flex-direction: column; gap: 10px; padding: 8px }
+          .c { height: 40px; flex-shrink: 0 }
+=== scroll/block-flow
+.s { overflow: auto; height: 120px; padding: 10px 20px } .c { height: 50px; margin-bottom: 10px }
+=== scroll/short-content-justify-center
+.s { overflow: auto; height: 100px; display: flex; flex-direction: column; justify-content: center } .c { height: 20px }
+=== scroll/percent-height-child
+.s { overflow: auto; height: 100px } .c { height: 50% } .d { height: 200px }
+=== scroll/horizontal-row
+.s { overflow-x: auto; overflow-y: hidden; height: 60px; display: flex; gap: 10px } .c { width: 180px; flex-shrink: 0 }
+=== scroll/grid-of-cards
+.s { overflow: auto; height: 150px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 4px }
+          .c { height: 60px }
+=== scroll/flex-item-in-column
+.root { display: flex; flex-direction: column } .top { height: 50px } .s { overflow: auto; flex: 1 }
+          .c { height: 120px }
+=== scroll/border-and-text
+.s { overflow: auto; height: 80px; border: 3px solid; padding: 5px } .t { margin-bottom: 4px }
+=== scroll/no-height-grows-with-content
+.s { overflow: auto; padding: 6px } .c { height: 30px }
+=== scroll/child-wider-than-scroller
+.s { overflow: auto; height: 100px; padding: 10px } .c { width: 700px; height: 40px } .d { height: 40px }
+=== scroll/nested
+.s { overflow: auto; height: 200px; padding: 5px } .h { overflow-x: auto; overflow-y: hidden; height: 80px; display: flex; gap: 6px }
+          .i { width: 150px; flex-shrink: 0 } .c { height: 100px; margin-top: 10px }
+=== scroll/flex-last-margin
+.s { overflow: auto; height: 100px; display: flex; flex-direction: column; padding-bottom: 7px } .c { height: 40px; margin-bottom: 12px }
+=== scroll/in-nested-flex-grows-the-parent
+.root { display: flex; flex-direction: column } .g { flex: 1; display: flex; flex-direction: column }
+          .t { height: 50px } .s { overflow: auto; flex: 1 } .c { height: 200px; flex-shrink: 0 }
+=== scroll/in-nested-flex-min-height-0
+.root { display: flex; flex-direction: column } .g { flex: 1; min-height: 0; display: flex; flex-direction: column }
+          .t { height: 50px } .s { overflow: auto; flex: 1 } .c { height: 200px; flex-shrink: 0 }
+=== scroll/block-last-margin
+.s { overflow: auto; width: 200px; height: 200px; padding-bottom: 8px } .c { width: 50px; height: 50px; margin-top: 150px }
+          .m { margin-bottom: 150px } .n { margin-bottom: -100px }
+=== sizing/width-keywords-block
+.w { width: 300px } .a { width: max-content } .b { width: min-content } .c { width: fit-content }
+          .s { width: stretch; margin: 0 10px; height: 10px }
+=== sizing/width-keywords-leaf
+.w { width: 300px } .a { width: max-content } .b { width: min-content } .c { width: fit-content }
+=== sizing/height-keywords
+.k { height: 10px } .a { height: min-content; width: 50px } .b { height: max-content; width: 50px } .c { height: fit-content; width: 50px }
+          .d { height: 5px; width: 50px }
+=== sizing/flex-basis-keywords
+.r { display: flex; width: 400px; height: 20px } .a { flex-basis: max-content; flex-shrink: 0 } .b { flex-basis: min-content; flex-shrink: 0 }
+          .c { flex-basis: fit-content; flex-shrink: 0 }
+=== sizing/flex-items-width-keywords
+.r { display: flex; width: 100px; align-items: flex-start } .a { width: max-content } .b { width: min-content; flex-shrink: 0 }
+=== sizing/grid-item-width-keywords
+.g { display: grid; grid-template-columns: 200px; grid-auto-rows: 20px } .a { width: max-content } .b { width: min-content }
+          .c { width: fit-content }
+=== sizing/stretch-in-flex-column
+.col { display: flex; flex-direction: column; align-items: flex-start; width: 300px } .s { width: stretch; height: 10px; margin-left: 20px }
+          .t { height: 10px; width: 40px }
+=== sizing/width-keywords-in-flex-column
+.col { display: flex; flex-direction: column; width: 300px } .a { width: min-content } .b { width: max-content }
+          .c { width: fit-content } .n { height: 5px }
+=== sizing/min-max-stretch
+.w { width: 300px; height: 200px; display: flex; flex-direction: column; align-items: flex-start }
+          .a { min-width: stretch; height: 10px; margin: 0 20px 0 10% }
+          .b { width: 500px; max-width: stretch; height: 10px; padding: 0 5px; border-left: 3px solid }
+          .c { flex: none; height: 10px; max-height: stretch; min-height: stretch; margin-top: 4px }
+          .k { display: block; width: 200px } .d { min-width: stretch; height: 10px; margin-left: 15px; box-sizing: border-box; padding: 0 10px }
+=== container/inline-size-in-flex-row
+.r { display: flex; width: 300px; align-items: flex-start } .c { container-type: inline-size; padding: 0 5px }
+          .g { container-type: inline-size; flex: 1 } .k { width: 100px; height: 10px }
+=== container/size-auto-height
+.c { container-type: size; width: 100px } .k { height: 30px } .n { height: 5px }
+=== container/inline-size-block
+.c { container-type: inline-size } .k { height: 20px }
+=== container/width-query
+.c { container-type: inline-size; width: 300px } .d { container-type: inline-size; width: 150px }
+          .k { height: 10px; width: 10px } @container (min-width: 200px) { .k { width: 50px } } @container (max-width: 199px) { .k { width: 20px } }
+=== container/named
+.outer { container-name: outer; container-type: inline-size; width: 400px } .inner { container-type: inline-size; width: 100px }
+          .k { width: 10px; height: 10px } @container outer (min-width: 300px) { .k { width: 80px } } @container (min-width: 300px) { .k { height: 30px } }
+=== container/height-query
+.c { container-type: size; width: 100px; height: 120px } .d { container-type: inline-size; height: 120px }
+          .k { width: 10px; height: 10px } @container (min-height: 100px) { .k { width: 70px } }
+=== container/percentage-container
+.c { container-type: inline-size; width: 50%; padding-left: 10px } .k { width: 10px; height: 10px }
+          @container (min-width: 240px) { .k { width: 90px } }
+=== container/nested-queries
+.o { container-type: inline-size; width: 400px } .i { container-type: inline-size; width: 100px }
+          @container (min-width: 300px) { .i { width: 320px } } .k { width: 10px; height: 10px }
+          @container (min-width: 250px) { .i > .k { width: 60px } }
+=== container/cq-units
+.c { container-type: inline-size; width: 200px } .k { width: 50cqw; height: 10px; margin-left: 10cqw }
+          .s { container-type: size; width: 100px; height: 80px } .h { height: 25cqh; width: 10cqmin }
+=== container/viewport-units-query
+.c { container-type: inline-size; width: 300px } .k { width: 10px; height: 10px }
+          @container (min-width: 50vw) { .a { width: 50px } } @container (min-width: 70vw) { .b { width: 50px } }
+          @container (max-width: 100vh) { .v { width: 50px } } @container (min-width: 60svw) { .s { width: 50px } }
+=== container/em-rem-query
+.c { container-type: inline-size; width: 190px; font-size: 20px } .k { width: 10px; height: 10px }
+          @container (min-width: 10em) { .a { width: 50px } } @container (min-width: 10rem) { .b { width: 50px } }
+=== container/cq-units-query
+.o { container-type: inline-size; width: 400px } .i { container-type: inline-size; width: 300px }
+          .j { container-type: inline-size; width: 300px } .k { width: 10px; height: 10px }
+          @container (min-width: 80cqw) { .a { width: 50px } } @container (min-width: 70cqw) { .b { width: 50px } }
+          @container (min-width: 75cqw) { .c { width: 50px } }
+=== container/style-query
+.p { --mode: dense } .q { --mode: roomy } .k { width: 10px; height: 10px }
+          @container style(--mode: dense) { .k { width: 50px } } @container style(--mode) { .k { height: 20px } }
+          @container not style(--mode: dense) { .k { margin-left: 5px } }
+=== container/style-query-named
+.card { container-name: card; --mode: dense } .mid { --mode: roomy } .k { width: 10px; height: 10px }
+          @container style(--mode: dense) { .k { width: 50px } } @container card style(--mode: dense) { .k { height: 30px } }
+=== container/style-query-registered
+@property --size { syntax: '<length>'; inherits: true; initial-value: 0px }
+          .c { font-size: 10px; --size: 2em } .d { --size: calc(10px * 2) } .k { width: 10px; height: 10px }
+          @container style(--size: 20px) { .k { width: 50px } } @container style(--size) { .k { height: 20px } }
+=== container/style-query-and-size
+.c { container-type: inline-size; width: 300px; --mode: dense } .n { width: 100px; --mode: roomy } .k { width: 10px; height: 10px }
+          @container (min-width: 200px) and style(--mode: dense) { .k { width: 50px } }

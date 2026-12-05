@@ -1,0 +1,11 @@
+/* Decoration lines as drawn (text-decoration.harness.tsx): black 20px text on white, a line per case. */
+.td-col { display: flex; flex-direction: column; align-items: flex-start; width: 380px; background-color: #ffffff; }
+.td-p { font-size: 20px; color: #000000; }
+.td-u { text-decoration-line: underline; }
+.td-red { text-decoration-line: underline; text-decoration-color: #ff0000; }
+.td-s { text-decoration-line: line-through; }
+.td-o { text-decoration-line: overline; }
+.td-none { text-decoration-line: none; }
+.td-blue { color: #0000ff; }
+.td-low { text-decoration-line: underline; text-underline-offset: 3px; }
+.td-ink { text-decoration-color: #ff0000; }

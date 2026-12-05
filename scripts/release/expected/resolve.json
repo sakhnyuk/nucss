@@ -1,0 +1,67 @@
+{
+  "plain, npm": {
+    "layoutEngine": "found at node_modules/@nucss/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nucss/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nucss/core/bundler/index.ts",
+    "tailwind": "one version"
+  },
+  "plain, bun": {
+    "layoutEngine": "found at node_modules/@nucss/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nucss/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nucss/core/bundler/index.ts",
+    "tailwind": "one version"
+  },
+  "plain, bun-isolated": {
+    "layoutEngine": "not found from the app",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/.bun/<version>/node_modules/@nucss/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/.bun/<version>/node_modules/@nucss/core/bundler/index.ts",
+    "tailwind": "one version"
+  },
+  "plain, pnpm": {
+    "layoutEngine": "not found from the app",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/.pnpm/<version>/node_modules/@nucss/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/.pnpm/<version>/node_modules/@nucss/core/bundler/index.ts",
+    "tailwind": "one version"
+  },
+  "plain, yarn": {
+    "layoutEngine": "found at node_modules/@nucss/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nucss/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nucss/core/bundler/index.ts",
+    "tailwind": "one version"
+  },
+  "scoped, npm": {
+    "layoutEngine": "found at node_modules/@nuc-probe/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nuc-probe/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nuc-probe/core/bundler/index.ts"
+  },
+  "scoped, bun": {
+    "layoutEngine": "found at node_modules/@nuc-probe/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nuc-probe/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nuc-probe/core/bundler/index.ts"
+  },
+  "scoped, bun-isolated": {
+    "layoutEngine": "not found from the app",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/.bun/<version>/node_modules/@nuc-probe/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/.bun/<version>/node_modules/@nuc-probe/core/bundler/index.ts"
+  },
+  "scoped, pnpm": {
+    "layoutEngine": "not found from the app",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/.pnpm/<version>/node_modules/@nuc-probe/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/.pnpm/<version>/node_modules/@nuc-probe/core/bundler/index.ts"
+  },
+  "scoped, yarn": {
+    "layoutEngine": "found at node_modules/@nuc-probe/layout",
+    "module": "found as NitroCss",
+    "plugin": "found at node_modules/@nuc-probe/tailwind/bundler.ts",
+    "cssPlugin": "found at node_modules/@nuc-probe/core/bundler/index.ts"
+  }
+}

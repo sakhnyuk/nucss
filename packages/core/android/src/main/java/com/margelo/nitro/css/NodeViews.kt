@@ -1,0 +1,76 @@
+package com.margelo.nitro.css
+
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import com.margelo.nitro.renderer.AndroidHost
+import com.margelo.nitro.renderer.HybridViewSpec
+import com.margelo.nitro.renderer.NativeView
+import com.margelo.nitro.renderer.ViewState
+import java.lang.ref.WeakReference
+
+/**
+ * Finds the Android view of an engine node. On Android NitroUI binds a node's frames to its own C++
+ * object, not to the view (unlike iOS), so the engine addresses the painter by node and this maps
+ * the node back: every NitroUI view has a [ViewState] as its tag, whose `layoutNodePtr` is its node.
+ *
+ * The package's views are added when created; a node not known yet (one of NitroUI's own views a
+ * CSS rule reaches) is found by indexing the views under the activity's content. A node address can
+ * be reused after its node is gone, so every hit is checked against the view's current node.
+ */
+internal object NodeViews {
+  private val views = HashMap<Long, WeakReference<View>>()
+  private var pruneAt = 256
+
+  fun nodeOf(view: HybridViewSpec): Long = view.layoutNodePtr.toRawBits()
+
+  fun androidView(view: HybridViewSpec): View? = (view as? NativeView)?.nativeState?.view
+
+  fun add(view: HybridViewSpec) {
+    val android = androidView(view) ?: return
+    put(nodeOf(view), android)
+  }
+
+  fun view(node: Long): View? {
+    current(node)?.let { return it }
+    index()
+    return current(node)
+  }
+
+  fun textView(node: Long): TextView? = view(node) as? TextView
+
+  private fun current(node: Long): View? {
+    val view = views[node]?.get() ?: return null
+    val state = view.tag as? ViewState ?: return null
+    if (state.layoutNodePtr.toRawBits() != node) {
+      views.remove(node)
+      return null
+    }
+    return view
+  }
+
+  private fun put(node: Long, view: View) {
+    views[node] = WeakReference(view)
+    if (views.size >= pruneAt) {
+      views.values.removeAll { it.get() == null }
+      pruneAt = maxOf(256, views.size * 2)
+    }
+  }
+
+  /** Indexes every NitroUI view under the activity's content (presented screens included). */
+  private fun index() {
+    val root =
+      try {
+        AndroidHost.activity.window.decorView
+      } catch (_: IllegalStateException) {
+        return
+      }
+    walk(root)
+  }
+
+  private fun walk(view: View) {
+    val state = view.tag as? ViewState
+    if (state != null) put(state.layoutNodePtr.toRawBits(), view)
+    if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+  }
+}

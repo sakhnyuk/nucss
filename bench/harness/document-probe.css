@@ -1,0 +1,7 @@
+/* What bench/harness/document.harness.tsx reads: rules on the document root's classes and attributes. */
+:root { --dp-w: 10px; }
+:root.dp-blue { --dp-w: 70px; --dp-fill: rgb(0, 0, 255); }
+.dp-card { height: 10px; width: var(--dp-w); }
+.dp-dark .dp-card { height: 30px; }
+[data-dp="big"] .dp-card { height: 50px; }
+.dp-tint { width: 10px; height: 10px; background-color: var(--dp-fill, rgb(255, 0, 0)); }

@@ -1,0 +1,52 @@
+/* Page 6, Variables and theming: a theme is a class on the page root that sets layout variables; everything below reads
+   them. The color scheme reaches CSS through light-dark() and @media (prefers-color-scheme). */
+@layer components {
+  /* The themes: spacing, tile height, column count. */
+  .th-page {
+    --space: 12px;
+    --tile: 56px;
+    --cols: 3;
+  }
+  .th-page.compact {
+    --space: 4px;
+    --tile: 36px;
+    --cols: 4;
+  }
+  .th-page.spacious {
+    --space: 24px;
+    --tile: 88px;
+    --cols: 2;
+  }
+
+  .th-cards {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 1fr);
+    gap: var(--space);
+    padding: var(--space);
+  }
+  .th-card { display: flex; height: var(--tile); }
+
+  /* A stack spaced by the variable, with calc() on it. */
+  .th-stack > * + * { margin-top: var(--space); }
+  .th-stack > .box { padding-left: calc(var(--space) * 2); }
+  .th-stack > .box > .label { margin: auto 0; }
+
+  /* A subtree can override a variable for itself only. */
+  .th-local { --space: 2px; }
+
+  /* A var() fallback chain: --th-missing is never set, so --space is used. */
+  .th-fallback { display: flex; gap: var(--th-missing, var(--space)); }
+  .th-fallback > .box { flex: 1 1 0; }
+
+  /* light-dark() picks a value by the color scheme (here a length, through a custom property). */
+  :root { --th-scheme-h: light-dark(16px, 56px); }
+  .th-scheme { height: var(--th-scheme-h); }
+
+  /* @media (prefers-color-scheme): one of the two notes is display: none. */
+  .th-in-dark { display: none; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .th-in-light { display: none; }
+  .th-in-dark { display: block; }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "css-paint"
+description = "nucss: the visual half of a node's computed style, and the value buffer the Swift and Kotlin painters read"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-schema.workspace = true
+# The color math of `color-mix()` and relative colors (`css_compiler::color`), without the compiler.
+css-compiler.workspace = true
+css-values.workspace = true
+
+[dev-dependencies]
+# The tests write declarations as CSS, compiled by css-compiler.
+css-compiler = { workspace = true, features = ["compiler"] }
+# Substitutes `var()` as the engine does: an undeclared role (`var(--label)`) becomes a role.
+css-vars.workspace = true
+
+[lints]
+workspace = true

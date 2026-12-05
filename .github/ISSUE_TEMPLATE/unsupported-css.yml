@@ -1,0 +1,27 @@
+name: Unsupported CSS
+description: CSS that you need and that nucss does not support
+labels: [css]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        [CSS support](../blob/main/docs/CSS-SUPPORT.md) says what the compiler does with each name. The
+        [roadmap](../blob/main/ROADMAP.md) lists what is planned.
+  - type: input
+    id: name
+    attributes:
+      label: Property, selector, function or at-rule
+      placeholder: "position: sticky"
+    validations:
+      required: true
+  - type: textarea
+    id: use
+    attributes:
+      label: What you are building with it
+      description: The screen or component, and the CSS you would write.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do instead

@@ -1,0 +1,105 @@
+{
+  "version": 2,
+  "classes": {
+    "CssEngine": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssEngine",
+          "include": "<NitroCss/HybridCssEngine.hpp>"
+        },
+        "language": "c++"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssEngine",
+          "include": "<NitroCss/HybridCssEngine.hpp>"
+        },
+        "language": "c++"
+      }
+    },
+    "CssFonts": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssFonts"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssFonts"
+        },
+        "language": "swift"
+      }
+    },
+    "CssImages": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssImages"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssImages"
+        },
+        "language": "swift"
+      }
+    },
+    "CssRichText": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssRichText"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssRichText"
+        },
+        "language": "swift"
+      }
+    },
+    "CssTextRun": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssTextRun"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssTextRun"
+        },
+        "language": "swift"
+      }
+    },
+    "CssView": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssView"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssView"
+        },
+        "language": "swift"
+      }
+    },
+    "StateTracker": {
+      "android": {
+        "implementation": {
+          "className": "HybridStateTracker"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridStateTracker"
+        },
+        "language": "swift"
+      }
+    }
+  }
+}

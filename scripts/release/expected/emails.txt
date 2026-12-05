@@ -1,0 +1,7 @@
+# E-mail addresses the npm tarballs (scripts/release/tarballs.test.ts) and the tracked tree (scripts/ci/clean-tree.sh)
+# may hold: third-party authors, as their own manifests and notices name them. Add one only after reading where it
+# comes from.
+# Taffy's authors (vendor/taffy/Cargo.toml).
+alice.i.cecile@gmail.com
+jkelleyrtp@gmail.com
+nico@nicoburns.com

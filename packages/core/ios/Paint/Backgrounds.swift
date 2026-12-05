@@ -1,0 +1,458 @@
+// Not drawn yet: `background-clip: text` (it needs the glyphs of a label's text as a mask); it draws
+// nothing. Image layers are an image of the stylesheet's table, drawn at the tile's size (`Images.swift`).
+//
+// `background-image` and `mask-image` on UIKit (`Layers`): the
+// core resolves every layer after layout — its tile, the gradient's line, ellipse or center in
+// the tile, the stops fixed up — and the host draws the tiles: a `CAGradientLayer` (`axial`,
+// `radial`, `conic`) or an image of the stylesheet, repeated over the layer's clip box by
+// replicator layers, clipped to that box along the corners, blended by `compositingFilter`.
+//
+// `CAGradientLayer` interpolates gamma-encoded sRGB with straight alpha (the probe's X6); CSS
+// interpolates premultiplied, in the layer's space (Oklab for modern colors). So the host
+// evaluates the CSS gradient itself (`ColorMath`, the library the core uses) at enough points
+// between two stops whenever the two differ there — another space, another alpha, a mask's
+// luminance — and gives Core Animation those as stops: between two of them its interpolation
+// is CSS's within a fraction of a step. The colors are resolved with the view's traits, and again
+// when they change (a stop in a role or a mix follows the theme).
+
+internal import UIKit
+
+extension CssPaint {
+    /// The colors of a gradient's stops and the CSS interpolation between them.
+    enum GradientRamp {
+        typealias Color = (space: ColorSpaceCode, channels: ColorChannels)
+
+        struct Stop {
+            var position: Double
+            var color: Color
+        }
+
+        /// Transparent black: a stop whose color isn't known (an unknown role).
+        static let transparent: Color = (.srgb, ColorChannels(0, 0, 0, alpha: 0))
+
+        /// Steps inserted between two stops whose interpolation `CAGradientLayer` doesn't draw.
+        static let segments = 16
+
+        /// The stops with their colors under `traits`.
+        static func resolve(_ stops: [GradientStop], traits: UITraitCollection) -> [Stop] {
+            stops.map { Stop(position: Double($0.position), color: ColorExpressions.channels($0.color, traits: traits) ?? transparent) }
+        }
+
+        /// The color a share `t` of the way from `a` to `b`, in `space` by `hue`, premultiplied (CSS
+        /// Color 4 §12, CSS Images 4 §3.4).
+        static func mix(_ a: Color, _ b: Color, _ t: Double, space: ColorSpaceCode, hue: HueMethod) -> Color {
+            (space, ColorMath.mix(space: space, hue: hue, a: a, b: b, share: t, alphaMultiplier: 1))
+        }
+
+        /// The gradient's color at `p` on its line: the first stop's before it, the last one's after.
+        static func color(at p: Double, _ stops: [Stop], space: ColorSpaceCode, hue: HueMethod) -> Color {
+            guard let first = stops.first, let last = stops.last else { return transparent }
+            if p <= first.position { return first.color }
+            if p >= last.position { return last.color }
+            for k in 1..<stops.count where p <= stops[k].position {
+                let a = stops[k - 1], b = stops[k]
+                let span = b.position - a.position
+                return span > 0 ? mix(a.color, b.color, (p - a.position) / span, space: space, hue: hue) : b.color
+            }
+            return last.color
+        }
+
+        /// The stops of a repeating gradient over `range` of its line: its stops again every period
+        /// (the distance from the first to the last), as far as the range goes.
+        static func repeated(_ stops: [Stop], over range: ClosedRange<Double>, limit: Int = 4_096) -> [Stop] {
+            guard let first = stops.first, let last = stops.last else { return stops }
+            let period = last.position - first.position
+            guard period > 1e-9 else { return stops }
+            let k0 = Int(((range.lowerBound - first.position) / period).rounded(.down))
+            let k1 = Int(((range.upperBound - first.position) / period).rounded(.up))
+            let count = max(k1 - k0, 1)
+            guard count * stops.count <= limit else { return stops }
+            var out: [Stop] = []
+            for k in k0..<(k0 + count) {
+                for s in stops { out.append(Stop(position: s.position + Double(k) * period, color: s.color)) }
+            }
+            return out
+        }
+
+        /// The stops cut to `range`: a stop at each end that falls inside them with the color there.
+        static func clipped(_ stops: [Stop], to range: ClosedRange<Double>, space: ColorSpaceCode, hue: HueMethod) -> [Stop] {
+            guard !stops.isEmpty else { return stops }
+            var out = stops.filter { range.contains($0.position) }
+            if stops.first!.position < range.lowerBound {
+                out.insert(Stop(position: range.lowerBound, color: color(at: range.lowerBound, stops, space: space, hue: hue)), at: 0)
+            }
+            if stops.last!.position > range.upperBound {
+                out.append(Stop(position: range.upperBound, color: color(at: range.upperBound, stops, space: space, hue: hue)))
+            }
+            return out
+        }
+
+        /// The stops with each run at one position cut to its first and last: CSS's gradient is the
+        /// first's color up to the position and the last's after it (CSS Images 3 §3.5.3), and the
+        /// ones between show nowhere — Core Animation would draw them over no length, or not at all.
+        static func edges(_ stops: [Stop]) -> [Stop] {
+            var out: [Stop] = []
+            for (k, s) in stops.enumerated() {
+                let samePrev = k > 0 && abs(stops[k - 1].position - s.position) <= 1e-9
+                let sameNext = k + 1 < stops.count && abs(stops[k + 1].position - s.position) <= 1e-9
+                if samePrev && sameNext { continue }
+                out.append(s)
+            }
+            return out
+        }
+
+        /// Whether Core Animation's own interpolation between two stops is CSS's: sRGB, the same
+        /// alpha (premultiplied is then straight), both in sRGB's gamut, not a mask's luminance.
+        static func linear(_ a: Color, _ b: Color, space: ColorSpaceCode, luminance: Bool) -> Bool {
+            guard space == .srgb, !luminance else { return false }
+            let ca = ColorMath.convert(a.channels, from: a.space, to: .srgb), cb = ColorMath.convert(b.channels, from: b.space, to: .srgb)
+            func inGamut(_ c: ColorChannels) -> Bool { c.values.allSatisfy { $0 >= -1e-4 && $0 <= 1 + 1e-4 } }
+            return abs(ca.alphaValue - cb.alphaValue) < 1e-6 && inGamut(ca) && inGamut(cb)
+        }
+
+        /// The stops Core Animation draws: each stop, and between two whose interpolation it doesn't
+        /// draw, `segments` steps of CSS's.
+        static func densified(_ stops: [Stop], space: ColorSpaceCode, hue: HueMethod, luminance: Bool) -> [(position: Double, color: CGColor)] {
+            guard let first = stops.first else { return [] }
+            var out: [(Double, CGColor)] = [(first.position, cgColor(mix(first.color, first.color, 0, space: space, hue: hue), luminance: luminance))]
+            for k in 1..<max(stops.count, 1) {
+                let a = stops[k - 1], b = stops[k]
+                let span = b.position - a.position
+                if span > 1e-9, !linear(a.color, b.color, space: space, luminance: luminance) {
+                    for i in 1..<segments {
+                        let t = Double(i) / Double(segments)
+                        out.append((a.position + span * t, cgColor(mix(a.color, b.color, t, space: space, hue: hue), luminance: luminance)))
+                    }
+                }
+                out.append((b.position, cgColor(mix(b.color, b.color, 0, space: space, hue: hue), luminance: luminance)))
+            }
+            return out
+        }
+
+        /// A color as Core Animation takes it: sRGB, or display-p3 mapped into its gamut where it
+        /// leaves sRGB; a mask's luminance as the alpha of black (CSS Masking 1 §7.3: 0.2125 R +
+        /// 0.7154 G + 0.0721 B, times alpha).
+        static func cgColor(_ c: Color, luminance: Bool = false) -> CGColor {
+            let alpha = min(max(c.channels.alphaValue, 0), 1)
+            let srgb = ColorMath.convert(c.channels, from: c.space, to: .srgb).values
+            if luminance {
+                let v = srgb.map { min(max($0, 0), 1) }
+                return CGColor(srgbRed: 0, green: 0, blue: 0, alpha: (0.2125 * v[0] + 0.7154 * v[1] + 0.0721 * v[2]) * alpha)
+            }
+            if srgb.allSatisfy({ $0 >= -1e-4 && $0 <= 1 + 1e-4 }) {
+                return CGColor(srgbRed: min(max(srgb[0], 0), 1), green: min(max(srgb[1], 0), 1), blue: min(max(srgb[2], 0), 1), alpha: alpha)
+            }
+            let p3 = ColorMath.gamutMap(xyz: ColorMath.toXYZ(c.space, c.channels.values), into: .displayP3)
+            let space = CGColorSpace(name: CGColorSpace.displayP3)!
+            return CGColor(colorSpace: space, components: [p3[0], p3[1], p3[2], alpha].map { CGFloat($0) })
+                ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: alpha)
+        }
+
+        /// The average of the stops' colors, premultiplied in sRGB: a repeating gradient of no length.
+        static func average(_ stops: [Stop]) -> Color {
+            guard !stops.isEmpty else { return transparent }
+            var sum = [0.0, 0.0, 0.0, 0.0]
+            for s in stops {
+                let c = ColorMath.convert(s.color.channels, from: s.color.space, to: .srgb)
+                let a = c.alphaValue
+                for i in 0..<3 { sum[i] += c.values[i] * a }
+                sum[3] += a
+            }
+            let n = Double(stops.count)
+            let a = sum[3] / n
+            return (.srgb, ColorChannels(a > 0 ? sum[0] / n / a : 0, a > 0 ? sum[1] / n / a : 0, a > 0 ? sum[2] / n / a : 0, alpha: a))
+        }
+    }
+
+    /// One gradient tile as a `CAGradientLayer` (or a one-color layer for a degenerate one).
+    enum GradientTile {
+        /// The layer of `layer`'s gradient for a tile of `size`, colors under `traits`.
+        @MainActor
+        static func make(_ layer: Layer, size: CGSize, traits: UITraitCollection, luminance: Bool) -> CALayer {
+            let space = ColorSpaceCode.fromWire(layer.space), hue = HueMethod.fromWire(layer.hue)
+            var stops = GradientRamp.resolve(layer.stops, traits: traits)
+            let w = Double(max(size.width, 1e-6)), h = Double(max(size.height, 1e-6))
+            func solid(_ c: GradientRamp.Color) -> CALayer {
+                let l = CALayer()
+                l.backgroundColor = GradientRamp.cgColor(c, luminance: luminance)
+                return l
+            }
+            guard !stops.isEmpty else { return CALayer() }
+            if layer.repeating, stops.last!.position - stops.first!.position <= 1e-9 { return solid(GradientRamp.average(stops)) }
+            let g = CAGradientLayer()
+            let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+            switch layer.image {
+            case .linear(let x1, let y1, let x2, let y2):
+                let (x1, y1, x2, y2) = (Double(x1), Double(y1), Double(x2), Double(y2))
+                let dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy
+                guard len2 > 1e-12 else { return solid(stops.last!.color) }
+                if layer.repeating {
+                    let ts = corners.map { (($0.0 - x1) * dx + ($0.1 - y1) * dy) / len2 }
+                    stops = GradientRamp.repeated(stops, over: ts.min()!...ts.max()!)
+                }
+                var lo = stops.first!.position, hi = stops.last!.position
+                if hi - lo <= 1e-9 {
+                    // Every stop at one point (`brand 50%, canvas 50%`): the first color before it,
+                    // the last after it, a hard edge between (CSS Images 3 §3.5.3) — over the line's
+                    // own length, so the edge stays where it is.
+                    lo = min(lo, 0)
+                    hi = max(hi, lo + 1)
+                }
+                g.type = .axial
+                g.startPoint = CGPoint(x: (x1 + dx * lo) / w, y: (y1 + dy * lo) / h)
+                g.endPoint = CGPoint(x: (x1 + dx * hi) / w, y: (y1 + dy * hi) / h)
+                fill(g, stops, from: lo, to: hi, space: space, hue: hue, luminance: luminance)
+            case .radial(let cx, let cy, let rx, let ry):
+                let (cx, cy, rx, ry) = (Double(cx), Double(cy), Double(rx), Double(ry))
+                guard rx > 1e-9, ry > 1e-9 else { return solid(stops.last!.color) }
+                if layer.repeating {
+                    let far = corners.map { (pow(($0.0 - cx) / rx, 2) + pow(($0.1 - cy) / ry, 2)).squareRoot() }.max()!
+                    stops = GradientRamp.repeated(stops, over: 0...far)
+                }
+                stops = GradientRamp.clipped(stops, to: 0...Double.greatestFiniteMagnitude, space: space, hue: hue)
+                let hi = stops.last!.position
+                guard hi > 1e-9 else { return solid(stops.last!.color) }
+                g.type = .radial
+                // The ending ellipse's radii are the distance from `startPoint` to `endPoint` per axis.
+                g.startPoint = CGPoint(x: cx / w, y: cy / h)
+                g.endPoint = CGPoint(x: (cx + rx * hi) / w, y: (cy + ry * hi) / h)
+                fill(g, stops, from: 0, to: hi, space: space, hue: hue, luminance: luminance)
+            case .conic(let cx, let cy, let from):
+                let (cx, cy) = (Double(cx), Double(cy))
+                if layer.repeating { stops = GradientRamp.repeated(stops, over: 0...1) }
+                stops = GradientRamp.clipped(stops, to: 0...1, space: space, hue: hue)
+                g.type = .conic
+                // The center, and the start angle as the direction to `endPoint`, clockwise (X6): CSS's
+                // `from θ`, clockwise from up.
+                let theta = Double(from) * .pi / 180
+                let reach = max(w, h)
+                g.startPoint = CGPoint(x: cx / w, y: cy / h)
+                g.endPoint = CGPoint(x: (cx + sin(theta) * reach) / w, y: (cy - cos(theta) * reach) / h)
+                fill(g, stops, from: 0, to: 1, space: space, hue: hue, luminance: luminance)
+            case .image:
+                return CALayer()
+            }
+            return g
+        }
+
+        @MainActor
+        private static func fill(_ g: CAGradientLayer, _ stops: [GradientRamp.Stop], from lo: Double, to hi: Double,
+                                 space: ColorSpaceCode, hue: HueMethod, luminance: Bool) {
+            let ramp = GradientRamp.densified(GradientRamp.edges(stops), space: space, hue: hue, luminance: luminance)
+            g.colors = ramp.map(\.color)
+            g.locations = ramp.map { NSNumber(value: ($0.position - lo) / (hi - lo)) }
+        }
+    }
+
+    /// Core Animation's names of CSS's blend modes (`compositingFilter`, X2; SwiftUI's
+    /// `.blendMode()` sets the same strings): `nil` for `normal` and an unknown code.
+    enum BlendNames {
+        static func name(_ code: UInt16) -> String? {
+            switch CssBlendMode(rawValue: code) {
+            case .multiply?: "multiplyBlendMode"
+            case .screen?: "screenBlendMode"
+            case .overlay?: "overlayBlendMode"
+            case .darken?: "darkenBlendMode"
+            case .lighten?: "lightenBlendMode"
+            case .colorDodge?: "colorDodgeBlendMode"
+            case .colorBurn?: "colorBurnBlendMode"
+            case .hardLight?: "hardLightBlendMode"
+            case .softLight?: "softLightBlendMode"
+            case .difference?: "differenceBlendMode"
+            case .exclusion?: "exclusionBlendMode"
+            case .hue?: "hueBlendMode"
+            case .saturation?: "saturationBlendMode"
+            case .color?: "colorBlendMode"
+            case .luminosity?: "luminosityBlendMode"
+            case .plusLighter?: "plusL"
+            default: nil
+            }
+        }
+
+        /// `mask-composite` of a layer over the ones under it, as Porter-Duff operators: `add` is
+        /// source-over (`nil`), `subtract` source-out, `intersect` source-in, `exclude` xor.
+        static func composite(_ code: UInt8) -> String? {
+            switch CssMaskComposite(rawValue: code) {
+            case .subtract?: "sourceOut"
+            case .intersect?: "sourceIn"
+            case .exclude?: "xor"
+            default: nil
+            }
+        }
+    }
+
+    /// The boxes a layer clips to (CSS Backgrounds 3 §3.7): the border box, the padding box and the
+    /// content box, each along its corners.
+    struct LayerBoxes {
+        var geometry: BoxGeometry
+        /// The used padding (only a view that draws its own content knows it).
+        var padding: UIEdgeInsets
+        var continuous: Bool
+
+        /// The box of a `CssLayerClip` code (`text` and an unknown one: the border box).
+        func box(_ clip: UInt8) -> (rect: CGRect, radii: [CornerRadius]) {
+            let g = geometry
+            switch CssLayerClip(rawValue: clip) {
+            case .paddingBox?:
+                let i = g.inner
+                return (CGRect(x: i.x, y: i.y, width: i.width, height: i.height), g.innerRadii)
+            case .contentBox?:
+                let p = padding
+                let d = [g.widths[0] + Double(p.top), g.widths[1] + Double(p.right), g.widths[2] + Double(p.bottom), g.widths[3] + Double(p.left)]
+                let (origin, inner) = BorderPieces.inset(g, by: d, widths: [0, 0, 0, 0])
+                return (CGRect(x: origin.x, y: origin.y, width: inner.width, height: inner.height), inner.radii)
+            default:
+                return (CGRect(x: 0, y: 0, width: g.width, height: g.height), g.radii)
+            }
+        }
+
+        func path(_ clip: UInt8) -> CGPath {
+            let b = box(clip)
+            return BoxPaths.rect(x: Double(b.rect.minX), y: Double(b.rect.minY), width: Double(b.rect.width), height: Double(b.rect.height),
+                                 radii: b.radii, continuous: continuous)
+        }
+    }
+
+    /// Draws the layers of `background-image` (or, `mask`, of `mask-image`) in one container layer,
+    /// the first on top. Each layer is clipped to its box, its tiles repeated over that box.
+    @MainActor
+    final class LayersPainter {
+        let container = CALayer()
+        let isMask: Bool
+        private(set) var value: [Layer] = []
+        /// The number of tile instances one layer may draw.
+        static let tileLimit = 10_000
+        /// Problems already reported (a missing image, `clip: text` off a text).
+        private var reported: Set<String> = []
+
+        init(mask: Bool) {
+            isMask = mask
+            container.name = mask ? "css.mask.layers" : "css.box.layers"
+        }
+
+        /// Draws `layers` for a view of `boxes`, colors under `traits`. `glyphs` makes the mask of a
+        /// text's glyphs (`clip: text`); `nil` off a text.
+        /// `view`: the view the layers are drawn for, drawn again when an image it waits for arrives.
+        func update(_ layers: [Layer], boxes: LayerBoxes, traits: UITraitCollection, scale: CGFloat,
+                    glyphs: (() -> CALayer)?, view: UIView? = nil, diagnose: (String) -> Void) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            value = layers
+            let g = boxes.geometry
+            container.frame = CGRect(x: 0, y: 0, width: g.width, height: g.height)
+            var hosts: [CALayer] = []
+            for (index, layer) in layers.enumerated().reversed() {
+                let host = CALayer()
+                host.name = "css.layer"
+                host.frame = container.bounds
+                if layer.clip == CssLayerClip.text.rawValue && !isMask {
+                    // `background-clip: text` needs the glyphs of the text as a mask, which isn't
+                    // drawn yet: the layer draws nothing, as off a text.
+                    guard let glyphs else {
+                        report("background-clip: text draws nothing here", diagnose)
+                        continue
+                    }
+                    host.mask = glyphs()
+                } else {
+                    let box = boxes.box(layer.clip)
+                    let mask = CAShapeLayer()
+                    mask.path = boxes.path(layer.clip)
+                    mask.frame = host.bounds
+                    // A rectangle needs no mask: the host clips its bounds there.
+                    if box.radii.allSatisfy(\.isZero) {
+                        host.frame = box.rect
+                        host.masksToBounds = true
+                    } else {
+                        host.mask = mask
+                    }
+                }
+                let tiles = CALayer()
+                // The tiles keep the border box's coordinates whatever the host's frame.
+                tiles.frame = CGRect(x: -host.frame.minX, y: -host.frame.minY, width: g.width, height: g.height)
+                host.addSublayer(tiles)
+                let area = layer.clip == CssLayerClip.text.rawValue ? container.bounds : boxes.box(layer.clip).rect
+                if let tile = makeTile(layer, traits: traits, scale: scale, view: view, diagnose: diagnose) {
+                    place(tile, layer, over: area, in: tiles, diagnose: diagnose)
+                }
+                if isMask {
+                    // The bottom layer composes with nothing.
+                    host.compositingFilter = index == layers.count - 1 ? nil : BlendNames.composite(layer.composite)
+                } else {
+                    host.compositingFilter = BlendNames.name(UInt16(layer.blend))
+                }
+                hosts.append(host)
+            }
+            container.sublayers = hosts
+        }
+
+        private func report(_ what: String, _ diagnose: (String) -> Void) {
+            if reported.insert(what).inserted { diagnose(what) }
+        }
+
+        /// The first tile of a layer, at its frame in the border box.
+        private func makeTile(_ layer: Layer, traits: UITraitCollection, scale: CGFloat, view: UIView?, diagnose: (String) -> Void) -> CALayer? {
+            let t = layer.tile
+            let frame = CGRect(x: CGFloat(t.x), y: CGFloat(t.y), width: CGFloat(t.width), height: CGFloat(t.height))
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            let luminance = isMask && layer.mode == CssMaskMode.luminance.rawValue
+            let tile: CALayer
+            if case .image(let index) = layer.image {
+                // An image of the stylesheet's table, drawn at the tile's size (its luminance for `mask-mode:
+                // luminance`); nothing until it is loaded, then the view's layers are drawn again.
+                guard let cg = CssPaint.Images.tile(Int(index), size: frame.size, scale: scale, luminance: luminance, for: view) else {
+                    return nil
+                }
+                tile = CALayer()
+                tile.contents = cg
+                tile.contentsGravity = .resize
+                tile.contentsScale = scale
+            } else {
+                tile = GradientTile.make(layer, size: frame.size, traits: traits, luminance: luminance)
+                tile.contentsScale = scale
+            }
+            tile.frame = frame
+            return tile
+        }
+
+        /// Repeats `tile` along each axis that repeats, over `area`: the first instance where the
+        /// tiles start to cover the area, a replicator per axis.
+        private func place(_ tile: CALayer, _ layer: Layer, over area: CGRect, in parent: CALayer, diagnose: (String) -> Void) {
+            let f = tile.frame
+            func instances(_ origin: CGFloat, _ size: CGFloat, _ spacing: CGFloat, _ lo: CGFloat, _ hi: CGFloat, repeats: Bool) -> (first: Int, count: Int) {
+                let step = size + max(spacing, 0)
+                guard repeats, step > 0 else { return (0, 1) }
+                let first = Int(((lo - origin - size) / step).rounded(.down)) + 1
+                let last = Int(((hi - origin) / step).rounded(.up)) - 1
+                return (first, max(last - first + 1, 1))
+            }
+            let sx = CGFloat(layer.spacingX), sy = CGFloat(layer.spacingY)
+            var x = instances(f.minX, f.width, sx, area.minX, area.maxX, repeats: layer.repeatX == CssLayerRepeat.repeat.rawValue)
+            var y = instances(f.minY, f.height, sy, area.minY, area.maxY, repeats: layer.repeatY == CssLayerRepeat.repeat.rawValue)
+            if x.count * y.count > Self.tileLimit {
+                report("a layer of \(x.count * y.count) tiles is drawn with its first \(Self.tileLimit)", diagnose)
+                x.count = min(x.count, Self.tileLimit)
+                y.count = max(min(y.count, Self.tileLimit / x.count), 1)
+            }
+            tile.frame = f.offsetBy(dx: CGFloat(x.first) * (f.width + sx), dy: CGFloat(y.first) * (f.height + sy))
+            var top: CALayer = tile
+            if x.count > 1 {
+                let r = CAReplicatorLayer()
+                r.frame = parent.bounds
+                r.instanceCount = x.count
+                r.instanceTransform = CATransform3DMakeTranslation(f.width + sx, 0, 0)
+                r.addSublayer(top)
+                top = r
+            }
+            if y.count > 1 {
+                let r = CAReplicatorLayer()
+                r.frame = parent.bounds
+                r.instanceCount = y.count
+                r.instanceTransform = CATransform3DMakeTranslation(0, f.height + sy, 0)
+                r.addSublayer(top)
+                top = r
+            }
+            parent.addSublayer(top)
+        }
+    }
+}

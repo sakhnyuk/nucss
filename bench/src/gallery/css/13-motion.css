@@ -1,0 +1,245 @@
+/* Page 12, Motion: CSS transitions (and, below, animations). The engine decides what animates and for how long;
+   Core Animation plays it in the render server. Nothing here is animated from JavaScript: the page only switches
+   classes, and `:active` comes from the native touch observer. */
+@layer components {
+  /* 1. A state: the styles of `:active` come and go with a transition. */
+  .mo-press {
+    align-self: flex-start;
+    padding: 14px 20px;
+    opacity: 1;
+    scale: 1;
+    transition: opacity 150ms ease-out, scale 150ms ease-out, background-color 300ms;
+  }
+  .mo-press:active { opacity: 0.6; scale: 0.94; background-color: var(--purple); }
+
+  /* 2. A class: each individual transform on its own. */
+  .mo-stage { display: flex; gap: 12px; padding: 12px; min-height: 96px; align-items: center; }
+  .mo-chip { display: flex; width: 56px; height: 56px; }
+  .mo-move { transition: translate 600ms ease-in-out; }
+  .on .mo-move { translate: 40px -12px; }
+  .mo-turn { transition: rotate 800ms ease-in-out; }
+  .on .mo-turn { rotate: 360deg; }
+  .mo-grow { transition: scale 400ms ease-in-out; }
+  .on .mo-grow { scale: 1.3; }
+  .mo-matrix { transition: transform 600ms ease-in-out; }
+  .on .mo-matrix { transform: translate(20px, 0) rotate(45deg) scale(0.8); }
+
+  /* 3. Easing functions: the same distance and time, six curves. */
+  .mo-lanes { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+  .mo-lane { display: flex; align-items: center; gap: 8px; }
+  .mo-lane-name { width: 96px; font-size: 12px; color: var(--gray); }
+  .mo-dot { width: 22px; height: 22px; border-radius: 11px; transition-property: translate; transition-duration: 1s; }
+  .on .mo-dot { translate: 180px 0; }
+  .mo-e-linear { transition-timing-function: linear; }
+  .mo-e-ease { transition-timing-function: ease; }
+  .mo-e-in-out { transition-timing-function: ease-in-out; }
+  .mo-e-steps { transition-timing-function: steps(5, jump-end); }
+  .mo-e-points { transition-timing-function: linear(0, 0.7 20%, 0.4 45%, 1.1 70%, 1); }
+  .mo-e-spring { transition-timing-function: -nuc-spring(0.45); }
+
+  /* 4. A delay, and going back in flight: tap again before it ends and it returns in the time it had used. */
+  .mo-slow { transition: translate 2s linear 300ms, background-color 2s linear 300ms; }
+  .on .mo-slow { translate: 200px 0; background-color: var(--orange); }
+
+  /* 5. Colors of the box. */
+  .mo-colors { width: 120px; height: 56px; border: 4px solid var(--blue); background-color: var(--softer);
+               transition: background-color 500ms, border-color 500ms; }
+  .on .mo-colors { background-color: var(--green); border-color: var(--red); }
+  .mo-fade-in { width: 120px; height: 56px; transition: background-color 600ms; }
+  .on .mo-fade-in { background-color: var(--teal); }
+
+  /* 6. What the box draws: radii (one layer's corner radius, or the box's shape when the corners differ) and
+     shadows (lists of different lengths: the shorter one is padded with transparent shadows). */
+  .mo-round { width: 72px; height: 72px; border-radius: 8px; transition: border-radius 700ms ease-in-out; }
+  .on .mo-round { border-radius: 36px; }
+  .mo-leaf { width: 72px; height: 72px; border: 3px solid var(--purple); background-color: var(--soft);
+             border-radius: 8px; transition: border-radius 700ms ease-in-out; }
+  .on .mo-leaf { border-radius: 36px 4px 36px 4px; }
+  .mo-shadow { width: 72px; height: 72px; background-color: white; border-radius: 12px;
+               transition: box-shadow 600ms ease-out; }
+  .on .mo-shadow { box-shadow: 0 10px 24px rgb(0 0 0 / 0.35), 0 0 0 3px var(--blue); }
+
+  /* 7. A text's color. The second line also changes its words half a second into the transition. */
+  .mo-ink { font-size: 20px; font-weight: 600; color: var(--blue); transition: color 1.5s linear; }
+  .on .mo-ink { color: var(--orange); }
+
+  /* 9. Keyframe animations: they start with the element's first style and run in the render server. */
+  .mo-spin { width: 44px; height: 44px; border-radius: 10px; animation: mo-turn 1.6s linear infinite; }
+  .mo-pulse { width: 44px; height: 44px; border-radius: 22px; animation: mo-pulse 900ms ease-in-out infinite alternate; }
+  .mo-steps { width: 44px; height: 44px; border-radius: 10px; animation: mo-turn 1.2s steps(8) infinite; }
+  .mo-tint { width: 44px; height: 44px; border-radius: 10px; background-color: var(--blue);
+             animation: mo-tint 2s ease-in-out infinite; }
+  .mo-walk { width: 44px; height: 44px; border-radius: 10px; animation: mo-walk 2.4s ease-in-out infinite alternate; }
+  .mo-blink { font-size: 17px; font-weight: 600; color: var(--blue); animation: mo-ink 1.4s linear infinite alternate; }
+  .paused .mo-spin, .paused .mo-pulse, .paused .mo-steps, .paused .mo-tint, .paused .mo-walk, .paused .mo-blink {
+    animation-play-state: paused;
+  }
+
+  /* 10. Once, with a delay, a direction and a fill: started by a class, restarted when the name leaves and returns. */
+  .mo-once { width: 56px; height: 56px; }
+  .on .mo-drop { animation: mo-drop 900ms cubic-bezier(0.3, 0, 0.2, 1) 150ms both; }
+  .on .mo-shake { animation: mo-shake 500ms linear 2; }
+  .on .mo-leave { animation: mo-drop 700ms ease-in reverse forwards; }
+
+  /* 11. Entering: `@starting-style` gives a new element (or one back from `display: none`) the values its
+     transitions start from. Leaving: a `display` transition keeps the box for its time, so the others are seen. */
+  .mo-rows { display: flex; flex-direction: column; gap: 6px; padding: 10px; min-height: 60px; }
+  .mo-row { height: 38px; padding: 10px 12px; overflow: hidden; opacity: 1; translate: 0 0; scale: 1;
+            transition: opacity 350ms ease-out, translate 350ms ease-out, scale 350ms ease-out,
+                        height 350ms ease-out, padding 350ms ease-out; }
+  .mo-banner { padding: 12px; opacity: 1; translate: 0 0;
+               transition: opacity 400ms ease-in-out, translate 400ms ease-in-out, display 400ms allow-discrete; }
+  .mo-banner.gone { display: none; opacity: 0; translate: 0 -16px; }
+
+  /* 12. Layout properties. No compositor animates layout: the engine lays out at every frame, as CSS means it,
+     and only what the moving box moves is laid out again. */
+  .mo-acc { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+  .mo-panel { height: 40px; padding: 10px 12px; overflow: hidden;
+              transition: height 450ms ease-in-out, padding 450ms ease-in-out; }
+  .mo-panel.open { height: 132px; padding: 18px 12px; }
+  .mo-wrap { width: 100%; padding: 10px; transition: width 700ms ease-in-out; }
+  .narrow .mo-wrap { width: 46%; }
+  .mo-flex { display: flex; gap: 6px; padding: 10px; transition: gap 500ms -nuc-spring(0.35), padding 500ms; }
+  .mo-flex-item { flex-grow: 1; flex-basis: 0; height: 36px; margin-top: 0;
+                  transition: flex-grow 500ms ease-in-out, margin-top 500ms ease-in-out; }
+  .on .mo-flex-item.pick { flex-grow: 4; margin-top: 14px; }
+  .on.mo-flex { gap: 18px; }
+  /* The cards under the panel in the stress case: 200 of them, five nodes each. */
+  .mo-card { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+  .mo-avatar { width: 28px; height: 28px; border-radius: 14px; flex-shrink: 0; }
+  .mo-card-col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+  .mo-card-title { font-size: 14px; }
+  .mo-card-sub { font-size: 12px; color: var(--gray); }
+
+  /* 12b. Layout properties in key frames (the engine steps them and lays out at every frame), a length to a
+     percentage (a calc() of the two on the way), and a value that has nothing in between (`auto`). */
+  .mo-kf { display: flex; flex-direction: column; gap: 6px; padding: 10px; align-items: flex-start; }
+  .mo-mix { width: 120px; height: 16px; transition: width 700ms ease-in-out; }
+  .on .mo-mix { width: 100%; }
+  .mo-breath { align-self: stretch; height: 24px; }
+  .on .mo-breath { animation: mo-breathe 900ms ease-in-out infinite alternate; }
+  .mo-auto { width: 60px; height: 16px; align-self: stretch; }
+  .on .mo-auto { animation: mo-open 1.2s linear forwards; }
+
+  /* 12c. Text metrics. No compositor animates a font size: the engine steps it through the cascade, so the texts
+     that inherit it and every `em` length follow at each frame. */
+  .mo-type { display: flex; flex-direction: column; gap: 6px; padding: 10px; font-size: 14px;
+             transition: font-size 600ms ease-in-out; }
+  .mo-type.on { font-size: 22px; }
+  .mo-type-chip { width: 3em; height: 1em; }
+  .mo-lead { font-size: 14px; line-height: 1.2; letter-spacing: 0px;
+             transition: line-height 600ms ease-in-out, letter-spacing 600ms ease-in-out; }
+  .on .mo-lead { line-height: 2; letter-spacing: 3px; }
+  .mo-swell { font-size: 14px; }
+  .on .mo-swell { animation: mo-swell 800ms ease-in-out infinite alternate; }
+  /* The stress case: 200 cards whose texts inherit the container's size and whose boxes are sized in em. */
+  .mo-tcard { display: flex; align-items: center; gap: 0.6em; padding: 0.4em 0.6em; }
+  .mo-tavatar { width: 1.6em; height: 1.6em; border-radius: 0.8em; flex-shrink: 0; }
+  .mo-tcol { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+
+  /* 12d. animation-composition: the same key frames (`to { translate: 0 -14px; scale: 1.3 }`) over a box that
+     has a translate and a scale of its own. replace goes to the key frame's values; add puts them over the box's
+     own (it only moves up, and its scale is the product); accumulate adds a scale about 1. */
+  .mo-comp-stage { display: flex; gap: 12px; padding: 22px 12px 12px; }
+  .mo-comp { width: 44px; height: 44px; translate: 40px 0; scale: 0.8; }
+  .on .mo-comp { animation: mo-nudge 900ms ease-in-out infinite alternate; }
+  .mo-comp-add { animation-composition: add; }
+  .mo-comp-acc { animation-composition: accumulate; }
+
+  /* 12e. Key frames of what the box draws. Radii, shadows and the outline are no layer properties: the box's
+     paths are drawn for each display frame of one iteration, once, and Core Animation plays them. The clip
+     path, `filter` and a decoration line's color animate their layers. The last box has two animations with
+     other periods on its transform properties: composed in the render server. */
+  .mo-kb-stage { display: flex; flex-wrap: wrap; gap: 18px; padding: 18px 14px; align-items: center; }
+  .mo-kb { width: 56px; height: 44px; }
+  .mo-kb-radius { background-color: var(--blue); border: 3px solid var(--purple); border-radius: 6px;
+                  animation: mo-kb-radius 1.6s ease-in-out infinite alternate; }
+  .mo-kb-shadow { background-color: white; border-radius: 10px;
+                  animation: mo-kb-shadow 1.4s ease-in-out infinite alternate; }
+  .mo-kb-outline { background-color: var(--teal); border-radius: 8px; outline: 0px solid var(--orange);
+                   outline-offset: 0px; animation: mo-kb-outline 1.2s ease-in-out infinite alternate; }
+  .mo-kb-clip { background-color: var(--red); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+                animation: mo-kb-clip 1.6s ease-in-out infinite alternate; }
+  .mo-kb-filter { background-color: var(--green); border-radius: 8px;
+                  animation: mo-kb-filter 1.6s ease-in-out infinite alternate; }
+  .mo-kb-two { background-color: var(--purple); border-radius: 8px;
+               animation: mo-kb-spin 2.4s linear infinite, mo-kb-hop 700ms ease-in-out infinite alternate; }
+  .mo-kb-line { font-size: 14px; text-decoration-line: underline; text-decoration-color: var(--blue);
+                animation: mo-kb-line 1.2s linear infinite alternate; }
+  .paused .mo-kb, .paused .mo-kb-line { animation-play-state: paused; }
+
+  /* 12f. The same styles in transitions. */
+  .mo-t2-stage { display: flex; flex-wrap: wrap; gap: 18px; padding: 18px 14px; align-items: center; }
+  .mo-t2 { width: 56px; height: 44px; }
+  .mo-t2-outline { background-color: var(--teal); border-radius: 8px; outline: 1px solid var(--orange);
+                   outline-offset: 0px; transition: outline-width 500ms ease-in-out, outline-offset 500ms ease-in-out; }
+  .on .mo-t2-outline { outline-width: 5px; outline-offset: 5px; }
+  .mo-t2-clip { background-color: var(--red); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+                transition: clip-path 600ms ease-in-out; }
+  .on .mo-t2-clip { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+  .mo-t2-filter { background-color: var(--green); border-radius: 8px; filter: opacity(1);
+                  transition: filter 600ms ease-in-out; }
+  .on .mo-t2-filter { filter: opacity(0.4) drop-shadow(0 8px 6px rgba(0, 0, 0, 0.5)); }
+  .mo-t2-line { font-size: 14px; text-decoration-line: underline; text-decoration-color: var(--blue);
+                transition: text-decoration-color 1s linear; }
+  .on .mo-t2-line { text-decoration-color: var(--orange); }
+
+  /* A text with a background and a border of its own under the box whose text wraps again: its box is its
+     measured size wherever it sits (docs/internals/MOTION.md, rule 2). */
+  .mo-tag { align-self: flex-start; font-size: 13px; background-color: var(--soft); border: 1px solid var(--gray);
+            border-radius: 4px; }
+
+  /* 13. Events: onTransitionEnd and the others, timed by the engine. */
+  .mo-ev { width: 64px; height: 44px; opacity: 1; translate: 0 0;
+           transition: translate 600ms ease-in-out 150ms, opacity 600ms; }
+  .on .mo-ev { translate: 120px 0; opacity: 0.5; }
+  .mo-ev-pulse { width: 44px; height: 44px; border-radius: 22px; }
+  .on .mo-ev-pulse { animation: mo-pulse 500ms ease-in-out 3 alternate; }
+  .mo-log { min-height: 96px; font-size: 12px; color: var(--gray); }
+
+  /* 14. Reduced motion: a media feature, as on the web. The stylesheet decides what it means. */
+  .mo-calm { width: 44px; height: 44px; border-radius: 10px; animation: mo-turn 1.6s linear infinite; }
+  @media (prefers-reduced-motion: reduce) {
+    .mo-calm { animation: none; }
+  }
+
+  /* 8. A value that can't be interpolated flips at once, or at half time with `allow-discrete`. */
+  .mo-blend-stage { display: flex; gap: 12px; padding: 12px; background-color: var(--orange); }
+  .mo-blend { display: flex; width: 80px; height: 48px; mix-blend-mode: normal; }
+  .mo-blend-jump { transition: mix-blend-mode 1s; }
+  .mo-blend-flip { transition: mix-blend-mode 1s linear allow-discrete; }
+  .on .mo-blend { mix-blend-mode: multiply; }
+}
+
+/* Outside the layer: an @keyframes rule has no layer order of its own to lose. */
+@keyframes mo-turn { to { rotate: 360deg } }
+@keyframes mo-pulse { from { scale: 0.7; opacity: 0.4 } to { scale: 1.15; opacity: 1 } }
+@keyframes mo-tint { 33% { background-color: var(--red) } 66% { background-color: var(--green) } }
+@keyframes mo-walk { 0% { translate: 0 0 } 50% { translate: 100% -14px; animation-timing-function: ease-in } 100% { translate: 220% 0 } }
+@keyframes mo-ink { to { color: var(--orange) } }
+@keyframes mo-drop { from { translate: 0 -40px; opacity: 0; scale: 0.6 } 70% { translate: 0 6px; opacity: 1; scale: 1.05 } to { translate: 0 0 } }
+@keyframes mo-shake { 25% { translate: -8px 0 } 75% { translate: 8px 0 } }
+@keyframes mo-breathe { from { height: 24px } to { height: 56px } }
+@keyframes mo-open { from { width: 60px } to { width: auto } }
+@keyframes mo-swell { from { font-size: 14px } to { font-size: 26px } }
+@keyframes mo-nudge { to { translate: 0 -14px; scale: 1.3 } }
+@keyframes mo-kb-radius { to { border-radius: 22px 4px 22px 4px } }
+@keyframes mo-kb-shadow {
+  from { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2) }
+  to { box-shadow: 0 10px 18px rgba(0, 0, 0, 0.35), 0 0 0 3px var(--blue) }
+}
+@keyframes mo-kb-outline { to { outline-width: 5px; outline-offset: 4px } }
+@keyframes mo-kb-clip { to { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%) } }
+@keyframes mo-kb-filter {
+  from { filter: opacity(1) drop-shadow(0 0 0 rgba(0, 0, 0, 0)) }
+  to { filter: opacity(0.45) drop-shadow(0 8px 6px rgba(0, 0, 0, 0.5)) }
+}
+@keyframes mo-kb-spin { to { transform: rotate(360deg) } }
+@keyframes mo-kb-hop { to { translate: 0 -12px } }
+@keyframes mo-kb-line { to { text-decoration-color: var(--orange) } }
+
+@starting-style {
+  /* Layout properties too: a new row opens its own place, and what is under it moves down frame by frame. */
+  .mo-row { opacity: 0; translate: -24px 0; scale: 0.9; height: 0; padding-top: 0; padding-bottom: 0; }
+  .mo-banner { opacity: 0; translate: 0 -16px; }
+}

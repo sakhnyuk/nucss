@@ -1,0 +1,4 @@
+/* What bench/harness/base-style.harness.tsx reads: boxes with the `style` prop, and CSS the inline style beats. */
+.bs-root { display: flex; flex-direction: column; align-items: flex-start; }
+.bs-box { width: 100px; height: 60px; }
+.bs-css { box-shadow: 0px 0px 4px 0px rgb(255, 0, 0); border-radius: 6px; background-color: rgb(0, 128, 0); }

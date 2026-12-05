@@ -1,0 +1,20 @@
+[package]
+name = "css-values"
+description = "nucss: CSS declarations applied to Taffy styles (units, calc(), grid, flex, box model)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-schema.workspace = true
+taffy.workspace = true
+
+[dev-dependencies]
+# The tests write declarations as CSS, compiled by css-compiler.
+css-compiler = { workspace = true, features = ["compiler"] }
+
+[lints]
+workspace = true

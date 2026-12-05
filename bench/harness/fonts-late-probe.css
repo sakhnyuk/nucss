@@ -1,0 +1,4 @@
+/* A stylesheet fonts.harness.tsx reaches only through import(): its rules are in the app's one stylesheet from the
+   start, its face is registered when the module runs, after a text that names the family is on screen. */
+@font-face { font-family: "NucLate"; src: url("./fonts/NucTest-Bold.ttf"); }
+.ffl-late { font-family: "NucLate", "NucTest"; font-size: 20px; }

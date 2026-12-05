@@ -1,0 +1,16 @@
+/* The on-device layout benchmark's list (BenchCss.tsx): the same cards as its layout/style prop variant. */
+@layer components {
+  .bn-list { --bn-pad: 12px; display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+  .bn-list.wide { padding-left: 28px; padding-right: 28px; }
+  .bn-list.padded { --bn-pad: 20px; }
+  .bn-card {
+    display: flex; flex-direction: row; align-items: center; gap: 10px;
+    padding: var(--bn-pad); background-color: #f0f0f3; border-radius: 12px;
+  }
+  .bn-card.bump { padding: 20px; }
+  .bn-avatar { width: 40px; height: 40px; flex-shrink: 0; background-color: #5b8def; border-radius: 20px; }
+  .bn-col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+  .bn-title { font-size: 16px; font-weight: 600; color: #000; }
+  .bn-sub { font-size: 13px; color: #8b8d98; }
+  .bn-badge { width: 24px; height: 24px; flex-shrink: 0; background-color: #e5484d; border-radius: 12px; }
+}

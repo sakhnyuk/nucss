@@ -1,0 +1,93 @@
+import { Flag, attributeValue, isAttribute, type AttributeProps, type DisabledProps } from './attributes'
+import { createElement, useLayoutEffect, useRef } from 'react'
+import { TextInput as NitroTextInput, type TextInputProps as NitroTextInputProps, type TextInputRef } from 'nitro-ui-renderer'
+import { Element, engine } from './engine'
+import { tracker } from './tracker'
+
+/** NitroUI's `TextInput` with a `className`; `:focus` follows its editing. */
+export type TextInputProps = NitroTextInputProps & { className?: string } & AttributeProps & DisabledProps & {
+  /** Read-only, as the web's `readonly`: focus and selection stay, edits don't, no keyboard. `:read-only` matches. */
+  readOnly?: boolean
+  /** React Native's name for the opposite of {@link readOnly}: `editable={false}` is read-only. */
+  editable?: boolean
+}
+
+/**
+ * NitroUI's `TextInput` with a `className`. NitroUI's text input is a component of its own (not a
+ * registered view type), so the class, the attributes and the flags reach its native view from a layout effect,
+ * after the commit's layout: the engine lays out again then, before the frame is drawn.
+ *
+ * A text field is a form control: `:enabled` / `:disabled`, `:read-write` / `:read-only` apply. `disabled` takes
+ * its touches (no focus, no editing); `readOnly` (or `editable={false}`) rejects edits and keeps focus and
+ * selection, as the web's `readonly`.
+ */
+export function TextInput({
+  className,
+  ref,
+  disabled,
+  readOnly,
+  editable,
+  inert,
+  onBeforeTextChange,
+  isUserInteractionEnabled,
+  ...rest
+}: TextInputProps) {
+  const input = useRef<TextInputRef | null>(null)
+  const props: Record<string, unknown> = {}
+  const attributes: Record<string, string> = {}
+  for (const key in rest) {
+    const value = (rest as Record<string, unknown>)[key]
+    if (!isAttribute(key)) props[key] = value
+    else {
+      const text = attributeValue(value)
+      if (text !== undefined) attributes[key.toLowerCase()] = text
+    }
+  }
+  const readOnlyNow = readOnly === true || editable === false
+  const flags =
+    Flag.Control | (disabled === true ? Flag.Disabled : 0) | (readOnlyNow ? Flag.ReadOnly : 0) | (inert === true ? Flag.Inert : 0)
+  const sent = useRef<Record<string, string>>({})
+  useLayoutEffect(() => {
+    const view = input.current
+    if (view === null) return
+    engine.setElement(view.layoutNodePtr, Element.TextInput)
+    tracker.trackFocus(view)
+  }, [])
+  useLayoutEffect(() => {
+    const view = input.current
+    if (view === null) return
+    engine.setClassName(view.layoutNodePtr, className ?? '')
+    engine.relayout()
+  }, [className])
+  const attributeKey = JSON.stringify(attributes)
+  useLayoutEffect(() => {
+    const view = input.current
+    if (view === null) return
+    const before = sent.current
+    for (const name in before) if (!(name in attributes)) engine.setAttribute(view.layoutNodePtr, name, undefined)
+    for (const name in attributes) if (before[name] !== attributes[name]) engine.setAttribute(view.layoutNodePtr, name, attributes[name])
+    sent.current = attributes
+    engine.setFlags(view.layoutNodePtr, flags)
+    tracker.setReadOnly(view, readOnlyNow)
+    engine.relayout()
+    // `attributes` is read through its text, `attributeKey`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attributeKey, flags])
+  const setRef = (view: TextInputRef | null) => {
+    input.current = view
+    if (typeof ref === 'function') ref(view)
+    else if (ref != null) (ref as { current: TextInputRef | null }).current = view
+  }
+  // NitroUI's TextInput gives itself `height: 44` (120 multiline) through its `layout` prop, which
+  // is an inline style here and would beat the class's height: with a class, CSS decides it.
+  const layout = className ? { height: undefined, ...(props.layout as object | undefined) } : props.layout
+  return createElement(NitroTextInput, {
+    ...(props as NitroTextInputProps),
+    layout,
+    ref: setRef,
+    // A disabled field takes no touches: no focus, no editing.
+    isUserInteractionEnabled: disabled === true ? false : isUserInteractionEnabled,
+    // A read-only one keeps its text: an edit is answered with the text before it.
+    onBeforeTextChange: readOnlyNow ? (edit) => edit.text : onBeforeTextChange,
+  } as NitroTextInputProps)
+}

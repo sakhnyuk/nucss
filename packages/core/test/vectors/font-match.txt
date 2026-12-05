@@ -1,0 +1,145 @@
+# Font matching within one family (CSS Fonts 4 §5.2 step 4), run by the Swift matcher
+# (ios/Paint/Tests/FontMatchTests.swift), the Kotlin one (android/jvm-tests FontMatchTest) and, with fonts whose
+# faces differ in advance width, by Chrome (conformance/css/fonts.ts).
+#
+#   case <name>
+#   face <weight lo> <weight hi> <normal | italic | oblique:<lo>:<hi>> <stretch lo> <stretch hi>
+#   want <weight> <normal | italic> <stretch> -> <face index> [wght=<n>] [wdth=<n>] [bold] [slant]
+#
+# `wght` / `wdth`: the axis value of a face that covers a range; `bold` / `slant`: synthesized.
+
+case regular and bold
+face 400 400 normal 100 100
+face 700 700 normal 100 100
+want 400 normal 100 -> 0
+want 700 normal 100 -> 1
+want 500 normal 100 -> 0
+want 600 normal 100 -> 1
+want 900 normal 100 -> 1
+want 100 normal 100 -> 0
+want 400 italic 100 -> 0 slant
+want 700 italic 100 -> 1 slant
+
+case one regular face
+face 400 400 normal 100 100
+want 700 normal 100 -> 0 bold
+want 600 normal 100 -> 0 bold
+want 599 normal 100 -> 0
+want 700 italic 100 -> 0 bold slant
+
+case 400 prefers 500 then lighter
+face 300 300 normal 100 100
+face 500 500 normal 100 100
+face 600 600 normal 100 100
+want 400 normal 100 -> 1
+want 450 normal 100 -> 1
+want 500 normal 100 -> 1
+want 350 normal 100 -> 0
+want 501 normal 100 -> 2
+want 550 normal 100 -> 2
+
+case 400 without 500 goes lighter before heavier
+face 300 300 normal 100 100
+face 600 600 normal 100 100
+want 400 normal 100 -> 0
+want 500 normal 100 -> 0
+want 510 normal 100 -> 1
+want 200 normal 100 -> 0
+want 100 normal 100 -> 0
+
+case light weights go lighter first, heavy ones heavier first
+face 200 200 normal 100 100
+face 400 400 normal 100 100
+face 800 800 normal 100 100
+want 300 normal 100 -> 0
+want 100 normal 100 -> 0
+want 600 normal 100 -> 2
+want 900 normal 100 -> 2
+want 700 normal 100 -> 2
+
+case a variable face
+face 100 900 normal 100 100
+want 400 normal 100 -> 0 wght=400
+want 650 normal 100 -> 0 wght=650
+want 1000 normal 100 -> 0 wght=900
+want 1 normal 100 -> 0 wght=100
+want 700 italic 100 -> 0 wght=700 slant
+
+case a variable face of light weights is emboldened past its range
+face 100 500 normal 100 100
+want 700 normal 100 -> 0 wght=500 bold
+want 300 normal 100 -> 0 wght=300
+
+case a variable and a static face
+face 100 400 normal 100 100
+face 700 700 normal 100 100
+want 300 normal 100 -> 0 wght=300
+want 500 normal 100 -> 0 wght=400
+want 600 normal 100 -> 1
+want 800 normal 100 -> 1
+
+case italic and upright faces
+face 400 400 normal 100 100
+face 400 400 italic 100 100
+face 700 700 normal 100 100
+want 400 italic 100 -> 1
+want 700 italic 100 -> 1 bold
+want 700 normal 100 -> 2
+want 400 normal 100 -> 0
+
+case style before weight
+face 700 700 normal 100 100
+face 400 400 italic 100 100
+want 700 italic 100 -> 1 bold
+want 400 normal 100 -> 0
+
+case oblique stands in for italic, and italic for normal
+face 400 400 oblique:14:14 100 100
+want 400 italic 100 -> 0
+want 400 normal 100 -> 0
+
+case italic before oblique, oblique before upright
+face 400 400 normal 100 100
+face 400 400 oblique:14:14 100 100
+face 400 400 italic 100 100
+want 400 italic 100 -> 2
+want 400 normal 100 -> 0
+
+case only italic
+face 400 400 italic 100 100
+want 400 normal 100 -> 0
+want 700 normal 100 -> 0 bold
+
+case widths: narrower first for normal and narrow, wider first for wide
+face 400 400 normal 75 75
+face 400 400 normal 100 100
+face 400 400 normal 125 125
+want 400 normal 100 -> 1
+want 400 normal 75 -> 0
+want 400 normal 90 -> 0
+want 400 normal 50 -> 0
+want 400 normal 110 -> 2
+want 400 normal 200 -> 2
+
+case width before weight
+face 700 700 normal 100 100
+face 400 400 normal 75 75
+want 700 normal 75 -> 1 bold
+want 400 normal 100 -> 0
+
+case a width range
+face 400 400 normal 75 125
+want 400 normal 100 -> 0 wdth=100
+want 400 normal 62.5 -> 0 wdth=75
+want 400 normal 150 -> 0 wdth=125
+
+case the later of two alike faces
+face 400 400 normal 100 100
+face 400 400 normal 100 100
+want 400 normal 100 -> 1
+
+case overlapping ranges: the later
+face 100 900 normal 100 100
+face 400 700 normal 100 100
+want 500 normal 100 -> 1 wght=500
+want 800 normal 100 -> 0 wght=800

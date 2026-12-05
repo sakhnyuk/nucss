@@ -1,0 +1,38 @@
+Patch 10 of nucss's Taffy fork: branch fix/leaf-measure-content-box of the fork https://github.com/sakhnyuk/taffy.
+Apply in order with `git apply` (or `patch -p1`) to the published taffy 0.16.1 with patches 0001-0009.
+
+    Leaf: a size the node is given reaches the measure function as its content box
+
+    compute_leaf_layout passed known_dimensions (border-box sizes) to the measure function as they were, while the
+    available space it passes beside them, and the size the measure function returns, are content-box sizes. A text
+    in a stretched column item with horizontal padding was measured at its border box's width: one line where Chrome
+    wraps at the content box's width (two), so the item came out a line short and the text was drawn cut. The known
+    sizes now lose the padding, border and scrollbar gutter as the available space does.
+
+    Found in the showcase on the iOS simulator (a padded caption under a settings group showed one line ending in
+    "…"). Taffy fork branch fix/leaf-measure-content-box at 56a5540c (on fix/flex-basis-cross-size-keyword), fixture
+    flex_column_padded_text_wraps_in_content_box from gentest (Chrome for Testing 158.0.8127.107; 4 tests, failed
+    before). Taffy's suite passes in the default, all-features and nucss's feature sets except the
+    hand-written test patch 0007 already fails. nucss's conformance/css sizing/padded-text-wraps-in-content-box
+    becomes identical to Chrome.
+
+diff --git a/src/compute/leaf.rs b/src/compute/leaf.rs
+index 65675bb4..b39c87ee 100644
+--- a/src/compute/leaf.rs
++++ b/src/compute/leaf.rs
+@@ -134,10 +134,13 @@ where
+             }),
+     };
+ 
+-    // Measure node
++    // Measure node. The measure function sizes the content box: like the available space above, a size the node is
++    // given is passed without its padding, border and scrollbar gutter (a text in a padded box wraps at the content
++    // box's width; the result gets them back below).
+     let measured_size = measure_function(
+         match run_mode {
+-            RunMode::ComputeSize => known_dimensions,
++            RunMode::ComputeSize => known_dimensions
++                .zip_map(content_box_inset.sum_axes(), |known, inset| known.map(|size| f32_max(size - inset, 0.0))),
+             RunMode::PerformLayout => Size::NONE,
+             RunMode::PerformHiddenLayout => unreachable!(),
+         },

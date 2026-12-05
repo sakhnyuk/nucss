@@ -1,0 +1,122 @@
+/* The gallery's shell: the tabs, the page frame and the parts every page shares (../ui.tsx).
+
+   One stylesheet for the whole app: the gallery's screen (../CssDemoScreen.tsx) imports every file of this folder in
+   file name order, and the bundler plugin compiles them into one sheet. The layer order is declared here, first, for
+   all of them; it is Tailwind's (../tailwind.css), and the Overview's `base` and `components` layers take their places
+   in it. */
+@layer theme, base, components, utilities;
+
+/* The palette. Text takes the screen's ink, which follows the color scheme. */
+:root {
+  --blue: #5b8def;
+  --red: #e5484d;
+  --green: #30a46c;
+  --orange: #f76b15;
+  --purple: #8e4ec6;
+  --teal: #12a594;
+  --gray: #8b8d98;
+  --soft: rgb(120 120 128 / 16%);
+  --softer: rgb(120 120 128 / 8%);
+  --ink: light-dark(#000, #fff);
+}
+
+@layer components {
+  /* The screen: the tabs, then the scroll view taking the rest (its layout prop's flex: 1 needs a flex parent). */
+  /* min-height: 0 as on the web: a flex item's automatic minimum is its content, which would grow the screen to its
+     pages' height and leave nothing to scroll. */
+  .gallery { display: flex; flex-direction: column; min-height: 0; color: var(--ink); }
+  /* The pages scroll in a ScrollView with a class: a CSS scroll container taking the rest of the screen. */
+  .gallery-scroll { flex: 1; }
+
+  /* Fills: a tone and the default corner radius, which an r-* class replaces. */
+  .fill-blue { background-color: var(--blue); border-radius: 8px; }
+  .fill-red { background-color: var(--red); border-radius: 8px; }
+  .fill-green { background-color: var(--green); border-radius: 8px; }
+  .fill-orange { background-color: var(--orange); border-radius: 8px; }
+  .fill-purple { background-color: var(--purple); border-radius: 8px; }
+  .fill-teal { background-color: var(--teal); border-radius: 8px; }
+  .fill-gray { background-color: var(--gray); border-radius: 8px; }
+  .fill-soft { background-color: var(--soft); border-radius: 8px; }
+  .fill-softer { background-color: var(--softer); border-radius: 8px; }
+  .r-2 { border-radius: 2px; }
+  .r-3 { border-radius: 3px; }
+  .r-4 { border-radius: 4px; }
+  .r-5 { border-radius: 5px; }
+  .r-6 { border-radius: 6px; }
+  .r-10 { border-radius: 10px; }
+  .r-12 { border-radius: 12px; }
+  .r-14 { border-radius: 14px; }
+  .r-24 { border-radius: 24px; }
+
+  /* Text sizes and inks. */
+  .fs-11 { font-size: 11px; }
+  .fs-13 { font-size: 13px; }
+  .fs-14 { font-size: 14px; }
+  .fs-15 { font-size: 15px; }
+  .ink-white { color: white; }
+  .ink-gray { color: var(--gray); }
+  .ink-orange { color: var(--orange); }
+  .ink-blue { color: var(--blue); }
+
+  /* A text field: a light box in light mode, a dark one in dark mode. */
+  .field { background-color: light-dark(white, #2c2c2e); border-radius: 8px; }
+
+  /* The tab bar: buttons that wrap onto as many lines as the width needs. */
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+  .tab {
+    position: relative;
+    padding: 6px 12px;
+    border-radius: 14px;
+    background-color: var(--soft);
+    color: var(--blue);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .tab.current { background-color: var(--blue); color: white; }
+  .tab:active { top: 1px; }
+
+  /* A page: a column with breathing room, its sections spaced apart. */
+  .page {
+    display: flex;
+    flex-direction: column;
+    padding: 12px 16px 48px;
+  }
+  .intro { margin-bottom: 4px; font-size: 14px; color: var(--gray); }
+  .section {
+    display: flex;
+    flex-direction: column;
+    margin-top: 24px;
+  }
+  .section > .h { margin-bottom: 2px; font-size: 17px; font-weight: 600; }
+  .section > .note { margin-bottom: 10px; font-size: 13px; color: var(--gray); }
+  .code { margin: 2px 0 8px; font-size: 12px; color: var(--purple); }
+
+  /* A label inside a filled box: centered by the box (see .box). */
+  .label { margin: auto; color: white; font-size: 12px; font-weight: 500; }
+  .box {
+    display: flex;
+    min-height: 32px;
+  }
+
+  /* The shared button: pressing it dims it (paint only, so nothing moves). */
+  .button {
+    align-self: flex-start;
+    padding: 10px 14px;
+    margin-top: 12px;
+    color: white;
+    font-size: 15px;
+  }
+  .button:active { opacity: 0.7; }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .buttons > .button { margin-top: 0; }
+}

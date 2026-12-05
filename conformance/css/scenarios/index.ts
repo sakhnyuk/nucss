@@ -1,0 +1,17 @@
+import type { CssScenario } from '../types'
+import { block } from './block'
+import { cascade } from './cascade'
+import { flex } from './flex'
+import { grid } from './grid'
+import { position } from './position'
+import { sizing } from './sizing'
+import { container } from './container'
+import { values } from './values'
+import { scrollScenarios } from './scroll'
+import { selectors } from './selectors'
+import { stacking } from './stacking'
+import { contentsScenarios } from './contents'
+import { defaults, idiomsAsOurs } from './defaults'
+import { root } from './root'
+
+export const allScenarios: CssScenario[] = [...block, ...flex, ...grid, ...position, ...values, ...cascade, ...scrollScenarios, ...sizing, ...container, ...selectors, ...stacking, ...contentsScenarios, ...defaults, ...idiomsAsOurs, ...root]

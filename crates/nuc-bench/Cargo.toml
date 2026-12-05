@@ -1,0 +1,29 @@
+[package]
+name = "nuc-bench"
+description = "nucss's screenless bench: the harnesses' scenarios replayed in-process, timed by phase, checked against their expectations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The engine's timed phases and counters (crates/nucss-engine/src/trace.rs). Off by default, so a plain
+# workspace build never turns the engine's trace on; scripts/nuc-bench asks for it.
+trace = ["nucss-engine/trace", "dep:taffy"]
+
+[dependencies]
+nucss-engine = { path = "../nucss-engine" }
+css-compiler = { workspace = true, features = ["compiler"] }
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Rust symbol names for `nuc-bench demangle` (the profile's function names).
+rustc-demangle = "0.1"
+# The call log's layout inputs (`nuc-bench explain`, traced builds only).
+taffy = { workspace = true, optional = true }
+
+# Not the workspace lints: the engine's C contract is `unsafe` by nature.
+[lints.rust]
+unused_must_use = "deny"

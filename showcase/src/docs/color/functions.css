@@ -1,0 +1,3 @@
+.mix { background-color: color-mix(in oklch, #6366f1 60%, #fbbf24); }
+.lch { background-color: oklch(0.7 0.18 145); }
+.scheme { background-color: light-dark(#fde68a, #1e3a8a); }

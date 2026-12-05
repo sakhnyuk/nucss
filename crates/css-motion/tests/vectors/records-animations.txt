@@ -1,0 +1,16 @@
+animations 3
+animation 7 pop 450 100 -1 2 3 1 30 steps:4,2 1
+track 40 3
+frame 0 cubic:0.25,0.1,0.25,1 -
+frame 0.3 points:0,0;1,1 010000803e
+frame 1 steps:3,3 010000803f
+animation 8 поворот 1000 -250 2.5 1 1 0 0 cubic:0.25,0.1,0.25,1 2
+track 39 3
+frame 0 cubic:0.25,0.1,0.25,1 040000ffff
+frame 0.5 cubic:0.25,0.1,0.25,1 -
+frame 1 cubic:0.25,0.1,0.25,1 04ff8000ff
+track 49 2
+frame 0 cubic:0.25,0.1,0.25,1 0100008040
+frame 1 cubic:0.25,0.1,0.25,1 0a0000a04100002041
+animation 9 no-tracks 1000 0 0 3 2 0 0 cubic:0.25,0.1,0.25,1 0
+animations 0

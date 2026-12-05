@@ -1,0 +1,30 @@
+/* nuc-bench app test of the Material 3 roles on Android (bench/harness/material.harness.tsx): every role as a root
+   variable, read with getCSSVariable. */
+:root {
+  --nm-label: var(--label);
+  --nm-secondary-label: var(--secondary-label);
+  --nm-tertiary-label: var(--tertiary-label);
+  --nm-quaternary-label: var(--quaternary-label);
+  --nm-placeholder: var(--placeholder);
+  --nm-link: var(--link);
+  --nm-accent: var(--accent);
+  --nm-separator: var(--separator);
+  --nm-background: var(--background);
+  --nm-secondary-background: var(--secondary-background);
+  --nm-tertiary-background: var(--tertiary-background);
+  --nm-grouped-background: var(--grouped-background);
+  --nm-secondary-grouped-background: var(--secondary-grouped-background);
+  --nm-fill: var(--fill);
+  --nm-secondary-fill: var(--secondary-fill);
+  --nm-system-red: var(--system-red);
+  --nm-system-orange: var(--system-orange);
+  --nm-system-yellow: var(--system-yellow);
+  --nm-system-green: var(--system-green);
+  --nm-system-teal: var(--system-teal);
+  --nm-system-blue: var(--system-blue);
+  --nm-system-indigo: var(--system-indigo);
+  --nm-system-purple: var(--system-purple);
+  --nm-system-pink: var(--system-pink);
+  --nm-system-gray: var(--system-gray);
+  --nm-on-accent: var(--on-accent);
+}

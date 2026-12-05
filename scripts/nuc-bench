@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# nuc-bench: the engine's speed by stage and its frames' correctness in one run, no screen (docs/internals/BENCH.md).
+#
+#   scripts/nuc-bench [quick|full] [--json out.json] [--filter text] [--reps n] [--phases first|all|none] [--no-phases]
+#   scripts/nuc-bench compare base.json new.json
+#   scripts/nuc-bench verify          the replay gives every frame bit-equal to the harnesses' at export
+#   scripts/nuc-bench explain <scenario> <node label>
+#                                     every layout call and measurement of that node's subtree in the scenario's first
+#                                     layout, in order (a traced build; docs/internals/TAFFY-PERF.md)
+#   scripts/nuc-bench export          record the fixtures again (Chrome, the provider dylibs, nuc-css, Tailwind), then verify
+#   scripts/nuc-bench profile <scenario filter> [seconds]   Time Profiler on a release build: hottest functions
+#   scripts/nuc-bench app-ios <simulator UDID> [--json out.json] [--no-build]
+#                                     layer 2 on an iOS simulator: the app tests (UIKit's values against Chrome's,
+#                                     NitroUI's test harness, Debug), then the bench in a Release build of the bench
+#                                     app launched with -NucBench (React, NitroUI, the engine and UIKit, no screen needed)
+#   scripts/nuc-bench app-android <adb serial> [--json out.json] [--no-build] [--no-values] [--apk file] [--save-apk file]
+#                                     [--only <variant>/<cards>]
+#                                     layer 2 on an Android emulator or device: the app tests (Debug, NitroUI's harness;
+#                                     --no-values skips them), then the bench in a Release APK launched with the intent
+#                                     extra NucBench. --apk installs a saved APK instead of building one (its commit in
+#                                     <file>.sha, written by --save-apk); --only runs one case (`classes/1000`)
+#
+# A run is two builds of crates/nuc-bench: one without the engine's trace (every time in the tables comes from it)
+# and one with it (`--features trace`: the phase split, printed with what tracing itself costs). --no-phases skips
+# the traced half. Exit status 1 when a frame fails its check or the fixtures are older than their scenarios.
+#
+# NUC_BENCH_LOCK=<file>: a shared machine's measurement lock; the script waits while it exists before each build and
+# run, and the report warns if it appeared anyway.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+TRACED_TARGET="$ROOT/target/nuc-bench-trace"
+
+wait_lock() {
+  [[ -n "${NUC_BENCH_LOCK:-}" ]] || return 0
+  while [[ -e "$NUC_BENCH_LOCK" ]]; do
+    echo "nuc-bench: waiting for $NUC_BENCH_LOCK to go ($(head -1 "$NUC_BENCH_LOCK" 2>/dev/null))" >&2
+    sleep 20
+  done
+}
+
+build_plain() {
+  wait_lock
+  cargo build -q --release -p nuc-bench
+  # The engine without the feature has no trace code: none of its symbols are in the binary.
+  if nm -j target/release/nuc-bench | grep -q 'nucss_engine.*trace.*imp'; then
+    echo "nuc-bench: the untraced build has the engine's trace code (a feature leaked into it)" >&2
+    exit 2
+  fi
+}
+
+build_traced() {
+  wait_lock
+  CARGO_TARGET_DIR="$TRACED_TARGET" cargo build -q --release -p nuc-bench --features trace
+}
+
+case "${1:-quick}" in
+  compare)
+    shift
+    build_plain
+    exec target/release/nuc-bench compare "$@"
+    ;;
+  explain)
+    shift
+    build_traced
+    exec "$TRACED_TARGET/release/nuc-bench" explain "$@"
+    ;;
+  verify)
+    build_plain
+    exec target/release/nuc-bench verify
+    ;;
+  export)
+    wait_lock
+    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    conformance/build-providers.sh >/dev/null
+    cargo build -q -p nuc-css -p nuc-paint-dump
+    scripts/build-compiler-wasm.sh >/dev/null
+    bun conformance/bench/export.ts
+    build_plain
+    exec target/release/nuc-bench verify
+    ;;
+  app-ios)
+    shift
+    sim="${1:?simulator UDID (xcrun simctl create nuc-<name> …)}"
+    shift
+    json=""
+    build=1
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --json) json="$2"; shift 2 ;;
+        --no-build) build=0; shift ;;
+        *) echo "nuc-bench app-ios: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    wait_lock
+    [[ $build == 1 ]] && scripts/build-engine.sh >/dev/null
+    scripts/bench-setup.sh >/dev/null
+    cargo build -q -p nuc-css
+    bun conformance/bench/app-scenarios.ts
+    status=0
+    # 1. Values: the probe's tests in the Debug app (NitroUI's harness boots the simulator if needed).
+    scripts/bench-test.sh ios "$sim" -- $([[ $build == 1 ]] || echo --skip-build) || status=1
+    # The probe's tally of the Tailwind fixtures (written by tailwind.harness.tsx).
+    data="$(xcrun simctl get_app_container "$sim" com.sakhnyuk.nucss.bench data 2>/dev/null || true)"
+    [[ -n "$data" && -f "$data/Documents/nuc-bench-tailwind-native.json" ]] && cat "$data/Documents/nuc-bench-tailwind-native.json" && echo
+    # 2. Timings: the Release app (scripts/bench-device.sh's build), launched with -NucBench, until it writes its samples.
+    wait_lock
+    [[ $build == 1 ]] && scripts/bench-device.sh --simulator "$sim" css
+    bundle="local.nucss.bench-css"
+    data="$(xcrun simctl get_app_container "$sim" "$bundle" data)"
+    rm -f "$data/Documents/nuc-bench-app.json"
+    xcrun simctl terminate "$sim" "$bundle" 2>/dev/null || true
+    xcrun simctl launch "$sim" "$bundle" -NucBench 1 >/dev/null
+    for _ in $(seq 1 600); do
+      [[ -f "$data/Documents/nuc-bench-app.json" ]] && break
+      sleep 1
+    done
+    xcrun simctl terminate "$sim" "$bundle" 2>/dev/null || true
+    [[ -f "$data/Documents/nuc-bench-app.json" ]] || { echo "nuc-bench app-ios: the app wrote no results in 10 min" >&2; exit 1; }
+    model="$(xcrun simctl list devices | grep "$sim" | sed 's/ (.*//; s/^ *//')"
+    bun conformance/bench/app-run.ts "$data/Documents/nuc-bench-app.json" --mode app-ios-simulator \
+      --machine "$(sysctl -n hw.model), simulator $model" ${json:+--json "$json"}
+    exit "$status"
+    ;;
+  app-android)
+    shift
+    serial="${1:?adb serial (adb devices)}"
+    shift
+    json=""
+    build=1
+    check_values=1
+    apk=""
+    save=""
+    only=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --json) json="$2"; shift 2 ;;
+        --no-build) build=0; shift ;;
+        --no-values) check_values=0; shift ;;
+        --apk) apk="$2"; build=0; shift 2 ;;
+        --save-apk) save="$2"; shift 2 ;;
+        --only) only="$2"; shift 2 ;;
+        *) echo "nuc-bench app-android: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    APP="$ROOT/bench"
+    PKG=com.sakhnyuk.nucss.bench
+    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    source scripts/android-env.sh >/dev/null
+    a() { adb -s "$serial" "$@"; }
+    # The probe writes into the app's external files directory: `adb` reads it also from a Release (not debuggable) app.
+    files="/sdcard/Android/data/$PKG/files"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    status=0
+    if [[ -z "$apk" || $check_values == 1 ]]; then
+      wait_lock
+      [[ $build == 1 ]] && scripts/build-engine-android.sh >/dev/null
+      scripts/bench-setup.sh >/dev/null
+    fi
+    if [[ $check_values == 1 ]]; then
+      # 1. Values: the probe's tests in the Debug app (NitroUI's harness).
+      cargo build -q -p nuc-css
+      bun conformance/bench/app-scenarios.ts
+      scripts/bench-test.sh android "$serial" -- $([[ $build == 1 ]] || echo --skip-build) || status=1
+      a exec-out cat "$files/nuc-bench-tailwind-native.json" 2>/dev/null && echo
+    fi
+    # 2. Timings: a Release APK (R8, the app's debug key), launched with the extra NucBench, until it writes its samples.
+    if [[ -z "$apk" ]]; then
+      wait_lock
+      (cd "$APP" && ./node_modules/.bin/nitro-ui android --build-only --release --abi arm64-v8a) >"$tmp/build.log" 2>&1 \
+        || { tail -30 "$tmp/build.log"; exit 1; }
+      apk="$APP/android/app/build/outputs/apk/release/app-release.apk"
+      sha="$(git rev-parse HEAD)"
+      [[ -z "$(git status --porcelain -- crates packages bench)" ]] || sha="$sha-dirty"
+      if [[ -n "$save" ]]; then
+        cp "$apk" "$save"
+        echo "$sha" > "$save.sha"
+      fi
+    else
+      sha="$(cat "$apk.sha" 2>/dev/null || echo unknown)"
+    fi
+    # An engine built with its trace feature (NUC_ENGINE_FEATURES=trace) is slower: its times are another mode, which
+    # `compare` refuses to set against an untraced run.
+    mode=app-android
+    unzip -p "$apk" lib/arm64-v8a/libNitroUIRuntime.so > "$tmp/runtime.so"
+    # (The symbol list is read whole first: `grep -q` stopping early would fail the pipe under pipefail.)
+    symbols="$("$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-nm" -D --defined-only "$tmp/runtime.so")"
+    if grep -q ' nuc_trace_take_json$' <<<"$symbols"; then
+      mode=app-android-traced
+      echo "nuc-bench app-android: the APK's engine is built with its trace feature; its times are not comparable to an app's" >&2
+    fi
+    a install -r "$apk" >/dev/null
+    # What runs is what was built: the installed APK's runtime library (the engine is linked into it) and dex.
+    path="$(a shell pm path "$PKG" | sed -n 's/^package://p' | grep base.apk | tr -d '\r')"
+    a pull "$path" "$tmp/installed.apk" >/dev/null 2>&1
+    digest() { unzip -p "$1" "$2" | shasum -a 256 | cut -c1-12; }
+    for member in lib/arm64-v8a/libNitroUIRuntime.so classes.dex; do
+      [[ "$(digest "$apk" "$member")" == "$(digest "$tmp/installed.apk" "$member")" ]] \
+        || { echo "nuc-bench app-android: the installed $member is not the APK's" >&2; exit 1; }
+    done
+    echo "installed: libNitroUIRuntime.so $(digest "$apk" lib/arm64-v8a/libNitroUIRuntime.so), classes.dex $(digest "$apk" classes.dex), built from $sha"
+    activity="$(a shell cmd package resolve-activity --brief "$PKG" | tail -1 | tr -d '\r')"
+    a shell input keyevent KEYCODE_WAKEUP
+    a shell am force-stop "$PKG"
+    a shell rm -f "$files/nuc-bench-app.json"
+    a shell am start -n "$activity" --es NucBench 1 ${only:+--es NucBenchOnly "$only"} >/dev/null
+    for _ in $(seq 1 900); do
+      [[ "$(a shell "test -f $files/nuc-bench-app.json && echo yes" | tr -d '\r')" == yes ]] && break
+      sleep 1
+    done
+    a pull "$files/nuc-bench-app.json" "$tmp/app.json" >/dev/null 2>&1 \
+      || { a shell am force-stop "$PKG"; echo "nuc-bench app-android: the app wrote no results in 15 min" >&2; exit 1; }
+    a shell am force-stop "$PKG"
+    prop() { a shell getprop "$1" | tr -d '\r'; }
+    machine="$(prop ro.product.manufacturer) $(prop ro.product.model), Android $(prop ro.build.version.release)"
+    # How the app's code ran (ART: interpreted / JIT / compiled) and the device's heat, beside the numbers.
+    echo "dexopt: $(a shell dumpsys package dexopt | grep -A2 "\[$PKG\]" | grep -m1 -o 'status=[^]]*' | tr -d '\r')"
+    echo "thermal: $(a shell dumpsys thermalservice | grep -m1 'Thermal Status' | tr -d '\r')"
+    bun conformance/bench/app-run.ts "$tmp/app.json" --mode "$mode" --machine "$machine" --repository "$sha" \
+      ${json:+--json "$json"}
+    exit "$status"
+    ;;
+  profile)
+    shift
+    filter="${1:?scenario filter}"
+    seconds="${2:-10}"
+    build_plain
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+    wait_lock
+    # The scenario's build, first layout and operations again and again under the Time Profiler, stopped by the
+    # time limit; then its samples by self and inclusive time.
+    xcrun xctrace record --quiet --template 'Time Profiler' --time-limit "${seconds}s" --output "$out/run.trace" \
+      --launch -- "$ROOT/target/release/nuc-bench" quick --filter "$filter" --reps 1000000 \
+      --phases none >/dev/null 2>&1 || true
+    xcrun xctrace export --input "$out/run.trace" \
+      --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' >"$out/samples.xml"
+    exec bun "$ROOT/conformance/bench/profile.ts" "$out/samples.xml"
+    ;;
+esac
+
+mode=quick
+if [[ "${1:-}" == quick || "${1:-}" == full ]]; then
+  mode="$1"
+  shift
+fi
+json=""
+phases=first
+traced=1
+pass=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --json) json="$2"; shift 2 ;;
+    --phases) phases="$2"; shift 2 ;;
+    --no-phases) traced=0; shift ;;
+    *) pass+=("$1"); shift ;;
+  esac
+done
+
+bun conformance/bench/export.ts --check
+cargo build -q -p nuc-paint-dump
+build_plain
+[[ $traced == 1 ]] && build_traced
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+plain_json="${json:-$tmp/run.json}"
+wait_lock
+status=0
+target/release/nuc-bench "$mode" --phases none --json "$plain_json" ${pass[@]+"${pass[@]}"} || status=$?
+bun conformance/bench/check-values.ts "$plain_json" || status=1
+if [[ $traced == 1 && $phases != none ]]; then
+  wait_lock
+  traced_json="${json:+${json%.json}.trace.json}"
+  "$TRACED_TARGET/release/nuc-bench" "$mode" --phases-only --phases "$phases" --untraced "$plain_json" \
+    --json "${traced_json:-$tmp/trace.json}" ${pass[@]+"${pass[@]}"} || true
+fi
+exit "$status"

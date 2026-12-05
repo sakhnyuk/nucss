@@ -1,0 +1,16 @@
+/* The kit's icons (Lucide, src/assets/kit, ISC license): one class per icon naming its SVG as a mask. The Icon
+   component (icon.tsx) paints its box in the text color (`bg-current`) through the mask, as an icon font or an inline
+   SVG with `stroke="currentColor"` takes the color of its text on the web. The files are shipped by the bundler plugin
+   (docs/FONTS-AND-IMAGES.md "Images"); in a Debug app a new SVG shows after the app is built again. */
+.icon-check { mask-image: url("../assets/kit/check.svg"); }
+.icon-chevron-down { mask-image: url("../assets/kit/chevron-down.svg"); }
+.icon-chevron-right { mask-image: url("../assets/kit/chevron-right.svg"); }
+.icon-circle-alert { mask-image: url("../assets/kit/circle-alert.svg"); }
+.icon-circle-check { mask-image: url("../assets/kit/circle-check.svg"); }
+.icon-info { mask-image: url("../assets/kit/info.svg"); }
+.icon-loader { mask-image: url("../assets/kit/loader.svg"); }
+.icon-mail { mask-image: url("../assets/kit/mail.svg"); }
+.icon-minus { mask-image: url("../assets/kit/minus.svg"); }
+.icon-plus { mask-image: url("../assets/kit/plus.svg"); }
+.icon-search { mask-image: url("../assets/kit/search.svg"); }
+.icon-x { mask-image: url("../assets/kit/x.svg"); }

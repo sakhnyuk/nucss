@@ -1,0 +1,334 @@
+// Chrome's answers for the paint checks that the frame and value harnesses can't ask: motion timing under
+// a forced state, values in flight at a set time. Each check is a page, a probe in the page and the value the
+// engine's own test asserts (named beside it): a check that differs from its expectation fails the run.
+//
+//   cd conformance/css && bun paint-chrome.ts [--filter <name>]
+//
+// Chrome over the DevTools protocol (cdp.ts), 500 x 300, light, no reduced motion.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { Browser, type ForcedState, type Page } from './cdp'
+import { redExtent, underline } from './lines'
+import { pixelAt, readPng } from './png'
+
+interface Check {
+  name: string
+  /** Where the engine asserts the same value. */
+  engine: string
+  css: string
+  body: string
+  /** States forced on the elements a selector matches, before `probe`. */
+  force?: [string, ForcedState[]][]
+  /** A JavaScript expression (may be a promise) whose JSON value is compared with `expect`. */
+  probe: string
+  expect: unknown
+  /** `prefers-color-scheme: dark`. */
+  dark?: boolean
+  /**
+   * Pixels instead of `probe`: the element `selector`'s color at each point (CSS px from its top left), as
+   * `0xAARRGGBB` drawn over white; `expect` lists them. The same points are read from the app's views
+   * (bench/harness/paint.harness.tsx).
+   */
+  pixels?: { selector: string; points: [number, number][] }
+  /** The underline of a text of red lines under black glyphs: `[thickness, gap below the glyphs]` in px (`lines.ts`). */
+  lines?: { selector: string }
+  /** The height of what is drawn red in the element, px (`lines.ts` `redExtent`), within 2px of `expect`. */
+  red?: { selector: string }
+}
+
+const timing = (selector: string): string =>
+  `document.querySelector(${JSON.stringify(selector)}).getAnimations().map((a) => [a.animationName, a.effect.getTiming().duration])`
+
+const CHECKS: Check[] = [
+  {
+    name: 'state-var/animation-duration',
+    engine: 'crates/nucss-engine/tests/motion.rs an_animation_duration_from_a_state_rules_custom_property_follows_the_state',
+    css: `@keyframes enter { from { opacity: 0 } }
+.a:active { --d: 75ms; } .a { animation: enter var(--d, 150ms) infinite; }
+.card { animation: enter var(--d, 150ms) infinite; }`,
+    body: '<div class="a">a</div><div class="card">card</div>',
+    probe: `[${timing('.a')}, ${timing('.card')}]`,
+    expect: [[['enter', 150]], [['enter', 150]]],
+  },
+  {
+    name: 'state-var/animation-duration-pressed',
+    engine: 'crates/nucss-engine/tests/motion.rs an_animation_duration_from_a_state_rules_custom_property_follows_the_state',
+    css: `@keyframes enter { from { opacity: 0 } }
+.a:active { --d: 75ms; } .a { animation: enter var(--d, 150ms) infinite; }
+.card { animation: enter var(--d, 150ms) infinite; }`,
+    body: '<div class="a">a</div><div class="card">card</div>',
+    force: [['.a', ['active']]],
+    probe: `[${timing('.a')}, ${timing('.card')}]`,
+    expect: [[['enter', 75]], [['enter', 150]]],
+  },
+  {
+    name: 'state-var/layout',
+    engine: 'crates/nucss-engine/tests/css.rs a_state_rules_custom_property_is_laid_out',
+    css: `.btn { padding: var(--lift, 2px); } .btn:active { --lift: 6px; }
+.bar { height: 4px; width: var(--w, 10px); } .card:active { --w: 90px; }`,
+    body: '<div class="btn"></div><div class="card"><div class="bar"></div></div>',
+    force: [['.btn', ['active']], ['.card', ['active']]],
+    probe: `[getComputedStyle(document.querySelector('.btn')).paddingTop, document.querySelector('.bar').getBoundingClientRect().width]`,
+    expect: ['6px', 90],
+  },
+  {
+    name: 'light-dark/element-scheme',
+    engine: 'crates/nucss-engine/tests/paint.rs light_dark_follows_the_elements_color_scheme',
+    css: `.ld { color-scheme: dark; background-color: light-dark(#ffffff, #000000); --ink: light-dark(#ff0000, #0000ff); }
+.c { background-color: light-dark(#ffffff, #000000); }
+.v { background-color: var(--ink); }
+.l { color-scheme: light; background-color: light-dark(#ffffff, #000000); }
+.lv { color-scheme: light; background-color: var(--ink); }
+.m { background-color: #00ff00; } @media (prefers-color-scheme: dark) { .m { background-color: #ff00ff; } }
+.both { color-scheme: light dark; background-color: light-dark(#ffffff, #000000); }`,
+    body: '<div class="ld"><div class="c"></div><div class="v"></div><div class="l"></div><div class="lv"></div><div class="m"></div><div class="both"></div></div>',
+    probe: `['.ld', '.c', '.v', '.l', '.lv', '.m', '.both'].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor)`,
+    expect: ['rgb(0, 0, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 255)', 'rgb(255, 255, 255)', 'rgb(255, 0, 0)', 'rgb(0, 255, 0)', 'rgb(255, 255, 255)'],
+  },
+  {
+    name: 'light-dark/element-scheme-dark-app',
+    engine: 'crates/nucss-engine/tests/paint.rs light_dark_follows_the_elements_color_scheme',
+    dark: true,
+    css: `.ld { color-scheme: dark; background-color: light-dark(#ffffff, #000000); }
+.l { color-scheme: light; background-color: light-dark(#ffffff, #000000); }
+.m { background-color: #00ff00; } @media (prefers-color-scheme: dark) { .m { background-color: #ff00ff; } }
+.both { color-scheme: light dark; background-color: light-dark(#ffffff, #000000); }`,
+    body: '<div class="ld"><div class="l"></div><div class="m"></div><div class="both"></div></div>',
+    probe: `['.ld', '.l', '.m', '.both'].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor)`,
+    expect: ['rgb(0, 0, 0)', 'rgb(255, 255, 255)', 'rgb(255, 0, 255)', 'rgb(0, 0, 0)'],
+  },
+  {
+    name: 'text-field/devolved-box',
+    engine: 'crates/nucss-engine/tests/paint.rs a_text_field_takes_the_authors_box; bench/harness/paint.harness.tsx',
+    css: `.np-input { width: 300px; height: 44px; border-radius: 6px; border: 2px solid rgb(239, 68, 68); background-color: rgb(254, 240, 138); padding: 0 12px; }`,
+    body: '<input class="np-input" placeholder="x">',
+    probe: `(() => { const s = getComputedStyle(document.querySelector('input')); return [s.backgroundColor, s.borderTopWidth, s.borderLeftWidth, s.borderTopColor, s.borderTopLeftRadius, s.borderBottomRightRadius, s.appearance] })()`,
+    expect: ['rgb(254, 240, 138)', '2px', '2px', 'rgb(239, 68, 68)', '6px', '6px', 'auto'],
+  },
+  {
+    name: 'interpolate-size/height-to-auto',
+    engine: 'crates/nucss-engine/tests/motion.rs a_height_transitions_to_auto_with_allow_keywords',
+    css: `.g { interpolate-size: allow-keywords; transition: height 1s linear; height: 0; overflow: hidden; }
+.g.open { height: auto; } .c { height: 100px; } .c.big { height: 200px; }`,
+    body: '<div class="g"><div class="c"></div></div>',
+    // The transition starts, is held at 500 ms, then 750 ms after the content grew to 200 px.
+    probe: `(async () => {
+      const g = document.querySelector('.g'), c = document.querySelector('.c')
+      g.getBoundingClientRect()
+      g.classList.add('open')
+      const at = (ms) => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms } return g.getBoundingClientRect().height }
+      const half = at(500)
+      c.classList.add('big')
+      const late = at(750)
+      return [half, late]
+    })()`,
+    expect: [50, 150],
+  },
+  {
+    name: 'interpolate-size/numeric-only-jumps',
+    engine: 'crates/nucss-engine/tests/motion.rs without_allow_keywords_auto_jumps',
+    css: `.k { transition: height 1s linear; height: 0; overflow: hidden; } .k.open { height: auto; } .c { height: 100px; }`,
+    body: '<div class="k"><div class="c"></div></div>',
+    probe: `(() => { const k = document.querySelector('.k'); k.getBoundingClientRect(); k.classList.add('open'); return [document.getAnimations().length, k.getBoundingClientRect().height] })()`,
+    expect: [0, 100],
+  },
+  {
+    name: 'interpolate-size/height-to-auto-in-auto-parent',
+    engine: 'crates/nucss-engine/tests/motion.rs a_height_transitions_to_auto_inside_a_block_parent_without_a_height (and _flex_column_, _nested_twice)',
+    css: `.g { interpolate-size: allow-keywords; transition: height 1s linear; height: 0; overflow: hidden; }
+.g.open { height: auto; } .c { height: 100px; } .block { display: block; } .flex { display: flex; flex-direction: column; }
+.row { display: flex; align-items: flex-start; }`,
+    // Each box inside wrappers without a height: a block, a flex column, a block in a flex column, a flex row in a block.
+    body: `<div class="block"><div class="g"><div class="c"></div></div></div>
+<div class="flex"><div class="g"><div class="c"></div></div></div>
+<div class="block"><div class="flex"><div class="g"><div class="c"></div></div></div></div>
+<div class="row"><div class="block"><div class="g"><div class="c"></div></div></div></div>`,
+    // The height of each box and of its parent at 0, 250, 500, 750 and 1000 ms of an opening, then of a closing.
+    probe: `(() => {
+      const gs = [...document.querySelectorAll('.g')]
+      const sample = () => [0, 250, 500, 750, 1000].map((ms) => {
+        for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms }
+        return gs.map((g) => [g.getBoundingClientRect().height, g.parentElement.getBoundingClientRect().height])
+      })
+      gs.forEach((g) => g.getBoundingClientRect())
+      gs.forEach((g) => g.classList.add('open'))
+      const opening = sample()
+      for (const a of document.getAnimations()) a.finish()
+      gs.forEach((g) => g.getBoundingClientRect())
+      gs.forEach((g) => g.classList.remove('open'))
+      const closing = sample()
+      return [opening, closing]
+    })()`,
+    expect: [
+      [0, 25, 50, 75, 100].map((h) => [[h, h], [h, h], [h, h], [h, h]]),
+      [100, 75, 50, 25, 0].map((h) => [[h, h], [h, h], [h, h], [h, h]]),
+    ],
+  },
+  {
+    name: 'calc-size/in-auto-parent',
+    engine: 'crates/nucss-engine/tests/motion.rs calc_size_in_a_parent_without_a_height',
+    css: `.half { height: calc-size(auto, size / 2); } .pct { height: calc-size(auto, size + 10%); } .p { height: 50%; } .c { height: 100px; }`,
+    body: '<div><div class="half"><div class="c"></div></div></div><div><div class="pct"><div class="c"></div></div></div><div><div class="p"><div class="c"></div></div></div>',
+    // [the box's height, its parent's, the computed height]
+    probe: `['.half', '.pct', '.p'].map((s) => { const e = document.querySelector(s); return [e.getBoundingClientRect().height, e.parentElement.getBoundingClientRect().height, getComputedStyle(e).height] })`,
+    expect: [[50, 50, '50px'], [100, 100, '100px'], [100, 100, '100px']],
+  },
+  {
+    name: 'calc-size/static',
+    engine: 'crates/nucss-engine/tests/motion.rs calc_size_of_auto_and_fit_content',
+    css: `.s { height: calc-size(auto, size + 10px); } .c { height: 100px; width: 30px; }
+.w { width: calc-size(fit-content, size * 2 + 4px); height: 10px; }
+.h { height: calc-size(calc-size(auto, size / 2), size + 1px); }`,
+    body: '<div class="s"><div class="c"></div></div><div class="w"><div class="c"></div></div><div class="h"><div class="c"></div></div>',
+    probe: `[document.querySelector('.s').getBoundingClientRect().height, document.querySelector('.w').getBoundingClientRect().width, document.querySelector('.h').getBoundingClientRect().height]`,
+    expect: [110, 64, 51],
+  },
+  {
+    name: 'interpolate-size/key-frames',
+    engine: 'crates/nucss-engine/tests/motion.rs key_frames_from_a_length_to_auto',
+    css: `@keyframes open { from { height: 0; } }
+.g { interpolate-size: allow-keywords; overflow: hidden; } .g.run { animation: open 1s linear; } .c { height: 100px; }`,
+    body: '<div class="g"><div class="c"></div></div>',
+    probe: `(() => { const g = document.querySelector('.g'); g.classList.add('run'); for (const a of document.getAnimations()) { a.pause(); a.currentTime = 500 } return g.getBoundingClientRect().height })()`,
+    expect: 50,
+  },
+  {
+    name: 'images/mask-icon',
+    engine: 'bench/harness/paint.harness.tsx (the kit\'s icon: bg-current mask-[url(check.svg)])',
+    // A mask image is fetched in CORS mode, which a file URL fails: the same SVG as a data: URL here.
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8').replaceAll(
+      'url("../src/gallery/css/check.svg")',
+      `url("data:image/svg+xml;base64,${readFileSync(resolve(import.meta.dir, '../../bench/src/gallery/css/check.svg')).toString('base64')}")`,
+    ),
+    body: '<div class="np-icon-big"></div>',
+    pixels: { selector: '.np-icon-big', points: [[24, 45], [38, 30], [5, 5], [60, 60]] },
+    expect: [0xffff0000, 0xffff0000, 0xffffffff, 0xffffffff],
+  },
+  {
+    name: 'images/background-data-svg-repeated',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-bg"></div>',
+    pixels: { selector: '.np-bg', points: [[6, 6], [1, 1], [18, 6], [6, 18], [11, 11]] },
+    expect: [0xffff9f0a, 0xffffffff, 0xffff9f0a, 0xffff9f0a, 0xffffffff],
+  },
+  {
+    name: 'overflow/clip-padding-box',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-clip"><div class="np-clip-child"></div></div>',
+    // (5, 5): between the inner arc (r 12) and the outer one (r 16): the border's. (30, 20): the child.
+    pixels: { selector: '.np-clip', points: [[5, 5], [30, 20], [2, 20]] },
+    expect: [0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'overflow/clip-padding-box-sides',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-clip np-sides"><div class="np-clip-child"></div></div>',
+    pixels: { selector: '.np-clip', points: [[5, 5], [30, 20], [30, 48]] },
+    expect: [0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'decoration/thickness-and-offset',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<span class="np-deco" style="display:inline-block">mmmm</span>',
+    // [the underline's thickness, its top below the glyphs' bottom (the baseline of "mmmm")], px.
+    lines: { selector: '.np-deco' },
+    probe: '',
+    expect: [3, 4],
+  },
+  {
+    name: 'placeholder/color-and-size',
+    engine: 'crates/nucss-engine/tests/paint.rs a_placeholder_is_a_record_of_the_parts_styles; bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<input class="np-field" placeholder="Search">',
+    probe: `(() => { const s = getComputedStyle(document.querySelector('input'), '::placeholder'); return [s.color, s.fontSize] })()`,
+    expect: ['rgb(255, 0, 0)', '20px'],
+  },
+  {
+    name: 'placeholder/drawn-red-at-its-size',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<input class="np-field" placeholder="Search" style="border:0;padding:0;outline:0">',
+    // The height of the red glyphs ("Search": S and h): 20px text, not the field's 14px. Compared within 2px.
+    red: { selector: 'input' },
+    probe: '',
+    expect: 15,
+  },
+  {
+    name: 'light-dark/system-color-by-element-scheme',
+    engine: 'bench/harness/paint.harness.tsx (a role color in a forced-dark box)',
+    css: `.d { color-scheme: dark; background-color: Canvas; } .l { color-scheme: light; background-color: Canvas; }`,
+    body: '<div class="d"></div><div class="l"></div>',
+    probe: `['.d', '.l'].map((s) => getComputedStyle(document.querySelector(s)).backgroundColor)`,
+    expect: ['rgb(18, 18, 18)', 'rgb(255, 255, 255)'],
+  },
+]
+
+async function run(page: Page, check: Check): Promise<unknown> {
+  // `url()`s of the stylesheet resolve against bench/harness/ (file URLs: the page is set with a base).
+  const base = `<base href="file://${resolve(import.meta.dir, '../../bench/harness')}/">`
+  await page.setContent(`<!doctype html><html><head>${base}<style>${check.css}</style></head><body style="margin:0;background:#fff">${check.body}</body></html>`)
+  if (check.red !== undefined) {
+    const box = await page.evaluate<{ x: number; y: number; width: number; height: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(check.red.selector)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`,
+    )
+    const shot = readPng(await page.screenshot(box))
+    return redExtent((x, y) => pixelAt(shot, x, y), box.width, box.height, 1)
+  }
+  if (check.lines !== undefined) {
+    const box = await page.evaluate<{ x: number; y: number; width: number; height: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(check.lines.selector)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height + 10 } })()`,
+    )
+    const shot = readPng(await page.screenshot(box))
+    return underline((x, y) => pixelAt(shot, x, y), box.width, box.height, 1)
+  }
+  if (check.pixels !== undefined) {
+    const { selector, points } = check.pixels
+    // Images load asynchronously.
+    await page.evaluate('new Promise((done) => setTimeout(done, 300))')
+    const box = await page.evaluate<{ x: number; y: number; width: number; height: number }>(
+      `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`,
+    )
+    const shot = readPng(await page.screenshot(box))
+    return points.map(([x, y]) => pixelAt(shot, x, y))
+  }
+  if (check.force !== undefined) {
+    await page.forceStates(check.force)
+    await page.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
+  }
+  return page.evaluate(check.probe)
+}
+
+/** Two `0xAARRGGBB` pixels within 16 of 255 per channel (anti-aliasing, color management). */
+function samePixel(a: number, b: number): boolean {
+  return [24, 16, 8, 0].every((s) => Math.abs(((a >>> s) & 0xff) - ((b >>> s) & 0xff)) <= 16)
+}
+
+const filter = process.argv.includes('--filter') ? process.argv[process.argv.indexOf('--filter') + 1] : undefined
+const browser = await Browser.launch()
+let failed = 0
+try {
+  console.log(await browser.version())
+  for (const check of CHECKS) {
+    if (filter !== undefined && !check.name.includes(filter)) continue
+    const page = await browser.newPage({ width: 500, height: 300, dark: check.dark })
+    try {
+      const got = await run(page, check)
+      const same = check.red !== undefined
+        ? Math.abs((got as number) - (check.expect as number)) <= 2
+        : check.pixels !== undefined
+        ? (got as number[]).every((c, i) => samePixel(c, (check.expect as number[])[i]!))
+        : JSON.stringify(got) === JSON.stringify(check.expect)
+      if (!same) failed++
+      console.log(`${same ? 'same   ' : 'DIFFERS'} ${check.name}: ${check.pixels !== undefined ? (got as number[]).map((c) => c.toString(16)).join(' ') : JSON.stringify(got)}${same ? '' : ` (engine: ${JSON.stringify(check.expect)}, ${check.engine})`}`)
+    } finally {
+      await page.close()
+    }
+  }
+} finally {
+  await browser.close()
+}
+process.exit(failed === 0 ? 0 : 1)

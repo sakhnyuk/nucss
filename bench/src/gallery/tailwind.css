@@ -1,0 +1,9 @@
+/* The gallery's Tailwind page (pages/TailwindPage.tsx): Tailwind CSS 4 through @nucss/tailwind. Tailwind's
+   own compiler writes the CSS of the classes it finds in the page's source, at build time and again whenever the
+   page is saved; nothing of it is committed.
+
+   `source(none)` and `@source`: only the Tailwind page is scanned. The other pages of the gallery are plain CSS with
+   class names of their own, some of which are also names of Tailwind utilities (`grid`, `hidden`); an app written
+   with Tailwind leaves the scan to Tailwind's automatic detection and writes just the import. */
+@import "@nucss/tailwind" source(none);
+@source "./pages/TailwindPage.tsx";

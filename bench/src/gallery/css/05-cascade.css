@@ -1,0 +1,56 @@
+/* Page 5, Cascade: which declaration wins. Every case sets `width` on one bar more than once; the bar's width is the
+   winner. Its own layers (after Tailwind's four in 00-gallery.css's order): cs-low, then cs-high. */
+@layer cs-low, cs-high;
+
+@layer components {
+  .cs-bar { height: 26px; display: flex; padding-left: 8px; }
+  .cs-bar > .label { margin: auto 0; }
+  .cs-ruler { height: 4px; margin: 3px 0 0; }
+  .cs-parent { padding: 8px; }
+}
+
+/* 1. Specificity: two classes beat one, wherever they are. */
+.cs-spec.cs-spec2 { width: 200px; }
+.cs-spec { width: 90px; }
+
+/* 2. Source order: equal specificity, the later one wins. */
+.cs-order { width: 90px; }
+.cs-order.cs-order2 { width: 120px; }
+.cs-order.cs-order2 { width: 170px; }
+
+/* 3. Layers: a later layer beats an earlier one, whatever the specificity. */
+@layer cs-high { .cs-layer { width: 130px; } }
+@layer cs-low { .cs-layer.cs-layer2.cs-layer3 { width: 280px; } }
+
+/* 4. Unlayered beats every layer. */
+@layer cs-high { .cs-unl.cs-unl2 { width: 280px; } }
+.cs-unl { width: 150px; }
+
+/* 5. !important beats normal declarations, and among important ones the layer order flips: the earliest wins. */
+@layer cs-low { .cs-imp { width: 60px !important; } }
+@layer cs-high { .cs-imp { width: 180px !important; } }
+.cs-imp.cs-imp2 { width: 280px; }
+
+/* 6. :where() has zero specificity: a single class beats it. */
+.cs-where { width: 110px; }
+:where(.cs-where.cs-where2) { width: 280px; }
+
+/* 7. :is() takes its most specific argument's specificity (three classes here). */
+:is(.cs-is, .cs-x.cs-y.cs-z) { width: 220px; }
+.cs-is.cs-is2 { width: 100px; }
+
+/* 8. The layout prop is the inline style: it beats every rule (the bar sets layout={{ width: 90 }}). */
+.cs-inline.cs-inline.cs-inline { width: 280px; }
+
+/* 9. Custom properties inherit down the tree; var() falls back when there is none. */
+.cs-vars { --cs-w: 180px; }
+.cs-from-var { width: var(--cs-w, 40px); }
+
+/* 10. A registered property with inherits: false does not reach the children: they get its initial value. */
+@property --cs-local {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 30px;
+}
+.cs-vars { --cs-local: 240px; }
+.cs-from-local { width: var(--cs-local); }

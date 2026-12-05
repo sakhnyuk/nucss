@@ -1,0 +1,111 @@
+/* Page 10, Painting: everything a box and a text look like, from CSS only. No `style` prop and no text props on this
+   page: what CSS doesn't declare stays as NitroUI draws it. */
+@layer components {
+  .pt-page {
+    --pt-ink: light-dark(#1c1c1e, #f2f2f7);
+    --pt-muted: light-dark(#6e6e73, #98989f);
+    --pt-card: light-dark(#ffffff, #1c1c1e);
+    --pt-line: light-dark(#d1d1d6, #3a3a3c);
+    --pt-accent: #5b8def;
+    color: var(--pt-ink);
+  }
+  .pt-page .pt-note { color: var(--pt-muted); font-size: 13px; }
+  .pt-h { font-size: 17px; font-weight: 600; }
+
+  .pt-row { display: flex; flex-wrap: wrap; gap: 12px; }
+  .pt-tile {
+    display: flex;
+    width: 96px;
+    height: 72px;
+    border-radius: 12px;
+  }
+  .pt-tile > .pt-cap { margin: auto; font-size: 12px; font-weight: 500; color: white; }
+  /* On a light fill the caption is dark; on a box without a fill, the page's text color. */
+  .pt-tile.on-light > .pt-cap { color: #1c1c1e; }
+  .pt-tile.ink > .pt-cap { color: var(--pt-ink); }
+  .pt-scheme > .pt-cap { color: light-dark(#1c1c1e, white); }
+
+  /* Backgrounds. */
+  .pt-solid { background-color: var(--pt-accent); }
+  .pt-alpha { background-color: rgb(91 141 239 / 40%); }
+  .pt-linear { background-image: linear-gradient(135deg, #f76b15, #e5484d 50%, #8e4ec6); }
+  .pt-radial { background-image: radial-gradient(circle at 30% 30%, #ffd60a, #30a46c); }
+  .pt-conic { background-image: conic-gradient(from 90deg, #5b8def, #12a594, #ffd60a, #e5484d, #5b8def); }
+  .pt-stripes {
+    background-color: #12a594;
+    background-image: repeating-linear-gradient(45deg, rgb(255 255 255 / 25%) 0 8px, transparent 8px 16px);
+  }
+  .pt-mix { background-color: color-mix(in oklch, #5b8def 50%, #e5484d); }
+  .pt-scheme { background-color: light-dark(#ffd60a, #8e4ec6); }
+
+  /* Borders and corners. */
+  .pt-border { border: 3px solid var(--pt-accent); }
+  .pt-sides {
+    border-style: solid;
+    border-width: 2px 6px 10px 4px;
+    border-color: #e5484d #30a46c #5b8def #f76b15;
+    border-radius: 0;
+  }
+  .pt-dashed { border: 3px dashed #8e4ec6; }
+  .pt-dotted { border: 4px dotted #12a594; }
+  .pt-double { border: 6px double #f76b15; }
+  .pt-pill { border-radius: 50%; background-color: #30a46c; }
+  .pt-ellipse { border-radius: 40px / 20px; background-color: #f76b15; }
+  .pt-corners { border-radius: 0 24px 0 24px; background-color: #8e4ec6; }
+  .pt-outline { outline: 3px solid #e5484d; outline-offset: 4px; background-color: var(--pt-card); }
+
+  /* Shadows. */
+  .pt-shadows { padding: 8px 0 16px; }
+  .pt-card { background-color: var(--pt-card); }
+  .pt-shadow { box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
+  .pt-shadow-2 { box-shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 12px 24px -6px rgb(91 141 239 / 60%); }
+  .pt-inset { box-shadow: inset 0 0 0 4px #5b8def, inset 0 6px 12px rgb(0 0 0 / 30%); }
+  .pt-glow { box-shadow: 0 0 16px 4px rgb(255 214 10 / 80%); background-color: #ffd60a; }
+
+  /* Text. The page root sets `color`; texts inherit it, and a card can set its own for everything inside. */
+  .pt-texts { display: flex; flex-direction: column; gap: 8px; }
+  .pt-big { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+  .pt-serif { font-family: Georgia, serif; font-size: 18px; font-style: italic; }
+  .pt-upper { text-transform: uppercase; letter-spacing: 2px; font-size: 13px; font-weight: 600; }
+  .pt-under { text-decoration: underline; text-decoration-color: #e5484d; }
+  .pt-strike { text-decoration: line-through; color: var(--pt-muted); }
+  .pt-tall { line-height: 28px; }
+  .pt-colored { color: #e5484d; }
+  .pt-center { text-align: center; }
+  .pt-right { text-align: right; }
+  .pt-inherit-card {
+    padding: 12px;
+    border-radius: 12px;
+    background-color: #5b8def;
+    color: white;
+  }
+  .pt-inherit-card .pt-small { font-size: 12px; opacity: 0.8; }
+
+  /* Effects. */
+  .pt-faded { opacity: 0.4; background-color: var(--pt-accent); }
+  .pt-rotated { transform: rotate(-8deg); background-color: #30a46c; }
+  .pt-scaled { transform: scale(0.8); background-color: #f76b15; }
+  .pt-skewed { transform: skewX(-12deg); background-color: #8e4ec6; }
+
+  /* States paint too: :active swaps colors on a press. */
+  .pt-press {
+    display: flex;
+    height: 56px;
+    border-radius: 14px;
+    background-color: var(--pt-accent);
+    box-shadow: 0 6px 0 #3a5fb0;
+  }
+  .pt-press:active { background-color: #3a5fb0; box-shadow: 0 2px 0 #3a5fb0; top: 4px; position: relative; }
+  .pt-press > .pt-cap { margin: auto; color: white; font-weight: 600; }
+
+  /* Images: an SVG shipped with the app as a mask (an icon in the text's color, shadcn's bg-current mask-[url(…)]),
+     a data: SVG as a repeated background. */
+  .pt-icons { display: flex; flex-direction: row; gap: 12px; align-items: center; }
+  .pt-icon { width: 24px; height: 24px; background-color: currentColor; mask: url("./check.svg") center / contain no-repeat; }
+  .pt-icon.big { width: 48px; height: 48px; }
+  .pt-icon.blue { color: #0a84ff; }
+  .pt-icon.green { color: #30d158; }
+  .pt-dots {
+    background: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%3E%3Ccircle%20cx='6'%20cy='6'%20r='3'%20fill='%23ff9f0a'/%3E%3C/svg%3E") 0 0 / 12px 12px repeat, #fff4e0;
+  }
+}

@@ -1,0 +1,121 @@
+# App size
+
+What nucss adds to an app and to `node_modules`, where the bytes are, and which build settings keep them down. For
+contributors who change the build or add a dependency.
+
+In short: an iPhone app with nucss is about 2.5 MB larger than the same app with NitroUI's default layout provider
+(stripped arm64 binary), and an Android APK about 2.3 MB larger. The three npm packages are 9.7 MB packed.
+
+## How to measure
+
+| Tool | What it gives |
+|---|---|
+| `scripts/app-size.sh <out> ios android wasm` | The bench app built in Release once per layout provider, sizes in `<out>/sizes.txt`. |
+| `scripts/size-breakdown.py <link map>` | Every live symbol of the iOS binary by owner: Rust by crate, nucss's Swift and C++, NitroUI, Hermes. |
+| `scripts/release/pack.sh` | The three npm packages packed, sizes in `dist/npm/sizes.json`. |
+
+- `ios` is an unsigned device build (arm64) and a copy of its binary stripped as an archive strips it. **The
+  stripped binary is the number users get**, before the App Store's encryption. A plain `xcodebuild build` does not
+  strip: about 11 MB of its `__LINKEDIT` is the symbol table.
+- `android` is the arm64-v8a Release APK. The engine is linked into NitroUI's `libNitroUIRuntime.so`.
+- `wasm` is the CSS compiler, `nuc_css.wasm`. Authors download it; it is not in an app.
+- For the nucss builds the report prints the sha256 of the engine it measured, so two builds that should differ can
+  be told apart.
+
+## What nucss adds to an app
+
+Release builds, bytes, at NitroUI `15814d51d052`. The app is NitroUI's example app with the nucss gallery wired in:
+its own screens are in every provider's build, so the differences between providers carry over to another app and
+the absolute sizes do not. The engine measured here has no font files, no text with nested runs and no scroll box,
+which the tarballs below include. `scripts/app-size.sh` gives the numbers of the current tree.
+
+| | nucss | Starlight (NitroUI's default) | Yoga | nucss over Starlight |
+|---|---|---|---|---|
+| iPhone arm64 binary, stripped | 15,020,744 | 12,491,592 | 12,409,776 | +2,529,152 |
+| iPhone `.app` zipped, stripped binary | 5,745,071 | | | |
+| Android arm64-v8a APK | 31,266,016 | 28,945,676 | 28,847,376 | +2,320,340 |
+
+Outside an app: `nuc_css.wasm` is 1,363,193 bytes (436,265 with gzip -9).
+
+The App Store's download size is not measured: it needs a signed build. It is larger than the zipped app, because
+the App Store's encryption makes `__TEXT` incompressible.
+
+### Where the bytes are
+
+The stripped iPhone binary by owner, from the link map:
+
+| Owner | Bytes |
+|---|---|
+| NitroUI and its dependencies | 7,606,936 |
+| Hermes | 3,753,624 |
+| nucss's Rust | 1,832,734 |
+| nucss's Swift and C++ (painter, bridges, Nitro's generated code) | 727,206 |
+
+The provider that nucss replaces is 127,650 bytes in the Starlight app and 57,032 in the Yoga app.
+
+nucss's Rust by crate. Generic code is counted where its type comes from, so the code of std's `Vec<Style>` is
+"std":
+
+| Crate | Bytes | What it is |
+|---|---|---|
+| std / core / alloc | 643,924 | Collections, formatting, float parsing; about 156,000 is the backtrace printer that the panic machinery links. |
+| css_compiler | 403,772 | The value grammar of every property, which `var()` substitution needs, and color math. No stylesheet parser. |
+| nucss_engine | 207,600 | The provider, cascade glue, motion layout. |
+| taffy | 171,705 | Layout. Grid track sizing alone is 58 KB. |
+| css_schema | 117,403 | Style codes, property tables, stylesheet deserialization. |
+| css_paint | 100,802 | Computed visual values, paint records. |
+| postcard + serde | 65,235 | The compiled stylesheet's reader. |
+| css_match, css_motion, css_vars, css_values, smallvec | 121,677 | |
+
+The gap to Starlight is code that runs, not dead weight: the engine and the value grammar. The pieces that are not
+needed at run time are each small ([Known savings not taken](#known-savings-not-taken)).
+
+## The npm tarballs
+
+`scripts/release/tarballs.test.ts` checks what each tarball holds: the listing, every slice's architecture, no
+debug information, no test files, no path of the build machine, and a size under 15 MB.
+
+| Tarball | Packed | Unpacked | What is in it |
+|---|---|---|---|
+| `@nucss/layout` | 8.90 MB | 29.43 MB | The engine: iOS device arm64 5.13 MB, iOS simulator arm64 + x86_64 10.48 MB, Android arm64-v8a 6.51 MB, Android x86_64 7.25 MB |
+| `@nucss/core` | 0.83 MB | 2.92 MB | `nuc_css.wasm` 1.43 MB, Swift 0.55 MB, Kotlin 0.45 MB, generated bindings 0.28 MB, TypeScript |
+| `@nucss/tailwind` | 0.01 MB | 0.03 MB | Two CSS files and the plugin |
+
+The engine archives ship without debug information (`NUC_ENGINE_DEBUG_INFO=1` keeps it). Most of an unstripped
+archive is the DWARF of Rust's standard library: an iOS slice is 21.5 MB with it and 5.1 MB without, and the layout
+tarball would be about 20 MB packed. Stripping changes no code an app gets: the linked iOS segments have the same
+sizes both ways, and the linked Android libraries are byte for byte equal.
+
+The cost is in crash reports: an engine frame has its function name but no Rust file and line. The archives with
+debug information are in `dist/npm/debug/` and are attached to a GitHub release.
+
+## Build settings that keep the size down
+
+| Setting | iPhone stripped | APK | wasm | Speed |
+|---|---|---|---|---|
+| `codegen-units = 1` in `[profile.release]` | −246,320 | −360,448 | −178,456 | Layout 5–14 % faster on the native bench. |
+| The engine archive built alone (`scripts/build-engine*.sh`) | −9,448 | −16,384 | | The same code. |
+| `lto = "fat"` for Android only (profile `release-android`) | | −1,179,648 | | Within the noise on a phone and a tablet. |
+
+- **The archive is built alone because Cargo drops `lto` otherwise.** The engine crate is a `staticlib`, an `rlib`
+  and a `cdylib`. Built together, Cargo silently leaves out the profile's `lto`.
+- **lto helps Android because of exported symbols.** Without it every Rust symbol of the engine (2,493) is
+  exported from NitroUI's runtime library with its name. With lto 1 is left.
+- One code generation unit makes a Release build of the engine for one iOS target take about 35 s, against 10 s.
+
+## Settings that were measured and do not pay
+
+| Setting | iPhone stripped | APK | Why not |
+|---|---|---|---|
+| `lto = "fat"` on iOS | −95,952 | (used on Android) | Layout 5–13 % slower on the native bench. |
+| `lto = "thin"` | ±0 | −950,272 | No gain on iOS, and slower like fat. |
+| `opt-level = "s"` for the whole profile | +111,360 | +1,556,480 | `__TEXT` shrinks by 295 KB, but more generic functions are not inlined, and each one is exported. |
+| `-Osize` for the Swift painter | −96,360 | | Mounting 1000 cards with classes is 1–3 % slower (iPad Pro 11" M2 and simulator, interleaved A/B). |
+
+## Known savings not taken
+
+| What | Saving | What it needs |
+|---|---|---|
+| std's backtrace printer | about 156 KB | `-Z build-std` with `panic_immediate_abort`: nightly-only, and the toolchain is a pinned stable. |
+| Diagnostics in the value grammar | 7–60 KB | The engine discards the grammar's error messages, but the grammar builds them. Making them lazy touches about 130 call sites. |
+| serde-derived stylesheet deserialization | about 78 KB | A hand-written reader of the same wire format: a large change for a cold path. |

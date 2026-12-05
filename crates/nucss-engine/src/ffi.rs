@@ -1,0 +1,660 @@
+//! NitroUI's layout provider contract (`packages/nitro-ui-layout/include/NitroLayout/Layout.h`)
+//! implemented in Rust. `NLNodeFromHandle` and `NLNullNode` are not here: NitroUI's common
+//! `NitroLayout` library defines them.
+//!
+//! A panic in any of these functions aborts the process: Rust does not unwind out of an
+//! `extern "C"` function, and the release profile aborts on panic.
+//!
+//! Every function takes nodes made by [`NLCreate`] and not yet destroyed, on the thread that
+//! owns the tree (NitroUI's UI thread), which is the contract's precondition.
+
+#![allow(non_snake_case, non_upper_case_globals, clippy::missing_safety_doc)]
+
+use std::ffi::{c_int, c_void};
+use std::ptr;
+
+use crate::apply;
+use crate::layout;
+use crate::node::{self, FrameSink, Measure, Node};
+use crate::style;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NLSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NLFrame {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl NLFrame {
+    pub(crate) const ZERO: NLFrame = NLFrame {
+        x: 0.0,
+        y: 0.0,
+        width: 0.0,
+        height: 0.0,
+    };
+    /// Never equal to a frame: the next layout delivers whatever it computes.
+    pub(crate) const UNSET: NLFrame = NLFrame {
+        x: 0.0,
+        y: 0.0,
+        width: f32::NAN,
+        height: f32::NAN,
+    };
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NLInsets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl NLInsets {
+    pub(crate) const ZERO: NLInsets = NLInsets {
+        top: 0.0,
+        right: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+    };
+}
+
+pub type NLMeasureCallback = unsafe extern "C" fn(*mut c_void, f32, c_int, f32, c_int) -> NLSize;
+pub type NLFrameCallback = unsafe extern "C" fn(*mut c_void, f32, f32, f32, f32);
+
+pub(crate) const NLMeasureUndefined: c_int = 0;
+pub(crate) const NLMeasureExactly: c_int = 1;
+pub(crate) const NLMeasureAtMost: c_int = 2;
+
+/// A C enum received as an `int`. Values outside the enum fall back to the first case, so a
+/// value C never sends cannot be undefined behaviour here.
+macro_rules! c_enum {
+    ($name:ident { $($case:ident = $value:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum $name { $($case),+ }
+
+        impl $name {
+            fn from_c(v: c_int) -> $name {
+                match v {
+                    $($value => $name::$case,)+
+                    _ => c_enum!(@first $name $($case)+),
+                }
+            }
+        }
+    };
+    (@first $name:ident $first:ident $($rest:ident)*) => { $name::$first };
+}
+
+c_enum!(NLLengthUnit { Point = 0, Percent = 1 });
+c_enum!(NLEdge { Left = 0, Right = 1, Top = 2, Bottom = 3 });
+c_enum!(NLFlexDirection { Column = 0, Row = 1, RowReverse = 2, ColumnReverse = 3 });
+c_enum!(NLFlexWrap { NoWrap = 0, Wrap = 1, WrapReverse = 2 });
+c_enum!(NLAlignment { Auto = 0, Stretch = 1, Start = 2, End = 3, Center = 4, Baseline = 5 });
+c_enum!(NLJustification {
+    Start = 0,
+    Center = 1,
+    End = 2,
+    SpaceBetween = 3,
+    SpaceAround = 4,
+    SpaceEvenly = 5,
+});
+c_enum!(NLPositionType { Absolute = 0, Relative = 1, Static = 2 });
+c_enum!(NLOverflow { Visible = 0, Hidden = 1, Scroll = 2 });
+
+type NLNodeRef = *mut Node;
+
+/// Changes a node's style and marks it for layout.
+unsafe fn restyle(n: NLNodeRef, change: impl FnOnce(&mut taffy::Style)) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition (module docs).
+    let node = unsafe { node::at(n) };
+    change(node.prop_style_mut());
+    node.layout_prop = true;
+    // A node CSS reaches has its `layout` prop merged over its CSS style: merge again.
+    if node.css.computed.is_some() {
+        // SAFETY: as above.
+        unsafe { crate::css::mark(n, false) };
+    }
+    // The node's place-dependent style, and its children's, which depend on this one.
+    // SAFETY: as above.
+    unsafe {
+        node::refresh(n);
+        for child in node::at(n).children.clone() {
+            node::refresh(child);
+        }
+        node::mark_dirty(n);
+    }
+}
+
+fn edge<T>(rect: &mut taffy::Rect<T>, e: NLEdge) -> &mut T {
+    match e {
+        NLEdge::Left => &mut rect.left,
+        NLEdge::Right => &mut rect.right,
+        NLEdge::Top => &mut rect.top,
+        NLEdge::Bottom => &mut rect.bottom,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lifetime, callbacks, results.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn NLCreate(pixels_per_point: f32) -> NLNodeRef {
+    drain_destroys();
+    let owned = Box::into_raw(Box::new(node::Owned {
+        node: Node::new(pixels_per_point),
+        owner: node::thread_tag(),
+    }));
+    // `node` is the first field of the `repr(C)` `Owned`: the same address.
+    owned.cast::<Node>()
+}
+
+/// Nodes `NLDestroy` was called for on another thread than their own, with their owner: NitroUI
+/// destroys a view's node in the node's `deinit` (`LayoutNode.swift`, Android `LayoutNode.cpp`),
+/// wherever the view is released — with Hermes, often its garbage collector's thread. The
+/// engine's state (the tree's indexes, queues, the roots it lays out again) is the owner thread's:
+/// only that thread may forget and free a node, at its next call into the engine, before any
+/// code that calls a view back (measure, frame, paint, motion) runs.
+static PENDING: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+static ANY_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Frees the nodes of this thread that were destroyed elsewhere; returns their addresses (a caller
+/// holding one of them must not use it). At the call site, one atomic load when there are none;
+/// the rest is cold and out of line. Measured with nuc-bench: with
+/// `codegen-units = 1` the engine is as fast as without this queue (57 of 57 operations the same);
+/// with 16 codegen units the code around it ended up partitioned so that Taffy's leaf layout was no
+/// longer inlined into `compute_node` (2–9 % slower), whatever the queue's own shape.
+#[inline]
+pub(crate) fn drain_destroys() -> Vec<usize> {
+    if !ANY_PENDING.load(std::sync::atomic::Ordering::Acquire) {
+        return Vec::new();
+    }
+    drain_pending()
+}
+
+#[cold]
+#[inline(never)]
+fn drain_pending() -> Vec<usize> {
+    use std::sync::atomic::Ordering;
+    let me = node::thread_tag();
+    let mine: Vec<usize> = {
+        let mut pending = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mine, rest): (Vec<_>, Vec<_>) = pending.drain(..).partition(|(owner, _)| *owner == me);
+        *pending = rest;
+        ANY_PENDING.store(!pending.is_empty(), Ordering::Release);
+        mine.into_iter().map(|(_, n)| n).collect()
+    };
+    for &n in &mine {
+        // SAFETY: a node of this thread, destroyed once (the contract), not freed before.
+        unsafe { destroy_now(n as NLNodeRef) };
+    }
+    mine
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLDestroy(n: NLNodeRef) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: a live node made by `NLCreate`.
+    let owner = unsafe { node::Owned::owner_of(n) };
+    if owner != node::thread_tag() {
+        let mut pending = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.push((owner, n as usize));
+        ANY_PENDING.store(true, std::sync::atomic::Ordering::Release);
+        return;
+    }
+    // What was destroyed elsewhere goes first: a child waiting there is still linked to `n`.
+    drain_destroys();
+    // SAFETY: the contract's precondition.
+    unsafe { destroy_now(n) };
+}
+
+/// Forgets and frees a node of this thread.
+///
+/// # Safety
+///
+/// `n` is live, made on this thread, and freed once.
+unsafe fn destroy_now(n: NLNodeRef) {
+    // SAFETY: the contract's precondition.
+    unsafe {
+        node::detach(n);
+        for child in std::mem::take(&mut node::at(n).children) {
+            node::at(child).parent = ptr::null_mut();
+        }
+        crate::css::forget(n);
+        drop(Box::from_raw(n.cast::<node::Owned>()));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetScale(n: NLNodeRef, pixels_per_point: f32) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    let node = unsafe { node::at(n) };
+    if node.scale != pixels_per_point {
+        node.scale = pixels_per_point;
+        // Its frame snaps to a new grid even with the same layout.
+        node.delivered_abs = (f64::NAN, f64::NAN);
+        // SAFETY: as above.
+        unsafe {
+            node::mark_dirty(n);
+            node::touch(n);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMeasureCallback(
+    n: NLNodeRef,
+    context: *mut c_void,
+    callback: Option<NLMeasureCallback>,
+) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    unsafe { node::at(n) }.measure = callback.map(|callback| Measure { callback, context });
+    // SAFETY: as above.
+    unsafe { node::mark_dirty(n) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFrameCallback(
+    n: NLNodeRef,
+    context: *mut c_void,
+    callback: Option<NLFrameCallback>,
+) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    let node = unsafe { node::at(n) };
+    let sink = callback.map(|callback| FrameSink { callback, context });
+    let same = match (node.sink, sink) {
+        (Some(a), Some(b)) => a.context == b.context && ptr::fn_addr_eq(a.callback, b.callback),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return;
+    }
+    node.sink = sink;
+    // A new owner gets the frame at the next layout, whether or not it changes.
+    node.applied = NLFrame::UNSET;
+    // SAFETY: as above.
+    unsafe { node::touch(n) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLMarkDirty(n: NLNodeRef) {
+    if n.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    unsafe {
+        node::mark_dirty(n);
+        crate::css::text_dirtied(n);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLIsDirty(n: NLNodeRef) -> bool {
+    // SAFETY: the contract's precondition.
+    !n.is_null() && unsafe { node::at(n) }.dirty
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLGetInsets(n: NLNodeRef) -> NLInsets {
+    if n.is_null() {
+        return NLInsets::ZERO;
+    }
+    // SAFETY: the contract's precondition.
+    apply::insets(unsafe { node::at(n) })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLGetFrame(n: NLNodeRef) -> NLFrame {
+    if n.is_null() {
+        return NLFrame::ZERO;
+    }
+    // SAFETY: the contract's precondition.
+    unsafe { node::at(n) }.frame
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tree.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLParent(n: NLNodeRef) -> NLNodeRef {
+    if n.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: the contract's precondition.
+    unsafe { node::at(n) }.parent
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLFirstChild(n: NLNodeRef) -> NLNodeRef {
+    if n.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: the contract's precondition.
+    unsafe { node::at(n) }
+        .children
+        .first()
+        .copied()
+        .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLNextSibling(n: NLNodeRef) -> NLNodeRef {
+    if n.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: the contract's precondition.
+    let parent = unsafe { node::at(n) }.parent;
+    if parent.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: as above.
+    let siblings = &unsafe { node::at(parent) }.children;
+    siblings
+        .iter()
+        .position(|c| *c == n)
+        .and_then(|i| siblings.get(i + 1).copied())
+        .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLChildCount(n: NLNodeRef) -> usize {
+    if n.is_null() {
+        return 0;
+    }
+    // SAFETY: the contract's precondition.
+    unsafe { node::at(n) }.children.len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLAppendChild(parent: NLNodeRef, child: NLNodeRef) {
+    if parent.is_null() || child.is_null() || parent == child {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    let p = unsafe { node::at(parent) };
+    if p.children.last() == Some(&child) {
+        return;
+    }
+    // Taken from its place first, so the end is counted without it.
+    // SAFETY: as above.
+    unsafe { node::detach(child) };
+    // SAFETY: as above.
+    let end = unsafe { node::at(parent) }.children.len();
+    // SAFETY: as above.
+    unsafe { node::insert(parent, child, end) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLInsertBefore(parent: NLNodeRef, child: NLNodeRef, before: NLNodeRef) {
+    if parent.is_null() || child.is_null() || before.is_null() || child == before {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    if unsafe { node::at(before) }.parent != parent {
+        // The reference node must belong to this parent; the Yoga provider ignores the call.
+        return;
+    }
+    // SAFETY: as above.
+    if unsafe { node::at(child) }.parent == parent && unsafe { NLNextSibling(child) } == before {
+        return;
+    }
+    // SAFETY: as above.
+    unsafe { node::detach(child) };
+    // SAFETY: as above.
+    let index = unsafe { node::at(parent) }
+        .children
+        .iter()
+        .position(|c| *c == before)
+        .unwrap_or(0);
+    // SAFETY: as above.
+    unsafe { node::insert(parent, child, index) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLRemoveChild(parent: NLNodeRef, child: NLNodeRef) {
+    if parent.is_null() || child.is_null() {
+        return;
+    }
+    // SAFETY: the contract's precondition.
+    if unsafe { node::at(child) }.parent == parent {
+        // SAFETY: as above.
+        unsafe { node::detach(child) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSolve(root: NLNodeRef, width: f32, height: f32) {
+    if root.is_null() {
+        return;
+    }
+    crate::trace::span!(crate::trace::Phase::Solve);
+    crate::trace::count!(crate::trace::Counter::Solves);
+    // SAFETY: the contract's precondition, for the whole tree under `root`.
+    unsafe { layout::solve(root, width, height) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLApplyLayout(root: NLNodeRef) {
+    if root.is_null() {
+        return;
+    }
+    crate::trace::span!(crate::trace::Phase::Apply);
+    // SAFETY: the contract's precondition, for the whole tree under `root`.
+    unsafe { apply::apply(root) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Style setters: NitroUI's `layout` prop, one property at a time.
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetWidth(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.size.width = style::dimension(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetHeight(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.size.height = style::dimension(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetAspectRatio(n: NLNodeRef, ratio: f32) {
+    let ratio = (ratio.is_finite() && ratio > 0.0).then_some(ratio);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.aspect_ratio = ratio) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMinWidth(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.min_size.width = style::min_dimension(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMaxWidth(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.max_size.width = style::length_auto(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMinHeight(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.min_size.height = style::min_dimension(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMaxHeight(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.max_size.height = style::length_auto(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFlexGrow(n: NLNodeRef, value: f32) {
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.flex_grow = style::factor(value)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFlexShrink(n: NLNodeRef, value: f32) {
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.flex_shrink = style::factor(value)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFlexBasis(n: NLNodeRef, points: f32) {
+    // SAFETY: the contract's precondition.
+    unsafe {
+        restyle(n, |s| {
+            s.flex_basis = style::dimension(points, NLLengthUnit::Point);
+        })
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFlexDirection(n: NLNodeRef, direction: c_int) {
+    let d = style::direction(NLFlexDirection::from_c(direction));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.flex_direction = d) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetFlexWrap(n: NLNodeRef, wrap: c_int) {
+    let w = style::wrap(NLFlexWrap::from_c(wrap));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.flex_wrap = w) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetRowGap(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.gap.height = style::length(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetColumnGap(n: NLNodeRef, value: f32, unit: c_int) {
+    let unit = NLLengthUnit::from_c(unit);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.gap.width = style::length(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetJustifyContent(n: NLNodeRef, justification: c_int) {
+    let j = style::justify(NLJustification::from_c(justification));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.justify_content = j) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetAlignItems(n: NLNodeRef, alignment: c_int) {
+    let a = style::align(NLAlignment::from_c(alignment)).unwrap_or(taffy::AlignItems::STRETCH);
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.align_items = a) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetAlignSelf(n: NLNodeRef, alignment: c_int) {
+    let a = style::align(NLAlignment::from_c(alignment));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.align_self = a) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetPositionType(n: NLNodeRef, position: c_int) {
+    let p = style::position(NLPositionType::from_c(position));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.position = p) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetHidden(n: NLNodeRef, hidden: bool) {
+    let d = if hidden {
+        taffy::Display::None
+    } else {
+        taffy::Display::Flex
+    };
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.display = d) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetOverflow(n: NLNodeRef, value: c_int) {
+    let o = style::overflow(NLOverflow::from_c(value));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| s.overflow = o) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetInset(n: NLNodeRef, e: c_int, value: f32, unit: c_int) {
+    let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
+    // SAFETY: the contract's precondition.
+    unsafe {
+        restyle(n, |s| {
+            *edge(&mut s.inset, e) = style::length_auto(value, unit)
+        })
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetMargin(n: NLNodeRef, e: c_int, value: f32, unit: c_int) {
+    let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
+    // SAFETY: the contract's precondition.
+    unsafe {
+        restyle(n, |s| {
+            *edge(&mut s.margin, e) = style::length_auto(value, unit)
+        })
+    };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetPadding(n: NLNodeRef, e: c_int, value: f32, unit: c_int) {
+    let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
+    // SAFETY: the contract's precondition.
+    unsafe { restyle(n, |s| *edge(&mut s.padding, e) = style::length(value, unit)) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLSetBorder(n: NLNodeRef, e: c_int, points: f32) {
+    let e = NLEdge::from_c(e);
+    let width = if points.is_finite() {
+        points.max(0.0)
+    } else {
+        0.0
+    };
+    // SAFETY: the contract's precondition.
+    unsafe {
+        restyle(n, |s| {
+            *edge(&mut s.border, e) = taffy::LengthPercentage::length(width);
+        })
+    };
+}

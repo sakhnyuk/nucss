@@ -1,0 +1,4 @@
+/* What bench/harness/layout-requests.harness.tsx lays out: a row of buttons with labels that wraps, as a tab bar. */
+.lr-root { display: flex; flex-direction: column; }
+.lr-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+.lr-tab { padding: 6px 12px; border-radius: 14px; background-color: #e5e5ea; color: #007aff; font-size: 14px; }

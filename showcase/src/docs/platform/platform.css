@@ -1,0 +1,7 @@
+.platform-card { padding: 12px; border-width: 1px; border-color: var(--border); }
+@media (platform: ios) {
+  .platform-card { border-radius: 14px; background-color: var(--secondary-grouped-background); }
+}
+@media (platform: android) {
+  .platform-card { border-radius: 28px; background-color: var(--fill); }
+}

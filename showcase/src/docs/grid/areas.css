@@ -1,0 +1,14 @@
+.layout {
+  display: grid;
+  grid-template-columns: 80px 1fr;
+  grid-template-rows: 32px 96px 32px;
+  grid-template-areas:
+    "head head"
+    "side main"
+    "foot foot";
+  gap: 8px;
+}
+.layout-head { grid-area: head; }
+.layout-side { grid-area: side; }
+.layout-main { grid-area: main; }
+.layout-foot { grid-area: foot; }
