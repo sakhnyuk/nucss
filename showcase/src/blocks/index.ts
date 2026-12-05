@@ -16,6 +16,10 @@ import chatSource from './chat/Chat.tsx?source'
 import chatCss from './chat/chat.css?source'
 import chatData from './chat/data.ts?source'
 import { Dashboard } from './Dashboard'
+import { DayApp } from './day/Day'
+import daySource from './day/Day.tsx?source'
+import dayCss from './day/day.css?source'
+import dayData from './day/data.ts?source'
 import { mail } from './mail'
 import dashboardSource from './Dashboard.tsx?source'
 import { Settings } from './Settings'
@@ -39,4 +43,5 @@ export const blockPages: PageEntry[] = [
     files: [{ path: 'Chat.tsx', code: chatSource }, { path: 'chat.css', code: chatCss }, { path: 'data.ts', code: chatData }],
   }),
   ...blockApp({ name: 'wallet', title: 'Wallet', summary: 'Card materials of gradients, a stack that opens, a 3D press', Root: WalletApp, files: [{ path: 'Wallet.tsx', code: walletSource }, { path: 'wallet.css', code: walletCss }] }),
+  ...blockApp({ name: 'day', title: 'Day', summary: 'Events placed from their times, container queries, hatching', Root: DayApp, files: [{ path: 'Day.tsx', code: daySource }, { path: 'day.css', code: dayCss }, { path: 'data.ts', code: dayData }] }),
 ]

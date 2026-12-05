@@ -1,0 +1,135 @@
+/* The day planner (Day.tsx). Its own palette, light and dark; every event color comes from one hue by color-mix(). */
+
+.dy-screen, .dy {
+  --dy-page: light-dark(oklch(0.985 0.006 80), oklch(0.15 0.01 270));
+  --dy-surface: light-dark(oklch(1 0 0), oklch(0.2 0.012 270));
+  --dy-ink: light-dark(oklch(0.22 0.015 270), oklch(0.95 0.005 270));
+  --dy-muted: light-dark(oklch(0.55 0.015 270), oklch(0.68 0.015 270));
+  --dy-line: light-dark(oklch(0.91 0.006 80), oklch(0.27 0.01 270));
+  --dy-gray: light-dark(oklch(0.72 0.005 270), oklch(0.45 0.005 270));
+  --dy-now: oklch(0.62 0.21 25);
+}
+.dy-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; background-color: var(--dy-page); }
+.dy-scroll { flex: 1; min-height: 0; }
+.dy-source { padding: 8px 16px 112px; }
+.dy { display: flex; flex-direction: column; gap: 14px; padding: 12px 0 24px; color: var(--dy-ink); }
+
+/* The hues; an element sets --dy-hue with one of them. */
+.dy-h-blue { --dy-hue: oklch(0.6 0.15 250); }
+.dy-h-green { --dy-hue: oklch(0.64 0.14 160); }
+.dy-h-amber { --dy-hue: oklch(0.72 0.15 70); }
+.dy-h-rose { --dy-hue: oklch(0.63 0.18 10); }
+.dy-h-violet { --dy-hue: oklch(0.58 0.17 295); }
+
+.dy-head { display: flex; flex-direction: column; gap: 2px; padding: 0 16px; }
+.dy-month { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dy-now); }
+.dy-title { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.02em; }
+
+/* The week: seven days, the chosen one filled, today's number in the accent, dots for what each day holds. */
+.dy-week { display: flex; flex-direction: row; justify-content: space-between; padding: 0 8px; }
+.dy-weekday { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
+.dy-weekday-name { font-size: 12px; font-weight: 600; color: var(--dy-muted); text-transform: uppercase; }
+.dy-weekday-date {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 200ms ease;
+}
+.dy-weekday-number { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--dy-ink); }
+.dy-weekday[data-today] .dy-weekday-number { color: var(--dy-now); }
+.dy-weekday[data-selected] .dy-weekday-date { background-color: var(--dy-ink); }
+.dy-weekday[data-selected] .dy-weekday-number { color: var(--dy-page); }
+.dy-weekday[data-today][data-selected] .dy-weekday-date { background-color: var(--dy-now); }
+.dy-weekday[data-today][data-selected] .dy-weekday-number { color: oklch(0.99 0 0); }
+.dy-dots { display: flex; flex-direction: row; gap: 3px; height: 5px; }
+.dy-dot { width: 5px; height: 5px; border-radius: 3px; background-color: var(--dy-hue); }
+
+.dy-allday { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; padding: 0 16px 0 68px; }
+.dy-chip {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background-color: color-mix(in oklab, var(--dy-hue) 18%, var(--dy-surface));
+}
+.dy-chip-text { font-size: 13px; font-weight: 600; color: color-mix(in oklab, var(--dy-hue) 70%, var(--dy-ink)); }
+
+/* The timeline: hour labels in a gutter, the hour lines one repeating gradient behind the events. */
+.dy-timeline { display: flex; flex-direction: row; padding: 10px 12px 0 0; }
+.dy-gutter { width: 60px; display: flex; flex-direction: column; }
+.dy-hour {
+  height: 64px;
+  padding-right: 8px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dy-muted);
+  font-variant-numeric: tabular-nums;
+  translate: 0 -7px;
+}
+.dy-track {
+  position: relative;
+  flex: 1;
+  background-image: repeating-linear-gradient(to bottom, var(--dy-line) 0 1px, transparent 1px 64px);
+}
+
+/* An event: a tint of its hue, an edge in the hue, its text mixed from the hue and the ink. A past event's hue is
+   pulled toward gray. Each event is a size container: narrow or short ones drop what doesn't fit. */
+.dy-event {
+  position: absolute;
+  padding: 0 2px;
+  container-type: size;
+  container-name: event;
+  --dy-c: var(--dy-hue);
+  transition: scale 200ms ease-out;
+}
+.dy-event[data-past] { --dy-c: color-mix(in oklab, var(--dy-hue) 35%, var(--dy-gray)); }
+.dy-event-body {
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border-left: 3px solid var(--dy-c);
+  background-color: color-mix(in oklab, var(--dy-c) 16%, var(--dy-surface));
+}
+.dy-event[data-selected] .dy-event-body {
+  background-color: color-mix(in oklab, var(--dy-c) 28%, var(--dy-surface));
+  box-shadow: 0 0 0 2px var(--dy-c), 0 8px 20px -8px color-mix(in oklab, var(--dy-c) 60%, transparent);
+}
+.dy-event:active { scale: 0.97; }
+/* A focus block: the tint hatched. */
+.dy-focus .dy-event-body {
+  border-left-style: dashed;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in oklab, var(--dy-c) 22%, var(--dy-surface)) 0 6px,
+    color-mix(in oklab, var(--dy-c) 9%, var(--dy-surface)) 6px 12px
+  );
+}
+.dy-event-title { font-size: 13px; line-height: 16px; font-weight: 600; color: color-mix(in oklab, var(--dy-c) 75%, var(--dy-ink)); }
+.dy-event-time, .dy-event-place { font-size: 11px; line-height: 14px; color: color-mix(in oklab, var(--dy-c) 55%, var(--dy-muted)); font-variant-numeric: tabular-nums; }
+@container event (max-width: 110px) {
+  .dy-event-body { padding: 4px 5px; border-left-width: 2px; }
+  .dy-event-title { font-size: 11px; line-height: 13px; }
+  .dy-event-place { display: none; }
+}
+@container event (max-height: 40px) {
+  .dy-event-body { padding-top: 3px; padding-bottom: 3px; }
+  .dy-event-time, .dy-event-place { display: none; }
+}
+@container event (max-height: 58px) {
+  .dy-event-place { display: none; }
+}
+
+/* Now: a line across the day with a dot on the gutter's edge. */
+.dy-now { position: absolute; left: -5px; right: 0; height: 10px; margin-top: -5px; display: flex; flex-direction: row; align-items: center; }
+.dy-now-dot { width: 10px; height: 10px; border-radius: 5px; background-color: var(--dy-now); }
+.dy-now-line { flex: 1; height: 2px; background-color: var(--dy-now); }
+
+.dy-free { position: absolute; top: 120px; left: 0; right: 0; align-items: center; }
+.dy-free-text { font-size: 15px; color: var(--dy-muted); text-align: center; }
