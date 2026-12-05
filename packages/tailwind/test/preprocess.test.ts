@@ -148,6 +148,19 @@ test('the CSS follows the sources: a class added is in the next run\'s CSS, a cl
   expect(last.css).toBe((await run(made, 'src/app.css', entry)).css)
 })
 
+test('two calls for one file at once, as two modules of one round make them, both give the CSS of the new text', async () => {
+  made = tailwindApp({ 'src/app.css': entry, 'src/Card.tsx': `export const card = 'flex bg-brand'\n` })
+  const preprocess = tailwind(made.root)
+  expect((await run(made, 'src/app.css', entry, preprocess)).css).not.toContain('--color-brand')
+  // The second call starts while the first is making Tailwind's compiler for the new text.
+  const themed = `${entry}@theme { --color-brand: #123456; }\n`
+  const [first, second] = await Promise.all([run(made, 'src/app.css', themed, preprocess), run(made, 'src/app.css', themed, preprocess)])
+  for (const output of [first, second]) {
+    expect(output.css).toContain('--color-brand: #123456')
+    expect(output.css).toContain('.bg-brand {')
+  }
+})
+
 test('Tailwind\'s packages must be one version, and the app must have tailwindcss', () => {
   const bare = tailwindApp({}, ['tailwindcss'])
   try {

@@ -169,35 +169,49 @@ function stateOf(file: string): string {
   }
 }
 
-/** A file written less than this many ms ago may be written again without its modification time changing. */
-const YOUNG = 20
-let young = 0
-
 /**
- * The state to keep for a file that is read now. A file system updates a modification time from a clock of a few
- * milliseconds (ext4: the kernel's tick), so a second write of the same size soon after the first leaves the state
- * as it was: a file younger than `YOUNG` gets a state no file has, and is read again at its next use.
+ * A file system stamps a modification time from a clock of a few milliseconds (ext4: the kernel's tick), so a file
+ * written again within that time, to the same size, keeps its state. A file read less than `YOUNG` ms after it was
+ * written is therefore looked at once more when that time has passed (`fresh`).
  */
-function stateAsRead(file: string): string {
+const YOUNG = 20
+
+function young(file: string): boolean {
   try {
-    const stats = statSync(file, { bigint: true })
-    if (Date.now() - Number(stats.mtimeMs) < YOUNG) return `young ${(young += 1)}`
-    return `${stats.mtimeNs}:${stats.size}:${stats.ino}`
+    return Date.now() - Number(statSync(file, { bigint: true }).mtimeMs) < YOUNG
   } catch {
-    return 'gone'
+    return false
   }
 }
 
 /** A root file read: what was made of it, and the state of every file its text came from when it was read. */
 interface Read {
+  file: string
   seen: Map<string, string>
   made: Promise<Prepared>
+  /** What was made, once it is. */
+  root?: Prepared
+  /** A file was young when read: the time (ms) from which the read is confirmed, once. */
+  confirm?: number
+  /** One of the young files is not the root file itself: its text is not kept, so the read is made again. */
+  again?: boolean
 }
 
-/** Whether every file a read was made from is as it was. */
+/**
+ * Whether every file a read was made from is as it was. The states are compared at every use. A read of a young
+ * file is trusted until the file is `YOUNG` ms old, so one round reads a file once; at the first use after that the
+ * file's text is compared with the text that was read, which tells a second write the state could not.
+ */
 function fresh(read: Read): boolean {
   for (const [file, state] of read.seen) if (stateOf(file) !== state) return false
-  return true
+  if (read.confirm === undefined || Date.now() < read.confirm || read.root === undefined) return true
+  read.confirm = undefined
+  if (read.again === true) return false
+  try {
+    return readFileSync(read.file, 'utf8') === read.root.text
+  } catch {
+    return false
+  }
 }
 
 /** A root file read (and preprocessed): what is compiled in its place and what else it was made from. */
@@ -210,6 +224,8 @@ interface Prepared {
   watch: string[]
   /** The files whose text it was made from, beside itself: what it `@import`s and its fonts' files. */
   read: string[]
+  /** The file's own text, as read. */
+  text: string
   /** The images its stylesheet names (keys of the stylesheet's image table). */
   images: StyleImage[]
   /** Its `@font-face` rules (with those of the files it `@import`s). */
@@ -388,7 +404,7 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
     try {
       css = readFileSync(file, 'utf8')
     } catch (error) {
-      return { file, css: '', generated: false, watch: [], read: [], images: [], fonts: [], failure: failure(file, `can't read the file: ${error instanceof Error ? error.message : String(error)}`) }
+      return { file, css: '', generated: false, watch: [], read: [], text: '', images: [], fonts: [], failure: failure(file, `can't read the file: ${error instanceof Error ? error.message : String(error)}`) }
     }
     const written = css
     let dependencies: string[] = []
@@ -398,7 +414,7 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
         css = output.css
         dependencies = output.dependencies ?? []
       } catch (error) {
-        return { file, css: '', generated: false, watch: [], read: [], images: [], fonts: [], failure: failure(file, error instanceof Error ? error.message : String(error)) }
+        return { file, css: '', generated: false, watch: [], read: [], text: written, images: [], fonts: [], failure: failure(file, error instanceof Error ? error.message : String(error)) }
       }
     }
     const generated = css !== written
@@ -415,11 +431,11 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
         const where = onDisk(face.file)
         const message = `can't read the font file \`${missing.file}\` of \`@font-face { font-family: "${face.family}" }\``
         const text = `${message}\n --> ${where}:${face.line}:${face.column}\n`
-        return { file, css, generated, watch, read, images, fonts: [], failure: { file: where, line: face.line, column: face.column, offset: 0, len: 1, message, help: null, text } }
+        return { file, css, generated, watch, read, text: written, images, fonts: [], failure: { file: where, line: face.line, column: face.column, offset: 0, len: 1, message, help: null, text } }
       }
-      return { file, css, generated, watch, read, images, fonts }
+      return { file, css, generated, watch, read, text: written, images, fonts }
     } catch (error) {
-      return { file, css, generated, watch: dependencies, read: [], images: [], fonts: [], failure: failure(file, error instanceof Error ? error.message : String(error)) }
+      return { file, css, generated, watch: dependencies, read: [], text: written, images: [], fonts: [], failure: failure(file, error instanceof Error ? error.message : String(error)) }
     }
   }
 
@@ -428,13 +444,21 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
     const kept = prepared.get(file)
     if (kept !== undefined && fresh(kept)) return kept
     // The state is taken before the read: a file written in between is read again at the next use.
-    const seen = new Map([[file, stateAsRead(file)]])
-    const made = prepare(file)
-    const read: Read = { seen, made }
-    void made.then((root) => {
+    const seen = new Map([[file, stateOf(file)]])
+    const read: Read = { file, seen, made: prepare(file) }
+    if (young(file)) read.confirm = Date.now() + YOUNG
+    void read.made.then((root) => {
+      read.root = root
       // What it imports, as it is once this file is read; the compiler reads those files after that, so one
       // written in between is compiled as written and read once more at the next use.
-      for (const other of root.read) if (!seen.has(other)) seen.set(other, stateAsRead(other))
+      for (const other of root.read) {
+        if (seen.has(other)) continue
+        seen.set(other, stateOf(other))
+        if (young(other)) {
+          read.again = true
+          read.confirm = Date.now() + YOUNG
+        }
+      }
     })
     prepared.set(file, read)
     return read

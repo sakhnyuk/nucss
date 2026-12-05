@@ -5,7 +5,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { cssPlugin } from '../index'
+import { cssPlugin, type Preprocess } from '../index'
 import { app, expected, type App } from './app'
 
 const SHEET = 'virtual:nucss/sheet'
@@ -36,7 +36,7 @@ const read = (file: string) => readFileSync(file, 'utf8')
 const encoded = (fixture: App, names: string[]) => Buffer.from(expected(fixture, names, read).bytes).toString('base64')
 
 /** The app built once under the dev server and running: the plugin is where a hot update finds it. */
-async function running(files: Record<string, string>) {
+async function running(files: Record<string, string>, preprocess?: Preprocess) {
   const fixture = app({ 'src/index.ts': `import './a.css'\nimport './c.css'\n`, ...files })
   made = fixture
   const entry = fixture.path('src/index.ts')
@@ -56,7 +56,7 @@ async function running(files: Record<string, string>) {
     getModuleIds: () => modules.keys(),
     getModuleInfo: (id: string) => modules.get(id) ?? null,
   }
-  const plugin = cssPlugin({ root: fixture.root, platform: 'ios', mode: 'development' }) as unknown as Hooks
+  const plugin = cssPlugin({ root: fixture.root, platform: 'ios', mode: 'development' }, preprocess === undefined ? {} : { preprocess }) as unknown as Hooks
   hooks = plugin
   const load = async (id: string): Promise<Loaded> => (await plugin.load.handler.call(context, id))!
   plugin.options({ experimental: { devMode: {} } })
@@ -96,6 +96,36 @@ test('a file the stylesheet imports, written without a report, is compiled as it
   expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
   fixture.write('src/part.css', '.part { color: teal; margin: 2px }\n')
   expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
+})
+
+test('a round reads and preprocesses a file once, a file written a moment ago too', async () => {
+  // A preprocessor as a tool that generates CSS is one: it takes a while, and counts its runs per text.
+  const runs: string[] = []
+  const preprocess: Preprocess = async ({ file, css }) => {
+    if (file.endsWith('c.css')) runs.push(css)
+    await Bun.sleep(30)
+    return { css }
+  }
+  const { fixture, plugin, context, load } = await running({ 'src/a.css': '.a { color: red }\n', 'src/c.css': '.c { color: black }\n' }, preprocess)
+  runs.length = 0
+  // The dev engine reports the file within a few ms of its write (Linux) and loads its module and the sheet
+  // module in one round.
+  const edited = '.c { color: white; padding: 3px }\n'
+  fixture.write('src/c.css', edited)
+  plugin.watchChange.call(context, fixture.path('src/c.css'))
+  const [module, sheet] = await Promise.all([load(fixture.path('src/c.css')), load(SHEET)])
+  expect(runs).toEqual([edited])
+  expect(module.code).toContain(SHEET)
+  expect(sheet.code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
+
+  // The file written again at once, to the same size, with no report: its state may be the same (a file system
+  // stamps times from a clock of a few ms), and the next round still compiles the file as it is.
+  const again = '.c { color: black; padding: 3px }\n'
+  expect(again.length).toBe(edited.length)
+  fixture.write('src/c.css', again)
+  await Bun.sleep(40)
+  expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
+  expect(runs.at(-1)).toBe(again)
 })
 
 /** Waits until the stamp file is written again, at most `budget` ms; whether it was. */
