@@ -86,7 +86,7 @@ export function ChatList() {
 
 // MARK: A thread
 
-type Run = { from: string; messages: (Message & { isNew?: boolean })[] }
+export type Run = { from: string; messages: (Message & { isNew?: boolean })[] }
 /** The thread's row types: a day divider, a run, the typing indicator. */
 type Rows = { day: { label: string }; run: { run: Run; group: boolean; votes: VoteState }; typing: { who: string } }
 
@@ -175,7 +175,7 @@ function Bubble({ m, votes }: { m: Message; votes: VoteState }) {
   }
 }
 
-function RunCell({ run, group, votes }: { run: Run; group: boolean; votes: VoteState }) {
+export function RunCell({ run, group, votes }: { run: Run; group: boolean; votes: VoteState }) {
   const me = run.from === 'me'
   const last = run.messages[run.messages.length - 1]!
   return (

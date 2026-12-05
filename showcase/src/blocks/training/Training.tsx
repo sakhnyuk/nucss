@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'nitro-ui-renderer'
 import { ScrollView, Text, View } from '@nucss/core'
 import { SourceRow } from '../app'
 import { BlockIcon, type BlockIconName } from '../icons'
+import { cap } from './gauge'
 import './training.css'
 
 /** A percentage for an inline `layout` value. */
@@ -18,17 +19,6 @@ const rings = [
   { id: 'rest', label: 'Rest', value: 0.58, detail: '7 h 12 m', r: 104 },
   { id: 'move', label: 'Move', value: 0.86, detail: '8,640 steps', r: 78 },
 ] as const
-
-/** A ring's width (px) and where its arc starts: 225° clockwise from the top, the gauge's lower left. */
-const WIDTH = 20
-const START = 225
-
-/** The center of a cap at `turn` of the arc on a ring of radius r, in the ring box's px. */
-function cap(r: number, turn: number) {
-  const a = ((START + turn * 270) * Math.PI) / 180
-  const d = r - WIDTH / 2
-  return { left: r + d * Math.sin(a) - WIDTH / 2, top: r - d * Math.cos(a) - WIDTH / 2 }
-}
 
 const week = [
   { day: 'M', effort: 54 },

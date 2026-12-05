@@ -90,7 +90,7 @@ function SunPath() {
   )
 }
 
-function TenDays() {
+export function TenDays() {
   const min = Math.min(...days.map((d) => d.low))
   const max = Math.max(...days.map((d) => d.high))
   const pct = (t: number) => ((t - min) / (max - min)) * 100
