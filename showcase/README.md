@@ -48,7 +48,7 @@ scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from 
 |---|---|---|
 | Docs | One page per feature: Block and position; Stacking and presses; Flexbox; Grid; Box model and sizing; Scrolling; Typography; Nested text; Fonts; Colors; Theming; Borders, shadows, gradients; Transforms; Transitions and animations; Selectors and states; Media and container queries; Platform variants; Cascade and layers; Values in JS | `src/docs/` |
 | Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
-| Blocks | Screens made of the kit: Dashboard, Settings, Mail, Sign-up form | `src/blocks/` |
+| Blocks | Screens made of the kit: Dashboard, Settings, Mail (an app: mailboxes, conversations, Compose in a sheet), Sign-up form | `src/blocks/` |
 | Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
 
 **Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below; chips switch a class or a value
@@ -118,3 +118,6 @@ What the kit needs and nucss or NitroUI does not do. Each page that meets a gap 
 | Transitions of inline values (the `layout` prop) | Progress | The engine ([motion internals](../docs/internals/MOTION.md)) |
 | A Debug app shows a new SVG icon only after an app build | Icons, while editing | NitroUI's dev server ([NitroUI](../docs/internals/NITRO-UI.md)) |
 | A gesture's touch location | Slider (a tap on the track) | NitroUI |
+| Buttons, a large title and a search field in the native navigation bar; a bottom toolbar; hiding the tab bar on a pushed screen | Mail: Compose, Reply, Archive, Delete and Star are in a toolbar drawn in CSS above the tab bar; search is a field at the top of the list | NitroUI |
+| Buttons in a sheet's navigation bar | Mail's Compose: Cancel and Send are a row of the sheet | NitroUI |
+| A text field's keyboard type, return key and focus when shown | Mail's Compose and search | NitroUI |
