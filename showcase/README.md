@@ -48,13 +48,18 @@ scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from 
 |---|---|---|
 | Docs | One page per feature: Block and position; Stacking and presses; Flexbox; Grid; Box model and sizing; Scrolling; Typography; Nested text; Fonts; Colors; Theming; Borders, shadows, gradients; Transforms; Transitions and animations; Selectors and states; Media and container queries; Platform variants; Cascade and layers; Values in JS | `src/docs/` |
 | Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
-| Blocks | Screens made of the kit: Dashboard, Settings, Inbox, Sign-up form | `src/blocks/` |
+| Blocks | Screens made of the kit: Dashboard, Settings, Mail, Sign-up form | `src/blocks/` |
 | Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
 
 **Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below; chips switch a class or a value
 where an example has some. The code shown is the code that runs:
 `import code from './Row.tsx?source'` goes through the app's bundler plugin `showcase/bundler/source.ts`, which gives
 the file's text, or the region between `// #region example` and `// #endregion`.
+
+**Blocks as apps** (`src/blocks/app.tsx`). A block that is an app (Mail) is registered with `blockApp()`: its
+first screen is pushed full-screen from the Blocks list, its other screens are routes of the same native stack
+(`<app>-<screen>`), and a "Source" row on its first screen opens the app's files as code in a native sheet
+(`<app>-source`). Blocks' own icons are in `src/blocks/icons/`, drawn as the kit's are.
 
 **Theme** (`src/theme.css`, `src/theme/ThemeProvider.tsx`). shadcn/ui's tokens (`--background`, `--primary`,
 `--radius`, …) are on `:root`, each as `light-dark(<light>, <dark>)`, and mapped into Tailwind with `@theme inline`.
@@ -82,7 +87,7 @@ and presses" (`fixed`, `z-index`, `pointer-events`, `visibility`) and "Transitio
 
 | Test | Command | Checks |
 |---|---|---|
-| `harness/pages.harness.tsx`, in the app | `bun run test:ios -- --device <UDID>` (or `test:android`) | Every page of Docs and Components mounts and lays out |
+| `harness/pages.harness.tsx`, in the app | `bun run test:ios -- --device <UDID>` (or `test:android`) | Every page of Docs and Components mounts and lays out; every page of Blocks, an app's screens and sheets too, mounts when pushed |
 | `harness/theme.harness.tsx`, in the app | the same command | A switch of the app's scheme puts `dark` on the document root and renders no page again |
 | `test/*.test.ts` | `bun test test/` | The `?source` plugin; `cn()` with the platform's theme names |
 | `bench/harness/kit/`, in the bench app | `scripts/bench-test.sh ios <UDID> --kit`, after `scripts/bench-setup.sh` | The kit's values read back from UIKit and Android views, some against Chrome |

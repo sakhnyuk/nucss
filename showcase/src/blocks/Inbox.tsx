@@ -1,5 +1,5 @@
 // A list and its detail: an inbox whose rows open a message. Rows are clamped to one line (`line-clamp-1`), unread
-// ones carry a dot; the message view replaces the list, with a way back.
+// ones carry a dot; the message view replaces the list, with a way back. It is the first screen of the Mail app.
 import { Text, View } from '@nucss/core'
 import { useState } from 'react'
 import { Avatar } from '../kit/avatar'
@@ -8,6 +8,8 @@ import { Button } from '../kit/button'
 import { cn } from '../kit/cn'
 import { Pressable } from '../kit/pressable'
 import { Separator } from '../kit/separator'
+import { Screen } from '../shell/Screen'
+import { SourceRow } from './app'
 
 const senders = ['William Smith', 'Alice Smith', 'Bob Johnson', 'Emily Davis', 'Michael Wilson', 'Sarah Brown', 'David Lee', 'Olivia Wilson', 'James Martin', 'Sophia White']
 const subjects = ['Meeting tomorrow', 'Re: Project update', 'Weekend plans', 'Re: Question about budget', 'Important announcement', 'Re: Feedback on proposal', 'New project idea', 'Vacation plans', 'Re: Conference registration', 'Team dinner']
@@ -78,5 +80,15 @@ export function Inbox() {
         <Row key={m.id} message={m} onPress={() => setOpen(m)} />
       ))}
     </View>
+  )
+}
+
+/** The Mail app's first screen: the inbox, then the app's source. */
+export function InboxApp() {
+  return (
+    <Screen>
+      <Inbox />
+      <SourceRow app="mail" />
+    </Screen>
   )
 }

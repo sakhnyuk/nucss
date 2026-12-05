@@ -1,6 +1,7 @@
 /* The showcase's one stylesheet entry: Tailwind (no preflight: @nucss/tailwind), shadcn's animation utilities
-   (`animate-in`, `fade-in-0`, … from tw-animate-css, as a shadcn app imports them), the kit's theme and its icons. */
+   (`animate-in`, `fade-in-0`, … from tw-animate-css, as a shadcn app imports them), the kit's theme and its icons, the blocks' icons. */
 @import "@nucss/tailwind";
 @import "tw-animate-css";
 @import "./theme.css";
 @import "./kit/icons.css";
+@import "./blocks/icons/icons.css";

@@ -1,0 +1,16 @@
+/* The blocks' icons (Lucide 0.468.0, ISC license: LICENSE.md): one class per icon naming its SVG as a mask, as the kit's
+   icons.css does. BlockIcon (index.tsx) paints its box in the text color (`bg-current`) through the mask. A block adds
+   its icons at the end of this file and of BlockIconName, one per line. In a Debug app a new SVG shows after the app
+   is built again. */
+.block-icon-archive { mask-image: url("./archive.svg"); }
+.block-icon-code { mask-image: url("./code.svg"); }
+.block-icon-file-text { mask-image: url("./file-text.svg"); }
+.block-icon-forward { mask-image: url("./forward.svg"); }
+.block-icon-inbox { mask-image: url("./inbox.svg"); }
+.block-icon-paperclip { mask-image: url("./paperclip.svg"); }
+.block-icon-reply { mask-image: url("./reply.svg"); }
+.block-icon-send { mask-image: url("./send.svg"); }
+.block-icon-square-pen { mask-image: url("./square-pen.svg"); }
+.block-icon-star { mask-image: url("./star.svg"); }
+.block-icon-tag { mask-image: url("./tag.svg"); }
+.block-icon-trash-2 { mask-image: url("./trash-2.svg"); }
