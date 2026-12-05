@@ -15,11 +15,15 @@ import java.lang.ref.WeakReference
  * the node back: every NitroUI view has a [ViewState] as its tag, whose `layoutNodePtr` is its node.
  *
  * The package's views are added when created; a node not known yet (one of NitroUI's own views a
- * CSS rule reaches) is found by indexing the views under the activity's content. A node address can
- * be reused after its node is gone, so every hit is checked against the view's current node.
+ * CSS rule reaches) is found by indexing the views of the app's windows: the activity's, and every
+ * window one of the package's views was attached to (a sheet is a dialog with a window of its own).
+ * A node address can be reused after its node is gone, so every hit is checked against the view's
+ * current node.
  */
 internal object NodeViews {
   private val views = HashMap<Long, WeakReference<View>>()
+  /** The root views of the windows the package's views were attached to, besides the activity's. */
+  private val roots = ArrayList<WeakReference<View>>()
   private var pruneAt = 256
 
   fun nodeOf(view: HybridViewSpec): Long = view.layoutNodePtr.toRawBits()
@@ -35,6 +39,14 @@ internal object NodeViews {
     current(node)?.let { return it }
     index()
     return current(node)
+  }
+
+  /** One of the package's views is in a window now: that window's views are indexed too. */
+  fun attached(view: View) {
+    val root = view.rootView
+    if (roots.any { it.get() === root }) return
+    roots.removeAll { it.get()?.isAttachedToWindow != true }
+    roots.add(WeakReference(root))
   }
 
   fun textView(node: Long): TextView? = view(node) as? TextView
@@ -57,15 +69,19 @@ internal object NodeViews {
     }
   }
 
-  /** Indexes every NitroUI view under the activity's content (presented screens included). */
+  /** Indexes every NitroUI view of the activity's window and of the other windows the package's views are in. */
   private fun index() {
-    val root =
+    val activity =
       try {
         AndroidHost.activity.window.decorView
       } catch (_: IllegalStateException) {
-        return
+        null
       }
-    walk(root)
+    activity?.let(::walk)
+    for (ref in roots.toList()) {
+      val root = ref.get() ?: continue
+      if (root !== activity && root.isAttachedToWindow) walk(root)
+    }
   }
 
   private fun walk(view: View) {
