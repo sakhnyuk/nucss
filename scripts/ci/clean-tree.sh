@@ -40,7 +40,8 @@ while IFS= read -r address; do
   [[ -z "$address" ]] && continue
   [[ "$address" =~ @[0-9]+x\. ]] && continue # a file name with a scale: icon@2x.png
   [[ "$address" =~ \.(json|png|jpg|svg|css|ts|tsx|js|md|txt)$ ]] && continue # a file name: yoga@1.json
-  [[ "$address" =~ @users\.noreply\.github\.com$ || "$address" =~ @example\.(com|org)$ ]] && continue
+  # GitHub's no-reply addresses, and the names reserved for examples (RFC 2606): example.com, example.org, *.example.
+  [[ "$address" =~ @users\.noreply\.github\.com$ || "$address" =~ @example\.(com|org)$ || "$address" =~ \.example$ ]] && continue
   grep -qxF "$address" <<<"$allowed" && continue
   unlisted+="  $address"$'\n'
 done <<<"$addresses"
