@@ -547,7 +547,7 @@ extension CssPaint {
         var layerDrawable: Bool {
             if animatesRadius || keyframes.shape { return false }
             let bordered = widths.contains { $0 > 0 }
-            if bordered && (Set(widths).count > 1 || Set(colorValues.map(StyleValueKey.init)).count > 1) { return false }
+            if bordered && (Set(widths).count > 1 || colorValues.contains { !$0.isSameColor(as: colorValues[0]) }) { return false }
             // A border in another style than `solid`.
             if (0..<4).contains(where: { widths[$0] > 0 && !BorderPieces.isSolid(borderStyles[$0]) }) { return false }
             // A view that clips its own content with an outline: its mask lets the outline through.
