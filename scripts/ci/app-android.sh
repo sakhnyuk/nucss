@@ -3,7 +3,7 @@
 #   scripts/ci/app-android.sh
 source "$(dirname "$0")/common.sh"
 need_nitro
-source scripts/android-env.sh
+android_env
 step "the engine for Android (arm64-v8a, x86_64)"
 ABIS="arm64-v8a x86_64" scripts/build-engine-android.sh
 step "the CSS compiler"
