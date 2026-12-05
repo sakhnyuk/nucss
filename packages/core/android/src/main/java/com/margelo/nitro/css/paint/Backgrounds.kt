@@ -26,6 +26,14 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+/**
+ * Where this platform-independent part reports CSS it draws otherwise than asked: the painter's report (CssPaint.kt sets
+ * it), nothing in the JVM tests.
+ */
+internal object PaintReport {
+  var sink: (String) -> Unit = {}
+}
+
 /** The colors of a gradient's stops and the CSS interpolation between them. */
 internal object GradientRamp {
   class Stop(val position: Double, val color: ColorInSpace)
@@ -72,7 +80,10 @@ internal object GradientRamp {
     val k0 = floor((lo - first.position) / period).toInt()
     val k1 = ceil((hi - first.position) / period).toInt()
     val count = max(k1 - k0, 1)
-    if (count.toLong() * stops.size > limit) return stops
+    if (count.toLong() * stops.size > limit) {
+      PaintReport.sink("a repeating gradient of $count periods over its box is drawn with one period: more than $limit stops")
+      return stops
+    }
     val out = ArrayList<Stop>(count * stops.size)
     for (k in k0 until k0 + count) {
       for (s in stops) out.add(Stop(s.position + k * period, s.color))

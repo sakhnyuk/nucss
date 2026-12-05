@@ -41,4 +41,12 @@
 .np-rep-tall { width: 40px; height: 960px; background-color: rgb(255, 255, 255); background-image: repeating-linear-gradient(to bottom, rgb(255, 0, 0) 0 1px, transparent 1px 64px); }
 .np-rep-short { width: 40px; height: 10px; background-image: repeating-linear-gradient(to right, rgb(255, 0, 0) 0 2px, rgb(0, 0, 255) 2px 4px); }
 .np-rep-angle { width: 40px; height: 40px; background-image: repeating-linear-gradient(45deg, rgb(255, 0, 0) 0 4px, rgb(0, 0, 255) 4px 8px); }
+/* Repeating radial and conic gradients: thin rings around a corner, thin rays around the middle, short and
+   fractional periods. */
+.np-rep-rings { width: 200px; height: 200px; background-color: rgb(255, 255, 255); background-image: repeating-radial-gradient(circle at 0 0, rgb(255, 0, 0) 0 1px, transparent 1px 16px); }
+.np-rep-rings-short { width: 40px; height: 10px; background-image: repeating-radial-gradient(circle at 0 0, rgb(255, 0, 0) 0 2px, rgb(0, 0, 255) 2px 4px); }
+.np-rep-rings-frac { width: 40px; height: 10px; background-image: repeating-radial-gradient(circle at 0 0, rgb(255, 0, 0) 0 2.5px, rgb(0, 0, 255) 2.5px 5px); }
+.np-rep-rays { width: 200px; height: 200px; background-color: rgb(255, 255, 255); background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 2deg, transparent 2deg 10deg); }
+.np-rep-rays-short { width: 200px; height: 200px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 10deg, rgb(0, 0, 255) 10deg 20deg); }
+.np-rep-rays-frac { width: 200px; height: 200px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 7.5deg, rgb(0, 0, 255) 7.5deg 15deg); }
 .np-rep-frac { width: 40px; height: 10px; background-image: repeating-linear-gradient(to right, rgb(255, 0, 0) 0 2.5px, rgb(0, 0, 255) 2.5px 5px); }
