@@ -169,7 +169,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: color-mix(in oklch, var(--wl-c) 16%, var(--wl-surface));
+  background-color: color-mix(in oklab, var(--wl-c) 16%, var(--wl-surface));
   color: var(--wl-c);
 }
 .wl-tx-glyph { width: 20px; height: 20px; }
