@@ -24,8 +24,8 @@ app.css  @import "@nucss/tailwind";        TSX  className="flex gap-4 dark:bg-zi
   `.css` file that uses nothing of Tailwind passes through untouched.
 - **Hot reload.** Every scanned file is a dependency of the stylesheet. Saving a TSX file runs Tailwind again and
   replaces the stylesheet. No view is recreated, and a value with a `transition` plays it. A scanned file saved
-  while the dev engine is busy with a round is not reported and waits for the next edit
-  ([limits](CSS-LOADING.md#limits)).
+  while the dev engine is busy with a round is not reported by it; the plugin finds it when the round has ended
+  ([how the plugin works](CSS-LOADING.md#how-the-plugin-works)).
 - **A removed class leaves the stylesheet.** Tailwind's own dev plugins keep it until the dev server restarts. Here
   a half-typed `w-[12p]` is a build error, and it must go away when the class is finished.
 - **A class is found as text**, as in Tailwind: `'bg-' + color` is not found. Nothing rewrites `className`.

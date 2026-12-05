@@ -102,9 +102,6 @@ function dataBytes(url: string): Buffer | undefined {
 /** `NUCSS_DEBUG=1` prints, for every compile of the stylesheet, what it read and how long it took. */
 const debug = process.env.NUCSS_DEBUG === '1'
 
-/** How often the files of a stylesheet with mistakes are looked at again under the dev server (`watchFailed`), in ms. */
-const FAILED_WATCH = 250
-
 /** A module that takes its own hot updates: nothing that imports it runs again. Only the dev server has `import.meta.hot`. */
 const ACCEPT = 'import.meta.hot.accept()\n'
 
@@ -172,46 +169,85 @@ function stateOf(file: string): string {
 /**
  * A file system stamps a modification time from a clock of a few milliseconds (ext4: the kernel's tick), so a file
  * written again within that time, to the same size, keeps its state. A file read less than `YOUNG` ms after it was
- * written is therefore looked at once more when that time has passed (`fresh`).
+ * written is therefore looked at once more when that time has passed (`fresh`, `freshSources`).
  */
 const YOUNG = 20
 
+/** How long the dev engine asks for nothing before its round is taken as ended (`roundEnded`), in ms. */
+const ROUND_END = 100
+
+/** How often the check of a round's end is made again while the stylesheet has mistakes, in ms. */
+const ERROR_AGAIN = 250
+
+/** How long after a round's end the sheet module may still be asked for before the plugin asks for it itself, in ms. */
+const SHEET_LATE = 1000
+
 function young(file: string): boolean {
   try {
-    return Date.now() - Number(statSync(file, { bigint: true }).mtimeMs) < YOUNG
+    const age = Date.now() - Number(statSync(file, { bigint: true }).mtimeMs)
+    return age >= 0 && age < YOUNG
   } catch {
     return false
   }
 }
 
-/** A root file read: what was made of it, and the state of every file its text came from when it was read. */
+/** A root file read: what was made of it, and the state of every file that went into it when it was read. */
 interface Read {
   file: string
+  /** The file, what it `@import`s and its fonts' files: compared at every use (`fresh`). */
   seen: Map<string, string>
+  /** Its preprocessor's other dependencies (the sources Tailwind scans): compared when a round ends. */
+  sources: Map<string, string>
   made: Promise<Prepared>
   /** What was made, once it is. */
   root?: Prepared
-  /** A file was young when read: the time (ms) from which the read is confirmed, once. */
+  /** A file of `seen` was young when read: the time (ms) from which the read is confirmed, once. */
   confirm?: number
   /** One of the young files is not the root file itself: its text is not kept, so the read is made again. */
   again?: boolean
+  /** A file of `sources` was young when read: the time (ms) from which the read is made again, once. */
+  later?: number
+  /** A file was found changed: the read is not used again. */
+  stale?: boolean
 }
 
 /**
- * Whether every file a read was made from is as it was. The states are compared at every use. A read of a young
- * file is trusted until the file is `YOUNG` ms old, so one round reads a file once; at the first use after that the
+ * Whether the file, what it imports and its fonts are as they were. Compared at every use. A read of a young file
+ * is trusted until the file is `YOUNG` ms old, so one round reads a file once; at the first use after that the
  * file's text is compared with the text that was read, which tells a second write the state could not.
  */
 function fresh(read: Read): boolean {
-  for (const [file, state] of read.seen) if (stateOf(file) !== state) return false
-  if (read.confirm === undefined || Date.now() < read.confirm || read.root === undefined) return true
-  read.confirm = undefined
-  if (read.again === true) return false
-  try {
-    return readFileSync(read.file, 'utf8') === read.root.text
-  } catch {
+  if (read.stale === true) return false
+  for (const [file, state] of read.seen) {
+    if (stateOf(file) === state) continue
+    read.stale = true
     return false
   }
+  if (read.confirm === undefined || Date.now() < read.confirm || read.root === undefined) return true
+  read.confirm = undefined
+  let same = false
+  if (read.again !== true) {
+    try {
+      same = readFileSync(read.file, 'utf8') === read.root.text
+    } catch {
+      same = false
+    }
+  }
+  if (!same) read.stale = true
+  return same
+}
+
+/** Whether the preprocessor's other dependencies are as they were; one that was young when read counts as changed, once. */
+function freshSources(read: Read): boolean {
+  if (read.stale === true) return false
+  for (const [file, state] of read.sources) {
+    if (stateOf(file) === state) continue
+    read.stale = true
+    return false
+  }
+  if (read.later === undefined || Date.now() < read.later || read.root === undefined) return true
+  read.stale = true
+  return false
 }
 
 /** A root file read (and preprocessed): what is compiled in its place and what else it was made from. */
@@ -275,12 +311,15 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
   /** A request to load the sheet module again that its `load` has not answered yet. */
   let reload: ReturnType<typeof setTimeout> | undefined
   let checking = false
-  /** A hot update whose stylesheet has mistakes: the files it was compiled from, as read, and the mistakes' text. */
-  let failed: { order: string[]; reads: Read[]; text: string } | undefined
-  let failedWatch: ReturnType<typeof setInterval> | undefined
-  /** How many loads the dev engine has asked for, and the count when the watch first saw the files changed. */
+  /** How many loads the dev engine has asked for. */
   let loads = 0
-  let unanswered: number | undefined
+  /** The check a round ends with (`roundEnded`): one timer, none while the dev engine is idle. */
+  let roundTimer: ReturnType<typeof setTimeout> | undefined
+  /** The stylesheet of the files as last compiled, and the one the dev engine was last given (`keyOf`). */
+  let current: string | undefined
+  let told: string | undefined
+  /** The files each root file was last made from: their states are taken before the next read of it. */
+  const known = new Map<string, { read: string[]; sources: string[] }>()
   const warned = new Set<string>()
   /** The build is the dev server's: modules are replaced in the running app. */
   let hot = false
@@ -443,22 +482,34 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
   function readOnce(file: string): Read {
     const kept = prepared.get(file)
     if (kept !== undefined && fresh(kept)) return kept
-    // The state is taken before the read: a file written in between is read again at the next use.
+    // The states are taken before the read: a file written in between is read again at the next check. The files
+    // other than the root are known from the last read of it; one seen for the first time gets its state after.
     const seen = new Map([[file, stateOf(file)]])
-    const read: Read = { file, seen, made: prepare(file) }
+    const sources = new Map<string, string>()
+    const read: Read = { file, seen, sources, made: prepare(file) }
+    const note = (other: string, states: Map<string, string>, confirm: () => void): void => {
+      if (states.has(other)) return
+      states.set(other, stateOf(other))
+      if (young(other)) confirm()
+    }
+    const imported = (): void => {
+      read.again = true
+      read.confirm = Date.now() + YOUNG
+    }
+    const scanned = (): void => void (read.later = Date.now() + YOUNG)
     if (young(file)) read.confirm = Date.now() + YOUNG
+    const before = known.get(file)
+    for (const other of before?.read ?? []) note(other, seen, imported)
+    for (const other of before?.sources ?? []) note(other, sources, scanned)
     void read.made.then((root) => {
       read.root = root
-      // What it imports, as it is once this file is read; the compiler reads those files after that, so one
-      // written in between is compiled as written and read once more at the next use.
-      for (const other of root.read) {
-        if (seen.has(other)) continue
-        seen.set(other, stateOf(other))
-        if (young(other)) {
-          read.again = true
-          read.confirm = Date.now() + YOUNG
-        }
-      }
+      const others = new Set(root.read)
+      for (const other of seen.keys()) if (other !== file && !others.has(other)) seen.delete(other)
+      for (const other of others) note(other, seen, imported)
+      const dependencies = new Set(root.watch.filter((other) => !seen.has(other)))
+      for (const other of sources.keys()) if (!dependencies.has(other)) sources.delete(other)
+      for (const other of dependencies) note(other, sources, scanned)
+      known.set(file, { read: [...others], sources: [...dependencies] })
     })
     prepared.set(file, read)
     return read
@@ -502,6 +553,7 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
       compiled = { key, roots, sheet }
       void sheet.then((made) => {
         for (const file of [...made.order, ...made.watch]) inputs.add(file)
+        if (compiled?.sheet === sheet) current = keyOf(made)
       })
     }
     return compiled.sheet
@@ -578,54 +630,72 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
 
   const mistakesOf = (errors: Diagnostic[]): string => errors.map((error) => error.text).join('\n')
 
+  /** A stylesheet as one value: its bytes, or its mistakes. */
+  const keyOf = (sheet: Sheet): string => (sheet.ok ? `ok ${sheet.encoded}` : `bad ${mistakesOf(sheet.errors)}`)
+
   /**
    * A workaround for a gap of Rolldown's dev engine (docs/internals/NITRO-UI.md): it does not report a file written
-   * while it is busy with a round, so a stylesheet's fix saved right after its mistake was reported would never
-   * reach the app. Only under the dev server, and only while a hot update's stylesheet has mistakes: every
-   * `FAILED_WATCH` ms the files that stylesheet was compiled from are compared with what they were when read (a
-   * `stat` each: nothing else when none changed). When they have changed and the dev engine has asked for nothing
-   * since the tick before, they are compiled here; if that gives something else than the mistakes reported, the
-   * sheet module's stamp makes the dev engine run a round. It ends when the stylesheet compiles.
+   * while it is busy with a round, so an edit saved at that moment would wait for the next one. Only under the dev
+   * server: a build that is not hot never comes here.
+   *
+   * A round has ended when the dev engine has asked this plugin for nothing for `ROUND_END` ms: every load arms one
+   * timer again, so the last load of a round always gets its check, and a check that falls between two loads of a
+   * slow round is only made once more after the later one. The check is one pass of `stat` over what the stylesheet
+   * was made from: each `.css` file, what it imports, its fonts, and its preprocessor's dependencies (`checkRound`).
+   * While the stylesheet has mistakes the check is made again every `ERROR_AGAIN` ms, since a fix may come at any
+   * time; with no mistake and no load there is no timer.
    */
-  function watchFailed(order: string[], reads: Read[], text: string): void {
-    if (!hot) return
-    failed = { order, reads, text }
-    unanswered = undefined
-    if (failedWatch !== undefined) return
-    failedWatch = setInterval(() => void checkFailed(), FAILED_WATCH)
-    failedWatch.unref()
+  function roundEnded(after = ROUND_END): void {
+    if (!hot || phase !== 'live') return
+    clearTimeout(roundTimer)
+    roundTimer = setTimeout(() => void checkRound(false), after)
+    roundTimer.unref()
   }
 
-  function compiledAgain(): void {
-    failed = undefined
-    unanswered = undefined
-    clearInterval(failedWatch)
-    failedWatch = undefined
+  function roundForgotten(): void {
+    clearTimeout(roundTimer)
+    roundTimer = undefined
   }
 
-  async function checkFailed(): Promise<void> {
-    const state = failed
-    // The app's folder is gone when a build is closed without a word (a test's): nothing to watch.
-    if (state === undefined || !existsSync(context.root)) return compiledAgain()
-    if (state.reads.every(fresh)) {
-      unanswered = undefined
+  async function checkRound(confirmed: boolean): Promise<void> {
+    roundTimer = undefined
+    // The app's folder is gone when a build is closed without a word (a test's): nothing to check.
+    if (!hot || phase !== 'live' || !existsSync(context.root)) return
+    const at = loads
+    const started = performance.now()
+    const order = cssOrder().filter((file) => existsSync(file))
+    const changed = order.filter((file) => {
+      const read = prepared.get(file)
+      return read === undefined || !fresh(read) || !freshSources(read)
+    })
+    if (debug) {
+      const files = order.reduce((count, file) => count + (prepared.get(file)?.seen.size ?? 0) + (prepared.get(file)?.sources.size ?? 0), 0)
+      console.log(`nucss: a round's end: ${files} files compared in ${(performance.now() - started).toFixed(2)} ms, ${changed.length} of ${order.length} stylesheet files to read again`)
+    }
+    // The files are as they were read, and the dev engine has the stylesheet they give (or their mistakes).
+    const given = current === undefined || current === told || reload !== undefined
+    if (changed.length === 0 && given) return again()
+    // The dev engine reports a change it saw within a few tens of ms: it is left that long before anything is done.
+    // With no file changed, the stylesheet is one the sheet module has not been asked for yet: its load may be the
+    // rest of a slow round, and gets `SHEET_LATE` ms.
+    if (!confirmed) {
+      roundTimer = setTimeout(() => void (loads === at ? checkRound(true) : again()), changed.length > 0 ? ROUND_END : SHEET_LATE)
+      roundTimer.unref()
       return
     }
-    // The dev engine reports a change it saw within a few tens of ms: one tick's time is left to it.
-    if (unanswered !== loads) {
-      unanswered = loads
-      return
-    }
-    const sheet = await compileOnce(state.order)
-    if (failed !== state) return
-    if (!sheet.ok && mistakesOf(sheet.errors) === state.text) {
-      // The same mistakes: nothing to tell; the files as they are now are what is watched.
-      state.reads = state.order.map(readOnce)
-      unanswered = undefined
-      return
-    }
-    compiledAgain()
-    reloadSheet()
+    for (const file of changed) prepared.delete(file)
+    const sheet = await compileOnce(order)
+    // A load came meanwhile: its round ends with a check of its own.
+    if (loads !== at || roundTimer !== undefined) return
+    // Something to tell only when the files compile and give another stylesheet than the dev engine has. Mistakes
+    // can't be told from here: they are thrown from a `.css` module's load, which only the dev engine starts.
+    if (sheet.ok && keyOf(sheet) !== told && reload === undefined) reloadSheet()
+    again()
+  }
+
+  /** While the stylesheet has mistakes, the check is made again. */
+  function again(): void {
+    if (told !== undefined && told.startsWith('bad ') && roundTimer === undefined) roundEnded(ERROR_AGAIN)
   }
 
   /** The sheet module's `load` ran: what was asked for has happened. */
@@ -666,7 +736,8 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
     const root = await read.made
     for (const file of root.watch) ctx.addWatchFile(file)
     if (root.failure !== undefined) {
-      if (phase === 'live') watchFailed([id], [read], mistakesOf([root.failure]))
+      told = `bad ${mistakesOf([root.failure])}`
+      roundEnded()
       fail(ctx, [root.failure])
     }
     if (phase === 'live') {
@@ -677,20 +748,20 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
       // it is left out here. A file that is gone but still imported fails on its own, in its module's load.
       const listed = cssOrder()
       const order = listed.filter((file) => file === id || existsSync(file))
-      const made = compileOnce(order.includes(id) ? order : [...order, id])
-      const sheet = await made
+      const sheet = await compileOnce(order.includes(id) ? order : [...order, id])
       if (!sheet.ok) {
         // Until the mistake is fixed every change runs this failing round again: nothing more to ask for.
         sheetLoaded()
         requested = undefined
-        watchFailed(sheet.order, compiled?.sheet === made ? compiled.roots : sheet.order.map(readOnce), mistakesOf(sheet.errors))
+        told = keyOf(sheet)
+        roundEnded()
         fail(ctx, sheet.errors, id)
       }
-      compiledAgain()
       // The sheet module is not loaded again by this change when it does not watch this file: after a full build
       // that loaded it anew (it was loaded before the stylesheet's files were known), or when this file is new to
       // the stylesheet. Its stamp makes the dev engine load it, in a second round.
       if (!armed || lastOrder === undefined || !sameList(listed, lastOrder)) reloadSheet()
+      roundEnded()
     }
     return { code: cssModule(named(id), root.images, root.fonts), moduleType: 'js' as const, moduleSideEffects: 'no-treeshake' as const }
   }
@@ -708,10 +779,11 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
       for (const file of [...order, ...sheet.watch]) ctx.addWatchFile(file)
       armed = true
       if (sheet.ok) {
-        compiledAgain()
         warn(ctx, sheet)
         lastGood = sheetModule(sheet.encoded)
+        told = keyOf(sheet)
       }
+      roundEnded()
       // With mistakes in the CSS the app keeps the last stylesheet that compiled; a `.css` module reports them.
     } else {
       armed = false
@@ -732,10 +804,10 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
     buildStart() {
       phase = 'building'
       newRound()
-      compiledAgain()
+      roundForgotten()
     },
     closeWatcher() {
-      compiledAgain()
+      roundForgotten()
       sheetLoaded()
     },
     watchChange(id) {
@@ -784,6 +856,7 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
       if (!sheet.ok) fail(this, sheet.errors)
       warn(this, sheet)
       lastGood = sheetModule(sheet.encoded)
+      told = keyOf(sheet)
       phase = 'live'
       // Under the dev server the stylesheet stays text, as hot updates carry it. A built app gets the bytes as an
       // array literal in the marked string's place: measured in a Release build (docs/CSS-LOADING.md), Hermes makes

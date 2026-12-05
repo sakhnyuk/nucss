@@ -113,7 +113,8 @@ export default (context) => cssPlugin(context, {
 | CSS modules | Not supported: a `.css` module exports nothing |
 | Remote URLs, GIF, `.woff2` | Not shipped |
 | Two connected platforms | Two builds in the dev server: each prints a warning once |
-| A file saved while the dev engine is busy with a round, with no mistake in the CSS | Not reported by the dev engine, so no round starts for it. The next edit of a `.css` file or of a source Tailwind scans starts one, and it compiles every file as it is |
+| A save that puts a mistake into the CSS while the dev engine is busy with a round | Not reported by the dev engine, and the plugin can't report it: a mistake is thrown from the file's module, which only the dev engine loads. The app keeps its stylesheet; the next edit reports the mistake |
+| A new source file that no module imports, under Tailwind | Scanned at the next round, not when it is created |
 | An update of `@nucss/core` | Restart the dev server. Until then it compiles with the old compiler and reports CSS that only the new one accepts as an error |
 
 ## How the plugin works
@@ -159,17 +160,25 @@ Three edits take a second round, which the plugin starts by rewriting a stamp fi
 In development an error is thrown from the `.css` file's own module, with the file, line and column of the first
 error. The sheet module never throws and returns the last stylesheet that compiled.
 
-The plugin does not take the dev engine's word alone for which files changed. What it read is kept with each file's
-state (modification time, size and inode) and compared with the file at every use, so a round started for any reason
-compiles the files as they are. One round reads a file once. A file read within 20 ms of its write is looked at once
-more when that time has passed: a second write that soon can leave the same state, and the file's text tells. The
-files compared are each `.css` file, what it `@import`s and its font files; a preprocessor's other dependencies
-(the sources Tailwind scans) are not.
+The plugin does not take the dev engine's word alone for which files changed: the dev engine does not report a file
+written while it is busy with a round.
 
-While a hot update's stylesheet has mistakes, the plugin also looks at that stylesheet's files every 250 ms. When
-they have changed and the dev engine has started nothing, it compiles them and, unless the mistakes are the same,
-rewrites the stamp. The dev engine does not report a file written while it is busy with a round, and a fix saved at
-that moment would otherwise wait for the next edit.
+- **At every use**, what was read is compared with the files: each `.css` file, what it `@import`s and its font
+  files, by state (modification time, size and inode). A round started for any reason compiles them as they are.
+  One round reads a file once.
+- **When a round has ended** (the dev engine has asked the plugin for nothing for 100 ms) the same files are
+  compared once more, and with them a preprocessor's dependencies: the sources Tailwind scans and the CSS files it
+  imports. This is one `stat` per file and no read: 0.2 ms for the gallery's 24 files, 0.8 ms for the showcase's
+  261. If a file changed, the dev engine gets another 100 ms to report it. If it stays silent, the plugin compiles
+  the files itself and, when they give another stylesheet than the dev engine has, rewrites the stamp, which starts
+  a round.
+- **While the stylesheet has mistakes** the comparison is made again every 250 ms, so a fix reaches the app whenever
+  it is saved.
+- **A file read within 20 ms of its write** is looked at once more when that time has passed: a second write that
+  soon can leave the same state. The file's own text is compared; an imported file or a preprocessor's dependency
+  is read again.
+
+With no round and no mistake the plugin has no timer and looks at nothing. A production build never gets here.
 
 The plugin relies on behavior of Rolldown's experimental dev engine at NitroUI's pinned version.
 `packages/core/bundler/test` runs against NitroUI's own Rolldown, so a NitroUI update that changes the behavior fails

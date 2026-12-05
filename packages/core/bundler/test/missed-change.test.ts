@@ -1,33 +1,17 @@
 // A stylesheet's file written without the bundler saying so. Rolldown's dev engine does not report a file written
 // while it is busy with a round, so the plugin may be asked to load in a round that was started for another reason,
-// or not be asked at all. The plugin's hooks are called here as the dev engine calls them, without the engine: what
-// the engine reports and what it leaves out is then exact.
+// or not be asked at all. The plugin's hooks are called here as the dev engine calls them (hooks.ts).
 import { afterEach, expect, test } from 'bun:test'
-import { readFileSync, utimesSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { cssPlugin, type Preprocess } from '../index'
 import { app, expected, type App } from './app'
-
-const SHEET = 'virtual:nucss/sheet'
-
-interface Loaded { code: string }
-interface Info { id: string; importedIds: string[]; dynamicallyImportedIds: string[]; isEntry: boolean }
-/** The hooks of the plugin the dev engine calls, as this test calls them. */
-interface Hooks {
-  options(input: { experimental: { devMode: object } }): null
-  buildStart(this: unknown): void
-  watchChange(this: unknown, id: string): void
-  closeWatcher(this: unknown): void
-  load: { handler(this: unknown, id: string): Promise<Loaded | null> | Loaded | null }
-  moduleParsed(this: unknown, info: Info): void
-  renderChunk(this: unknown, code: string): Promise<{ code: string } | null>
-}
+import { aged, drive, SHEET, type Driven } from './hooks'
 
 let made: App | undefined
-let hooks: Hooks | undefined
+let driven: Driven | undefined
 afterEach(() => {
-  hooks?.closeWatcher()
-  hooks = undefined
+  driven?.close()
+  driven = undefined
   made?.remove()
   made = undefined
 })
@@ -35,52 +19,30 @@ afterEach(() => {
 const read = (file: string) => readFileSync(file, 'utf8')
 const encoded = (fixture: App, names: string[]) => Buffer.from(expected(fixture, names, read).bytes).toString('base64')
 
-/** The app built once under the dev server and running: the plugin is where a hot update finds it. */
+/** An app whose entry imports `a.css` and `c.css`, running under the dev server. */
 async function running(files: Record<string, string>, preprocess?: Preprocess) {
   const fixture = app({ 'src/index.ts': `import './a.css'\nimport './c.css'\n`, ...files })
   made = fixture
-  const entry = fixture.path('src/index.ts')
-  const css = ['src/a.css', 'src/c.css'].map((name) => fixture.path(name))
-  const modules = new Map<string, Info>([
-    [entry, { id: entry, importedIds: css, dynamicallyImportedIds: [], isEntry: true }],
-    ...css.map((id): [string, Info] => [id, { id, importedIds: [SHEET], dynamicallyImportedIds: [], isEntry: false }]),
-    [SHEET, { id: SHEET, importedIds: [], dynamicallyImportedIds: [], isEntry: false }],
-  ])
-  // What a plugin's hook has as `this`.
-  const context = {
-    addWatchFile() {},
-    warn() {},
-    error(problem: string | { message: string }): never {
-      throw new Error(typeof problem === 'string' ? problem : problem.message)
-    },
-    getModuleIds: () => modules.keys(),
-    getModuleInfo: (id: string) => modules.get(id) ?? null,
-  }
-  const plugin = cssPlugin({ root: fixture.root, platform: 'ios', mode: 'development' }, preprocess === undefined ? {} : { preprocess }) as unknown as Hooks
-  hooks = plugin
-  const load = async (id: string): Promise<Loaded> => (await plugin.load.handler.call(context, id))!
-  plugin.options({ experimental: { devMode: {} } })
-  plugin.buildStart.call(context)
-  for (const id of css) await load(id)
-  const sheet = await load(SHEET)
-  for (const info of modules.values()) plugin.moduleParsed.call(context, info)
-  await plugin.renderChunk.call(context, sheet.code)
-  const stamp = join(fixture.root, 'node_modules/.cache/nucss/ios-development.stamp')
-  return { fixture, plugin, context, load, stamp }
+  const dev = await drive(fixture, ['src/a.css', 'src/c.css'], cssPlugin({ root: fixture.root, platform: 'ios', mode: 'development' }, preprocess === undefined ? {} : { preprocess }))
+  driven = dev
+  return { fixture, dev, load: dev.load }
 }
 
-/** A file as one written a while ago: its state is then its own, not a young file's (the plugin reads those again). */
-function aged(fixture: App, name: string): void {
-  const then = new Date(Date.now() - 5000)
-  utimesSync(fixture.path(name), then, then)
+const plain = { 'src/a.css': '.a { color: red }\n', 'src/c.css': '.c { color: black }\n' }
+
+/** A round the dev engine runs for an edit of `a.css` it reported: the file's module and the sheet module load. */
+async function round(fixture: App, dev: Driven, css: string): Promise<void> {
+  fixture.write('src/a.css', css)
+  dev.reported(fixture.path('src/a.css'))
+  await Promise.all([dev.load(fixture.path('src/a.css')), dev.load(SHEET)])
 }
 
 test('a round the dev engine starts without reporting a file that was written compiles the file as it is', async () => {
-  const { fixture, plugin, context, load } = await running({ 'src/a.css': '.a { color: red }\n', 'src/c.css': '.c { color: black }\n' })
+  const { fixture, dev, load } = await running(plain)
   // A mistake, reported: the hot update fails at the file.
   fixture.write('src/c.css', '.c { colr: black }\n')
   aged(fixture, 'src/c.css')
-  plugin.watchChange.call(context, fixture.path('src/c.css'))
+  dev.reported(fixture.path('src/c.css'))
   await expect(load(fixture.path('src/c.css'))).rejects.toThrow('colr')
   // The fix, which the dev engine does not report; a round it runs for another reason loads the modules again.
   fixture.write('src/c.css', '.c { color: black; padding: 1px }\n')
@@ -106,13 +68,13 @@ test('a round reads and preprocesses a file once, a file written a moment ago to
     await Bun.sleep(30)
     return { css }
   }
-  const { fixture, plugin, context, load } = await running({ 'src/a.css': '.a { color: red }\n', 'src/c.css': '.c { color: black }\n' }, preprocess)
+  const { fixture, dev, load } = await running(plain, preprocess)
   runs.length = 0
   // The dev engine reports the file within a few ms of its write (Linux) and loads its module and the sheet
   // module in one round.
   const edited = '.c { color: white; padding: 3px }\n'
   fixture.write('src/c.css', edited)
-  plugin.watchChange.call(context, fixture.path('src/c.css'))
+  dev.reported(fixture.path('src/c.css'))
   const [module, sheet] = await Promise.all([load(fixture.path('src/c.css')), load(SHEET)])
   expect(runs).toEqual([edited])
   expect(module.code).toContain(SHEET)
@@ -128,39 +90,94 @@ test('a round reads and preprocesses a file once, a file written a moment ago to
   expect(runs.at(-1)).toBe(again)
 })
 
-/** Waits until the stamp file is written again, at most `budget` ms; whether it was. */
-async function stamped(stamp: string, was: string, budget: number): Promise<boolean> {
-  const end = Date.now() + budget
-  while (Date.now() < end) {
-    if (read(stamp) !== was) return true
-    await Bun.sleep(25)
-  }
-  return false
-}
+test('a file written while a round runs, not reported, starts a round when that one has ended; once', async () => {
+  const { fixture, dev, load } = await running(plain)
+  let was = dev.stamp()
+  await round(fixture, dev, '.a { color: blue }\n')
+  // Saved while the dev engine was busy with that round: no report, and no mistake anywhere.
+  fixture.write('src/c.css', '.c { color: black; padding: 1px }\n')
+  // The round's end is checked, the dev engine is left a moment to report the file itself, and then the stamp the
+  // sheet module watches is rewritten.
+  expect(await dev.stamped(was, 3000)).toBe(true)
+  // The round that starts: the sheet module loads, with the stylesheet of the files as they are.
+  expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
+  // The dev engine has that stylesheet now: nothing more is asked for, round after round.
+  was = dev.stamp()
+  expect(await dev.stamped(was, 900)).toBe(false)
+  // And with no round there is no check: the plugin watches nothing while the dev engine is idle.
+  fixture.write('src/c.css', '.c { color: white }\n')
+  expect(await dev.stamped(was, 900)).toBe(false)
+}, 15000)
 
-test('while a hot update has mistakes, a fix nobody reported wakes the dev engine; the same mistakes do not', async () => {
-  const { fixture, plugin, context, load, stamp } = await running({ 'src/a.css': '.a { color: red }\n', 'src/c.css': '.c { color: black }\n' })
+test('an unreported save that leaves the stylesheet as it is starts nothing', async () => {
+  const { fixture, dev } = await running(plain)
+  await round(fixture, dev, '.a { color: blue }\n')
+  const was = dev.stamp()
+  // Other text, the same rules: the compiled stylesheet is the one the dev engine has.
+  fixture.write('src/c.css', '/* a comment */\n.c   { color: black }\n')
+  expect(await dev.stamped(was, 900)).toBe(false)
+})
+
+test('a round whose loads come far apart is checked after its last load', async () => {
+  const { fixture, dev, load } = await running(plain)
+  // The first edit after a start asks for the sheet module by the stamp; from the second on the stamp is the check's.
+  await round(fixture, dev, '.a { color: green }\n')
+  const was = dev.stamp()
+  fixture.write('src/a.css', '.a { color: blue }\n')
+  dev.reported(fixture.path('src/a.css'))
+  await load(fixture.path('src/a.css'))
+  // A slow machine: the round's next load comes after the time a round is taken as ended. The check made meanwhile
+  // found the files as read and did nothing.
+  await Bun.sleep(350)
+  expect(dev.stamp()).toBe(was)
+  await load(SHEET)
+  // A save during the rest of the round, not reported: the last load's own check finds it.
+  fixture.write('src/c.css', '.c { color: black; padding: 1px }\n')
+  expect(await dev.stamped(was, 3000)).toBe(true)
+  expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
+}, 15000)
+
+test('a file a preprocessor read (a source it scans), written without a report, starts a round when the round has ended', async () => {
+  // A preprocessor that writes a rule from another file, which it names as a dependency.
+  const preprocess: Preprocess = ({ file, css }) => {
+    if (!file.endsWith('c.css')) return { css }
+    const source = file.replace(/c\.css$/, 'classes.txt')
+    return { css: `${css}.w { width: ${read(source).trim()}px }\n`, dependencies: [source] }
+  }
+  const { fixture, dev, load } = await running({ ...plain, 'src/classes.txt': '10\n' }, preprocess)
+  const sheetWith = (width: number) => Buffer.from(expected(fixture, ['src/a.css', 'src/c.css'], (file) => (file.endsWith('c.css') ? `${read(file)}.w { width: ${width}px }\n` : read(file))).bytes).toString('base64')
+  expect((await load(SHEET)).code).toContain(sheetWith(10))
+  const was = dev.stamp()
+  await round(fixture, dev, '.a { color: blue }\n')
+  fixture.write('src/classes.txt', '25\n')
+  expect(await dev.stamped(was, 3000)).toBe(true)
+  expect((await load(SHEET)).code).toContain(sheetWith(25))
+}, 15000)
+
+test('while a hot update has mistakes, a fix nobody reported wakes the dev engine, whenever it comes; the same mistakes do not', async () => {
+  const { fixture, dev, load } = await running(plain)
   fixture.write('src/c.css', '.c { colr: black }\n')
   aged(fixture, 'src/c.css')
-  plugin.watchChange.call(context, fixture.path('src/c.css'))
+  dev.reported(fixture.path('src/c.css'))
   await expect(load(fixture.path('src/c.css'))).rejects.toThrow('colr')
 
   // The file saved again with the same mistake, not reported: there is nothing new to tell the dev engine.
-  let was = read(stamp)
+  let was = dev.stamp()
   fixture.write('src/c.css', '.c { colr: black }\n')
-  expect(await stamped(stamp, was, 1200)).toBe(false)
+  expect(await dev.stamped(was, 1200)).toBe(false)
 
-  // The fix, not reported, and the dev engine asks for nothing: the plugin sees it and rewrites the stamp the sheet
-  // module watches, which starts a round.
-  was = read(stamp)
+  // The fix, more than a second after the round ended, not reported, and the dev engine asks for nothing: the files
+  // of a stylesheet with mistakes are looked at again and again, and the stamp is rewritten.
+  was = dev.stamp()
   fixture.write('src/c.css', '.c { color: black; padding: 1px }\n')
-  expect(await stamped(stamp, was, 4000)).toBe(true)
+  expect(await dev.stamped(was, 4000)).toBe(true)
   // That round: the sheet module and the file's module load, with the fixed stylesheet.
   expect((await load(SHEET)).code).toContain(encoded(fixture, ['src/a.css', 'src/c.css']))
   expect((await load(fixture.path('src/c.css'))).code).toContain(SHEET)
 
-  // The stylesheet compiles: the plugin watches nothing any more.
-  was = read(stamp)
+  // The stylesheet compiles and the round has ended: the plugin looks at nothing any more.
+  await Bun.sleep(400)
+  was = dev.stamp()
   fixture.write('src/c.css', '.c { color: white }\n')
-  expect(await stamped(stamp, was, 1200)).toBe(false)
-}, 15000)
+  expect(await dev.stamped(was, 1200)).toBe(false)
+}, 20000)

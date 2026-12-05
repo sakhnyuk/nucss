@@ -267,7 +267,7 @@ for the pin's bundler with Rolldown 1.3.4.
 | 29 | During a hot update `this.getModuleInfo` of a module being parsed again has no imports | the plugin keeps its own copy of the graph from `moduleParsed` |
 | 30 | Nothing tells a plugin that the build has HMR: `mode` is `development` for a Debug bundle too | the plugin reads `experimental.devMode` from the Rolldown options NitroUI passes |
 | 31 | A plugin's warning reaches only the terminal; a build error also reaches the app's error screen | none |
-| 48 | Rolldown's dev engine does not report a file written while it is busy with a round: no `watchChange`, no round | the plugin compares what it read with the files at every use; while a hot update's stylesheet has mistakes it looks at that stylesheet's files every 250 ms and rewrites the stamp when they changed and no round started. Rolldown's side: a change that arrives during a round starting the next one |
+| 48 | Rolldown's dev engine does not report a file written while it is busy with a round: no `watchChange`, no round | the plugin compares what it read with the files at every use, and once more when a round has ended (every 250 ms while the stylesheet has mistakes); when a file changed and no round starts, it compiles them and rewrites the stamp if the stylesheet is another. Rolldown's side: a change that arrives during a round starting the next one |
 
 ### The view class
 
