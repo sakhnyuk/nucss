@@ -4,6 +4,10 @@ import { blockScreen } from './BlockScreen'
 import { BoardingPassApp } from './boarding-pass/BoardingPass'
 import boardingPassSource from './boarding-pass/BoardingPass.tsx?source'
 import boardingPassCss from './boarding-pass/boarding-pass.css?source'
+import { WeatherApp } from './weather/Weather'
+import weatherSource from './weather/Weather.tsx?source'
+import weatherCss from './weather/weather.css?source'
+import weatherData from './weather/data.ts?source'
 import { Dashboard } from './Dashboard'
 import { mail } from './mail'
 import dashboardSource from './Dashboard.tsx?source'
@@ -18,4 +22,5 @@ export const blockPages: PageEntry[] = [
   ...blockApp(mail),
   { name: 'sign-up', title: 'Sign-up form', summary: 'Fields, a choice, consent, validation', Page: blockScreen(SignUp, signUpSource), group: 'Screens' },
   ...blockApp({ name: 'boarding-pass', title: 'Boarding pass', summary: 'Masked notches, a stack of passes, pictures of gradients', Root: BoardingPassApp, files: [{ path: 'BoardingPass.tsx', code: boardingPassSource }, { path: 'boarding-pass.css', code: boardingPassCss }] }),
+  ...blockApp({ name: 'weather', title: 'Weather', summary: 'Skies of gradients, day and night, bars on one scale', Root: WeatherApp, files: [{ path: 'Weather.tsx', code: weatherSource }, { path: 'weather.css', code: weatherCss }, { path: 'data.ts', code: weatherData }] }),
 ]

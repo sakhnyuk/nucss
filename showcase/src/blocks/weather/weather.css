@@ -1,0 +1,388 @@
+/* The weather screen (Weather.tsx). Light mode is the day sky, dark mode the night (`light-dark()`, and `.dark` on
+   the document root for what only the night shows). No blur: over a smooth gradient a translucent card reads as a
+   frosted one would. */
+
+.wx {
+  --wx-text: oklch(0.99 0 0);
+  --wx-soft: oklch(1 0 0 / 0.74);
+  --wx-card: light-dark(oklch(1 0 0 / 0.17), oklch(1 0 0 / 0.07));
+  --wx-hair: light-dark(oklch(1 0 0 / 0.26), oklch(1 0 0 / 0.12));
+  --wx-cloud: light-dark(oklch(1 0 0 / 0.9), oklch(0.78 0.02 260 / 0.34));
+  position: relative;
+  overflow: hidden;
+  color: var(--wx-text);
+  background-color: light-dark(oklch(0.7 0.08 235), oklch(0.26 0.05 260));
+}
+
+.wx-screen {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background-color: light-dark(oklch(0.56 0.14 252), oklch(0.19 0.06 278));
+}
+.wx-scroll { flex: 1; min-height: 0; }
+.wx-source { padding: 24px 0 56px; }
+
+/* Four skies, one shown. Each is a gradient over the first 820px and its bottom color below. */
+.wx-sky { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+.wx-sky-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  opacity: 0;
+  transition: opacity 700ms ease;
+  background-image: linear-gradient(in oklch to bottom, var(--wx-top), var(--wx-bottom));
+  background-size: 100% 820px;
+  background-repeat: no-repeat;
+  background-color: var(--wx-bottom);
+}
+.wx-sky-layer[data-on] { opacity: 1; }
+.wx-sky-clear {
+  --wx-top: light-dark(oklch(0.56 0.14 252), oklch(0.19 0.06 278));
+  --wx-bottom: light-dark(oklch(0.74 0.1 226), oklch(0.31 0.07 258));
+}
+.wx-sky-cloudy {
+  --wx-top: light-dark(oklch(0.57 0.04 252), oklch(0.23 0.02 262));
+  --wx-bottom: light-dark(oklch(0.72 0.03 240), oklch(0.33 0.02 255));
+}
+.wx-sky-rain {
+  --wx-top: light-dark(oklch(0.42 0.05 256), oklch(0.17 0.03 262));
+  --wx-bottom: light-dark(oklch(0.56 0.045 238), oklch(0.27 0.03 250));
+}
+.wx-sky-dusk {
+  --wx-top: light-dark(oklch(0.42 0.12 292), oklch(0.2 0.08 296));
+  --wx-bottom: light-dark(oklch(0.76 0.13 48), oklch(0.44 0.12 32));
+}
+
+/* The sun by day, high when clear, low at dusk, gone behind clouds and at night. */
+.wx-sun {
+  position: absolute;
+  top: -70px;
+  right: -86px;
+  width: 260px;
+  height: 260px;
+  opacity: 0;
+  transition: opacity 700ms ease, translate 900ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  background-image: radial-gradient(
+    circle,
+    oklch(0.99 0.05 98) 0 30px,
+    oklch(0.95 0.1 88 / 0.6) 32px,
+    oklch(0.92 0.1 80 / 0.2) 70px,
+    transparent 128px
+  );
+}
+.wx[data-sky="clear"] .wx-sun { opacity: 1; }
+.wx[data-sky="dusk"] .wx-sun { opacity: 1; translate: -40px 150px; }
+.dark .wx .wx-sun { opacity: 0; }
+
+/* The night: stars that fade toward the horizon, and a crescent cut by a mask. */
+.wx-stars {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 460px;
+  opacity: 0;
+  transition: opacity 700ms ease;
+  background-image:
+    radial-gradient(circle at 12% 22%, oklch(1 0 0 / 0.95) 0 1.1px, transparent 1.7px),
+    radial-gradient(circle at 47% 61%, oklch(1 0 0 / 0.7) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 78% 18%, oklch(1 0 0 / 0.85) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 31% 83%, oklch(1 0 0 / 0.5) 0 0.7px, transparent 1.3px),
+    radial-gradient(circle at 64% 37%, oklch(1 0 0 / 0.6) 0 0.7px, transparent 1.3px),
+    radial-gradient(circle at 89% 74%, oklch(1 0 0 / 0.75) 0 0.9px, transparent 1.5px);
+  background-size: 131px 89px, 131px 89px, 131px 89px, 97px 71px, 97px 71px, 97px 71px;
+  background-position: 0 0, 0 0, 0 0, 40px 20px, 40px 20px, 40px 20px;
+  mask-image: linear-gradient(to bottom, #000 30%, transparent);
+}
+.dark .wx .wx-stars { opacity: 1; }
+.dark .wx[data-sky="cloudy"] .wx-stars, .dark .wx[data-sky="rain"] .wx-stars { opacity: 0.2; }
+.wx-moon, .wx-moon-glow { position: absolute; opacity: 0; transition: opacity 700ms ease; }
+.wx-moon {
+  top: 64px;
+  right: 44px;
+  width: 64px;
+  height: 64px;
+  border-radius: 32px;
+  background-image: radial-gradient(circle at 35% 35%, oklch(0.99 0.02 95), oklch(0.86 0.03 90));
+  mask-image: radial-gradient(circle at 74% 30%, transparent 27px, #000 28px, #000);
+}
+.wx-moon-glow {
+  top: 16px;
+  right: -4px;
+  width: 160px;
+  height: 160px;
+  background-image: radial-gradient(circle, oklch(0.95 0.03 95 / 0.22), transparent 70%);
+}
+.dark .wx .wx-moon, .dark .wx .wx-moon-glow { opacity: 1; }
+.dark .wx[data-sky="cloudy"] .wx-moon, .dark .wx[data-sky="rain"] .wx-moon { opacity: 0.35; }
+
+/* Clouds: soft radial blobs that drift. One faint cloud on a clear day, all of them otherwise. */
+.wx-clouds { position: absolute; top: 0; left: 0; right: 0; height: 420px; opacity: 0.45; transition: opacity 700ms ease; }
+.wx[data-sky="cloudy"] .wx-clouds, .wx[data-sky="rain"] .wx-clouds { opacity: 1; }
+.wx-cloud {
+  position: absolute;
+  width: 280px;
+  height: 120px;
+  background-image:
+    radial-gradient(ellipse 30% 40% at 28% 64%, var(--wx-cloud) 50%, transparent 100%),
+    radial-gradient(ellipse 26% 46% at 50% 46%, var(--wx-cloud) 50%, transparent 100%),
+    radial-gradient(ellipse 30% 38% at 72% 62%, var(--wx-cloud) 50%, transparent 100%),
+    radial-gradient(ellipse 46% 22% at 50% 78%, var(--wx-cloud) 50%, transparent 100%);
+  animation: wx-drift 22s ease-in-out infinite alternate;
+}
+.wx-cloud-1 { top: 40px; left: -70px; }
+.wx-cloud-2 { top: 150px; right: -110px; scale: 0.8; opacity: 0; transition: opacity 700ms ease; animation-duration: 28s; animation-delay: -9s; }
+.wx-cloud-3 { top: 250px; left: 40px; scale: 0.6; opacity: 0; transition: opacity 700ms ease; animation-duration: 34s; animation-delay: -17s; }
+.wx[data-sky="cloudy"] .wx-cloud-2, .wx[data-sky="rain"] .wx-cloud-2,
+.wx[data-sky="cloudy"] .wx-cloud-3, .wx[data-sky="rain"] .wx-cloud-3 { opacity: 1; }
+@keyframes wx-drift {
+  from { translate: -24px 0; }
+  to { translate: 28px 0; }
+}
+
+/* Rain: thin vertical lines cut into dashes by a mask, tilted, falling by one dash period per loop. */
+.wx-rain {
+  position: absolute;
+  top: -60px;
+  left: -80px;
+  right: -80px;
+  height: 640px;
+  opacity: 0;
+  transition: opacity 500ms ease;
+  transform: rotate(12deg);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 17px, oklch(1 0 0 / 0.38) 17px 18px),
+    repeating-linear-gradient(90deg, transparent 0 29px, oklch(1 0 0 / 0.24) 29px 30px);
+  mask-image:
+    repeating-linear-gradient(to bottom, transparent 0 22px, #000 22px 36px),
+    linear-gradient(to bottom, #000 50%, transparent);
+  mask-composite: intersect;
+}
+.wx[data-sky="rain"] .wx-rain { opacity: 1; animation: wx-fall 0.55s linear infinite; }
+@keyframes wx-fall {
+  from { transform: rotate(12deg) translateY(0); }
+  to { transform: rotate(12deg) translateY(36px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wx-cloud, .wx[data-sky="rain"] .wx-rain { animation: none; }
+}
+
+/* The content, above the sky. */
+.wx-content { position: relative; display: flex; flex-direction: column; gap: 14px; padding: 28px 16px 56px; }
+.wx-hero { display: flex; flex-direction: column; align-items: center; padding: 8px 0 18px; }
+.wx-city { font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.01em; }
+.wx-region { font-size: 13px; color: var(--wx-soft); }
+.wx-temp {
+  margin-top: 4px;
+  font-family: ui-rounded, system-ui;
+  font-size: 104px;
+  line-height: 112px;
+  font-weight: 200;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.wx-cond { font-size: 19px; line-height: 24px; font-weight: 500; }
+.wx-hilo { margin-top: 4px; font-size: 15px; font-weight: 500; color: var(--wx-soft); font-variant-numeric: tabular-nums; }
+
+.wx-card {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  border-radius: 22px;
+  background-color: var(--wx-card);
+  box-shadow: inset 0 0 0 1px var(--wx-hair);
+}
+.wx-card-head { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--wx-soft); }
+.wx-card-title { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--wx-soft); }
+.wx-card-text { flex: 1; font-size: 14px; line-height: 19px; color: var(--wx-text); }
+.wx-small { font-size: 12px; color: var(--wx-soft); }
+
+/* Hours: cells of NitroUI's horizontal List. A cell is a tree of its own, so its colors are its own. */
+.wx-hours-card { padding: 14px 4px 6px; gap: 6px; }
+.wx-hours-head { align-items: flex-start; padding: 0 12px 10px; border-bottom: 1px solid var(--wx-hair); }
+.wx-hour {
+  width: 58px;
+  height: 108px;
+  margin: 4px 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-radius: 20px;
+  color: oklch(0.99 0 0);
+  transition: background-color 250ms ease;
+}
+.wx-hour[data-active] { background-color: oklch(1 0 0 / 0.22); }
+.wx-hour-time { font-size: 13px; font-weight: 600; color: oklch(0.99 0 0); font-variant-numeric: tabular-nums; }
+.wx-hour-icon { width: 22px; height: 22px; }
+.wx-by-night { display: none; }
+.dark .wx-by-night { display: flex; }
+.dark .wx-by-day { display: none; }
+.wx-hour-rain { font-size: 11px; font-weight: 600; color: oklch(0.93 0.08 210); }
+.wx-hour-temp { font-size: 17px; font-weight: 600; color: oklch(0.99 0 0); font-variant-numeric: tabular-nums; }
+
+/* Ten days: every bar is a window onto one gradient that spans the week's whole range. */
+.wx-day { display: flex; flex-direction: row; align-items: center; gap: 10px; height: 46px; }
+.wx-day + .wx-day { border-top: 1px solid var(--wx-hair); }
+.wx-day-name { width: 52px; font-size: 16px; font-weight: 500; }
+.wx-day-icon { width: 30px; display: flex; flex-direction: column; align-items: center; }
+.wx-day-rain { font-size: 10px; font-weight: 600; color: oklch(0.93 0.08 210); }
+.wx-day-low, .wx-day-high { width: 32px; font-size: 16px; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+.wx-day-low { color: var(--wx-soft); }
+.wx-track { position: relative; flex: 1; height: 6px; border-radius: 3px; background-color: oklch(0.2 0.04 260 / 0.22); }
+.wx-range { position: absolute; top: 0; bottom: 0; overflow: hidden; border-radius: 3px; }
+.wx-range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background-image: linear-gradient(
+    in oklch to right,
+    oklch(0.78 0.11 232),
+    oklch(0.86 0.12 185),
+    oklch(0.92 0.15 105),
+    oklch(0.8 0.16 62),
+    oklch(0.69 0.19 35)
+  );
+}
+.wx-now {
+  position: absolute;
+  top: -2px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 5px;
+  background-color: oklch(0.99 0 0);
+  box-shadow: 0 0 0 2px oklch(0.35 0.06 255 / 0.55);
+}
+
+/* The sun's path: a dashed half circle over the horizon. */
+.wx-sun-card { gap: 10px; }
+.wx-arc-wrap { display: flex; flex-direction: column; align-items: center; padding-top: 14px; }
+.wx-arc {
+  position: relative;
+  width: 260px;
+  height: 130px;
+  border: 2px dashed oklch(1 0 0 / 0.5);
+  border-bottom-width: 0;
+  border-radius: 130px 130px 0 0;
+}
+.wx-sun-dot {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background-color: oklch(0.98 0.07 95);
+  box-shadow: 0 0 0 6px oklch(0.98 0.07 95 / 0.25), 0 0 18px 6px oklch(0.95 0.1 85 / 0.45);
+}
+.wx-horizon { align-self: stretch; height: 1px; background-color: var(--wx-hair); }
+.wx-sun-row { display: flex; flex-direction: row; justify-content: space-between; }
+.wx-sun-mid { align-items: center; display: flex; flex-direction: column; }
+.wx-sun-end { align-items: flex-end; display: flex; flex-direction: column; }
+.wx-sun-time { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Details: a 2 x 2 grid of square tiles. */
+.wx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.wx-tile { aspect-ratio: 1; justify-content: space-between; }
+.wx-tile-value { font-family: ui-rounded, system-ui; font-size: 38px; line-height: 42px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.wx-tile-value-sm { font-size: 22px; line-height: 26px; }
+.wx-tile-label { font-size: 13px; line-height: 17px; color: var(--wx-soft); }
+
+.wx-uv {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background-image: linear-gradient(
+    in oklch to right,
+    oklch(0.78 0.17 145),
+    oklch(0.9 0.17 100),
+    oklch(0.78 0.17 60),
+    oklch(0.65 0.21 28),
+    oklch(0.58 0.2 330)
+  );
+}
+.wx-uv-mark {
+  position: absolute;
+  top: -3px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  border-radius: 6px;
+  background-color: oklch(0.99 0 0);
+  box-shadow: 0 0 0 2px oklch(0.3 0.05 255 / 0.5);
+}
+
+/* A compass: a ring of ticks (a repeating conic gradient through a ring mask) and an arrow turned to where the wind
+   blows: from the south-west, so toward 45deg. */
+.wx-compass { position: relative; align-self: center; width: 92px; height: 92px; }
+.wx-compass-ticks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 46px;
+  background-image: repeating-conic-gradient(oklch(1 0 0 / 0.55) 0 1.5deg, transparent 1.5deg 15deg);
+  mask-image: radial-gradient(circle closest-side, transparent 38px, #000 39px, #000);
+}
+.wx-compass-n { position: absolute; top: 9px; left: 0; right: 0; text-align: center; font-size: 10px; font-weight: 700; color: var(--wx-soft); }
+.wx-compass-arrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-direction: column;
+  padding-top: 1px;
+  rotate: 45deg;
+}
+.wx-compass-center {
+  position: absolute;
+  top: 26px;
+  left: 26px;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  background-color: var(--wx-card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.wx-compass-speed { font-size: 15px; line-height: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wx-compass-unit { font-size: 9px; line-height: 10px; color: var(--wx-soft); }
+
+.wx-meter { height: 6px; border-radius: 3px; background-color: oklch(0.2 0.04 260 / 0.22); overflow: hidden; }
+.wx-meter-fill { height: 6px; border-radius: 3px; background-image: linear-gradient(to right, oklch(0.85 0.08 215), oklch(0.72 0.13 235)); }
+
+/* A pressure gauge: ticks on the upper half of a ring, a needle turned to its reading (1012 hPa on 960-1060). */
+.wx-gauge { position: relative; align-self: center; width: 110px; height: 56px; overflow: hidden; }
+.wx-gauge-ticks {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 110px;
+  height: 110px;
+  border-radius: 55px;
+  background-image: repeating-conic-gradient(from -90deg, oklch(1 0 0 / 0.6) 0 1.2deg, transparent 1.2deg 9deg);
+  mask-image: radial-gradient(circle closest-side, transparent 44px, #000 45px, #000);
+}
+.wx-gauge-needle {
+  position: absolute;
+  left: 55px;
+  top: 53px;
+  width: 46px;
+  height: 3px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background-color: oklch(0.99 0 0);
+  transform-origin: 2px 50%;
+  rotate: -86deg;
+}
