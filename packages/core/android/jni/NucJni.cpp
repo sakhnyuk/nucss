@@ -159,6 +159,10 @@ JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_valuesChanged(JNIEnv
   nuc_values_changed();
 }
 
+JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_deliverHeld(JNIEnv*, jclass) {
+  nuc_deliver_held();
+}
+
 JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_fontsChanged(JNIEnv*, jclass) {
   nuc_fonts_changed();
 }

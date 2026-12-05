@@ -49,8 +49,8 @@ void nuc_node_set_motion_events(struct NLNode* node, uint8_t mask);
 - `motion()` is addressed as the registered painter is: by the node's owner with `nuc_set_animator` (iOS), by the
   node with `nuc_set_node_animator` (Android).
 - A node animator answers whether it found the view. On `false` the engine keeps the records with their paint for
-  the next solve and moves them on by the time they waited: a transition's delay shrinks, a running animation's
-  `elapsed` grows.
+  the next solve, or for the host's `nuc_deliver_held`, and moves them on by the time they waited: a transition's
+  delay shrinks, a running animation's `elapsed` grows.
 - A host without an animator gets no motion records. Every change arrives as plain paint and nothing animates.
 
 ## Motion records

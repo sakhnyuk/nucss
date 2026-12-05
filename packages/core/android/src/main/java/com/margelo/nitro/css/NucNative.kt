@@ -25,6 +25,35 @@ internal object NucNative {
 
   @JvmStatic private external fun installNative()
 
+  /** `nuc_deliver_held`: the paint held for nodes whose view wasn't found, handed over again, with nothing solved. */
+  @JvmStatic private external fun deliverHeld()
+
+  /** The engine holds paint for a node whose view wasn't found. */
+  private var holding = false
+  private var asked = false
+  private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+  /** No view for a node: the engine keeps its paint until a view may be there ([viewAttached]) or the next solve. */
+  private fun held(): Boolean {
+    holding = true
+    return false
+  }
+
+  /**
+   * One of the package's views came into a window. A view that wasn't in one when its paint came (a list's cell laid
+   * out ahead of a scroll: NitroUI's own views in it are found only in a window) may be found now, and nothing may be
+   * solved again: the held paint is asked for once, after the views attached with this one.
+   */
+  fun viewAttached() {
+    if (!holding || asked) return
+    asked = true
+    main.post {
+      asked = false
+      holding = false
+      deliverHeld()
+    }
+  }
+
   /** `nuc_node_set_state`: switches one state bit of a node and lays out again. */
   @JvmStatic external fun setNodeState(node: Long, bit: Int, on: Boolean)
 
@@ -72,7 +101,7 @@ internal object NucNative {
   @DoNotStrip
   @Keep
   fun paint(node: Long, records: java.nio.ByteBuffer): Boolean {
-    val view = NodeViews.view(node) ?: return false
+    val view = NodeViews.view(node) ?: return held()
     val painted = Painter.paint(view, records)
     TextHit.sync(view, node)
     return painted
@@ -104,7 +133,7 @@ internal object NucNative {
   @DoNotStrip
   @Keep
   fun motion(node: Long, records: java.nio.ByteBuffer): Boolean {
-    val view = NodeViews.view(node) ?: return false
+    val view = NodeViews.view(node) ?: return held()
     MotionBridge.motion(view, records)
     return true
   }

@@ -189,6 +189,16 @@ pub extern "C" fn nuc_relayout() {
     unsafe { css::relayout() };
 }
 
+/// Hands the painter, now, the paint it found no view for (`nuc_set_node_painter`'s `paint` returned `false`): a host
+/// that knows such a view may be in a window now (a list's cell laid out ahead of a scroll, attached later with
+/// nothing to solve) asks for it instead of waiting for the next solve. A node still without a view keeps its paint.
+/// Nothing is laid out.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_deliver_held() {
+    // SAFETY: on the UI thread, outside a layout.
+    unsafe { css::deliver_held() };
+}
+
 /// A host's word that the fonts a family name resolves to changed after texts were styled: a
 /// face of the stylesheet's `@font-face` rules was registered late (a hot update, a stylesheet
 /// reached only through `import()`), or a font file was replaced. Every painted text of a
