@@ -14,6 +14,7 @@ import { blockPages } from './blocks'
 import { componentPages } from './components'
 import { docPages } from './docs'
 import { PageList } from './shell/PageList'
+import { ThemeButton } from './shell/ThemeButton'
 import type { PageEntry } from './shell/registry'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { ThemeScreen } from './theme/ThemeScreen'
@@ -27,17 +28,31 @@ const [launchTab = '', launchPage = ''] = launch.get('ShowcaseRoute').split('/')
 const launchScheme = launch.get('ShowcaseScheme')
 const tabNames: Record<string, string> = { docs: 'Docs', components: 'Components', blocks: 'Blocks', theme: 'Theme' }
 
+/** A screen with the shell's theme button over it (src/shell/ThemeButton.tsx). */
+function withThemeButton(Page: ComponentType): ComponentType {
+  return function Shell() {
+    return (
+      <View className="relative flex min-h-0 flex-1 flex-col">
+        <Page />
+        <ThemeButton />
+      </View>
+    )
+  }
+}
+
 /** A tab: the list of its pages, then each page on the same native stack. */
 function stackOf(title: string, lead: string, pages: PageEntry[]): ComponentType {
   const initial = pages.some((p) => p.name === launchPage) ? launchPage : 'List'
   const Stack = createStackNavigator()
-  const List = () => <PageList lead={lead} pages={pages} />
+  const List = withThemeButton(() => <PageList lead={lead} pages={pages} />)
+  // A screen another page opens (the native sheet) is a few views: no button there.
+  const screens = pages.map((p) => ({ ...p, Screen: p.hidden === true ? p.Page : withThemeButton(p.Page) }))
   return function TabStack() {
     return (
       <Stack.Navigator initialRouteName={initial}>
         <Stack.Screen name="List" component={List} options={{ title }} />
-        {pages.map((p) => (
-          <Stack.Screen key={p.name} name={p.name} component={p.Page} options={{ title: p.title, ...p.options }} />
+        {screens.map((p) => (
+          <Stack.Screen key={p.name} name={p.name} component={p.Screen} options={{ title: p.title, ...p.options }} />
         ))}
       </Stack.Navigator>
     )
@@ -52,11 +67,12 @@ function ThemeTab() {
   const Stack = themeStack
   return (
     <Stack.Navigator>
-      <Stack.Screen name="ThemeHome" component={ThemeScreen} options={{ title: 'Theme' }} />
+      <Stack.Screen name="ThemeHome" component={ThemeHome} options={{ title: 'Theme' }} />
     </Stack.Navigator>
   )
 }
 const themeStack = createStackNavigator()
+const ThemeHome = withThemeButton(ThemeScreen)
 
 export function App() {
   return (

@@ -10,7 +10,6 @@ import '../../src/kit.css'
 import '../../src/kit-icons.css'
 import { Button } from '../../../showcase/src/kit/button'
 import { Label } from '../../../showcase/src/kit/label'
-import { Example } from '../../../showcase/src/shell/doc'
 import { ThemeProvider, useTheme } from '../../../showcase/src/theme/ThemeProvider'
 
 const probe = new CssProbe()
@@ -65,27 +64,26 @@ it('inherited text colors follow a scheme switched at run time', async () => {
   })
 })
 
-it("a preview forced dark in a light app: inherited text (a ghost Button, a Label) takes the dark foreground", async () => {
+it("an island forced dark in a light app (Docs → Theming): inherited text (a ghost Button, a Label) takes the dark foreground", async () => {
   let root: unknown
   await render(
-    <ThemeProvider>
+    <ThemeProvider initialScheme="light">
       <View className="flex flex-col bg-background text-foreground" ref={(r: unknown) => { root = r }}>
-        <Example code="" initialScheme="dark">
+        <View className="dark flex flex-col bg-background p-4 text-foreground">
           <Label>Inherited</Label>
           <Button variant="ghost">Ghost</Button>
-        </Example>
+        </View>
       </View>
     </ThemeProvider>,
   )
   await waitFor(() => expect(root).toBeDefined())
   const DARK_FG = 'oklch(0.985 0 0)'
   await waitFor(() => {
-    // Example > card > preview (scheme classes) > inner > [Label, Button]
-    const card = (JSON.parse(probe.read(root as never)) as NativeView).children![0]!.children![0]!
-    const inner = card.children![0]!.children![0]!
-    const [label, ghost] = inner.children!
-    // The preview is color-scheme: dark (.dark): bg-background takes the dark branch of the token's light-dark().
-    const previewBg = Object.fromEntries(Object.entries(fromNative(card.children![0]!, false)).filter(([k]) => k === 'backgroundColor'))
+    // root > island (.dark) > [Label, Button]
+    const island = (JSON.parse(probe.read(root as never)) as NativeView).children![0]!
+    const [label, ghost] = island.children!
+    // The island is color-scheme: dark (.dark): bg-background takes the dark branch of the token's light-dark().
+    const previewBg = Object.fromEntries(Object.entries(fromNative(island, false)).filter(([k]) => k === 'backgroundColor'))
     const darkBg = Object.fromEntries(
       Object.entries(nativelyRead(fromBrowser({ style: { backgroundColor: 'oklch(0.145 0 0)' }, width: 0, height: 0, text: false }))).filter(([k]) => k === 'backgroundColor'),
     )
