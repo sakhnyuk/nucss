@@ -237,6 +237,41 @@ const CHECKS: Check[] = [
     expect: [0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
   },
   {
+    name: 'gradients/repeating-tall',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-tall"></div>',
+    // A line at 0, 64, 128 … 896; white between and right under each.
+    pixels: { selector: '.np-rep-tall', points: [[20, 0], [20, 1], [20, 30], [20, 64], [20, 65], [20, 128], [20, 256], [20, 704], [20, 896], [20, 950]] },
+    expect: [0xffff0000, 0xffffffff, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffff0000, 0xffff0000, 0xffff0000, 0xffffffff],
+  },
+  {
+    name: 'gradients/repeating-short',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-short"></div>',
+    pixels: { selector: '.np-rep-short', points: [[0, 5], [1, 5], [2, 5], [3, 5], [36, 5], [38, 5], [39, 5]] },
+    expect: [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-fractional',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-frac"></div>',
+    // Period 5px: red over 0–2.5, blue over 2.5–5; whole pixels away from the edges.
+    pixels: { selector: '.np-rep-frac', points: [[0, 5], [1, 5], [3, 5], [4, 5], [35, 5], [36, 5], [38, 5], [39, 5]] },
+    expect: [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-angle',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-angle"></div>',
+    // 45deg stripes of 4px: points at least 1.4px from an edge, red then blue.
+    pixels: { selector: '.np-rep-angle', points: [[20, 22], [12, 4], [26, 30], [22, 20], [35, 32], [4, 36]] },
+    expect: [0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
+  },
+  {
     name: 'overflow/clip-padding-box',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
