@@ -63,7 +63,7 @@ app's debug key.
 | Layout provider | NitroUI's runtime adds the `layoutEngine` package as a CMake subdirectory and links its target `NitroLayoutProvider`. `packages/layout/CMakeLists.txt` makes it from the prebuilt engine archive of the build's ABI. |
 | Native module | NitroUI compiles the package's C++ into a static library and its Kotlin with the runtime's. |
 | JNI functions | `android/nitro-ui.cmake`, NitroUI's hook, puts `android/jni/NucJni.cpp` into the runtime library itself. |
-| Nodes and views | The painter and the animator are registered by node (`nuc_set_node_painter`, `nuc_set_node_animator`). `NodeViews` finds a node's view through NitroUI's `ViewState`. |
+| Nodes and views | The painter and the animator are registered by node (`nuc_set_node_painter`, `nuc_set_node_animator`). `NodeViews` finds a node's view through NitroUI's `ViewState`: nucss's views are added when created; NitroUI's own views are found by walking the activity's window and every other window one of nucss's views is in (a sheet is a dialog with its own window). |
 
 Two reasons behind the table:
 

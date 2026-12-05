@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
+import com.margelo.nitro.css.NodeViews
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewState
 import kotlin.math.roundToInt
@@ -30,6 +31,12 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
 
   /** Called when the view's size changes, for the inline values that follow it. */
   var resized: (() -> Unit)? = null
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    // A sheet's dialog is a window of its own: the painter finds NitroUI's views in it through this one.
+    NodeViews.attached(this)
+  }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)

@@ -34,6 +34,8 @@ private constructor(
 
   init {
     nativeState.bind(this)
+    // The painter finds the view by its node from the start, in whatever window it is shown.
+    NodeViews.add(this)
     (nativeState.view as CssViewGroup).resized = {
       if (gradient != null) CssPaint.setInline(nativeState.view, listOf(SID.BACKGROUND_IMAGE to gradientValue()))
     }
