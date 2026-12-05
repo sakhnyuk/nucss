@@ -20,6 +20,10 @@ machine's own Java and Rust are not touched.
 
 The AVD has the size of the iOS screenshots, so the two platforms' shots compare.
 
+Gradle downloads plugins and libraries from Google's repository, the Gradle Plugin Portal and Maven Central. With
+`NUC_MAVEN_MIRROR=1`, `scripts/ci/maven-mirror.sh` adds an init script to the Gradle home that sends the Maven
+Central requests to Google's mirror of it instead (`--remove` takes it out); CI's Android job always builds so.
+
 ## Build and run
 
 ```sh

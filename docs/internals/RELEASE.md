@@ -88,6 +88,13 @@ started by hand. A push to another branch starts nothing: a branch is checked th
 to a pull request cancels its older run. No job reads a secret or writes to the repository, so a pull request from
 a fork runs the same jobs.
 
+The Android job's Gradle resolves Maven Central through Google's mirror of it: Maven Central refuses a shared
+runner's address at random (`429 Too Many Requests`), and one refused file fails a build. A CI script that runs
+Gradle sets its environment with `android_env` (`scripts/ci/common.sh`), which on a runner puts
+`scripts/ci/maven-central-mirror.init.gradle` into Gradle's home; `NUC_MAVEN_MIRROR=1` does the same on any machine.
+Gradle's distribution and the files it downloads are cached between runs, keyed on the app's Gradle files and the
+NitroUI pin, so a run with the cache downloads none of them.
+
 Two things to know when a job fails:
 
 - On Linux, `rust.sh` leaves out one test: css-motion's comparison with its committed vectors. `easing.txt` comes out

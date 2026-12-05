@@ -1,0 +1,53 @@
+// Gradle resolves Maven Central through Google's mirror of it. scripts/ci/maven-mirror.sh puts this file into the
+// init.d folder of Gradle's home for CI's Android builds: Maven Central answers a shared runner's address with
+// "429 Too Many Requests" at random, and one refused file fails the build.
+//
+// Every Maven repository whose URL is Maven Central's (`mavenCentral()`, or the URL written out) is pointed at the
+// mirror: the repositories of plugin resolution and of dependency resolution in the settings, each project's own
+// and its build script's. Gradle runs an init script for the build and for every build it includes, so NitroUI's
+// Gradle plugin (an included build, where the Kotlin Gradle plugin is resolved) is covered. Other repositories
+// (Google's, the Gradle Plugin Portal) are left as they are.
+//
+// Adapted from NitroUI's scripts/android/maven-central-mirror.init.gradle (https://github.com/margelo/nitro-ui):
+//
+//   MIT License
+//
+//   Copyright (c) 2026 Margelo
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+//   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+//   the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+//   to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all copies or substantial portions
+//   of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+//   THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+//   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+//   IN THE SOFTWARE.
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+def mirror = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+
+def throughMirror = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repository ->
+        def url = repository.url
+        if (url != null && url.host in centralHosts && url.path in ['/maven2', '/maven2/']) {
+            repository.url = mirror
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    throughMirror(settings.pluginManagement.repositories)
+    throughMirror(settings.dependencyResolutionManagement.repositories)
+    throughMirror(settings.buildscript.repositories)
+}
+
+gradle.beforeProject { project ->
+    throughMirror(project.repositories)
+    throughMirror(project.buildscript.repositories)
+}
