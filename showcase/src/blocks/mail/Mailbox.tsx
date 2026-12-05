@@ -7,7 +7,7 @@ import { Input } from '../../kit/input'
 import { appRoute } from '../app'
 import { BlockIcon } from '../icons'
 import { useMail } from './MailStore'
-import { MailScreen, ThreadRow } from './parts'
+import { MailScreen, ThreadRow, ToolbarButton } from './parts'
 import { counts, mailboxTitle, threadsIn, type MailboxId } from './store'
 
 /** The mailbox a route opens: Inbox when none is given (a screen opened by itself). */
@@ -34,7 +34,7 @@ export function Mailbox() {
               {mailbox === 'drafts' ? `${threads.length} drafts` : unread > 0 && mailbox !== 'starred' ? `${unread} unread` : `${threads.length} conversations`}
             </Text>
           </View>
-          <View className="size-11" />
+          <ToolbarButton icon="square-pen" label="New message" onPress={() => navigation.push(appRoute('mail', 'compose'))} />
         </>
       }
     >
@@ -59,7 +59,11 @@ export function Mailbox() {
             summary={summary}
             mailbox={mailbox}
             now={now}
-            onPress={() => navigation.push(appRoute('mail', 'message'), { threadId: summary.threadId, mailbox })}
+            onPress={() =>
+              mailbox === 'drafts'
+                ? navigation.push(appRoute('mail', 'compose'), { draftId: summary.latest.id })
+                : navigation.push(appRoute('mail', 'message'), { threadId: summary.threadId, mailbox })
+            }
           />
         ))
       )}

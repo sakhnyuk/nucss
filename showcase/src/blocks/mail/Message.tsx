@@ -4,6 +4,7 @@ import { useNavigation, useRoute, SharedElement } from 'nitro-ui-navigation'
 import { Text, View } from '@nucss/core'
 import { useEffect, useState } from 'react'
 import { Pressable } from '../../kit/pressable'
+import { appRoute } from '../app'
 import { BlockIcon } from '../icons'
 import { messageTime, listTime } from './format'
 import { useMail, useMailDispatch } from './MailStore'
@@ -74,7 +75,7 @@ function Expanded({ message, now, shared, onPress }: { message: MailMessage; now
 }
 
 export function Message() {
-  const navigation = useNavigation<{ goBack(): void }>()
+  const navigation = useNavigation<{ push(name: string, params?: object): void; goBack(): void }>()
   const params = useRoute().params
   const mail = useMail()
   const dispatch = useMailDispatch()
@@ -108,6 +109,7 @@ export function Message() {
           <ToolbarButton icon="trash-2" label="Delete" onPress={() => { dispatch({ type: 'delete', threadId }); navigation.goBack() }} />
           <ToolbarButton icon="star" label={starred ? 'Remove star' : 'Star'} active={starred} onPress={() => dispatch({ type: 'star', threadId })} />
           <View className="flex-1" />
+          <ToolbarButton icon="reply" label="Reply" onPress={() => navigation.push(appRoute('mail', 'compose'), { replyTo: threadId })} />
         </>
       }
     >

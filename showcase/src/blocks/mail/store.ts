@@ -78,6 +78,13 @@ export function mailboxTitle(id: MailboxId): string {
   return MAILBOXES.find((m) => m.id === id)?.title ?? id
 }
 
+/** The addresses typed, each with the name the mail already has for it (a known sender or recipient). */
+function recipients(state: MailState, text: string): Person[] {
+  const known = new Map<string, Person>()
+  for (const m of state.messages) for (const p of [m.from, ...m.to]) known.set(p.email.toLowerCase(), p)
+  return parseAddresses(text).map((p) => known.get(p.email.toLowerCase()) ?? p)
+}
+
 export function reduce(state: MailState, action: Action): MailState {
   const inThread = (id: string) => (m: Message) => m.threadId === id && m.folder !== 'drafts'
   const update = (test: (m: Message) => boolean, change: (m: Message) => Partial<Message>) => ({
@@ -104,15 +111,15 @@ export function reduce(state: MailState, action: Action): MailState {
     }
     case 'send': {
       const { draft, now } = action
-      const recipients = parseAddresses(draft.to)
-      if (recipients.length === 0) return state
+      const to = recipients(state, draft.to)
+      if (to.length === 0) return state
       const original = draft.replyTo === undefined ? undefined : state.messages.find((m) => m.threadId === draft.replyTo)
       const message: Message = {
         id: `m${state.next}`,
         threadId: draft.replyTo ?? `t${state.next}`,
         folder: 'sent',
         from: ME,
-        to: recipients,
+        to,
         subject: draft.subject.trim() === '' ? '(No subject)' : draft.subject.trim(),
         body: draft.body,
         date: now,
@@ -135,7 +142,7 @@ export function reduce(state: MailState, action: Action): MailState {
         threadId: draft.replyTo ?? `t${state.next}`,
         folder: 'drafts',
         from: ME,
-        to: parseAddresses(draft.to),
+        to: recipients(state, draft.to),
         subject: draft.subject.trim(),
         body: draft.body,
         date: now,
@@ -234,6 +241,33 @@ export function counts(state: MailState): Record<string, number> {
   }
   result.starred = threadsIn(state, 'starred').length
   return result
+}
+
+export interface ComposeParams {
+  /** The conversation a reply goes to. */
+  replyTo?: string
+  /** The draft to go on with. */
+  draftId?: string
+}
+
+/** What the sheet opens with: a draft as it was saved, a reply to the conversation's last message, or nothing. */
+export function startDraft(mail: MailState, params: ComposeParams | undefined): Draft {
+  const saved = params?.draftId === undefined ? undefined : mail.messages.find((m) => m.id === params.draftId)
+  if (saved !== undefined) {
+    // A draft of a reply shares its conversation's id.
+    const reply = thread(mail, saved.threadId).length > 0 ? saved.threadId : undefined
+    return { id: saved.id, to: saved.to.map((p) => p.email).join(', '), subject: saved.subject, body: saved.body, replyTo: reply }
+  }
+  if (params?.replyTo !== undefined) {
+    const messages = thread(mail, params.replyTo)
+    const last = messages[messages.length - 1]
+    if (last !== undefined) {
+      const to = last.from.email === ME.email ? last.to : [last.from]
+      const subject = messages[0]!.subject
+      return { to: to.map((p) => p.email).join(', '), subject: subject.startsWith('Re: ') ? subject : `Re: ${subject}`, body: '', replyTo: params.replyTo }
+    }
+  }
+  return { to: '', subject: '', body: '' }
 }
 
 /** A store for one app's life: what React subscribes to (MailStore.tsx) and tests drive. */

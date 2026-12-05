@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { generateMail } from '../src/blocks/mail/data'
 import { initials, listTime, messageTime } from '../src/blocks/mail/format'
-import { counts, createMailStore, parseAddresses, reduce, thread, threadsIn, type MailState } from '../src/blocks/mail/store'
+import { counts, createMailStore, parseAddresses, reduce, startDraft, thread, threadsIn, type MailState } from '../src/blocks/mail/store'
 
 // Friday 5 December 2025, 14:00 local time.
 const NOW = new Date(2025, 11, 5, 14, 0).getTime()
@@ -113,6 +113,8 @@ describe('actions', () => {
     const hike = threadsIn(state, 'inbox').find((t) => t.latest.subject.includes('Saturday hike'))!.threadId
     const replied = reduce(state, { type: 'send', draft: { to: 'leo.park@mail.example', subject: 'Re: Saturday hike?', body: 'See you at 8', replyTo: hike }, now: NOW })
     expect(thread(replied, hike).at(-1)!.body).toBe('See you at 8')
+    // A known address takes the name the mail has for it.
+    expect(thread(replied, hike).at(-1)!.to).toEqual([{ name: 'Leo Park', email: 'leo.park@mail.example' }])
     expect(threadsIn(replied, 'inbox').find((t) => t.threadId === hike)!.count).toBe(4)
   })
 
@@ -135,6 +137,20 @@ describe('actions', () => {
     const sent = reduce(again, { type: 'send', draft: { id: draft.id, to: 'nora@mail.example', subject: 'Plans', body: 'Friday?' }, now: NOW + 3 })
     expect(counts(sent).drafts).toBe(drafts)
     expect(threadsIn(sent, 'sent')[0]!.latest.subject).toBe('Plans')
+  })
+
+  test('Compose starts empty, as a reply to the last message, or as a saved draft (a reply\'s draft still a reply)', () => {
+    const state = fresh()
+    expect(startDraft(state, undefined)).toEqual({ to: '', subject: '', body: '' })
+    const hike = threadsIn(state, 'inbox').find((t) => t.latest.subject.includes('Saturday hike'))!.threadId
+    const reply = startDraft(state, { replyTo: hike })
+    expect(reply).toEqual({ to: 'leo.park@mail.example', subject: 'Re: Saturday hike?', body: '', replyTo: hike })
+    // My own last message: the reply goes to whom I wrote.
+    const api = threadsIn(state, 'sent').find((t) => t.latest.subject.includes('API'))!.threadId
+    expect(startDraft(state, { replyTo: api }).to).toBe('sam@lumen.example')
+    const saved = reduce(state, { type: 'saveDraft', draft: { ...reply, body: 'Count me in' }, now: NOW })
+    const draft = threadsIn(saved, 'drafts').find((t) => t.threadId === hike)!.latest
+    expect(startDraft(saved, { draftId: draft.id })).toEqual({ id: draft.id, to: 'leo.park@mail.example', subject: 'Re: Saturday hike?', body: 'Count me in', replyTo: hike })
   })
 
   test('the store tells its listeners after a change, and not after none', () => {
