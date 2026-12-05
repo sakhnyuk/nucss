@@ -188,8 +188,11 @@ function Details() {
   )
 }
 
-/** The weather; `footer` goes at the end, on the sky (the app's Source row). */
-export function Weather({ footer }: { footer?: ReactNode }) {
+/**
+ * The weather; `footer` goes at the end, on the sky (the app's Source row). `top` is the space the content leaves
+ * at the top for what covers it (the navigation bar): the sky itself starts at the very top.
+ */
+export function Weather({ footer, top = 0 }: { footer?: ReactNode; top?: number }) {
   const [selected, setSelected] = useState(0)
   const hour = hours[selected]!
   return (
@@ -199,17 +202,20 @@ export function Weather({ footer }: { footer?: ReactNode }) {
           <View key={s} className={`wx-sky-layer wx-sky-${s}`} data-on={s === hour.sky ? '' : undefined} />
         ))}
         <View className="wx-stars" />
-        <View className="wx-sun" />
-        <View className="wx-moon-glow" />
-        <View className="wx-moon" />
-        <View className="wx-clouds">
-          <View className="wx-cloud wx-cloud-1" />
-          <View className="wx-cloud wx-cloud-2" />
-          <View className="wx-cloud wx-cloud-3" />
+        {/* What hangs in the sky is placed below the bar, as the content is. */}
+        <View className="wx-scene" layout={{ top }}>
+          <View className="wx-sun" />
+          <View className="wx-moon-glow" />
+          <View className="wx-moon" />
+          <View className="wx-clouds">
+            <View className="wx-cloud wx-cloud-1" />
+            <View className="wx-cloud wx-cloud-2" />
+            <View className="wx-cloud wx-cloud-3" />
+          </View>
         </View>
         <View className="wx-rain" />
       </View>
-      <View className="wx-content">
+      <View className="wx-content" layout={{ paddingTop: top + 28 }}>
         <View className="wx-hero">
           <Text className="wx-city">{place.city}</Text>
           <Text className="wx-region">{place.region}</Text>
@@ -233,13 +239,17 @@ export function Weather({ footer }: { footer?: ReactNode }) {
   )
 }
 
-/** The app's screen: the weather, full width under the navigation bar, then the Source row. */
+/**
+ * The app's screen: the sky from the top edge of the screen, under the navigation bar (see-through on iOS), the
+ * content below the bar; the content scrolls under the bar. The scroll view adds no inset of its own
+ * (`contentInsetAdjustmentBehavior="never"`): the content's top padding is the bar's height.
+ */
 export function WeatherApp() {
   const insets = useSafeAreaInsets()
   return (
-    <View className="wx-screen" layout={{ paddingTop: insets.top }}>
-      <ScrollView className="wx-scroll">
-        <Weather footer={<View className="wx-source"><SourceRow app="weather" /></View>} />
+    <View className="wx-screen">
+      <ScrollView className="wx-scroll" contentInsetAdjustmentBehavior="never">
+        <Weather top={insets.top} footer={<View className="wx-source"><SourceRow app="weather" /></View>} />
       </ScrollView>
     </View>
   )

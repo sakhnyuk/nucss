@@ -57,11 +57,14 @@
   --wx-bottom: light-dark(oklch(0.76 0.13 48), oklch(0.44 0.12 32));
 }
 
+/* The sky's objects, below the navigation bar. */
+.wx-scene { position: absolute; left: 0; right: 0; height: 520px; }
+
 /* The sun by day, high when clear, low at dusk, gone behind clouds and at night. */
 .wx-sun {
   position: absolute;
-  top: -70px;
-  right: -86px;
+  top: -40px;
+  right: -70px;
   width: 260px;
   height: 260px;
   opacity: 0;
