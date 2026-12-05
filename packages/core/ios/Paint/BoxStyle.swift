@@ -573,7 +573,9 @@ extension CssPaint {
             let outerShadows = shadows.contains { !$0.inset }
             let clipsOwn = clips
             paintedSize = view.bounds.size
-            if layerDrawable {
+            // Once per pass: nothing below changes what it reads.
+            let oneLayer = layerDrawable
+            if oneLayer {
                 if let p = painter {
                     p.remove(from: view)
                     painter = nil
@@ -620,7 +622,7 @@ extension CssPaint {
             paintEffects(view, geometry: geometry)
             ScrollBox.sync(
                 view, borders: widths,
-                paintsLayers: !layerDrawable || !shadows.isEmpty || !layers.isEmpty || hasOutline || clipPath != nil
+                paintsLayers: !oneLayer || !shadows.isEmpty || !layers.isEmpty || hasOutline || clipPath != nil
                     || !maskLayers.isEmpty)
         }
 
