@@ -32,11 +32,21 @@ const Features = (tailwindNode as unknown as { Features: Record<'AtApply' | 'JsP
 /** What makes a `.css` file Tailwind's business; a file with none of these is plain CSS. */
 const TAILWIND = Features.AtApply | Features.JsPluginCompat | Features.ThemeFunction | Features.Utilities | Features.Variants
 
-function modified(file: string): number | null {
+/** A file written less than this many ms ago may be written again without its state changing (a file system's clock). */
+const YOUNG = 20
+
+/**
+ * A file as it is when read: its state (modification time, size, inode; `null` when it can't be read), and whether
+ * it was written so recently that a second write could leave the same state. What was read from a young file is
+ * read again the next time.
+ */
+function seen(file: string): { state: string | null; young: boolean } {
   try {
-    return statSync(file).mtimeMs
+    const stats = statSync(file, { bigint: true })
+    const age = Date.now() - Number(stats.mtimeMs)
+    return { state: `${stats.mtimeNs}:${stats.size}:${stats.ino}`, young: age >= 0 && age < YOUNG }
   } catch {
-    return null
+    return { state: null, young: false }
   }
 }
 
@@ -92,10 +102,10 @@ class Root {
   private scanner: Scanner | undefined
   /** The file's text the compiler was made from. */
   private text: string | undefined
-  /** The other files the compiler was made from (what the file `@import`s, `@config` and `@plugin` modules), with their modification times. */
-  private made = new Map<string, number | null>()
-  /** The class candidates of every scanned file, as they were when the file had this modification time. */
-  private found = new Map<string, { time: number | null; candidates: string[] }>()
+  /** The other files the compiler was made from (what the file `@import`s, `@config` and `@plugin` modules), as they were. */
+  private made = new Map<string, { state: string | null; young: boolean }>()
+  /** The class candidates of every scanned file, as they were when the file had this state. */
+  private found = new Map<string, { state: string | null; young: boolean; candidates: string[] }>()
   /** What the compiler was last given, and the CSS it wrote for it. */
   private given = new Set<string>()
   private written = ''
@@ -109,9 +119,8 @@ class Root {
 
   private stale(css: string): boolean {
     if (this.compiler === undefined || this.scanner === undefined || css !== this.text) return true
-    for (const [file, time] of this.made) {
-      const now = modified(file)
-      if (time === null || now === null || now > time) return true
+    for (const [file, was] of this.made) {
+      if (was.young || was.state === null || seen(file).state !== was.state) return true
     }
     return false
   }
@@ -129,7 +138,7 @@ class Root {
       // rebased onto the importing file, as Tailwind's own Vite and PostCSS plugins have it (their default). Without
       // it `url("../assets/x.svg")` in `src/kit/icons.css` named `assets/x.svg` beside the app folder.
       shouldRewriteUrls: true,
-      onDependency: (path) => void this.made.set(path, modified(path)),
+      onDependency: (path) => void this.made.set(path, seen(path)),
     })
     return this.compiler
   }
@@ -144,13 +153,13 @@ class Root {
    */
   private scan(scanner: Scanner): Set<string> {
     scanner.scan()
-    const found = new Map<string, { time: number | null; candidates: string[] }>()
+    const found = new Map<string, { state: string | null; young: boolean; candidates: string[] }>()
     const all = new Set<string>()
     for (const file of scanner.files) {
-      const time = modified(file)
+      const now = seen(file)
       const known = this.found.get(file)
       const current =
-        known !== undefined && time !== null && known.time === time ? known : { time, candidates: candidatesOf(scanner, file) }
+        known !== undefined && !known.young && now.state !== null && known.state === now.state ? known : { ...now, candidates: candidatesOf(scanner, file) }
       found.set(file, current)
       for (const candidate of current.candidates) all.add(candidate)
     }
