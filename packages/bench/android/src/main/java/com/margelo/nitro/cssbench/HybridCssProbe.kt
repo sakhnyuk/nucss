@@ -18,6 +18,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.Keep
 import androidx.core.view.ScrollingView
+import androidx.recyclerview.widget.RecyclerView
 import com.facebook.proguard.annotations.DoNotStrip
 import com.margelo.nitro.css.BoxDrawable
 import com.margelo.nitro.css.CssPaint
@@ -212,6 +213,12 @@ class HybridCssProbe : HybridCssProbeSpec() {
     val (vertical, horizontal) = scrollers(view)
     if (vertical == null && horizontal == null) return false
     val density = (vertical ?: horizontal)!!.resources.displayMetrics.density
+    if (vertical != null && vertical === horizontal) {
+      // A list (NitroUI's `List`) scrolls by a distance, animated as a fling would: it lays out the cells ahead of
+      // where it goes before they are in the window, as a finger's scroll does.
+      (vertical as? RecyclerView)?.smoothScrollBy(Math.round(x * density).toInt() - offset(vertical, true), Math.round(y * density).toInt() - offset(vertical, false))
+      return vertical is RecyclerView
+    }
     (vertical as? ScrollView)?.smoothScrollTo(vertical.scrollX, Math.round(y * density).toInt())
     (horizontal as? HorizontalScrollView)?.smoothScrollTo(Math.round(x * density).toInt(), horizontal.scrollY)
     return true
