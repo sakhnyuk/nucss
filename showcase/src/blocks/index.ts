@@ -4,6 +4,9 @@ import { blockScreen } from './BlockScreen'
 import { BoardingPassApp } from './boarding-pass/BoardingPass'
 import boardingPassSource from './boarding-pass/BoardingPass.tsx?source'
 import boardingPassCss from './boarding-pass/boarding-pass.css?source'
+import { TrainingApp } from './training/Training'
+import trainingSource from './training/Training.tsx?source'
+import trainingCss from './training/training.css?source'
 import { WalletApp } from './wallet/Wallet'
 import walletSource from './wallet/Wallet.tsx?source'
 import walletCss from './wallet/wallet.css?source'
@@ -44,4 +47,5 @@ export const blockPages: PageEntry[] = [
   }),
   ...blockApp({ name: 'wallet', title: 'Wallet', summary: 'Card materials of gradients, a stack that opens, a 3D press', Root: WalletApp, files: [{ path: 'Wallet.tsx', code: walletSource }, { path: 'wallet.css', code: walletCss }] }),
   ...blockApp({ name: 'day', title: 'Day', summary: 'Events placed from their times, container queries, hatching', Root: DayApp, files: [{ path: 'Day.tsx', code: daySource }, { path: 'day.css', code: dayCss }, { path: 'data.ts', code: dayData }] }),
+  ...blockApp({ name: 'training', title: 'Training', summary: 'Conic arcs cut by masks, round caps, bars and zones', Root: TrainingApp, files: [{ path: 'Training.tsx', code: trainingSource }, { path: 'training.css', code: trainingCss }] }),
 ]
