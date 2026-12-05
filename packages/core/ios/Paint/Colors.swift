@@ -171,10 +171,4 @@ extension CssPaint {
             }
         }
     }
-
-    /// A `StyleValue` as a set element (colors compared by value).
-    struct StyleValueKey: Hashable {
-        let text: String
-        init(_ v: StyleValue) { text = "\(v)" }
-    }
 }

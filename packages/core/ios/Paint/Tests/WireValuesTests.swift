@@ -51,6 +51,51 @@ private let everyValue: [StyleValue] = [
     #expect(out.records == everyValue.enumerated().map { P.StyleRecord(id: UInt16($0.offset + 38), value: $0.element) })
 }
 
+/// `isSameColor` answers as the text of the two values does, for every pair: colors of every kind, zero and
+/// negative zero, NaNs with different bits, one color written in two ways, and values that are no color.
+@Test func colorsAreTheSameWhereTheirTextIs() {
+    let floats: [Float] = [0, -0.0, 0.5, 1, .infinity, .nan, Float(bitPattern: 0x7FC0_0001), Float(bitPattern: 0xFFC0_0000),
+                           .signalingNaN]
+    var values: [StyleValue] = everyValue
+    let red = StyleValue.rgba(r: 255, g: 0, b: 0, a: 255)
+    values += [red, .rgba(r: 255, g: 0, b: 0, a: 254), .colorRole(1), .colorRole(7),
+               // Red again, written in other ways.
+               .p3(r: 1, g: 0, b: 0, a: 1), .colorSet([P.ColorSetEntry(scheme: 255, contrast: 255, color: red)]),
+               .colorSet([P.ColorSetEntry(scheme: 0, contrast: 255, color: red)]),
+               .colorSet([P.ColorSetEntry(scheme: 255, contrast: 1, color: red)]), .colorSet([])]
+    for f in floats {
+        values.append(.p3(r: f, g: 0.48, b: 1, a: 1))
+        values.append(.p3(r: 0, g: 0.48, b: 1, a: f))
+        values.append(.mix(P.ColorMix(space: 2, hue: 0, share: f, alpha: 1, a: .colorRole(6), b: red)))
+        values.append(.mix(P.ColorMix(space: 2, hue: 0, share: 0.2, alpha: f, a: .colorRole(6), b: red)))
+        values.append(.mix(P.ColorMix(space: 2, hue: 0, share: 0.2, alpha: 1, a: .p3(r: f, g: 0, b: 0, a: 1), b: red)))
+        values.append(.from(P.ColorFrom(model: 0, origin: .colorRole(0), channels: [[.channel(0)], [.number(f)]])))
+        values.append(.from(P.ColorFrom(model: 0, origin: .p3(r: f, g: 0, b: 0, a: 1), channels: [[.channel(0)]])))
+        values.append(.colorSet([P.ColorSetEntry(scheme: 1, contrast: 255, color: .p3(r: f, g: 0, b: 0, a: 1))]))
+    }
+    values += [
+        .mix(P.ColorMix(space: 3, hue: 0, share: 0.2, alpha: 1, a: .colorRole(6), b: red)),
+        .mix(P.ColorMix(space: 2, hue: 1, share: 0.2, alpha: 1, a: .colorRole(6), b: red)),
+        .mix(P.ColorMix(space: 2, hue: 0, share: 0.2, alpha: 1, a: red, b: .colorRole(6))),
+        .from(P.ColorFrom(model: 1, origin: .colorRole(0), channels: [[.channel(0)], [.number(0.5)]])),
+        .from(P.ColorFrom(model: 0, origin: .colorRole(0), channels: [[.channel(0)], [.number(0.5), .apply(.mul)]])),
+        .from(P.ColorFrom(model: 0, origin: .colorRole(0), channels: [[.channel(0)], [.channel(1)]])),
+        .from(P.ColorFrom(model: 0, origin: .colorRole(0), channels: [[.channel(0)], [.number(0.5)], []])),
+        .from(P.ColorFrom(model: 0, origin: .colorRole(0), channels: [[.channel(0)], [.apply(.add)]])),
+    ]
+    var same = 0
+    for a in values {
+        for b in values {
+            let byText = "\(a)" == "\(b)"
+            #expect(a.isSameColor(as: b) == byText, "\(a) and \(b)")
+            if byText { same += 1 }
+        }
+    }
+    // Every value is itself, the NaNs too, and some pairs of the list are one value (it repeats `everyValue`'s
+    // colors on purpose).
+    #expect(same > values.count)
+}
+
 @Test func theStyleIdIsALittleEndianU16() {
     let c = [UInt8]([0x2A, 0x01]).withUnsafeBytes { raw -> UInt16? in
         var cursor = P.ByteCursor(raw)

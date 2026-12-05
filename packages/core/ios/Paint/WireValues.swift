@@ -140,7 +140,51 @@ extension CssPaint {
             default: false
             }
         }
+
+        /// Whether two colors are one value: the same case with the same fields, every number bit for bit. It is
+        /// what the equality of their text says (`"\(a)" == "\(b)"`), without making the text. One color written in
+        /// two ways (sRGB and display-p3, a set of one entry and its color, a role and its color) is two values.
+        /// A value that is no color is compared by its text.
+        func isSameColor(as other: StyleValue) -> Bool {
+            switch (self, other) {
+            case (.null, .null):
+                return true
+            case (.rgba, .rgba), (.colorRole, .colorRole):
+                return self == other
+            case let (.p3(r, g, b, a), .p3(r2, g2, b2, a2)):
+                return CssPaint.same(r, r2) && CssPaint.same(g, g2) && CssPaint.same(b, b2) && CssPaint.same(a, a2)
+            case let (.mix(x), .mix(y)):
+                return x.space == y.space && x.hue == y.hue && CssPaint.same(x.share, y.share)
+                    && CssPaint.same(x.alpha, y.alpha) && x.a.isSameColor(as: y.a) && x.b.isSameColor(as: y.b)
+            case let (.from(x), .from(y)):
+                return x.model == y.model && x.origin.isSameColor(as: y.origin) && x.channels.count == y.channels.count
+                    && zip(x.channels, y.channels).allSatisfy { p, q in
+                        p.count == q.count && zip(p, q).allSatisfy { i, j in
+                            if case .number(let m) = i, case .number(let n) = j { CssPaint.same(m, n) } else { i == j }
+                        }
+                    }
+            case let (.colorSet(x), .colorSet(y)):
+                return x.count == y.count && zip(x, y).allSatisfy {
+                    $0.scheme == $1.scheme && $0.contrast == $1.contrast && $0.color.isSameColor(as: $1.color)
+                }
+            default:
+                // Two kinds of color are never one value.
+                if isColorOrNone, other.isColorOrNone { return false }
+                return "\(self)" == "\(other)"
+            }
+        }
+
+        /// A color, a `ColorSet` or `null`: what a color style holds.
+        private var isColorOrNone: Bool {
+            switch self {
+            case .null, .colorSet: true
+            default: isColor
+            }
+        }
     }
+
+    /// Float fields are compared by their bits, as their text is: −0 is not 0, and a NaN is itself.
+    private static func same(_ a: Float, _ b: Float) -> Bool { a.bitPattern == b.bitPattern }
 
     /// `color-mix(in <space> <hue>, a, b)` after CSS's normalization of the shares: `b`'s share,
     /// 0–1, and the alpha multiplier.
