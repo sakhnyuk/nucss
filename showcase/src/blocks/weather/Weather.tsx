@@ -3,6 +3,8 @@
 // light mode is the day and dark mode the night. A press on an hour shows its sky. The ten-day bars are windows onto
 // one gradient spanning the week's range, so a color is the same temperature on every row. Positions that come from
 // data (the sun on its arc, the bars) are inline `layout` values; everything drawn is CSS.
+import { Platform } from 'nitro-ui-core'
+import type { StackNavigationOptions } from 'nitro-ui-navigation'
 import { createListDataSource, List, useSafeAreaInsets } from 'nitro-ui-renderer'
 import { ScrollView, Text, View } from '@nucss/core'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -242,3 +244,9 @@ export function WeatherApp() {
     </View>
   )
 }
+
+/**
+ * The screen's stack options: on iOS the bar is see-through over the sky, so its title is white; Android's bar is the
+ * platform's own surface, where its default title color reads.
+ */
+export const weatherOptions: StackNavigationOptions = Platform.OS === 'ios' ? { headerTintColor: 'white' } : {}
