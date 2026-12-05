@@ -35,7 +35,7 @@ export function Checkbox({
     >
       <View
         data-state={on ? 'checked' : 'unchecked'}
-        className="flex size-5 items-center justify-center rounded-[4px] border border-input shadow-xs transition-[background-color,border-color,scale] duration-150 ease-out group-active:scale-90 group-aria-invalid:border-destructive data-[state=checked]:border-primary data-[state=checked]:bg-primary dark:bg-input/30"
+        className="flex size-5 items-center justify-center rounded-[4px] border border-input shadow-xs transition-[background-color,border-color,scale] duration-150 ease-out group-active:scale-90 group-aria-invalid:border-destructive data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:bg-input/30"
       >
         {/* Always there, shown by the state: fast taps reverse the transition instead of remounting the mark. */}
         <Icon name="check" className="size-3.5 transition-[opacity,scale] duration-150 ease-out group-data-[state=unchecked]:scale-50 group-data-[state=unchecked]:opacity-0" />

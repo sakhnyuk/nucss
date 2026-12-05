@@ -29,6 +29,9 @@ function expectBackground(v: NativeView, color: string) {
 }
 
 const PRIMARY = 'oklch(0.205 0 0)'
+const PRIMARY_FOREGROUND = 'oklch(0.985 0 0)'
+const PRIMARY_DARK = 'oklch(0.922 0 0)'
+const PRIMARY_FOREGROUND_DARK = 'oklch(0.205 0 0)'
 const INPUT = 'oklch(0.922 0 0)'
 const BACKGROUND = 'oklch(1 0 0)'
 
@@ -61,6 +64,24 @@ describe('states from attributes', () => {
     expect(onBox.children![0]!.alpha).toBe(1)
     expectBackground(onBox, PRIMARY)
   })
+
+  // The mark is an icon painted in its text color (`bg-current`). In a page's foreground color it would vanish on the
+  // filled box (near-black on near-black in light mode): checked, the box's text is the primary's foreground.
+  for (const [scheme, primary, foreground] of [
+    ['light', PRIMARY, PRIMARY_FOREGROUND],
+    ['dark', PRIMARY_DARK, PRIMARY_FOREGROUND_DARK],
+  ] as const) {
+    it(`Checkbox, ${scheme}: checked, the mark is the primary's foreground on the primary`, async () => {
+      const read = await mount(
+        <View className={`${scheme} flex flex-col gap-2 bg-background p-3 text-foreground`}>
+          <Checkbox checked />
+        </View>,
+      )
+      const box = read.children![0]!.children![0]!.children![0]!
+      expectBackground(box, primary)
+      expectBackground(box.children![0]!, foreground)
+    })
+  }
 
   it('Tabs: the active trigger has the background color', async () => {
     const read = await mount(
