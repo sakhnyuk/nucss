@@ -8,6 +8,10 @@ import { WeatherApp, weatherOptions } from './weather/Weather'
 import weatherSource from './weather/Weather.tsx?source'
 import weatherCss from './weather/weather.css?source'
 import weatherData from './weather/data.ts?source'
+import { ChatList, Thread, threadOptions } from './chat/Chat'
+import chatSource from './chat/Chat.tsx?source'
+import chatCss from './chat/chat.css?source'
+import chatData from './chat/data.ts?source'
 import { Dashboard } from './Dashboard'
 import { mail } from './mail'
 import dashboardSource from './Dashboard.tsx?source'
@@ -23,4 +27,12 @@ export const blockPages: PageEntry[] = [
   { name: 'sign-up', title: 'Sign-up form', summary: 'Fields, a choice, consent, validation', Page: blockScreen(SignUp, signUpSource), group: 'Screens' },
   ...blockApp({ name: 'boarding-pass', title: 'Boarding pass', summary: 'Masked notches, a stack of passes, pictures of gradients', Root: BoardingPassApp, files: [{ path: 'BoardingPass.tsx', code: boardingPassSource }, { path: 'boarding-pass.css', code: boardingPassCss }] }),
   ...blockApp({ name: 'weather', title: 'Weather', summary: 'Skies of gradients, day and night, bars on one scale', Root: WeatherApp, options: weatherOptions, files: [{ path: 'Weather.tsx', code: weatherSource }, { path: 'weather.css', code: weatherCss }, { path: 'data.ts', code: weatherData }] }),
+  ...blockApp({
+    name: 'chat',
+    title: 'Chat',
+    summary: 'Runs of bubbles by structure, reactions, a poll, a photo',
+    Root: ChatList,
+    screens: [{ name: 'thread', title: 'Chat', Screen: Thread, options: threadOptions }],
+    files: [{ path: 'Chat.tsx', code: chatSource }, { path: 'chat.css', code: chatCss }, { path: 'data.ts', code: chatData }],
+  }),
 ]
