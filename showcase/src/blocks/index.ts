@@ -7,7 +7,7 @@ import boardingPassCss from './boarding-pass/boarding-pass.css?source'
 import { WalletApp } from './wallet/Wallet'
 import walletSource from './wallet/Wallet.tsx?source'
 import walletCss from './wallet/wallet.css?source'
-import { WeatherApp, weatherOptions } from './weather/Weather'
+import { WeatherApp } from './weather/Weather'
 import weatherSource from './weather/Weather.tsx?source'
 import weatherCss from './weather/weather.css?source'
 import weatherData from './weather/data.ts?source'
@@ -33,7 +33,7 @@ export const blockPages: PageEntry[] = [
   ...blockApp(mail),
   { name: 'sign-up', title: 'Sign-up form', summary: 'Fields, a choice, consent, validation', Page: blockScreen(SignUp, signUpSource), group: 'Screens' },
   ...blockApp({ name: 'boarding-pass', title: 'Boarding pass', summary: 'Masked notches, a stack of passes, pictures of gradients', Root: BoardingPassApp, files: [{ path: 'BoardingPass.tsx', code: boardingPassSource }, { path: 'boarding-pass.css', code: boardingPassCss }] }),
-  ...blockApp({ name: 'weather', title: 'Weather', summary: 'Skies of gradients, day and night, bars on one scale', Root: WeatherApp, options: weatherOptions, files: [{ path: 'Weather.tsx', code: weatherSource }, { path: 'weather.css', code: weatherCss }, { path: 'data.ts', code: weatherData }] }),
+  ...blockApp({ name: 'weather', title: 'Weather', summary: 'Skies of gradients, day and night, bars on one scale', Root: WeatherApp, files: [{ path: 'Weather.tsx', code: weatherSource }, { path: 'weather.css', code: weatherCss }, { path: 'data.ts', code: weatherData }] }),
   ...blockApp({
     name: 'chat',
     title: 'Chat',

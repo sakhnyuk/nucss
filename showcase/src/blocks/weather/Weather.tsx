@@ -3,8 +3,6 @@
 // light mode is the day and dark mode the night. A press on an hour shows its sky. The ten-day bars are windows onto
 // one gradient spanning the week's range, so a color is the same temperature on every row. Positions that come from
 // data (the sun on its arc, the bars) are inline `layout` values; everything drawn is CSS.
-import { Platform } from 'nitro-ui-core'
-import type { StackNavigationOptions } from 'nitro-ui-navigation'
 import { createListDataSource, List, useSafeAreaInsets } from 'nitro-ui-renderer'
 import { ScrollView, Text, View } from '@nucss/core'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -196,12 +194,14 @@ export function Weather({ footer, top = 0 }: { footer?: ReactNode; top?: number 
   const [selected, setSelected] = useState(0)
   const hour = hours[selected]!
   return (
-    <View className="wx" data-sky={hour.sky}>
+    <View className="wx" data-sky={hour.sky} layout={{ marginTop: -top }}>
       <View className="wx-sky">
         {skies.map((s) => (
           <View key={s} className={`wx-sky-layer wx-sky-${s}`} data-on={s === hour.sky ? '' : undefined} />
         ))}
         <View className="wx-stars" />
+        {/* A haze under the see-through bar (iOS, by day), so the bar's own title reads on any sky. */}
+        <View className="wx-haze" layout={{ height: top + 24 }} />
         {/* What hangs in the sky is placed below the bar, as the content is. */}
         <View className="wx-scene" layout={{ top }}>
           <View className="wx-sun" />
@@ -248,15 +248,10 @@ export function WeatherApp() {
   const insets = useSafeAreaInsets()
   return (
     <View className="wx-screen">
-      <ScrollView className="wx-scroll" contentInsetAdjustmentBehavior="never">
+      <ScrollView className="wx-scroll">
         <Weather top={insets.top} footer={<View className="wx-source"><SourceRow app="weather" /></View>} />
       </ScrollView>
     </View>
   )
 }
 
-/**
- * The screen's stack options: on iOS the bar is see-through over the sky, so its title is white; Android's bar is the
- * platform's own surface, where its default title color reads.
- */
-export const weatherOptions: StackNavigationOptions = Platform.OS === 'ios' ? { headerTintColor: 'white' } : {}

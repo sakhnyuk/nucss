@@ -57,6 +57,26 @@
   --wx-bottom: light-dark(oklch(0.76 0.13 48), oklch(0.44 0.12 32));
 }
 
+/* The haze under the navigation bar: the bar's title is the system's color (black by day), so the top of a day sky
+   is lightened behind it, at least 6.3:1 for black on every sky; at night the title is white and the haze is clear.
+   Android's bar is opaque: no haze. */
+.wx-haze {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background-image: linear-gradient(
+    to bottom,
+    light-dark(oklch(0.86 0.04 230 / 0.72), transparent),
+    light-dark(oklch(0.86 0.04 230 / 0.5), transparent) 64%,
+    transparent
+  );
+}
+@media (platform: ios) {
+  .wx-haze { display: flex; }
+}
+
 /* The sky's objects, below the navigation bar. */
 .wx-scene { position: absolute; left: 0; right: 0; height: 520px; }
 
