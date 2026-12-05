@@ -23,6 +23,9 @@ declare global {
   var __fonts: import('./app').FontCall[]
 }
 
+/** How long a test waits for something it knows must come, in ms: a slow machine's time, not a quiet spell. */
+export const WAIT = 20000
+
 export class DevServer {
   private events: Event[] = []
   private waiting: ((event: Event) => void)[] = []
@@ -89,7 +92,7 @@ export class DevServer {
   }
 
   /** The next thing the dev server would send the app; fails the test when nothing comes. */
-  next(timeout = 5000): Promise<Event> {
+  next(timeout = WAIT): Promise<Event> {
     const ready = this.events.shift()
     if (ready !== undefined) return Promise.resolve(ready)
     return new Promise((resolveEvent, reject) => {
@@ -106,7 +109,7 @@ export class DevServer {
   }
 
   /** The next patch or error, passing over updates that change nothing. */
-  async nextChange(timeout = 5000): Promise<Patch | Extract<Event, { type: 'Error' }>> {
+  async nextChange(timeout = WAIT): Promise<Patch | Extract<Event, { type: 'Error' }>> {
     for (;;) {
       const event = await this.next(timeout)
       if (event.type === 'Patch' || event.type === 'Error') return event
@@ -129,16 +132,17 @@ export class DevServer {
   }
 
   /**
-   * Applies what arrives until `done()` holds, however long the dev server takes to notice an edit and however many
-   * rounds it takes, then `settle`s; fails after `timeout` ms. For an edit whose result the test knows: `settle` alone
-   * takes silence for the end, and on a busy machine the first answer can come after its quiet spell.
+   * Applies what arrives until `done` holds (it is given what arrived so far), however long the dev server takes to
+   * notice an edit and however many rounds it takes, then `settle`s; fails after `timeout` ms. This is the wait
+   * after an edit whose result the test knows: `settle` alone takes silence for the end, and on a slow or busy
+   * machine the answer to an edit can come after its quiet spell.
    */
-  async until(done: () => boolean, timeout = 4000): Promise<Event[]> {
+  async until(done: (seen: Event[]) => boolean, timeout = WAIT): Promise<Event[]> {
     const seen: Event[] = []
     const end = Date.now() + timeout
-    while (!done()) {
+    while (!done(seen)) {
       const left = end - Date.now()
-      if (left <= 0) throw new Error(`what the test waits for did not happen within ${timeout} ms`)
+      if (left <= 0) throw new Error(`what the test waits for did not happen within ${timeout} ms; arrived: ${seen.map((event) => event.type).join(', ') || 'nothing'}`)
       const event = await this.next(left).catch(() => undefined)
       if (event === undefined) continue
       if (event.type === 'Patch' && this.apply !== undefined && !(await this.applyPatch(event))) throw new Error('the app would reload on this patch')
@@ -147,8 +151,17 @@ export class DevServer {
     return [...seen, ...(await this.settle())]
   }
 
+  /** Waits until the dev server has a bundle of the app as it is (a build that failed is built again once fixed). */
+  async built(timeout = WAIT): Promise<void> {
+    const end = Date.now() + timeout
+    while (typeof (await this.bundle()) !== 'string') {
+      if (Date.now() > end) throw new Error(`no bundle within ${timeout} ms`)
+      await Bun.sleep(100)
+    }
+  }
+
   /** The next patch, applied, or the next error. */
-  async change(timeout = 5000): Promise<Patch | Extract<Event, { type: 'Error' }>> {
+  async change(timeout = WAIT): Promise<Patch | Extract<Event, { type: 'Error' }>> {
     const event = await this.nextChange(timeout)
     if (event.type === 'Patch' && !(await this.applyPatch(event))) throw new Error('the app would reload on this patch')
     return event

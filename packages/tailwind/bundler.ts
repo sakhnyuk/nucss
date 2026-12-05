@@ -99,6 +99,8 @@ class Root {
   /** What the compiler was last given, and the CSS it wrote for it. */
   private given = new Set<string>()
   private written = ''
+  /** The call of `generate` that runs, or the last one. */
+  private running: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly file: string,
@@ -156,8 +158,19 @@ class Root {
     return all
   }
 
-  /** Tailwind's CSS for the file and everything it was made from; `undefined` for a file that is plain CSS. */
-  async generate(css: string): Promise<PreprocessOutput | undefined> {
+  /**
+   * Tailwind's CSS for the file and everything it was made from; `undefined` for a file that is plain CSS. One call
+   * at a time: a call made while another runs waits for it. The compiler, the scanner and what they were made from
+   * are one state, and a second call that started while the first was making a compiler for new text would find
+   * the text already noted and build with the compiler of the old one.
+   */
+  generate(css: string): Promise<PreprocessOutput | undefined> {
+    const made = this.running.then(() => this.run(css))
+    this.running = made.catch(() => undefined)
+    return made
+  }
+
+  private async run(css: string): Promise<PreprocessOutput | undefined> {
     const started = performance.now()
     if (this.stale(css)) {
       const compiler = await this.compile(css)

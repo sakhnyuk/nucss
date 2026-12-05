@@ -113,6 +113,7 @@ export default (context) => cssPlugin(context, {
 | CSS modules | Not supported: a `.css` module exports nothing |
 | Remote URLs, GIF, `.woff2` | Not shipped |
 | Two connected platforms | Two builds in the dev server: each prints a warning once |
+| A file saved while the dev engine is busy with a round, with no mistake in the CSS | Not reported by the dev engine, so no round starts for it. The next edit of a `.css` file or of a source Tailwind scans starts one, and it compiles every file as it is |
 | An update of `@nucss/core` | Restart the dev server. Until then it compiles with the old compiler and reports CSS that only the new one accepts as an error |
 
 ## How the plugin works
@@ -160,11 +161,15 @@ error. The sheet module never throws and returns the last stylesheet that compil
 
 The plugin does not take the dev engine's word alone for which files changed. What it read is kept with each file's
 state (modification time, size and inode) and compared with the file at every use, so a round started for any reason
-compiles the files as they are; a file written in the last 20 ms is read again, because a second write that soon can
-leave the same modification time. While a hot update's stylesheet has mistakes, the plugin also looks at that
-stylesheet's files every 250 ms. When they have changed and the dev engine has started nothing, it compiles them and,
-unless the mistakes are the same, rewrites the stamp. The dev engine does not report a file written while it is busy
-with a round, and a fix saved at that moment would otherwise wait for the next edit.
+compiles the files as they are. One round reads a file once. A file read within 20 ms of its write is looked at once
+more when that time has passed: a second write that soon can leave the same state, and the file's text tells. The
+files compared are each `.css` file, what it `@import`s and its font files; a preprocessor's other dependencies
+(the sources Tailwind scans) are not.
+
+While a hot update's stylesheet has mistakes, the plugin also looks at that stylesheet's files every 250 ms. When
+they have changed and the dev engine has started nothing, it compiles them and, unless the mistakes are the same,
+rewrites the stamp. The dev engine does not report a file written while it is busy with a round, and a fix saved at
+that moment would otherwise wait for the next edit.
 
 The plugin relies on behavior of Rolldown's experimental dev engine at NitroUI's pinned version.
 `packages/core/bundler/test` runs against NitroUI's own Rolldown, so a NitroUI update that changes the behavior fails
