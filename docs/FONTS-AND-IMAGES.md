@@ -59,8 +59,8 @@ its path from the CSS file, or holds a `data:` URL.
 
 | What | Result |
 |---|---|
-| `.woff`, `.woff2` | Skipped: neither platform loads them from an app's files |
-| A remote or `data:` URL in `src`, a face under `@media` or `@supports` | A warning; the rule is dropped |
+| A `src` entry that is `.woff` or `.woff2`, a remote or `data:` URL, or an absolute path | Skipped without a warning when another entry of the `src` loads. When none loads: a warning, and the rule is dropped |
+| A face under `@media` or `@supports` | A warning; the rule is dropped |
 | `unicode-range` | A warning; the face is kept and covers every character it has |
 | `size-adjust`, `ascent-override`, `descent-override`, `line-gap-override`, `font-named-instance` | A warning; the descriptor is dropped |
 | `font-display` | Accepted, no effect: an app's font has nothing to load |

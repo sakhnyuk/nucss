@@ -10,8 +10,8 @@ conformance/build-providers.sh
 cargo build --locked -q -p nuc-css -p nuc-paint-dump
 step "M1 harness (Yoga, Starlight)"
 (cd conformance && bun compare.ts) | tee "$ROOT/target/ci-m1.log"
-# Scenarios identical to each of NitroUI's providers; the others are triaged departures (conformance/README.md). A
-# change of these counts is a deliberate edit of this file.
+# Scenarios identical to each of NitroUI's providers; the others are listed in conformance/README.md ("Known
+# differences"). A change of these counts is a deliberate edit of this file and of that list.
 grep -qE '^yoga vs css: 50 identical.*\(of 54\)' "$ROOT/target/ci-m1.log"
 grep -qE '^starlight vs css: 48 identical.*\(of 54\)' "$ROOT/target/ci-m1.log"
 step "Chrome frame harness"

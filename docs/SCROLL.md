@@ -50,8 +50,8 @@ A horizontal row:
 <ScrollView className="row">{cards}</ScrollView>
 ```
 
-On Android this row does not scroll: NitroUI's Android scroll view scrolls vertically only (NitroUI issue #904, pull
-request #1011). Use [NitroUI's `List`](#horizontal-content-on-android) there.
+On Android this row does not scroll: NitroUI's Android scroll view scrolls vertically only (NitroUI issue #904, draft
+pull request #1011). Use [NitroUI's `List`](#horizontal-content-on-android) there.
 
 ## Props
 

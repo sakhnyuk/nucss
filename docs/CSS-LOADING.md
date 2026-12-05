@@ -202,7 +202,7 @@ One compile (`bun bench/compile.ts` in `packages/core/bundler`, 21 runs):
 The first call pays for compiling and instantiating the module. Called once a second, as edits come, a gallery
 compile takes 13.9 (5.3–20.8): at that rate Bun has not optimized the module's code.
 
-From a saved file to the patch (`bun bench/hmr.ts`, Rolldown's dev engine with NitroUI's options, 15 edits):
+From a saved file to the patch (Rolldown's dev engine with NitroUI's options, 15 edits):
 
 | Sheet | Files | Save → patch ready | Patch, bytes |
 |---|---|---|---|

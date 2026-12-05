@@ -23,7 +23,9 @@ app.css  @import "@nucss/tailwind";        TSX  className="flex gap-4 dark:bg-zi
   ([how CSS reaches the app](CSS-LOADING.md#for-packages-that-generate-css)). It never edits what Tailwind wrote. A
   `.css` file that uses nothing of Tailwind passes through untouched.
 - **Hot reload.** Every scanned file is a dependency of the stylesheet. Saving a TSX file runs Tailwind again and
-  replaces the stylesheet. No view is recreated, and a value with a `transition` plays it.
+  replaces the stylesheet. No view is recreated, and a value with a `transition` plays it. A scanned file saved
+  while the dev engine is busy with a round is not reported and waits for the next edit
+  ([limits](CSS-LOADING.md#limits)).
 - **A removed class leaves the stylesheet.** Tailwind's own dev plugins keep it until the dev server restarts. Here
   a half-typed `w-[12p]` is a build error, and it must go away when the class is finished.
 - **A class is found as text**, as in Tailwind: `'bg-' + color` is not found. Nothing rewrites `className`.
@@ -52,8 +54,9 @@ How to read its columns:
 
 - **Equal** means equal in the fixtures a class is tried in, which are chosen by the properties its CSS declares. It
   is not a proof for every context an app can build.
-- **Unobserved** is not a pass. It holds real no-ops (`static`, `opacity-100`), properties with no native meaning,
-  and properties with no value on either side (`cursor`, `pointer-events`, `user-select`).
+- **Unobserved** is not a pass. It holds real no-ops (`static`, `opacity-100`), properties that do nothing on a
+  native screen (`cursor`, `user-select`), and `pointer-events`: the engine applies it to presses, and the check
+  compares frames and paint values only.
 - **Uncompared** holds gradients (`bg-linear-*`, `from-*`) and masks: they reach the painter, but the check has no
   common value for them.
 - **A warning** says the compiler knows the declaration does nothing. The next section says how often that matters.
@@ -63,7 +66,7 @@ the platform or motion (`transition-*`, `animate-*`).
 
 ## What real code uses
 
-The size of a family in Tailwind's list says little about its use: the list has 291 `scrollbar-thumb-*` classes. The
+The size of a family in Tailwind's list says little about its use: the list has 317 `scrollbar-thumb-*` classes. The
 table below scans two public code bases with Tailwind's own scanner (`bun tailwind/usage.ts <folder>` in
 `conformance/css`) and looks each use of a class up in the report:
 
@@ -107,7 +110,8 @@ as uncompared, because Chrome has no such color.
 | What | Result |
 |---|---|
 | `inline-flex`, `inline-block`, `inline-grid`, `inline` | No line boxes. As a flex or grid item the box is its block-level twin, as in CSS. In a block container two of them stack instead of standing side by side: put them in a flex row |
-| `backdrop-filter`, wavy decorations | Not drawn |
+| `backdrop-filter` | Not drawn |
+| Wavy decorations | Drawn solid |
 | `float-*`, `columns-*` | Dropped |
 | `table-*` displays, `lh` units (`h-lh`), `safe` and `baseline-last` alignment, `subgrid` | Layout differs from Chrome |
 | `fit-content`, `min-content`, `max-content` in `min-*` and `max-*` | Layout differs from Chrome (Taffy 0.16) |

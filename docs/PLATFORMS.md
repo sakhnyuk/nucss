@@ -11,7 +11,7 @@ variants.
 | `overflow: hidden` with a border | Clips children at the outer edge and draws the border over them | Clips them to the padding box, as a browser |
 | `clip-path`, `mix-blend-mode` | Drawn | Not drawn |
 | `perspective` on a parent | Applied | Not applied to children |
-| `text-decoration-style` other than `solid` | Drawn, except `wavy` | Only with a thickness, an offset or an overline |
+| `text-decoration-style` other than `solid` | Drawn; `wavy` is drawn solid | Only with a thickness, an offset or an overline |
 | `::placeholder` of a multiline `TextInput` | Color only | Applied |
 | Animations while the UI thread is busy ([motion](MOTION.md)) | Those that Core Animation plays keep running | Drop frames: a 50 ms commit drops three frames of every running animation |
 | Platform color roles (`var(--label)`) and CSS system colors (`Canvas`) ([values in JS](JS-VALUES.md)) | UIKit's system colors | Material 3 colors |

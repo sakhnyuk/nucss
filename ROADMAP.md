@@ -46,11 +46,12 @@ Also planned: text selection. More in [nested text](docs/TEXT.md).
 
 | Planned | Current behavior |
 |---|---|
-| Remote and `data:` font URLs, `.woff`, `.woff2` | Warn; the `src` entry is skipped. Ship `.ttf` or `.otf` |
+| Remote and `data:` font URLs, `.woff`, `.woff2` | The `src` entry is skipped, without a warning when another entry loads. When none loads: a warning, and the rule is dropped. Ship `.ttf` or `.otf` |
 | `@font-face` under `@media` or `@supports`; `unicode-range`, `size-adjust`, metric overrides | Warn; dropped |
 | iOS, dev server: a new font in the `font` prop of a text with nested texts | The system font until the app is rebuilt |
 | `filter: blur()`, color filter functions, `backdrop-filter` | Warn. `opacity()` and `drop-shadow()` are drawn |
-| `text-shadow`, `background-clip: text`, wavy decorations | Not drawn |
+| `text-shadow`, `background-clip: text` | Not drawn |
+| Wavy decorations | Warn; the line is drawn solid |
 | `clip-path` on Android | Not drawn; a debug build reports it |
 
 ## CSS
@@ -76,7 +77,7 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 
 | Planned | Current behavior |
 |---|---|
-| A clear error when `layoutEngine` is not `@nucss/layout` | A linker error about `nuc_*` symbols |
+| A clear error when `layoutEngine` is not `@nucss/layout` | iOS: a linker error about `nuc_*` symbols. Android: `nucss_engine.h` is not found |
 | The layout provider inside `@nucss/core` | Isolated installs (pnpm, Bun's isolated linker, workspaces) add `@nucss/layout` themselves |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
 | NitroUI's exported `ImageView` ([#1025](https://github.com/margelo/nitro-ui/pull/1025), merged) | The class is looked up by its registered name |

@@ -46,7 +46,7 @@ scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from 
 
 | Tab | Content | Code |
 |---|---|---|
-| Docs | One page per feature: layout, stacking and presses, box model, scrolling, theming, units and the safe area, typography, colors, borders, shadows and gradients, transforms, transitions and animations, selectors and states, media and container queries, platform variants, cascade and layers, values in JS | `src/docs/` |
+| Docs | One page per feature: Block and position; Stacking and presses; Flexbox; Grid; Box model and sizing; Scrolling; Typography; Nested text; Fonts; Colors; Theming; Borders, shadows, gradients; Transforms; Transitions and animations; Selectors and states; Media and container queries; Platform variants; Cascade and layers; Values in JS | `src/docs/` |
 | Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
 | Blocks | Screens made of the kit: Dashboard, Settings, Inbox, Sign-up form | `src/blocks/` |
 | Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
