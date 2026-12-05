@@ -1,0 +1,180 @@
+/* The wallet screen (Wallet.tsx). Its own palette, light and dark. The cards' materials are gradients only. */
+
+.wl-screen, .wl {
+  --wl-page: light-dark(oklch(0.972 0.005 250), oklch(0.145 0.01 262));
+  --wl-surface: light-dark(oklch(1 0 0), oklch(0.205 0.012 262));
+  --wl-ink: light-dark(oklch(0.2 0.02 262), oklch(0.96 0.005 262));
+  --wl-muted: light-dark(oklch(0.53 0.02 262), oklch(0.7 0.015 262));
+  --wl-line: light-dark(oklch(0.92 0.006 262), oklch(0.28 0.012 262));
+  --wl-up: light-dark(oklch(0.55 0.14 155), oklch(0.78 0.15 155));
+}
+.wl-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; background-color: var(--wl-page); }
+.wl-scroll { flex: 1; min-height: 0; }
+.wl-source { padding: 0 16px 112px; }
+.wl { display: flex; flex-direction: column; gap: 28px; padding: 16px 16px 32px; color: var(--wl-ink); }
+
+/* The balance: the euros large, the cents small. */
+.wl-balance { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 8px; }
+.wl-label { font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--wl-muted); }
+.wl-amount { font-size: 52px; line-height: 58px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wl-cents { font-size: 28px; font-weight: 600; color: var(--wl-muted); }
+.wl-trend {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background-color: color-mix(in oklch, var(--wl-up) 14%, transparent);
+  color: var(--wl-up);
+}
+.wl-trend-icon { width: 14px; height: 14px; }
+.wl-trend-text { font-size: 13px; font-weight: 600; color: var(--wl-up); }
+
+/* Round actions. */
+.wl-actions { display: flex; flex-direction: row; justify-content: space-around; }
+.wl-action { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 72px; }
+.wl-action-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--wl-surface);
+  box-shadow: 0 1px 2px oklch(0.2 0.03 262 / 0.08), 0 0 0 1px var(--wl-line);
+  transition: scale 150ms ease-out;
+}
+.wl-action:active .wl-action-circle { scale: 0.92; }
+.wl-action-icon { width: 22px; height: 22px; }
+.wl-action-label { font-size: 12px; font-weight: 500; color: var(--wl-muted); }
+
+.wl-section { display: flex; flex-direction: column; gap: 12px; }
+.wl-section-head { display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; }
+.wl-section-title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.wl-section-note { font-size: 12px; color: var(--wl-muted); }
+.wl-section-value { font-size: 15px; font-weight: 600; color: var(--wl-muted); font-variant-numeric: tabular-nums; }
+
+/* The stack: each card covers all of the one before it but its top 64px (a card is 63.05% as tall as it is wide,
+   and a margin's percentage is of the width). The card after an open one moves down, so the open one shows whole. */
+.wl-stack { display: flex; flex-direction: column; padding-bottom: 4px; }
+.wl-card {
+  position: relative;
+  aspect-ratio: 1.586;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 20px;
+  border-radius: 18px;
+  color: oklch(0.99 0 0);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.28), 0 14px 28px -12px oklch(0.15 0.03 262 / 0.45);
+  transition: margin-top 420ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 220ms ease-out;
+}
+.wl-card + .wl-card { margin-top: calc(64px - 63.05%); }
+.wl-card[data-open] + .wl-card { margin-top: 14px; }
+.wl-card:active { transform: perspective(700px) rotateX(9deg) scale(0.98); }
+
+.wl-card-top { display: flex; flex-direction: row; justify-content: space-between; align-items: center; }
+.wl-card-name { font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+.wl-card-nfc { width: 22px; height: 22px; opacity: 0.85; }
+.wl-card-number { font-family: ui-monospace, monospace; font-size: 17px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+.wl-card-bottom { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-end; }
+.wl-card-holder { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.wl-card-meta { font-size: 12px; font-weight: 500; opacity: 0.85; font-variant-numeric: tabular-nums; }
+
+/* The chip: a gold plate, two grooves across it and a pad in the middle. */
+.wl-chip {
+  position: relative;
+  width: 42px;
+  height: 32px;
+  border-radius: 7px;
+  background-image:
+    linear-gradient(to bottom, transparent 10px, oklch(0.52 0.08 75 / 0.6) 10px 11px, transparent 11px 21px, oklch(0.52 0.08 75 / 0.6) 21px 22px, transparent 22px),
+    linear-gradient(135deg in oklch, oklch(0.92 0.08 92), oklch(0.76 0.11 78) 55%, oklch(0.88 0.08 90));
+  box-shadow: inset 0 0 0 1px oklch(0.55 0.08 75 / 0.55);
+}
+.wl-chip-grooves {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 13px;
+  right: 13px;
+  border-radius: 3px;
+  border: 1px solid oklch(0.52 0.08 75 / 0.6);
+  background-color: oklch(0.86 0.09 88);
+}
+
+/* Materials. Brushed titanium: a fan of hairlines from a point beyond the right edge, a sheen across. */
+.wl-card-titanium {
+  color: oklch(0.25 0.01 262);
+  background-image:
+    radial-gradient(ellipse 80% 60% at 20% 0%, oklch(1 0 0 / 0.55), transparent 70%),
+    repeating-conic-gradient(from 0deg at 130% 50%, oklch(0.8 0.005 250) 0 0.5deg, oklch(0.72 0.006 250) 0.5deg 1deg),
+    linear-gradient(135deg, oklch(0.84 0.005 250), oklch(0.64 0.01 250));
+}
+/* Midnight weave: two crossed hatchings over a deep blue. */
+.wl-card-weave {
+  background-image:
+    repeating-linear-gradient(45deg, oklch(1 0 0 / 0.06) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, oklch(1 0 0 / 0.06) 0 2px, transparent 2px 6px),
+    radial-gradient(ellipse 90% 70% at 100% 0%, oklch(0.45 0.12 265 / 0.7), transparent 70%),
+    linear-gradient(160deg, oklch(0.3 0.06 265), oklch(0.16 0.03 265));
+}
+/* Aurora: three soft lights over violet. */
+.wl-card-aurora {
+  background-image:
+    radial-gradient(circle at 12% 88%, oklch(0.78 0.16 160 / 0.95), transparent 55%),
+    radial-gradient(circle at 88% 18%, oklch(0.68 0.21 330 / 0.9), transparent 55%),
+    radial-gradient(circle at 62% 72%, oklch(0.7 0.17 230 / 0.85), transparent 60%),
+    linear-gradient(135deg, oklch(0.32 0.09 285), oklch(0.2 0.05 265));
+}
+/* Guilloche: rings from two corners, blended into a coral ground. */
+.wl-card-guilloche {
+  background-image:
+    repeating-radial-gradient(circle at 0% 100%, oklch(1 0 0 / 0.5) 0 1px, transparent 1px 7px),
+    repeating-radial-gradient(circle at 100% 0%, oklch(1 0 0 / 0.5) 0 1px, transparent 1px 7px),
+    linear-gradient(135deg, oklch(0.74 0.15 45), oklch(0.6 0.2 18));
+  background-blend-mode: soft-light, soft-light, normal;
+}
+
+/* This month: one bar of every category's share, and its legend. */
+.wl-panel { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: 20px; background-color: var(--wl-surface); }
+.wl-bar { display: flex; flex-direction: row; gap: 3px; height: 12px; }
+.wl-bar-part { height: 12px; border-radius: 3px; }
+.wl-bar-part:first-child { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+.wl-bar-part:last-child { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+.wl-legend { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; row-gap: 10px; }
+.wl-legend-row { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.wl-dot { width: 8px; height: 8px; border-radius: 4px; }
+.wl-legend-label { flex: 1; font-size: 13px; color: var(--wl-muted); }
+.wl-legend-amount { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* The categories' colors, the same in the bar, the legend and the transactions. */
+.wl-c-food { --wl-c: oklch(0.72 0.17 55); background-color: var(--wl-c); }
+.wl-c-travel { --wl-c: oklch(0.65 0.15 235); background-color: var(--wl-c); }
+.wl-c-shop { --wl-c: oklch(0.65 0.2 330); background-color: var(--wl-c); }
+.wl-c-home { --wl-c: oklch(0.68 0.13 165); background-color: var(--wl-c); }
+.wl-c-other { --wl-c: oklch(0.7 0.02 262); background-color: var(--wl-c); }
+.wl-c-in { --wl-c: oklch(0.62 0.15 150); background-color: var(--wl-c); }
+
+/* Transactions: the category's color, tinted, behind its icon. */
+.wl-tx-list { gap: 0; padding-top: 4px; padding-bottom: 4px; }
+.wl-tx { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 10px 0; }
+.wl-tx + .wl-tx { border-top: 1px solid var(--wl-line); }
+.wl-tx-icon.wl-tx-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in oklch, var(--wl-c) 16%, var(--wl-surface));
+  color: var(--wl-c);
+}
+.wl-tx-glyph { width: 20px; height: 20px; }
+.wl-tx-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.wl-tx-name { font-size: 15px; font-weight: 600; }
+.wl-tx-detail { font-size: 12px; color: var(--wl-muted); }
+.wl-tx-amount { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.wl-tx-amount[data-in] { color: var(--wl-up); }

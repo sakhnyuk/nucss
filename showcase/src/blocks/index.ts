@@ -4,6 +4,9 @@ import { blockScreen } from './BlockScreen'
 import { BoardingPassApp } from './boarding-pass/BoardingPass'
 import boardingPassSource from './boarding-pass/BoardingPass.tsx?source'
 import boardingPassCss from './boarding-pass/boarding-pass.css?source'
+import { WalletApp } from './wallet/Wallet'
+import walletSource from './wallet/Wallet.tsx?source'
+import walletCss from './wallet/wallet.css?source'
 import { WeatherApp, weatherOptions } from './weather/Weather'
 import weatherSource from './weather/Weather.tsx?source'
 import weatherCss from './weather/weather.css?source'
@@ -35,4 +38,5 @@ export const blockPages: PageEntry[] = [
     screens: [{ name: 'thread', title: 'Chat', Screen: Thread, options: threadOptions }],
     files: [{ path: 'Chat.tsx', code: chatSource }, { path: 'chat.css', code: chatCss }, { path: 'data.ts', code: chatData }],
   }),
+  ...blockApp({ name: 'wallet', title: 'Wallet', summary: 'Card materials of gradients, a stack that opens, a 3D press', Root: WalletApp, files: [{ path: 'Wallet.tsx', code: walletSource }, { path: 'wallet.css', code: walletCss }] }),
 ]
