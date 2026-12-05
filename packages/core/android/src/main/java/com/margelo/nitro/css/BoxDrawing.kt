@@ -199,7 +199,8 @@ internal class LayerDraw(
   private val countX: Int,
   private val countY: Int,
   blend: Int,
-  scale: Float,
+  /** Pixels per dp, the unit of a gradient's plan. A constructor property: `init` makes the gradient's shader with it. */
+  private val scale: Float,
   /** An image tile: a drawable of the stylesheet's image, or a bitmap of its luminance; `null` for a gradient. */
   private val image: Drawable? = null,
   private val imageBitmap: Bitmap? = null,
@@ -241,8 +242,6 @@ internal class LayerDraw(
         true
       }
     }
-
-  private val scale = scale
 
   @RequiresApi(29)
   private fun setBlend(code: Int) {
