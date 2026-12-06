@@ -138,7 +138,14 @@ extension CssPaint {
                 }
             }
             let perspective = a.tracks.filter { $0.style == SID.perspective || $0.style == SID.perspectiveOrigin }
-            if !perspective.isEmpty { putMatrix(a, tracks: perspective, view: view, model: model, run: run, sublayer: true) }
+            if !perspective.isEmpty {
+                putMatrix(a, tracks: perspective, view: view, model: model, run: run, sublayer: true)
+                // The children turned in 3D hold the perspective in their own matrices
+                // (`ViewPaint.parentPerspective`), which these key frames don't sample.
+                if !paint.turnedChildren(view).isEmpty {
+                    report("@keyframes of perspective don't move the children turned in 3D: they show the base perspective")
+                }
+            }
             // What the box draws through its geometry: sampled once per iteration.
             let drawn = a.tracks.filter { boxDrawn($0.style) }
             if !drawn.isEmpty { putBox(a, tracks: drawn, view: view, paint: paint, run: run) }
@@ -239,6 +246,8 @@ extension CssPaint {
                 return (track.style, track.frames.map { Point(offset: Double($0.offset), value: fix($0.value ?? base), curve: $0.curve) })
             }
             let jumps = lists.flatMap { $0.1.dropFirst().dropLast().map(\.offset) }
+            // The view's own matrix is drawn flat, with its parent's perspective (`ViewTransform.drawn`).
+            let parent = sublayer ? nil : ViewPaint.parentPerspective(of: view)
             putSampled(a, run: run, jumps: jumps, targets: [(view.layer, sublayer ? "sublayerTransform" : "transform")]) { p in
                 var t = model
                 for (style, points) in lists {
@@ -246,7 +255,7 @@ extension CssPaint {
                         t = t.with(style, v)
                     }
                 }
-                return [NSValue(caTransform3D: sublayer ? t.sublayer(size: size) : t.matrix(size: size))]
+                return [NSValue(caTransform3D: sublayer ? t.sublayer(size: size) : t.drawn(size: size, parent: parent))]
             }
         }
 

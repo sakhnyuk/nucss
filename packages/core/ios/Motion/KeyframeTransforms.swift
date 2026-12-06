@@ -18,7 +18,8 @@
 //
 // No timelines and no `animation-end` watchers (the engine times events); the group is
 // used only when one of the animations can't animate the sub-key paths (they compose there by
-// themselves); a parent's perspective is the parent layer's `sublayerTransform` here, no factor.
+// themselves). The last factor is the parent's perspective and the flattening into the parent's
+// plane (`Transforms3D.flatFactor`).
 
 internal import UIKit
 
@@ -93,6 +94,15 @@ extension CssPaint.KeyframeRunner {
         for (p, value) in props { factor(p, base: value, matrix: CssPaint.Transforms3D.matrix) }
         factor(SID.transformOrigin, base: baseOrigin) { originMove($0, sign: -1) }
         group.flush()
+        // A factor out of the plane: then the parent's perspective, and the product drawn flat in
+        // the parent's plane (`Transforms3D.flattened`). A child of the group applies to the
+        // points after the ones before it, so this is the last.
+        let affine = { (v: CssPaint.StyleValue) in CssPaint.Transforms3D.isAffine(CssPaint.Transforms3D.matrix(v)) }
+        let turned = props.contains { !affine($0.1) }
+            || owner.values.contains { _, track, _ in track.frames.contains { $0.value.map { !affine($0) } ?? false } }
+        if turned {
+            group.children.append(group.constant(CssPaint.Transforms3D.flatFactor(parent: CssPaint.ViewPaint.parentPerspective(of: view))))
+        }
         let g = CAAnimationGroup()
         g.animations = group.children
         g.beginTime = group.begin

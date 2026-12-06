@@ -59,8 +59,8 @@ extension CssPaint {
                 !pending.contains { p in p.layers.contains { $0.layer === t.0 && $0.key == t.1 } }
             }
             var p = Pending(style: style, spec: spec,
-                            layers: fresh.map { ($0.0, $0.1, spec.from.flatMap { TransitionRunner.layerValue($0, style: style, view: view, paint: paint) }
-                                                 ?? TransitionRunner.onScreen($0.0, $0.1)) })
+                            layers: fresh.map { t in (t.0, t.1, spec.from.flatMap { TransitionRunner.layerValue($0, style: style, view: view, paint: paint, layer: t.0) }
+                                                       ?? TransitionRunner.onScreen(t.0, t.1)) })
             if let keys = IndividualTransforms.keys(style), !pending.contains(where: { $0.style == style }) {
                 let model = paint.transformStyles
                 var screen = TransitionRunner.componentsOnScreen(view.layer, keys, model: model)
@@ -116,7 +116,8 @@ extension CssPaint {
             // Animation interpolates by decomposing it, where they can't animate their own
             // sub-key paths (an author's `transform` too: CSS interpolates its function lists).
             case SID.transform, SID.translate, SID.rotate, SID.scale, SID.transformOrigin: "transform"
-            // The perspective on the children: the view's `sublayerTransform`.
+            // The perspective on the children: the view's `sublayerTransform`, and the matrices of
+            // the children turned in 3D, which hold it (`ViewPaint.parentPerspective`).
             case SID.perspective, SID.perspectiveOrigin: "sublayerTransform"
             case SID.backgroundColor: "backgroundColor"
             case SID.outlineColor: "fillColor"
@@ -131,6 +132,9 @@ extension CssPaint {
             guard let key = keyPath(style) else { return [] }
             if style == SID.backgroundColor || style == SID.outlineColor || SID.borderColor.contains(style) {
                 return paint.box?.animatedLayers(style, view: view) ?? (style == SID.outlineColor ? [] : [(view.layer, key)])
+            }
+            if style == SID.perspective || style == SID.perspectiveOrigin {
+                return [(view.layer, key)] + paint.turnedChildren(view).map { ($0.layer, "transform") }
             }
             return [(view.layer, key)]
         }
@@ -199,14 +203,19 @@ extension CssPaint {
             paint.cancelTransition(style, view: view)
         }
 
-        /// A style value as its layer property holds it (an explicit start: `@starting-style`).
-        static func layerValue(_ v: StyleValue, style: UInt16, view: UIView, paint: ViewPaint) -> Any? {
+        /// A style value as its layer property holds it (an explicit start: `@starting-style`); for
+        /// `perspective` on a child's `layer` (`targets`), that child's matrix.
+        static func layerValue(_ v: StyleValue, style: UInt16, view: UIView, paint: ViewPaint, layer: CALayer? = nil) -> Any? {
+            if style == SID.perspective || style == SID.perspectiveOrigin, let layer, layer !== view.layer {
+                guard let child = layer.delegate as? UIView, let p = ViewPaint.existing(child) else { return nil }
+                return NSValue(caTransform3D: p.drawnMatrix(p.transformStyles, view: child, parent: paint.transformStyles.with(style, v)))
+            }
             switch style {
             case SID.opacity:
                 if case .number(let n) = v { return Float(min(max(n, 0), 1)) }
                 return Float(1)
             case _ where ViewTransform.own.contains(style):
-                return NSValue(caTransform3D: paint.transformStyles.with(style, v).matrix(size: view.bounds.size))
+                return NSValue(caTransform3D: paint.drawnMatrix(paint.transformStyles.with(style, v), view: view))
             case SID.perspective, SID.perspectiveOrigin:
                 return NSValue(caTransform3D: paint.transformStyles.with(style, v).sublayer(size: view.bounds.size))
             case SID.backgroundColor, SID.outlineColor, _ where SID.borderColor.contains(style):
