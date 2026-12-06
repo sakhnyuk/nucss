@@ -41,7 +41,8 @@ First look for a warning in the dev server's terminal.
 | `the app's own node_modules has no such package` | `@nucss/layout` is a dependency of `@nucss/core` only. Add it to the app: `bun add @nucss/layout` |
 | `the layout engine … is … and @nucss/core is …` | The two are one build. Install both at the same version |
 | `Tailwind's packages must be one version` | Install `tailwindcss` at the version the message names |
-| `the stylesheet was not compiled into this bundle` (when the app starts) | The plugin is not in `bundler.plugins` of `app.json`, or the dev server was started before it was added |
+| `Bundling CSS is no longer supported`, pointing at a `.css` file (the dev server, a bundle) | The plugin is not in `bundler.plugins` of `app.json`, or the dev server was started before it was added: the bundler met the file without nucss. Add `"@nucss/core/bundler"` and restart the dev server |
+| `the stylesheet was not compiled into this bundle` (when the app starts) | The same cause, in a bundle that was made another way |
 | npm refuses to install: a peer dependency on `nitro-ui-renderer` | The app is on another NitroUI minor version than nucss is built for ([install](../README.md#install)) |
 | `The CSS layout engine has no prebuilt library for …` | The device's ABI is not `arm64-v8a` or `x86_64` |
 
