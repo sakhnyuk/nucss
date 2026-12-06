@@ -207,8 +207,15 @@ extension CssPaint {
                     hi = max(hi, lo + 1)
                 }
                 g.type = .axial
-                g.startPoint = CGPoint(x: (x1 + dx * lo) / w, y: (y1 + dy * lo) / h)
-                g.endPoint = CGPoint(x: (x1 + dx * hi) / w, y: (y1 + dy * hi) / h)
+                // Core Animation lays an axial gradient out in the layer's unit square: its lines of one color are
+                // perpendicular to `startPoint` → `endPoint` there, which on a box that isn't square is not the line
+                // CSS draws in the box's pixels (45deg on a wide box came out nearly flat). CSS's position on the line
+                // is t = ((x − x1)·dx + (y − y1)·dy) / |d|²; in unit coordinates (x / w, y / h) its gradient is
+                // g = (w·dx, h·dy) / |d|², so one unit of t is g / |g|² there, from (x1 / w, y1 / h) at t = 0.
+                let gx = w * dx / len2, gy = h * dy / len2, g2 = gx * gx + gy * gy
+                let ux = gx / g2, uy = gy / g2
+                g.startPoint = CGPoint(x: x1 / w + ux * lo, y: y1 / h + uy * lo)
+                g.endPoint = CGPoint(x: x1 / w + ux * hi, y: y1 / h + uy * hi)
                 fill(g, stops, from: lo, to: hi, space: space, hue: hue, luminance: luminance)
             case .radial(let cx, let cy, let rx, let ry):
                 let (cx, cy, rx, ry) = (Double(cx), Double(cy), Double(rx), Double(ry))

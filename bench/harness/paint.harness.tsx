@@ -205,6 +205,32 @@ it('gradients of each kind draw their colors where Chrome does: linear, radial, 
   }
 })
 
+it('a linear gradient at an angle runs at that angle in the box’s pixels on a wide box, as Chrome: a hard edge, and Oklab sky to emerald (pixels)', async () => {
+  let wide: unknown
+  let oklab: unknown
+  await render(
+    <View>
+      <View className="np-grad-angle" ref={(r: unknown) => { wide = r }} />
+      <View className="np-grad-angle-oklab" ref={(r: unknown) => { oklab = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(oklab).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts gradients/linear-angle-*).
+  const cases: [string, unknown, [number, number][], number[]][] = [
+    ['hard edge', wide, [[100, 10], [20, 40], [150, 24], [236, 38], [316, 8], [186, 24]],
+      [0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff]],
+    ['oklab', oklab, [[10, 24], [90, 24], [168, 24], [246, 24], [326, 24], [168, 4], [168, 44]],
+      [0xff00bef7, 0xff00c4e1, 0xff00c9cc, 0xff00ceb5, 0xff00d29d, 0xff00cbc6, 0xff00c8d1]],
+  ]
+  const results = cases.map(([name, view, points, chrome]) => {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`angle ${name} ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    return [name, got.map((c, i) => samePixel(c, chrome[i]!))]
+  })
+  expect(results).toEqual(cases.map(([name, , chrome]) => [name, chrome.map(() => true)]))
+})
+
 it('repeating gradients draw every period with hard edges, as Chrome: 1px lines every 64px down 960px, a short period, a fractional one, 45deg stripes (pixels)', async () => {
   let tall: unknown
   let short: unknown
