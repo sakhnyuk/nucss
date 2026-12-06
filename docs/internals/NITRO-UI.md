@@ -202,7 +202,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 5 | The frame owner is NitroUI's C++ `LayoutNode`, not the view | Android | an index from node to view (`NodeViews.kt`) | — |
 | 6 | `NLDestroy` is called from any thread, and the contract names none ([details](#gap-6-nldestroy-off-the-ui-thread)) | both | the destroy is queued and done on the UI thread | — |
 | 32 | A layout request below a view whose box did not change is never answered ([details](#gap-32-android-layout-requests-that-are-never-answered)) | Android | fixed for nucss's `View` only: without it both tests of `bench/harness/layout-requests.harness.tsx` fail | a change in `ViewState.setFrame` |
-| 49 | A view whose box changed asks for Android's layout pass unless its parent's class is exactly `NitroViewGroup` ([details](#gap-49-a-layout-pass-for-every-moved-view-under-nucsss-view)) | Android | none: views under nucss's `View` keep that pass | NitroUI asking the parent instead of comparing its class |
+| 49 | A view whose box changed asks for Android's layout pass unless its parent's class is exactly `NitroViewGroup` ([details](#gap-49-a-layout-pass-for-every-moved-view-under-nucsss-view)) | Android | none: views under nucss's `View` keep that pass | `ViewState.setFrame` asking the parent whether it places its children from NitroUI's frames (a property of `NitroViewGroup` that a subclass overrides) instead of comparing its class |
 | 33 | A scroll view's border is not part of its content geometry ([details](#gap-33-a-scroll-view-with-a-border)) | both | the painter tells the scroll view its border | NitroUI doing so from its own `borderWidth` |
 
 ### Components and props
