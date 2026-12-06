@@ -11,14 +11,14 @@
 # which NitroUI's release script cannot install. Needs cmake and ninja (.tools/venv) for NitroUI's install, as any
 # NitroUI checkout does; that is the packing side, not the app author's.
 #
-# The tarballs get the version NUC_NITRO_VERSION (default 0.3.1): one npm does not have, so nothing can be confused
-# with the published 0.3.0, and one our peer ranges (~0.3.0, >0.3.0) accept.
+# The tarballs get the version NUC_NITRO_VERSION (default 0.4.0): the pin's own version, which our peer ranges
+# (~0.4.0) accept. The local registry serves them in place of npm's packages of that version.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT="$PWD"
 OUT="${1:?the folder for the tarballs}"
 WORK="${2:-}"
-VERSION="${NUC_NITRO_VERSION:-0.3.1}"
+VERSION="${NUC_NITRO_VERSION:-0.4.0}"
 PIN="$(grep -v '^#' scripts/nitro-pin | head -1 | tr -d '[:space:]')"
 [[ -d "$ROOT/.tools/venv/bin" ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
 TEMPORARY=0

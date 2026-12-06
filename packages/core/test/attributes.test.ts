@@ -8,6 +8,9 @@ import { createElement } from 'react'
 import { Flag, attributeValue, controlSetters, withAttributes, type AttributeSink } from '../src/attributes'
 
 ;(globalThis as Record<string, unknown>).__DEV__ = false
+// NitroUI's host config imports nitro-ui-core, whose hybrid classes come from the native runtime: a stand-in for it.
+const { version } = await import('../node_modules/nitro-core/js/lib/commonjs/version.js')
+;(globalThis as Record<string, unknown>).NitroModulesProxy = { version, getHybridClass: () => ({}) }
 ;(globalThis as Record<string, unknown>).nitroLayout = new Proxy(
   {},
   { get: (_target, key) => (key === 'NLNodeFromHandle' ? (ptr: number) => ptr : () => 0) },
@@ -18,11 +21,17 @@ const { viewRegistry } = await import('../node_modules/nitro-ui-renderer/src/Vie
 
 /** A stand-in for a native view: every method NitroUI calls does nothing, except what the test reads. */
 function fakeView(ptr: number) {
-  const own = { layoutNodePtr: ptr, recognizers: undefined as unknown, getFrame: () => ({ x: 0, y: 0, width: 100, height: 100 }) }
+  const own = {
+    layoutNodePtr: ptr,
+    recognizers: undefined as unknown,
+    afterUpdates: 0,
+    getFrame: () => ({ x: 0, y: 0, width: 100, height: 100 }),
+  }
   return new Proxy(own, {
     get(target, key) {
       if (key in target) return target[key as keyof typeof target]
       if (key === 'setGestureRecognizers') return (value: unknown) => { target.recognizers = value }
+      if (key === 'afterUpdate') return () => { target.afterUpdates++ }
       return () => undefined
     },
   })
@@ -88,6 +97,26 @@ describe('attributes through NitroUI', () => {
       ['attribute', 100, 'aria-hidden', undefined],
       ['attribute', 100, 'data-state', undefined],
     ])
+  })
+
+  // NitroUI calls a view's `afterUpdate` when it is created and after an update in which a setter ran. Our native
+  // classes finish a prop update there (a text with nested texts builds its string's attributes), so an attribute's
+  // setter, which only the prototype answers for, must count as one; and nothing of ours waits for an `afterUpdate`
+  // after an update that changed no prop with a setter.
+  test('afterUpdate follows an update in which a setter ran, an attribute among them, and no other', () => {
+    const { views, render } = setUp('AfterUpdateView')
+    render({ 'data-state': 'open' })
+    expect(views[0].afterUpdates).toBe(1)
+    render({ 'data-state': 'closed' })
+    expect(views[0].afterUpdates).toBe(2)
+    const layout = { width: 1 }
+    render({ 'data-state': 'closed', layout })
+    expect(views[0].afterUpdates).toBe(3)
+    render({ layout })
+    expect(views[0].afterUpdates).toBe(4)
+    // New props, none with a setter that has work: a prop without a setter beside an unchanged one.
+    render({ layout, title: 'no setter' })
+    expect(views[0].afterUpdates).toBe(4)
   })
 
   test('inert and disabled are flags', () => {

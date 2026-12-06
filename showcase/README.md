@@ -38,7 +38,7 @@ checkout:
 
 ```sh
 scripts/release/pack.sh --publishable --out dist/npm         # nucss's three packages, every binary built from scratch
-scripts/clean-install/nitro-pack.sh dist/nitro               # NitroUI at the pinned commit, as 0.3.1
+scripts/clean-install/nitro-pack.sh dist/nitro               # NitroUI at the pinned commit, as 0.4.0
 scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from the tarballs
 ```
 
