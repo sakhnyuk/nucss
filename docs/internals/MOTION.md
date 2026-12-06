@@ -329,7 +329,8 @@ creates every node at one pixel per point ([NitroUI](NITRO-UI.md), gap 1).
 
 iPhone 16 Pro Max simulator (iOS 27.0), Release, Apple M4 Pro, 60 Hz. The time of one `nuc_motion_tick`, layout
 and frame delivery to UIKit included, ms, the range of four runs. To print it, launch the app with
-`-NitroCssMotionStats YES`.
+`-NitroCssMotionStats YES`: at the end of each run of frames the log gets the ticks, the gaps between frames, the
+painted views a tick resized and the sets of background or mask layers drawn again.
 
 | Scene | tick p50 | tick p95 | tick max |
 |---|---|---|---|
@@ -343,6 +344,11 @@ and frame delivery to UIKit included, ms, the range of four runs. To print it, l
 The whole frame, tick and Core Animation commit together, for the panel over 200 cards: mean 1.9 ms, p95 5 ms,
 max 6 ms. Neither the panel nor the text box over 200 cards drops a frame at 60 Hz.
 
+The showcase's Wallet block, a stack of cards whose `margin-top` goes from `calc(64px - 63.05%)` to `14px` in
+420 ms and moves all the content under the stack, with gradient backgrounds drawn on the CPU: 24–26 frames a run,
+no gap over 16.67 ms, tick max 0.33–0.80 ms, no layers drawn again, 3–12 ms of the main thread a run (Time
+Profiler; nine runs of opening, switching and closing a card, the first open of the screen included).
+
 Known costs:
 
 - **A tick after idle frames is slow.** When 1,000 views move after frames without movement, the tick takes
@@ -350,6 +356,9 @@ Known costs:
   an eased transition that moves anything is such a tick.
 - **A frame in which a text's line count changes** costs 6.9 ms of tick and 2.4 ms of commit over 200 cards. It
   resizes about 137 cards whose height is a fraction of a pixel, which the rule of edges sizes by their position.
+- **A box whose size changes in flight draws its background again** at every frame it changes size. A gradient the
+  iOS painter draws on the CPU (radial, conic, repeating ones, a ramp in another color space) costs milliseconds of
+  the main thread each time, a conic one of hundreds of bands over 100 ms. A box that only moves keeps its layers.
 - **Nothing here is measured on a phone.** A 120 Hz phone has 8.3 ms a frame.
 
 ### Text metrics per frame
