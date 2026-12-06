@@ -265,6 +265,7 @@ src/StateTracker.nitro.ts
 src/TextInput.ts
 src/attributes.ts
 src/components.ts
+src/dev.ts
 src/document.ts
 src/engine.ts
 src/fonts.ts
