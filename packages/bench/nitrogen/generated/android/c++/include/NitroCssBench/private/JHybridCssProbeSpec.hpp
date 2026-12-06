@@ -92,6 +92,7 @@ namespace margelo::nitro::cssbench {
     jni::local_ref<jni::JArrayDouble> scrollState(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
     jboolean scrollTo(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y, jboolean beyond);
     jboolean scrollAnimated(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y);
+    jboolean addColorAppearanceTrait(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
 
   public:
     // Constructor and static members

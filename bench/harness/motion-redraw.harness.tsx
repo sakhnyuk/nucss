@@ -105,3 +105,31 @@ if (Platform.OS === 'ios') {
     expect(sets[3]!.length - 1).toBe(0)
   })
 }
+
+// A view is styled and drawn before its screen is in the window; then its container adds traits of its own (a
+// navigation controller's floating bar does, on iOS 27), which UIKit counts as changing how colours look, although no
+// colour the painter resolves changed. The end of a transition draws the box again: its background, drawn from the
+// same values under the same colour traits, keeps its layers (the Wallet block's 720-band card took 160 ms of the main
+// thread at its first press otherwise).
+if (Platform.OS === 'ios') {
+  it('a trait that changes no colour of the painter’s leaves the background’s layers as they are', async () => {
+    let box: unknown
+    let turn: () => void = () => {}
+    function Box() {
+      const [on, setOn] = useState(false)
+      turn = () => setOn(true)
+      return <View className={`nm-traits${on ? ' nm-traits-on' : ''}`} ref={(r: unknown) => { box = r }} />
+    }
+    await render(<Box />)
+    await waitFor(() => expect(box).toBeDefined())
+    await new Promise((r) => setTimeout(r, 300))
+    const before = backgroundLayers(read(box))
+    expect(probe.addColorAppearanceTrait(box as never)).toBe(true)
+    turn()
+    await new Promise((r) => setTimeout(r, 500))
+    const after = read(box)
+    expect(before.length).toBeGreaterThan(0)
+    expect(after.layer.transform).not.toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    expect(backgroundLayers(after)).toBe(before)
+  })
+}

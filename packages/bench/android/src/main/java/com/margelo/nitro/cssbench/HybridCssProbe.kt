@@ -211,6 +211,9 @@ class HybridCssProbe : HybridCssProbeSpec() {
     return true
   }
 
+  /** iOS's trait collections have no counterpart here. */
+  override fun addColorAppearanceTrait(view: HybridViewSpec): Boolean = false
+
   /**
    * Into the app's external files directory (`/sdcard/Android/data/<package>/files`), which `adb pull` reads also from
    * a Release app (`run-as` needs a debuggable one); the internal files directory if there is none.

@@ -34,6 +34,7 @@ public protocol HybridCssProbeSpec_protocol: HybridCssProbeSpec_base, HybridObje
   func scrollState(view: (any HybridViewSpec)) throws -> [Double]
   func scrollTo(view: (any HybridViewSpec), x: Double, y: Double, beyond: Bool) throws -> Bool
   func scrollAnimated(view: (any HybridViewSpec), x: Double, y: Double) throws -> Bool
+  func addColorAppearanceTrait(view: (any HybridViewSpec)) throws -> Bool
 
   // Static Properties
 

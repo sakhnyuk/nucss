@@ -305,6 +305,15 @@ public final class HybridCssProbeSpec_cxx {
     }
   }
 
+  public final func addColorAppearanceTrait(view: HybridViewSpec_cxx) -> bridge.Result_bool {
+    do {
+      let value = try __implementation.addColorAppearanceTrait(view: view.getHybridViewSpec())
+      return bridge.Result_bool.withValue(value)
+    } catch {
+      return bridge.Result_bool.withError(error.toCpp())
+    }
+  }
+
   // Constructor
 
   public class func constructor() -> bridge.Result_void_ {

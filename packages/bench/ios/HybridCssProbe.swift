@@ -222,6 +222,20 @@ final class HybridCssProbe: HybridCssProbeSpec {
     v.setValue(NSNumber(value: UInt8(mode)), forKey: "cssHitMode")
     return true
   }
+
+  func addColorAppearanceTrait(view: any HybridViewSpec) throws -> Bool {
+    guard #available(iOS 17.0, *), let v = (view as? any NitroUIRenderer.View)?.view else { return false }
+    v.traitOverrides[ProbeAppearanceTrait.self] = 1
+    v.updateTraitsIfNeeded()
+    return true
+  }
+}
+
+/// A trait of no colour of the painter's that UIKit counts as one that changes how colours look.
+@available(iOS 17.0, *)
+private struct ProbeAppearanceTrait: UITraitDefinition {
+  static let defaultValue = 0
+  static let affectsColorAppearance = true
 }
 
 /// A colour as sRGB components and alpha (extended range: Display P3 colours keep values outside 0…1), with the

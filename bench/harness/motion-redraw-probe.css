@@ -10,3 +10,7 @@
 .nm-card.nm-open + .nm-card { margin-top: 7px; }
 /* Two margins moving the other way at once, with the same timing: what follows them stays where it is. */
 .nm-card.nm-open-2 + .nm-card { margin-top: 7px; }
+/* A background of many bands under a transform transition, for a box whose traits change between its first drawing
+   and the transition's end. */
+.nm-traits { width: 60px; height: 40px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, rgb(0, 0, 255) 1deg 2deg); transition: transform 100ms linear; }
+.nm-traits-on { transform: rotate(5deg); }
