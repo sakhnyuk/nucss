@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# The tracked tree is clean (scripts/ci/clean-tree.sh: nothing of the machine it was written on); the workflows
-# pass actionlint (which also runs shellcheck on their `run:` steps when shellcheck is installed), and
-# every shell script parses. actionlint is a pinned release binary in .tools/actionlint, checked against the
-# release's checksum file.
+# The tracked tree is clean (scripts/ci/clean-tree.sh: nothing of the machine it was written on); the docs' links
+# and pages resolve (scripts/check-docs.ts); the workflows pass actionlint (which also runs shellcheck on their `run:`
+# steps when shellcheck is installed), and every shell script parses. actionlint is a pinned release binary in
+# .tools/actionlint, checked against the release's checksum file.
 source "$(dirname "$0")/common.sh"
 step "clean tree"
 scripts/ci/clean-tree.sh
+step "the docs' links and pages"
+bun scripts/check-docs.ts
 VERSION=1.7.9
 BIN="$ROOT/.tools/actionlint/actionlint"
 if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then

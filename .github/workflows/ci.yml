@@ -2,6 +2,9 @@
 # Every job runs on a pull request, on a push to main (a merged pull request), on a tag, and when started by hand.
 # A branch is checked through its pull request, so a push to it starts nothing by itself. No job reads a secret or
 # writes to the repository: a pull request from a fork runs the same jobs.
+# A pull request that changes prose only (scripts/ci/changes.sh) runs the licences and lint job, which checks prose
+# too; the build and test jobs are skipped, and a skipped job counts as passed for a required check. Should the change
+# check itself fail, they all run.
 name: CI
 
 on:
@@ -25,8 +28,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: What the change touches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      # Empty off a pull request (the step is skipped): every job runs.
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/ci/changes.sh "$BASE" "$HEAD"
+
   rust:
     name: Rust tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -54,6 +78,8 @@ jobs:
 
   compiler:
     name: Compiler, plugins, types
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -74,6 +100,8 @@ jobs:
 
   chrome:
     name: Chrome and provider harnesses
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # macOS: the harness's text measures are the Mac's.
     runs-on: xcode-27
     timeout-minutes: 60
@@ -96,6 +124,8 @@ jobs:
 
   pack:
     name: Packages
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -126,6 +156,8 @@ jobs:
 
   app-ios:
     name: App for an iOS simulator
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 120
     steps:
@@ -145,6 +177,8 @@ jobs:
 
   app-android:
     name: App for Android
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
