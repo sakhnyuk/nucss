@@ -3330,6 +3330,20 @@ pub(crate) unsafe fn deliver(n: *mut Node) {
     }
 }
 
+/// The paint held for nodes whose view the painter didn't find, delivered again outside a solve
+/// (`nuc_deliver_held`).
+///
+/// # Safety
+///
+/// On the UI thread, outside a layout.
+pub(crate) unsafe fn deliver_held() {
+    // SAFETY: the caller's contract.
+    unsafe {
+        deliver_queued();
+        crate::motion::reschedule();
+    }
+}
+
 /// After the restyle pass: the queued paint goes out before the layout, so a text measures with
 /// its new font.
 ///

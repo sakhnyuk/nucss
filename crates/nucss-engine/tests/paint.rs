@@ -412,6 +412,30 @@ fn a_node_whose_view_isnt_found_keeps_its_paint_for_the_next_solve() {
 }
 
 #[test]
+fn a_held_paint_goes_out_when_the_host_asks_with_no_solve() {
+    setup_by_node(".a { background-color: #ff0000; }");
+    let root = NLCreate(1.0);
+    let v = node(VIEW, "a", 1);
+    add(root, &[v]);
+    VIEWLESS.with(|m| m.borrow_mut().push(v as usize));
+    solve(root, 200.0, 200.0);
+    assert!(by_node(v).is_empty());
+    // Still no view: asking delivers nothing and the paint stays held.
+    nuc_deliver_held();
+    assert!(by_node(v).is_empty());
+    // The view comes into a window (a list's cell laid out ahead of a scroll): the host asks, nothing is solved.
+    VIEWLESS.with(|m| m.borrow_mut().clear());
+    nuc_deliver_held();
+    assert_eq!(by_node(v), vec![(StyleProp::BackgroundColor, rgba(255, 0, 0))]);
+    assert!(!unsafe { NLIsDirty(root) }, "nothing was laid out");
+    // Delivered once: asking again, or the next solve, sends nothing.
+    BY_NODE.with(|p| p.borrow_mut().clear());
+    nuc_deliver_held();
+    solve(root, 200.0, 200.0);
+    assert!(by_node(v).is_empty());
+}
+
+#[test]
 fn a_node_painter_hears_of_new_sizes_and_rebuilt_texts_by_node() {
     setup_by_node(".pill { border-radius: 50%; height: 20px; } .t { color: #ff0000; }");
     let root = NLCreate(1.0);

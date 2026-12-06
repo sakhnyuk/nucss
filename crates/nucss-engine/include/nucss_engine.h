@@ -212,6 +212,11 @@ struct NLNode* nuc_document_root(void);
 // buffer when it is more than `capacity`.
 size_t nuc_image_keys(uint8_t* out, size_t capacity);
 
+// The paint the node painter found no view for (its paint returned false), handed to it again now, outside a solve:
+// a host asks when such a view may have come into a window (a list's cell laid out ahead of a scroll, attached later
+// with nothing to solve). A node still without a view keeps its paint. Nothing is laid out.
+void nuc_deliver_held(void);
+
 // A host's word that the fonts a family name resolves to changed after texts were styled (a face of the
 // stylesheet's @font-face rules registered late, a font file replaced): every painted text of a laid-out tree
 // gets its text styles again (the painter's text_changed), is measured again, and every root is laid out.

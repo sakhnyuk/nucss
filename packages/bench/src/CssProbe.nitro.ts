@@ -122,8 +122,9 @@ export declare class CssProbe extends HybridObject {
 
   /**
    * Starts the platform's own animated scroll to the offset (iOS `setContentOffset(animated:)`, Android
-   * `smoothScrollTo`): the offset then changes frame by frame, as in a deceleration; `false` when the view is no scroll
-   * view. Read `scrollState` and `sample` while it runs.
+   * `smoothScrollTo`, a list's `smoothScrollBy`): the offset then changes frame by frame, as in a deceleration; `false`
+   * when the view is no scroll view. Read `scrollState` and `sample` while it runs. A list lays out the cells ahead of
+   * where it goes as a finger's scroll does (Android: before they are in the window).
    */
   scrollAnimated(view: View, x: number, y: number): boolean
 }
