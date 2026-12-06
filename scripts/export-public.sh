@@ -96,7 +96,7 @@ LOG="$DIR.verify.log"
 echo "export-public: verifying in $DIR (log $LOG)"
 # One script per step, each its own process; the first that fails stops the run. NitroUI's objects may come from an
 # existing NitroUI clone (NITRO_UI_CLONE); otherwise from GitHub.
-for step in "setup.sh rust ios android wasm nitro chrome" rust.sh compiler.sh licenses.sh lint.sh chrome.sh pack.sh; do
+for step in "setup.sh rust ios android wasm nitro chrome" rust.sh compiler.sh licenses.sh lint.sh chrome.sh bench.sh pack.sh; do
   echo "export-public: scripts/ci/$step"
   # shellcheck disable=SC2086 # the step's arguments
   (cd "$DIR" && env -u CARGO_TARGET_DIR scripts/ci/$step) >> "$LOG" 2>&1 \
