@@ -127,6 +127,7 @@ source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 ## How it is tested
 
 The app's tests paint a scroll view with a background, a gradient, borders, radii, an inset shadow, an inner outline,
-a clip path (iOS) and a mask (`bench/harness/scroll-style.harness.tsx`), read `onScroll`'s offsets on both axes
+a clip path (iOS) and a mask, scroll it along both axes under a border and padding, and press a cell of a row
+scrolled sideways (`bench/harness/scroll-style.harness.tsx`); they read `onScroll`'s offsets on both axes
 (`bench/harness/scroll-events.harness.tsx`), and render nucss's components as cells of NitroUI's `List` on both
 platforms (`bench/harness/list.harness.tsx`).
