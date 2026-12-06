@@ -75,8 +75,9 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 
 | Job | Script | Runner |
 |---|---|---|
+| What the change touches | `changes.sh` | Linux |
 | Rust tests | `rust.sh` | Linux |
-| Licences, workflow lint, clean tree | `licenses.sh`, `lint.sh` (with `clean-tree.sh`) | Linux |
+| Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`) | Linux |
 | Compiler, plugins, types | `compiler.sh` | Linux |
 | Chrome and provider harnesses | `chrome.sh`, with Chrome for Testing at `scripts/ci/chrome-version` | macOS |
 | Packages | `rust.sh`, `pack.sh` | macOS |
@@ -87,6 +88,11 @@ Every job runs on a pull request, on a push to `main` (a merged pull request), o
 started by hand. A push to another branch starts nothing: a branch is checked through its pull request. A new push
 to a pull request cancels its older run. No job reads a secret or writes to the repository, so a pull request from
 a fork runs the same jobs.
+
+A pull request that changes prose only runs the licences and lint job alone: `changes.sh` finds every changed file
+to be Markdown or a picture under `docs/screens/`, and the build and test jobs are skipped. A skipped job counts as
+passed for a required check. Markdown that code reads or checks needs the build: `docs/CSS-SUPPORT.md`, a
+`THIRD-PARTY-NOTICES.md`, anything under `vendor/`. If `changes.sh` fails, every job runs.
 
 The Android job's Gradle resolves Maven Central through Google's mirror of it: Maven Central refuses a shared
 runner's address at random (`429 Too Many Requests`), and one refused file fails a build. A CI script that runs
