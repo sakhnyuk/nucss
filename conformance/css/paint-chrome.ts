@@ -237,6 +237,24 @@ const CHECKS: Check[] = [
     expect: [0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
   },
   {
+    name: 'gradients/linear-angle-wide',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-grad-angle"></div>',
+    // The edge runs through the middle (168, 24) down to the right at 45deg: red left of it, blue right.
+    pixels: { selector: '.np-grad-angle', points: [[100, 10], [20, 40], [150, 24], [236, 38], [316, 8], [186, 24]] },
+    expect: [0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
+  },
+  {
+    name: 'gradients/linear-angle-oklab',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-grad-angle-oklab"></div>',
+    // Sky to emerald along the 45deg line: it changes along the middle row, and less from top to bottom.
+    pixels: { selector: '.np-grad-angle-oklab', points: [[10, 24], [90, 24], [168, 24], [246, 24], [326, 24], [168, 4], [168, 44]] },
+    expect: [0xff00bef7, 0xff00c4e1, 0xff00c9cc, 0xff00ceb5, 0xff00d29d, 0xff00cbc6, 0xff00c8d1],
+  },
+  {
     name: 'gradients/repeating-tall',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
