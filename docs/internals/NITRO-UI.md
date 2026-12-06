@@ -29,8 +29,7 @@ Two of these have no compile-time check:
 
 ## What else nucss relies on
 
-- **Hybrid classes**: `Label`, `ScrollView` and `ScrollViewContent` from `nitro-ui-renderer/hybrids`, and the image
-  view by its registered name `renderer.ImageView`.
+- **Hybrid classes**: `Label`, `ScrollView`, `ScrollViewContent` and `ImageView` from `nitro-ui-renderer/hybrids`.
 - **The public view protocol**, on which nucss builds [view classes of its own](#own-view-classes).
 - **The asset pipeline**, which packages the [images and fonts](#images-and-fonts) a `.css` file names.
 - **NitroUI's views at run time.** nucss adds gesture recognizers for `:active` and `:hover`, associated objects and a
@@ -38,8 +37,7 @@ Two of these have no compile-time check:
 - **Generated code.** `packages/core/nitrogen/` matches the `nitro-core` / `nitrogen` version in NitroUI's catalog.
   When that version changes, generate it again: `bun run specs` in `packages/core`.
 - **The app template.** `bench/` and `showcase/` are made from `create-nitro-ui`'s template. NitroUI's packages reach
-  them as links into the pinned checkout (`scripts/bench-setup.sh`, `scripts/showcase-setup.sh`), because no NitroUI
-  release on npm has `bundler.plugins`.
+  them as links into the pinned checkout (`scripts/bench-setup.sh`, `scripts/showcase-setup.sh`).
 
 ### What breaks without a build error
 
@@ -47,6 +45,7 @@ Two of these have no compile-time check:
 |---|---|---|
 | changes `Layout.h` | the engine exports the wrong functions | the canary's `contract` row |
 | stops looking a setter up by name (`propSetters?.[key]` in `updatePropsOnView`) | every `data-*` / `aria-*` attribute is dropped | `packages/core/test/attributes.test.ts` |
+| stops calling `afterUpdate` after an update in which a setter ran | a `Text` with nested texts keeps its old font or color after a prop change | `packages/core/test/attributes.test.ts` |
 | moves a behavior from the view protocol's extensions into its container class | nucss's `View` loses that behavior | `bench/harness/base.harness.tsx`, the gallery screenshots |
 | reads touches on Android another way than `observeTouch` / `onTouchEvent` | hit modes let a view's own gestures through | `bench/harness/base.harness.tsx` |
 | calls a `View` method on a child other than `appendChild` / `insertBefore` / `removeChild` | the placeholder view of a nested text takes the call | none |
@@ -103,20 +102,21 @@ NitroUI is MIT, Copyright (c) Margelo. Each copy names its source at the top of 
 |---|---|
 | the prop setters in `src/components.ts`, `src/ScrollView.ts`, `src/Image.ts` | the setters of `Text`, `ScrollView` and `Image` (gap 34) |
 | `Package.swift` | the layout of the manifest of `nitro-ui-glass` |
-| `ios/Text/CssLabel.swift` | `LabelView.swift` |
-| `ios/Text/HybridCssRichText.swift` | the prop rules, the measure function and `setFrame` of `HybridLabel.swift` |
+| `ios/Text/CssLabel.swift` | `LabelView.swift`, without the line of its `core-text` renderer |
+| `ios/Text/HybridCssRichText.swift` | the prop rules of the `label` renderer, the measure function, `lineCount` and `setFrame` of `HybridLabel.swift` |
 | `text/CssTextView.kt` | `ParagraphTextView`, `textMeasure` and `TextLineHeightSpan.kt` |
 | `HybridCssRichText.kt` | the props of `HybridLabel.kt` |
 
-The label files were copied at NitroUI `15814d51d052` (gap 36). **At every pin move, compare those NitroUI files with
-the copies**: a rule NitroUI changes in its label must change here too.
+The copies match NitroUI's label files at `2d2f0b0d660b` (gap 36). NitroUI's `core-text` renderer, which draws one
+line with Core Text, is not copied: a `Text` with nested texts is always a `UILabel`. **At every pin move, compare
+those NitroUI files with the copies**: a rule NitroUI changes in its label must change here too.
 
 ## The pin
 
 `scripts/nitro-pin` holds the one NitroUI commit nucss is built and tested against, as a full sha. The scripts and CI
 read it.
 
-- Current pin: `de71d9d594c8`, NitroUI's `main` 55 commits after `v0.3.0`.
+- Current pin: `2d2f0b0d660b`, the tag `v0.4.0`.
 - `third_party/nitro-ui` (git-ignored) is NitroUI at the pin, unchanged. `scripts/nitro-checkout.sh` creates it or
   moves it to another ref, and is safe to run again.
 
@@ -124,20 +124,18 @@ read it.
 
 | Package | Depends on | Range | Why |
 |---|---|---|---|
-| `@nucss/core` | `nitro-ui-renderer` (peer) | `~0.3.0` | `registerView`, the hybrid views |
+| `@nucss/core` | `nitro-ui-renderer` (peer) | `~0.4.0` | `registerView`, the hybrid views |
 | `@nucss/core` | `nitro-core` (peer) | the exact nightly in NitroUI's catalog | the generated bindings match one `nitrogen`; NitroUI's CLI refuses a module that resolves another `nitro-core` |
-| `@nucss/core` | `nitro-ui-bundler` (optional peer) | `>0.3.0` | `bundler.plugins` |
+| `@nucss/core` | `nitro-ui-bundler` (optional peer) | `~0.4.0` | `bundler.plugins` |
 | `@nucss/core` | `@nucss/layout` | the same version, exact | the engine binary and the code that calls it are one build |
-| `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.3.0` | the provider contract |
+| `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.4.0` | the provider contract |
 | `@nucss/tailwind` | `@nucss/core` (peer) | the same version, exact | NitroUI finds native modules among the app's own dependencies |
 | `@nucss/tailwind` | `tailwindcss` (peer) | exactly `4.3.5` | Tailwind's packages work only as one version ([Tailwind](../TAILWIND.md)) |
 
 The range says what nucss is built against; the pin says what it is tested against. While the pin is a `main` commit
 between two releases, the ranges are those of the earlier release: NitroUI's packages keep its version number.
 
-`nitro-ui-bundler` is the exception. Release `0.3.0` has no `bundler.plugins`, so the range is `>0.3.0`, which no
-release satisfies; the pin has the feature under the version `0.3.0`. When a NitroUI release includes it, this
-command writes the three NitroUI ranges as `~` ranges and the exact `nitro-core`:
+This command writes the three NitroUI ranges as `~` ranges and the exact `nitro-core`:
 
 ```sh
 bun scripts/release/set-version.ts --nitro <version> --nitro-core <the nitro-core that release pins>
@@ -174,7 +172,9 @@ CI builds against the pin only. A build against a newer NitroUI commit is the ca
      not change
    - `cargo build -p nuc-css -p nuc-paint-dump`, then `cd conformance/css && bun compare.ts`
    - `gradle test` in `packages/core/android/jvm-tests`
-   - `scripts/build-compiler-wasm.sh`, then `cd packages/core/bundler && bun test test/`
+   - `scripts/build-compiler-wasm.sh`, then `cd packages/core && bun test`: the package's own tests, which run
+     NitroUI's host config, and the bundler plugin's
+   - `cd packages/tailwind && bun test test/`
 8. iOS: `scripts/build-engine.sh`, then `scripts/bench-test.sh ios <simulator>`. Take the gallery with
    `scripts/capture-gallery.sh` before and after the move on the same simulator and compare with
    `scripts/diff-shots.py`. NitroUI's own tab bar and navigation bar may change; a difference inside a page is a
@@ -201,7 +201,8 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 4 | NitroUI's own components cannot say which `layout` fields are set | both | for them a value equal to NitroUI's default counts as unset; nucss's components send a mask (`src/layoutMask.ts`) | — |
 | 5 | The frame owner is NitroUI's C++ `LayoutNode`, not the view | Android | an index from node to view (`NodeViews.kt`) | — |
 | 6 | `NLDestroy` is called from any thread, and the contract names none ([details](#gap-6-nldestroy-off-the-ui-thread)) | both | the destroy is queued and done on the UI thread | — |
-| 32 | A layout request below a view whose box did not change is never answered ([details](#gap-32-android-layout-requests-that-are-never-answered)) | Android | fixed for nucss's `View` only | a change in `ViewState.setFrame` |
+| 32 | A layout request below a view whose box did not change is never answered ([details](#gap-32-android-layout-requests-that-are-never-answered)) | Android | fixed for nucss's `View` only: without it both tests of `bench/harness/layout-requests.harness.tsx` fail | a change in `ViewState.setFrame` |
+| 49 | A view whose box changed asks for Android's layout pass unless its parent's class is exactly `NitroViewGroup` ([details](#gap-49-a-layout-pass-for-every-moved-view-under-nucsss-view)) | Android | none: views under nucss's `View` keep that pass | NitroUI asking the parent instead of comparing its class |
 | 33 | A scroll view's border is not part of its content geometry ([details](#gap-33-a-scroll-view-with-a-border)) | both | the painter tells the scroll view its border | NitroUI doing so from its own `borderWidth` |
 
 ### Components and props
@@ -209,7 +210,6 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
 | 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)) | exporting them |
-| 7 | The image view's class is not exported in release `0.3.0` | both | taken by its registered name (`src/Image.ts`) | done at the pin (#1025); drop the workaround at the next release |
 | 8 | Only NitroUI's own `Text` gets text children (`shouldSetTextContent`) | both | nucss's `Text` passes them as a `text` prop | — |
 | 9 | `TextInput` is not a registered view type and has no focus events | both | the class is attached in a layout effect, its built-in `height: 44` dropped, focus watched natively (`src/TextInput.ts`) | a registered view type with focus events |
 | 10 | The image loader never reports the picture's natural size | both | none: an image has no intrinsic size; `object-fit: scale-down` is drawn as `contain` | the loader reporting the size |
@@ -232,7 +232,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 16 | A label with a nil `backgroundColor` draws black on iOS 27 | iOS | nucss always sets one |
 | 17 | NitroUI owns its views' subview order, so nucss cannot add a view inside one | iOS; Android for `clip-path` | none: `backdrop-filter` and `preserve-3d` are not drawn, nor `clip-path` on Android; see below for `overflow` |
 | 18 | `style.boxShadow` lives in a separate shadow host view; NitroUI's transform props and CSS `transform` both write `layer.transform` | iOS | none: the two are not reconciled |
-| 19 | `text-transform` defeats NitroUI's "same text" check | iOS | none: the text is set and measured again at every prop pass |
+| 19 | The label has no string of its own: its `text` is its view's text, which `text-transform` changed, and its "same text" check compares with that | Android | none: a ref's `text` reads the transformed string |
 | 20 | UIKit animates implicitly inside `view.animate` | iOS | nucss turns implicit animations off in that block |
 | 21 | `clipsToBounds` does not clip a plain view's own drawing | Android | `View.clipBounds` (`clipOwnDrawing` in `PaintBridge.kt`) |
 | 22 | Children are clipped to one circular radius, both axes at once; `clipToOutline` cuts outer shadows and the outline | Android | nucss's `View` clips its children itself, to the padding box with any radii; NitroUI's containers keep the limit |
@@ -297,26 +297,30 @@ Android devices (`scripts/engine-tests-android.sh`).
 
 ### Gap 32: Android layout requests that are never answered
 
-`ViewState.setFrame` measures a view with its children's measuring turned off, lays it out, and ends with
-`requestLayout()`. A child whose box comes out the same skips its own `onLayout`, yet `View.layout` clears its layout
-request. Its own children's requests are then left under an ancestor without one, and no layout pass reaches them
-again. NitroUI holds a new Activity's window while such a view exists (`HybridWindow.shouldKeepSplashScreen`), so
-after a color scheme switch the window stays black.
+`ViewState.setFrame` applies a frame outside Android's layout pass: it measures the view with its children's
+measuring turned off and lays it out. A child whose box comes out the same skips its own `onLayout`, yet
+`View.layout` clears its layout request. A request further down is then left under an ancestor without one, and no
+layout pass reaches it again. NitroUI holds a new Activity's window while such a view exists
+(`HybridWindow.shouldKeepSplashScreen`), so after a color scheme switch the window stays black.
 
-It takes two layout solves before Android's first layout pass, the second moving a container but not its children: a
-layout effect that sets state, or a safe area inset arriving. It reproduces with NitroUI's own components under
-Starlight, Yoga and `@nucss/layout` (Android 16 emulator, Debug). Every label on this screen keeps its request:
+Two things make such requests:
+
+- **A view under nucss's `View` asks whenever `setFrame` changes its box** (gap 49). Two layout solves before
+  Android's first layout pass, the second moving a container but not its children (a layout effect that sets state,
+  or a safe area inset arriving), then leave every label below the container asking. Under NitroUI's own container
+  no view asks there.
+- **A view asks for itself**: a label whose text changed. When the same commit moves a container above it and no box
+  between the two changes, the label keeps its request. This one is NitroUI's own (Android 16 emulator, Debug,
+  `@nucss/layout`): render `<Tabs top={0} title="one" />`, then `<Tabs top={24} title="two" />`.
 
 ```tsx
-function Tabs() {
-  const [top, setTop] = useState(0)
-  useLayoutEffect(() => setTop(24), [])
+function Tabs({ top, title }: { top: number; title: string }) {
   return (
     <View layout={{ flexDirection: 'column', paddingTop: top }}>
       <View layout={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 6, columnGap: 6, padding: 8 }}>
-        {['Overview', 'Grid', 'Flexbox', 'Selectors', 'Cascade'].map((t) => (
-          <View key={t} layout={{ padding: 6 }} style={{ backgroundColor: '#e5e5ea', cornerRadius: 14 }}>
-            <Text>{t}</Text>
+        {[title, 'fixed'].map((t, i) => (
+          <View key={i} layout={{ padding: 6 }}>
+            <Text layout={{ width: 80, height: 20 }}>{t}</Text>
           </View>
         ))}
       </View>
@@ -325,22 +329,50 @@ function Tabs() {
 }
 ```
 
-The workaround is in `view/CssViewGroup.kt` `onLayout` and covers nucss's `View` only: a child of a NitroUI class,
-such as a scroll view's content, can still be left with a request. Either change in NitroUI would remove it:
+The workaround is in `view/CssViewGroup.kt` `onLayout` and covers nucss's `View` only: a child that has a request
+and keeps its box is measured first, as Android's own pass would measure it, so that it lays its children out. A
+child of a NitroUI class, such as a scroll view's content, can still be left with a request.
+`bench/harness/layout-requests.harness.tsx` tests both cases with nucss's `View` and states what NitroUI's own
+views leave. Either change in NitroUI would remove it:
 
 - In `setFrame`, lay the view out only when its own measurement made a layout necessary, and leave the children to
   the pass that its `requestLayout()` schedules.
 - Where NitroUI lays children out itself, measure a child that has a layout request first, as Android's own pass
   does.
 
+### Gap 49: a layout pass for every moved view under nucss's `View`
+
+`ViewState.setFrame` measures and lays a view out itself. It then asks for Android's layout pass only where one is
+needed: when the view had a request before, or when its box changed and its parent is a native host, which may size
+itself from its children. It tells a host by `parent.javaClass != NitroViewGroup::class.java`. nucss's view group
+subclasses `NitroViewGroup` ([Own view classes](#own-view-classes)), lays its children out from the same frames, and
+counts as a host: every view under a nucss `View` whose box changed asks for a pass that changes nothing.
+
+Measured on the Android 16 emulator (arm64, a Release APK, NitroUI `2d2f0b0d660b`) with the bench's 1000 cards
+mounted, changed three ways and unmounted, seven times over; medians of five traces
+(`scripts/android-profile.sh`):
+
+| Android's work in the frames after the steps | nucss's `View` (`classes/1000`) | NitroUI's `View` (`props/1000`) |
+|---|---:|---:|
+| `measure` | 25.5 ms | 1.0 ms |
+| `layout` | 11.0 ms | 1.6 ms |
+
+That is about 5 ms each time the 1000 cards go through the five steps, beside 174 ms for their mount alone.
+
+There is no workaround: a request that `setFrame` makes cannot be told from one a view makes for itself (a label
+whose text changed), which the pass must answer. What would remove it: `setFrame` asking the parent whether it lays
+its children out from NitroUI's frames (a property `NitroViewGroup` answers, which a host overrides), instead of
+comparing its class.
+
 ### Gap 33: a scroll view with a border
 
-With NitroUI's own `ScrollView` and its `layout.borderWidth`, the scroll range is short by the border on both
-platforms. On Android the content is also placed at the scroll view's corner: it covers the top and left border and
-draws over the border while it scrolls. The last test of `bench/harness/scroll-style.harness.tsx` shows it.
+With NitroUI's own `ScrollView` and its `layout.borderWidth`, the scroll range is short: by the far border on iOS,
+where the content size ends at the content's end, and by both borders on Android. On Android the content is also
+placed at the scroll view's corner: it covers the top and left border and draws over the border while it scrolls.
+The last test of `bench/harness/scroll-style.harness.tsx` shows both.
 
 For nucss's `ScrollView` the painter tells the scroll view its border: padding with `clipToPadding` on Android
-(`ScrollBox.kt`), a content inset at the far edges on iOS (`ios/Paint/ScrollBox.swift`).
+(`ScrollBox.kt`), a content inset of the far border's width at the far edges on iOS (`ios/Paint/ScrollBox.swift`).
 
 ## Scroll views
 
@@ -349,12 +381,11 @@ Scrolling belongs to NitroUI. nucss has no scroll class of its own: `ScrollView`
 the content inset and indicator insets on iOS, the padding and `clipToPadding` on Android. On iOS it also observes
 `contentOffset` by key-value observing, to keep its own layers at the visible box; it does not take the delegate.
 
-What is missing is tracked by NitroUI:
+On Android NitroUI's scroll view is an `android.widget.ScrollView` that holds one `HorizontalScrollView`, which
+holds the content: the vertical offset is the outer view's, the horizontal one the inner view's. The border's padding
+goes on the outer view, and `HitTarget.kt` walks both with each one's own offset.
 
-- **Horizontal scrolling on Android** (issue #904, draft pull request #1011). `overflow-x: auto` content scrolls on
-  iOS only, and [Scroll](../SCROLL.md) points authors to `List horizontal`. `bench/harness/scroll-style.harness.tsx`
-  asserts the limit and fails when the axis arrives. The draft puts the content one view deeper: re-check
-  `HitTarget.kt`, the probe's `scrollState` and gap 33 when it is merged.
-- **`onScroll`** (draft pull request #760). The draft takes the `UIScrollView`'s delegate and Android's single scroll
-  listener; nucss uses neither. When it is merged, `src/ScrollView.ts` needs a setter that calls `view.setOnScroll`.
-- **Paging and snapping** (issue #741). `scroll-snap-*` declarations are warnings.
+- **`onScroll`** is a prop of NitroUI's `ScrollView` component, which calls the hybrid's `setOnScroll` from a layout
+  effect. nucss's `ScrollView` does not pass it. On iOS `setOnScroll` takes the `UIScrollView`'s delegate, which
+  nucss does not use.
+- **Paging and snapping** are missing in NitroUI (issue #741). `scroll-snap-*` declarations are warnings.
