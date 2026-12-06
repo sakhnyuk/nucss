@@ -25,6 +25,12 @@ need_nitro() {
 # NUC_COMPILE_CACHE=<dir>: the C and C++ of an app build (NitroUI's runtime and Hermes, compiled from source) are
 # cached in <dir> across runs. Android: ccache under CMake (CMake reads CMAKE_<LANG>_COMPILER_LAUNCHER from the
 # environment). iOS: Xcode's compilation caching, its store in <dir>, set for every target through XCODE_XCCONFIG_FILE.
+# Both leave the checkout's path out of the cache key, so checkouts at different paths share one <dir>. ccache:
+# CCACHE_BASEDIR makes the arguments' paths relative, and CCACHE_NOHASHDIR leaves out the build directory that it
+# otherwise hashes for a compile with debug information; an object from the cache then names the checkout that first
+# compiled it as its debug information's build directory. Xcode: prefix mapping of the checkout to /^nucss (and of the
+# SDK, the toolchain and Xcode); the debug information names /^nucss, and a debugger finds the sources after
+# `settings set target.source-map /^nucss <checkout>`.
 # Unset: nothing is cached. A miss only costs the compile that would have run anyway.
 compile_cache() {
   [[ -n "${NUC_COMPILE_CACHE:-}" ]] || return 0
@@ -32,14 +38,21 @@ compile_cache() {
   case "$1" in
     android)
       command -v ccache >/dev/null || { echo "NUC_COMPILE_CACHE: no ccache on PATH (scripts/ci/setup.sh ccache)" >&2; exit 2; }
-      export CCACHE_DIR="$NUC_COMPILE_CACHE/ccache" CCACHE_BASEDIR="$ROOT" CCACHE_COMPILERCHECK=content CCACHE_MAXSIZE=3G
+      export CCACHE_DIR="$NUC_COMPILE_CACHE/ccache" CCACHE_BASEDIR="$ROOT" CCACHE_NOHASHDIR=1 \
+        CCACHE_COMPILERCHECK=content CCACHE_MAXSIZE=3G
       export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
       ccache --zero-stats >/dev/null
       ;;
     ios)
       mkdir -p "$ROOT/target"
-      printf 'COMPILATION_CACHE_ENABLE_CACHING = YES\nCOMPILATION_CACHE_CAS_PATH = %s\n' "$NUC_COMPILE_CACHE/xcode-cas" \
-        > "$ROOT/target/compile-cache.xcconfig"
+      cat > "$ROOT/target/compile-cache.xcconfig" <<EOF
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_CAS_PATH = $NUC_COMPILE_CACHE/xcode-cas
+CLANG_ENABLE_PREFIX_MAPPING = YES
+CLANG_OTHER_PREFIX_MAPPINGS = "$ROOT=/^nucss"
+SWIFT_ENABLE_PREFIX_MAPPING = YES
+SWIFT_OTHER_PREFIX_MAPPINGS = "$ROOT=/^nucss"
+EOF
       export XCODE_XCCONFIG_FILE="$ROOT/target/compile-cache.xcconfig"
       ;;
   esac

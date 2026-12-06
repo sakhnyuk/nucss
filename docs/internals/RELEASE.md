@@ -104,9 +104,10 @@ NitroUI pin, so a run with the cache downloads none of them.
 
 Most of each app job is C and C++ that change only with the NitroUI pin: NitroUI's runtime and Hermes, compiled from
 source. With `NUC_COMPILE_CACHE=<dir>` (`compile_cache` in `scripts/ci/common.sh`) the Android build compiles them
-through ccache and the iOS build through Xcode's compilation caching, both storing in `<dir>`. The app jobs set it
-and keep `<dir>` in the Actions cache, one per pin (and per Xcode on iOS); the first run that misses writes it, and a
-run of `main` writes the one every pull request reads. The Android job builds one debug APK holding both ABIs.
+through ccache and the iOS build through Xcode's compilation caching, both storing in `<dir>`. Their keys leave out
+the checkout's path, so every checkout on one machine can share one `<dir>`. The app jobs set it and keep `<dir>` in
+the Actions cache, one per pin (and per Xcode on iOS); the first run that misses writes it, and a run of `main` writes
+the one every pull request reads. The Android job builds one debug APK holding both ABIs.
 
 Two things to know when a job fails:
 
