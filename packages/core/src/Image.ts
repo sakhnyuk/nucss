@@ -1,6 +1,6 @@
 import { withAttributes, type AttributeProps } from './attributes'
-import { NitroModules } from 'nitro-core'
 import { processColor, registerView, viewPropsSetters, type ImageProps as NitroImageProps, type ViewDefinitionMap } from 'nitro-ui-renderer'
+import { ImageView as ImageViewHybrid } from 'nitro-ui-renderer/hybrids'
 import { createElement } from 'react'
 import { className, layout, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
@@ -19,15 +19,6 @@ declare module 'nitro-ui-renderer' {
   interface ViewDefinitionMap {
     CssImage: { view: ViewDefinitionMap['Image']['view']; props: CssImageProps }
   }
-}
-
-/**
- * NitroUI's native image view. NitroUI's package exports its `Image` component but not the view's
- * class, so it is taken by its registered name, as NitroUI's own generated code does.
- */
-function createImageView(): ImageView {
-  const ImageViewClass = NitroModules.getHybridClass('renderer.ImageView') as new () => ImageView
-  return new ImageViewClass()
 }
 
 /**
@@ -56,7 +47,7 @@ const CssImage = registerView(
   'CssImage',
   () => {
     followEnvironment()
-    const view = createImageView()
+    const view = new ImageViewHybrid()
     engine.setElement(view.layoutNodePtr, Element.Image)
     return view
   },
