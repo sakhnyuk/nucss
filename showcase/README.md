@@ -104,6 +104,7 @@ and presses" (`fixed`, `z-index`, `pointer-events`, `visibility`) and "Transitio
 |---|---|---|
 | `harness/pages.harness.tsx`, in the app | `bun run test:ios -- --device <UDID>` (or `test:android`) | Every page of Docs and Components mounts and lays out; every page of Blocks, an app's screens and sheets too, mounts when pushed |
 | `harness/theme.harness.tsx`, in the app | the same command | A switch of the app's scheme puts `dark` on the document root and renders no page again |
+| `harness/paint.harness.tsx`, in the app | the same command | Docs → Paint's repeating gradients mount and lay out at the sizes their CSS gives |
 | `test/*.test.ts` | `bun test test/` | The `?source` plugin; `cn()` with the platform's theme names; the Mail app's state (`src/blocks/mail/store.ts`) |
 | `bench/harness/kit/`, in the bench app | `scripts/bench-test.sh ios <UDID> --kit`, after `scripts/bench-setup.sh` | The kit's values read back from UIKit and Android views, some against Chrome |
 

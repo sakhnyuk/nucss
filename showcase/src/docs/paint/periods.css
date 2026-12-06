@@ -1,0 +1,10 @@
+/* A dial: a 0.5deg tick every 3deg, 120 periods around the middle. */
+.dial { background-image: repeating-conic-gradient(#0ea5e9 0 0.5deg, transparent 0.5deg 3deg); }
+/* 1px on, 1px off across the box: a period every 2px, each edge hard. */
+.hairlines { background-image: repeating-linear-gradient(90deg, #e11d48 0 1px, transparent 1px 2px); }
+/* Graph paper: 1px lines every 8px, across and down. */
+.graph {
+  background-image:
+    repeating-linear-gradient(90deg, #8b5cf6 0 1px, transparent 1px 8px),
+    repeating-linear-gradient(180deg, #8b5cf6 0 1px, transparent 1px 8px);
+}
