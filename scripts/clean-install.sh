@@ -297,7 +297,7 @@ for port in range(5600, 5680, 2):
 }
 if [[ $IOS == 1 ]]; then
   [[ -n "$SIM" ]] || die "--sim <simulator UDID> is needed for iOS"
-  xcrun simctl list devices | grep "$SIM" | grep -q Booted || SIM_BOOTED_HERE=1
+  [[ "$(xcrun simctl list devices | grep "$SIM" || true)" == *Booted* ]] || SIM_BOOTED_HERE=1
 fi
 if [[ $DROID == 1 ]]; then
   [[ -n "$ANDROID" || -n "$AVD" ]] || die "--android <adb serial> or --avd <name> is needed for Android"
@@ -366,7 +366,9 @@ if [[ $RELEASE == 1 ]]; then
     step "iOS: Release build, installed and launched"
     run release-ios "${NITRO_CLI[@]}" ios --release --device "$SIM"
     sleep 8
-    if xcrun simctl spawn "$SIM" launchctl list | grep -q "UIKitApplication:$APP_ID"; then echo "clean-install: the Release app is running on the simulator"; else echo "clean-install: the Release app is not running on the simulator"; status=1; fi
+    # (Listed first, then searched: under pipefail a search that stops at its first match fails the pipe.)
+    running="$(xcrun simctl spawn "$SIM" launchctl list 2>/dev/null || true)"
+    if grep -q "UIKitApplication:$APP_ID" <<<"$running"; then echo "clean-install: the Release app is running on the simulator"; else echo "clean-install: the Release app is not running on the simulator"; status=1; fi
   fi
   if [[ $DROID == 1 ]]; then
     android_device
