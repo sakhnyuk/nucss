@@ -80,6 +80,7 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 | Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`) | Linux |
 | Compiler, plugins, types | `compiler.sh` | Linux |
 | Chrome and provider harnesses | `chrome.sh`, with Chrome for Testing at `scripts/ci/chrome-version` | macOS |
+| nuc-bench | `bench.sh` | macOS |
 | Packages | `rust.sh`, `pack.sh` | macOS |
 | App for an iOS simulator | `app-ios.sh` | macOS |
 | App for Android | `app-android.sh` | Linux |
@@ -100,6 +101,12 @@ Gradle sets its environment with `android_env` (`scripts/ci/common.sh`), which o
 `scripts/ci/maven-central-mirror.init.gradle` into Gradle's home; `NUC_MAVEN_MIRROR=1` does the same on any machine.
 Gradle's distribution and the files it downloads are cached between runs, keyed on the app's Gradle files and the
 NitroUI pin, so a run with the cache downloads none of them.
+
+Most of each app job is C and C++ that change only with the NitroUI pin: NitroUI's runtime and Hermes, compiled from
+source. With `NUC_COMPILE_CACHE=<dir>` (`compile_cache` in `scripts/ci/common.sh`) the Android build compiles them
+through ccache and the iOS build through Xcode's compilation caching, both storing in `<dir>`. The app jobs set it
+and keep `<dir>` in the Actions cache, one per pin (and per Xcode on iOS); the first run that misses writes it, and a
+run of `main` writes the one every pull request reads. The Android job builds one debug APK holding both ABIs.
 
 Two things to know when a job fails:
 

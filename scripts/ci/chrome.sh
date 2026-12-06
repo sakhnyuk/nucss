@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Correctness against Chrome and against NitroUI's own providers, without a device: the Chrome frame harness, the
-# paint harness, the M1 harness (Yoga, Starlight), and nuc-bench's quick run and replay check. On a shared runner
-# nuc-bench's timings mean nothing: only its exit status (frames and values) gates.
+# paint harness, the M1 harness (Yoga, Starlight). nuc-bench runs in its own job (scripts/ci/bench.sh).
 source "$(dirname "$0")/common.sh"
 need_nitro
 source scripts/ci/chrome-path.sh
@@ -19,7 +18,3 @@ step "Chrome frame harness"
 grep -qE '^[0-9]+ scenarios: [0-9]+ identical, 0 differ, 0 do not compile, 0 errors' "$ROOT/target/ci-chrome.log"
 step "Chrome paint harness"
 (cd conformance/css && bun paint-chrome.ts)
-step "nuc-bench quick"
-scripts/nuc-bench
-step "nuc-bench verify"
-scripts/nuc-bench verify

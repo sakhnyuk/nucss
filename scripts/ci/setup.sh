@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Makes a fresh checkout ready for scripts/ci/*.sh: the Rust targets, cmake and ninja, NitroUI at scripts/nitro-pin,
-# the pinned Chrome. Safe to run again.
+# the pinned Chrome, ccache. Safe to run again.
 #
-#   scripts/ci/setup.sh [rust] [ios] [android] [wasm] [nitro] [chrome]      (no argument: everything)
+#   scripts/ci/setup.sh [rust] [ios] [android] [wasm] [nitro] [chrome] [ccache]   (no argument: all but ccache)
+#
+# ccache (for NUC_COMPILE_CACHE on Android, scripts/ci/common.sh): on a Linux CI runner it is installed with apt;
+# anywhere else it must be on PATH already.
 #
 # Rust: on a CI runner (CI=true) the targets are added to the runner's own rustup. Anywhere else the shared toolchain
 # is never changed: the Android and wasm targets live in the project's rustup home in .tools
@@ -49,6 +52,14 @@ if want chrome; then
     step "Chrome for Testing $version"
     mkdir -p .tools/chrome
     (cd .tools/chrome && bunx --bun @puppeteer/browsers@2 install "chrome@$version" --path "$PWD")
+  fi
+fi
+if want ccache && ! command -v ccache >/dev/null; then
+  if [[ "${CI:-}" == true && "$(uname -s)" == Linux ]]; then
+    step "ccache"
+    sudo apt-get install -y -q --no-install-recommends ccache >/dev/null
+  else
+    echo "setup: no ccache on PATH; install it yourself (this script installs it only on a Linux CI runner)" >&2; exit 2
   fi
 fi
 echo "setup: ready (${PARTS[*]})"
