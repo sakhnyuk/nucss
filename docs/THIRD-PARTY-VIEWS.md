@@ -15,8 +15,8 @@ or attribute selector can name it. These still match it:
 - combinators through its parents: `.toolbar > *`, `.card :first-child`.
 
 A rule that matches the view styles it as any box: background, border, radius, shadow, opacity, transform. Inherited
-styles reach it as well: a label inside it, NitroUI's own `Text` included, takes the text styles its ancestors' CSS
-declares.
+styles reach NitroUI's own components as well: its `Text` takes the text styles its ancestors' CSS declares
+([components](COMPONENTS.md#what-css-does-to-nitrouis-own-components)).
 
 ## Layout
 
