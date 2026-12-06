@@ -12,10 +12,12 @@
 #
 # Rows:
 #   checkout  NitroUI at the ref, submodules, bun install
-#   apps      the bench app (bench/, flavor css) set up against the ref's NitroUI (scripts/bench-setup.sh: links,
-#             `nitro-ui prepare`)
+#   apps      the bench app (bench/, flavor css) and the showcase app (showcase/, whose sources the bench app's kit
+#             flavor and tests import) set up against the ref's NitroUI (scripts/bench-setup.sh,
+#             scripts/showcase-setup.sh: links, `nitro-ui prepare`)
 #   contract  the layout provider contract (packages/nitro-ui-layout/include) is the pin's, byte for byte
-#   types     packages/core, its bundler plugin and the bench app type-check against the ref's NitroUI
+#   types     packages/core, its bundler plugin, the bench app and the showcase app type-check against the ref's
+#             NitroUI
 #   rust      cargo test --workspace (does not depend on NitroUI: a sanity row)
 #   m1        the M1 harness (conformance/compare.ts) against the ref's Yoga and Starlight; with a baseline from the
 #             pin (this checkout's conformance/build/results, made on the pin) every provider's frames must equal it
@@ -42,7 +44,7 @@ while [[ $# -gt 0 ]]; do
     --keep) KEEP=1 ;;
     --android) ANDROID=1 ;;
     --sim) SIM="$2"; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
     *) break ;;
   esac
   shift
@@ -120,8 +122,9 @@ fi
 # apps
 quiet
 if ok checkout; then
-  if "$COPY/scripts/bench-setup.sh" > "$LOGS/apps.log" 2>&1; then
-    row apps pass "bench, flavor css"
+  if "$COPY/scripts/bench-setup.sh" > "$LOGS/apps.log" 2>&1 &&
+     "$COPY/scripts/showcase-setup.sh" >> "$LOGS/apps.log" 2>&1; then
+    row apps pass "bench (flavor css) and showcase"
   else
     row apps FAIL "see $LOGS/apps.log: $(tail -1 "$LOGS/apps.log")"
   fi
@@ -142,8 +145,9 @@ if ok apps; then
   TSC="$NITRO/node_modules/.bin/tsc"
   if "$TSC" -p "$COPY/packages/core" --noEmit > "$LOGS/types.log" 2>&1 &&
      "$TSC" -p "$COPY/packages/core/bundler" --noEmit >> "$LOGS/types.log" 2>&1 &&
-     (cd "$COPY/bench" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1; then
-    row types pass "package, plugin and bench app"
+     (cd "$COPY/bench" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1 &&
+     (cd "$COPY/showcase" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1; then
+    row types pass "package, plugin, bench app and showcase app"
   else
     row types FAIL "$(grep -c 'error TS' "$LOGS/types.log") errors, see $LOGS/types.log"
   fi
