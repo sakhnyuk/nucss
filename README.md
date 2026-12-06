@@ -7,12 +7,25 @@ layout, and paints the result. The CSS is executed as written, not translated in
 Alpha. What works: [CSS support](docs/CSS-SUPPORT.md). What does not yet: the [roadmap](ROADMAP.md).
 
 <p>
-  <img src="docs/screens/showcase-theme.png" width="30%" alt="The showcase's theme screen: color scheme, color theme and radius, dark with the rose theme">
-  <img src="docs/screens/showcase-accordion.png" width="30%" alt="An accordion with one section open">
-  <img src="docs/screens/showcase-dashboard.png" width="30%" alt="A dashboard of cards and a bar chart, written with Tailwind">
+  <img src="docs/screens/showcase-weather.png" width="30%" alt="A weather screen, light: a blue sky of gradients with a sun and a cloud over the temperature, a row of hours and the ten-day forecast's temperature bars">
+  <img src="docs/screens/showcase-boarding-pass.png" width="30%" alt="A boarding pass, dark: a photo of Lisbon on top, flight fields in a grid, round notches cut into both edges, a dashed perforation and a barcode">
+  <img src="docs/screens/showcase-training.png" width="30%" alt="A training summary, dark: three rings of conic arcs with round caps around a score of 72, a legend, and bars for the week's effort">
 </p>
 
-The [showcase app](showcase/README.md) on an iOS simulator.
+Three screens of the [showcase app](showcase/README.md), drawn in CSS: Weather and Boarding pass on an iOS simulator,
+Training on an Android emulator. The boarding pass's barcode is three repeating gradients of different periods drawn
+over each other:
+
+```css
+.bp-barcode {
+  flex: 1;
+  background-image:
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 3px, transparent 3px 13px);
+  background-position: 0 0, 2px 0, 5px 0;
+}
+```
 
 ## Themes without a React re-render
 
