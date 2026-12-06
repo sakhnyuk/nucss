@@ -21,7 +21,6 @@ First look for a warning in the dev server's terminal.
 | The box is wider than its `width` | `content-box`. Import `@nucss/core/base.css` |
 | A `View` with `overflow: scroll` does not scroll | Use `ScrollView` |
 | A `ScrollView` does not scroll | It grew to its content. Give it a height or `flex: 1` |
-| A horizontal `ScrollView` does not scroll on Android | NitroUI's Android scroll view is vertical only ([scrolling](SCROLL.md)) |
 | `:hover` does nothing under a finger | It follows a pointer (an iPad's trackpad or mouse). Use `:active` |
 | Tailwind's `hover:` does nothing | `@media (hover: hover)` never matches. Use `active:` |
 | A style loses to a prop | The `layout` and `style` props, and a `Text`'s own props, beat CSS, except `!important` |

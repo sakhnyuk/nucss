@@ -22,7 +22,6 @@ Scrolling belongs to NitroUI; nucss styles its `ScrollView` ([scrolling](docs/SC
 | `position: sticky` | Warns; the box stays in flow |
 | Scroll snapping, `overscroll-behavior` | Warn |
 | Scrolling a `ScrollView` from code | None. `onScroll` reports the offset |
-| A horizontal `ScrollView` on Android | Does not scroll sideways. Use NitroUI's `List` with `horizontal` |
 | `overflow: auto` that scrolls a plain `View` | Clips. Use `ScrollView` |
 | `pointer-events: none` on a `ScrollView` | It still takes presses on its own area |
 
@@ -91,7 +90,6 @@ The full list: [NitroUI](docs/internals/NITRO-UI.md).
 
 | In NitroUI | Effect in nucss | Upstream |
 |---|---|---|
-| Android's `ScrollView` scrolls vertically only | A `ScrollView` does not scroll sideways on Android; NitroUI's `List` with `horizontal` does | [#904](https://github.com/margelo/nitro-ui/issues/904), draft [#1011](https://github.com/margelo/nitro-ui/pull/1011) |
 | No paging or snapping; no method that scrolls | `scroll-snap-*` warn; a `ScrollView` cannot be scrolled from code | [#741](https://github.com/margelo/nitro-ui/issues/741), [#992](https://github.com/margelo/nitro-ui/issues/992) |
 | `Label` takes no nested texts | A `Text` with nested texts is nucss's own label class | [#1029](https://github.com/margelo/nitro-ui/issues/1029), drafts [#1034](https://github.com/margelo/nitro-ui/pull/1034), [#634](https://github.com/margelo/nitro-ui/pull/634) |
 | Views have no accessibility props | `aria-*` props do not reach a screen reader | [#838](https://github.com/margelo/nitro-ui/issues/838); pull requests #861, #864, #866, #874 |

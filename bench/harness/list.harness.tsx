@@ -1,5 +1,5 @@
-// nucss's components as the cells of NitroUI's `List` (docs/SCROLL.md): what an author uses for horizontal
-// content on Android until NitroUI's `ScrollView` scrolls sideways there (NitroUI #904). A cell is a tree of its
+// nucss's components as the cells of NitroUI's `List` (docs/SCROLL.md): what an author uses for a long row or
+// column, where a `ScrollView` would create every child. A cell is a tree of its
 // own (a portal root NitroUI lays out by itself): the cells get their CSS — size, paint, a class toggled inside a
 // cell, a class on the document root — and the list scrolls sideways on both platforms. The list is NitroUI's own
 // component: it takes NitroUI's `layout` and `style` props, no `className`.
