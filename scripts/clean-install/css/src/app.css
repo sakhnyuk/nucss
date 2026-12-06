@@ -1,0 +1,28 @@
+/* The clean-install proof's stylesheet (scripts/clean-install.sh): a custom property, a grid and a state. */
+:root {
+  --brand: #0a84ff;
+  --cell: 40px;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 300px;
+  padding: 8px;
+}
+
+.cell {
+  height: var(--cell);
+  background-color: var(--brand);
+  border-radius: 6px;
+}
+
+.cell:active {
+  background-color: #ff375f;
+}
+
+.tall {
+  height: 80px;
+}
