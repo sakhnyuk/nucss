@@ -475,6 +475,27 @@ extension CssPaint {
 
     /// Draws the layers of `background-image` (or, `mask`, of `mask-image`) in one container layer,
     /// the first on top. Each layer is clipped to its box, its tiles repeated over that box.
+    /// The traits a colour of the painter's is resolved under (`UIColor.resolvedColor(with:)` of a system colour, the
+    /// light or dark side of an asset colour): what decides whether layers drawn under other traits would look
+    /// otherwise. `UITraitCollection.hasDifferentColorAppearance` also counts traits no colour of ours reads — a
+    /// container's own (a navigation controller's floating bar adds one once a pushed screen is in the window), the HDR
+    /// headroom — and would draw a box's layers again for nothing.
+    struct ColorTraits: Equatable {
+        let style: UIUserInterfaceStyle
+        let contrast: UIAccessibilityContrast
+        let level: UIUserInterfaceLevel
+        let active: UIUserInterfaceActiveAppearance
+        let gamut: UIDisplayGamut
+
+        init(_ traits: UITraitCollection) {
+            style = traits.userInterfaceStyle
+            contrast = traits.accessibilityContrast
+            level = traits.userInterfaceLevel
+            active = traits.activeAppearance
+            gamut = traits.displayGamut
+        }
+    }
+
     @MainActor
     final class LayersPainter {
         let container = CALayer()
@@ -488,7 +509,7 @@ extension CssPaint {
         /// so they stay: a box drawn again for another reason (the end of a transition of its
         /// `transform`, a radius) doesn't draw its images again, which for a gradient of many bands
         /// takes the main thread for frames.
-        private var drawn: (layers: [Layer], boxes: LayerBoxes, traits: UITraitCollection, scale: CGFloat)?
+        private var drawn: (layers: [Layer], boxes: LayerBoxes, colors: ColorTraits, scale: CGFloat)?
         /// A tile of the last drawing waits for its image: the next update draws.
         private var waitsForImage = false
 
@@ -503,13 +524,14 @@ extension CssPaint {
         func update(_ layers: [Layer], boxes: LayerBoxes, traits: UITraitCollection, scale: CGFloat,
                     glyphs: (() -> CALayer)?, view: UIView? = nil, diagnose: (String) -> Void) {
             // A text's glyphs (`clip: text`) are made again by the caller each time.
+            let colors = ColorTraits(traits)
             if glyphs == nil, !waitsForImage, let d = drawn, d.layers == layers, d.boxes == boxes, d.scale == scale,
-               !d.traits.hasDifferentColorAppearance(comparedTo: traits) {
+               d.colors == colors {
                 return
             }
             if MotionStats.on { MotionStats.redrawn += 1 }
             waitsForImage = false
-            drawn = glyphs == nil ? (layers, boxes, traits, scale) : nil
+            drawn = glyphs == nil ? (layers, boxes, colors, scale) : nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
