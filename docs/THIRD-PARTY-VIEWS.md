@@ -14,7 +14,9 @@ or attribute selector can name it. These still match it:
 - structural pseudo-classes: `:first-child`, `:nth-child()`, `:empty`;
 - combinators through its parents: `.toolbar > *`, `.card :first-child`.
 
-A rule that matches the view styles it as any box: background, border, radius, shadow, opacity, transform.
+A rule that matches the view styles it as any box: background, border, radius, shadow, opacity, transform. Inherited
+styles reach it as well: a label inside it, NitroUI's own `Text` included, takes the text styles its ancestors' CSS
+declares.
 
 ## Layout
 

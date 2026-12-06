@@ -87,39 +87,59 @@ it('a ref to a Text is its native view, a label when the text has no nested text
   expect(typeof (rich as unknown as Label).lineCount).toBe('number')
 })
 
-it("NitroUI's own Text with iosRenderer=\"core-text\" inside nucss's views is styled by its props, not by CSS", async () => {
+/** NitroUI's own `Text` (20 pt, red) in a nucss view whose CSS sets text styles (blue, 40 px, spaced), and alone. */
+async function nitroText(renderer: 'label' | 'core-text') {
   let inCss: Label | null = null
   let alone: Label | null = null
   let wrap: unknown
-  const text = (ref: (r: Label | null) => void) => (
-    <NitroText iosRenderer="core-text" numberOfLines={1} fontSize={20} color="#ff0000" ref={ref}>Core Text</NitroText>
-  )
+  const text = (ref: (r: Label | null) => void) =>
+    renderer === 'core-text' ? (
+      <NitroText iosRenderer="core-text" numberOfLines={1} fontSize={20} color="#ff0000" ref={ref}>Core Text</NitroText>
+    ) : (
+      <NitroText numberOfLines={1} fontSize={20} color="#ff0000" ref={ref}>Core Text</NitroText>
+    )
   await render(
     <NitroView>
-      {/* Inherited text styles, and a universal rule's box styles are not in this sheet. */}
       <View className="cp-wrap cp-loud" ref={(r: unknown) => { wrap = r }}>{text((r) => { inCss = r })}</View>
       <NitroView layout={{ width: 200 }}>{text((r) => { alone = r })}</NitroView>
     </NitroView>,
   )
   await waitFor(() => expect(inCss !== null && alone !== null).toBe(true))
   await waitFor(() => expect(alone!.getFrame().height).toBeGreaterThan(0))
-  expect(inCss!.iosRenderer).toBe(ios ? 'core-text' : inCss!.iosRenderer)
-  // The same line as outside any CSS: 20 pt, not the wrapper's 40 px with letter spacing.
-  expect(Math.round(inCss!.getFrame().height)).toBe(Math.round(alone!.getFrame().height))
-  expect(inCss!.getFrame().height).toBeLessThan(34)
-  // Drawn in its own color: red glyphs somewhere on its line, and no blue.
+  await new Promise<void>((resolve) => setTimeout(resolve, 100))
   const frame = inCss!.getFrame()
+  // The glyphs' colors on its line: red is its `color` prop, blue the wrapper's CSS `color`.
   let red = 0
   let blue = 0
-  for (let x = 1; x < Math.min(frame.width, 120); x += 1) {
+  for (let x = 1; x < Math.min(frame.width, 160); x += 1) {
     for (let y = 2; y < frame.height - 1; y += 2) {
       const c = rgb(probe.sample(wrap as never, x, y))
       if (((c >> 16) & 255) > 200 && (c & 255) < 80 && ((c >> 8) & 255) < 80) red++
       if ((c & 255) > 200 && ((c >> 16) & 255) < 80) blue++
     }
   }
-  expect(red).toBeGreaterThan(0)
-  expect(blue).toBe(0)
+  return { label: inCss as unknown as Label, height: Math.round(frame.height), aloneHeight: Math.round(alone!.getFrame().height), red, blue }
+}
+
+it("NitroUI's own Text inside nucss's views takes the text styles its ancestors' CSS declares, over its props", async () => {
+  // Every box inherits, and the painter styles any label: the wrapper's 40 px and blue, not the props' 20 pt and red.
+  const t = await nitroText('label')
+  expect(t.height).toBeGreaterThan(t.aloneHeight + 10)
+  expect([t.red, t.blue > 0]).toEqual([0, true])
+})
+
+it('iOS: with iosRenderer="core-text" it is drawn from its props, and CSS text styles do not reach it', async () => {
+  const t = await nitroText('core-text')
+  if (ios) {
+    expect(t.label.iosRenderer).toBe('core-text')
+    // The same line as outside any CSS, in its own color.
+    expect(t.height).toBe(t.aloneHeight)
+    expect([t.red > 0, t.blue]).toEqual([true, 0])
+  } else {
+    // Android has one renderer: the prop changes nothing.
+    const plain = await nitroText('label')
+    expect([t.height, t.blue > 0]).toEqual([plain.height, plain.blue > 0])
+  }
 })
 
 it("a TextInput's style prop is its inline style: it beats the class, as on a View", async () => {

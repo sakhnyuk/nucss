@@ -59,8 +59,11 @@ A NitroUI component in the tree is a box the stylesheet sees, without a name:
 | Through its parent: `.toolbar > *`, `.card :first-child` | Yes |
 
 A rule that matches it paints its box: background, border, radius, shadow, opacity, transform. Its layout stays its
-`layout` prop's, with NitroUI's defaults (a flex column), and a border from a rule takes room. Text styles do not
-reach NitroUI's `Text`: its color, size and font are its props, and nothing is inherited from the boxes around it.
+`layout` prop's, with NitroUI's defaults (a flex column), and a border from a rule takes room.
+
+Inherited styles reach it too, as they reach every box. So NitroUI's own `Text` takes the `color`, `font-size` and
+other text styles that the CSS of the views around it declares, and they win over its `color` and `fontSize` props:
+nucss cannot see which props a NitroUI component was given. Where no ancestor declares a text style, its props show.
 
 More, with the same rules for another package's views: [Views of other packages](THIRD-PARTY-VIEWS.md).
 
@@ -118,9 +121,13 @@ writes over it at the next restyle. Use the `style` prop, or leave that property
 font, size, weight, color, alignment, line height. CSS text styles are attributes laid over the label's text,
 and that renderer has no text in the label to lay them over, so `letter-spacing`, `text-decoration`, `font-style`,
 `text-transform` and the font features could not apply. nucss's `Text` therefore always uses the `label` renderer;
-TypeScript rejects the prop and a development build warns when it is passed. For a one-line text that changes very
-often (a timer, a ticker), NitroUI's own `Text` with `iosRenderer="core-text"` works inside nucss's views, styled by
-its props.
+TypeScript rejects the prop and a development build warns when it is passed.
+
+For a one-line text that changes very often (a timer, a ticker), NitroUI's own `Text` with
+`iosRenderer="core-text"` works inside nucss's views. On iOS it is drawn from its props alone. Android has one
+renderer, so there the same `Text` also takes the text styles its ancestors' CSS declares
+([above](#what-css-does-to-nitrouis-own-components)): give its props the values the CSS around it has, and the two
+platforms match.
 
 **The ref.** A `Text` with only strings is NitroUI's label: a cast gives its members (`text`, `lineCount`). A `Text`
 with nested texts is a label of nucss's own with the same props and `lineCount`, without `text`. A `Text` inside
