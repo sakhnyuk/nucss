@@ -10,6 +10,7 @@ import com.margelo.nitro.css.motion.MotionSchedule
 import com.margelo.nitro.css.motion.ViewMotion
 import com.margelo.nitro.css.motion.Wake
 import com.margelo.nitro.css.motion.readMotion
+import com.margelo.nitro.css.paint.PaintReport
 import com.margelo.nitro.css.paint.SID
 import com.margelo.nitro.css.view.CssHitTarget
 import com.margelo.nitro.css.paint.StyleRecord
@@ -29,6 +30,10 @@ import java.util.WeakHashMap
  */
 internal object CssPaint {
   private val paints = WeakHashMap<View, ViewPaint>()
+
+  init {
+    PaintReport.sink = ::report
+  }
 
   /** Applies a batch of records to a view. */
   fun apply(records: ByteBuffer, view: View) {

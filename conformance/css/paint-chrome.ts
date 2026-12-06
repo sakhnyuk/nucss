@@ -272,6 +272,58 @@ const CHECKS: Check[] = [
     expect: [0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
   },
   {
+    name: 'gradients/repeating-rings',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rings"></div>',
+    // A 1px ring every 16px around the top left: r of each pixel's centre on the top row.
+    pixels: { selector: '.np-rep-rings', points: [[0, 0], [16, 0], [8, 0], [160, 0], [176, 0], [170, 0]] },
+    expect: [0xffff0000, 0xffff0000, 0xffffffff, 0xffff0000, 0xffff0000, 0xffffffff],
+  },
+  {
+    name: 'gradients/repeating-rings-short',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rings-short"></div>',
+    pixels: { selector: '.np-rep-rings-short', points: [[0, 0], [1, 0], [2, 0], [3, 0], [36, 0], [38, 0]] },
+    expect: [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-rings-fractional',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rings-frac"></div>',
+    pixels: { selector: '.np-rep-rings-frac', points: [[0, 0], [1, 0], [3, 0], [4, 0], [35, 0], [36, 0], [38, 0], [39, 0]] },
+    expect: [0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-rays',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rays"></div>',
+    // A 2deg ray every 10deg around the middle, 90px out: inside rays at 1, 11, 181, 351deg; between at 5, 355deg.
+    pixels: { selector: '.np-rep-rays', points: [[101, 9], [117, 11], [107, 10], [98, 189], [85, 11], [92, 10]] },
+    expect: [0xffff0000, 0xffff0000, 0xffffffff, 0xffff0000, 0xffff0000, 0xffffffff],
+  },
+  {
+    name: 'gradients/repeating-rays-short',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rays-short"></div>',
+    // 10deg red, 10deg blue: at 5, 15, 185, 195deg.
+    pixels: { selector: '.np-rep-rays-short', points: [[107, 10], [123, 13], [92, 189], [76, 186]] },
+    expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-rays-fractional',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-rays-frac"></div>',
+    // 7.5deg red, 7.5deg blue: at 3.75, 11.25, 183.75, 191.25deg.
+    pixels: { selector: '.np-rep-rays-frac', points: [[105, 10], [117, 11], [94, 189], [82, 188]] },
+    expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
     name: 'overflow/clip-padding-box',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),

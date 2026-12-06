@@ -4,8 +4,10 @@
 // `background-image` and `mask-image` on UIKit (`Layers`): the
 // core resolves every layer after layout — its tile, the gradient's line, ellipse or center in
 // the tile, the stops fixed up — and the host draws the tiles: a `CAGradientLayer` (`axial`,
-// `radial`, `conic`) or an image of the stylesheet, repeated over the layer's clip box by
-// replicator layers, clipped to that box along the corners, blended by `compositingFilter`.
+// `radial`, `conic`; a repeating linear one as one period's layer repeated along its line, a
+// repeating radial or conic one drawn by Core Graphics, `DrawnGradient`) or an image of the
+// stylesheet, repeated over the layer's clip box by replicator layers, clipped to that box along
+// the corners, blended by `compositingFilter`.
 //
 // `CAGradientLayer` interpolates gamma-encoded sRGB with straight alpha (the probe's X6); CSS
 // interpolates premultiplied, in the layer's space (Oklab for modern colors). So the host
@@ -66,7 +68,10 @@ extension CssPaint {
             let k0 = Int(((range.lowerBound - first.position) / period).rounded(.down))
             let k1 = Int(((range.upperBound - first.position) / period).rounded(.up))
             let count = max(k1 - k0, 1)
-            guard count * stops.count <= limit else { return stops }
+            guard count * stops.count <= limit else {
+                CssPaint.report("a repeating gradient of \(count) periods over its box is drawn with one period: more than \(limit) stops")
+                return stops
+            }
             var out: [Stop] = []
             for k in k0..<(k0 + count) {
                 for s in stops { out.append(Stop(position: s.position + Double(k) * period, color: s.color)) }
@@ -215,6 +220,11 @@ extension CssPaint {
                 stops = GradientRamp.clipped(stops, to: 0...Double.greatestFiniteMagnitude, space: space, hue: hue)
                 let hi = stops.last!.position
                 guard hi > 1e-9 else { return solid(stops.last!.color) }
+                if layer.repeating {
+                    let ramp = GradientRamp.densified(GradientRamp.edges(stops), space: space, hue: hue, luminance: luminance)
+                    return DrawnGradient(.radial(center: CGPoint(x: cx, y: cy), rx: rx * hi, ry: ry * hi),
+                                         ramp: ramp.map { ($0.position / hi, $0.color) })
+                }
                 g.type = .radial
                 // The ending ellipse's radii are the distance from `startPoint` to `endPoint` per axis.
                 g.startPoint = CGPoint(x: cx / w, y: cy / h)
@@ -224,6 +234,10 @@ extension CssPaint {
                 let (cx, cy) = (Double(cx), Double(cy))
                 if layer.repeating { stops = GradientRamp.repeated(stops, over: 0...1) }
                 stops = GradientRamp.clipped(stops, to: 0...1, space: space, hue: hue)
+                if layer.repeating {
+                    let ramp = GradientRamp.densified(GradientRamp.edges(stops), space: space, hue: hue, luminance: luminance)
+                    return DrawnGradient(.conic(center: CGPoint(x: cx, y: cy), from: Double(from) * .pi / 180), ramp: ramp)
+                }
                 g.type = .conic
                 // The center, and the start angle as the direction to `endPoint`, clockwise (X6): CSS's
                 // `from θ`, clockwise from up.
@@ -288,6 +302,98 @@ extension CssPaint {
             let ramp = GradientRamp.densified(GradientRamp.edges(stops), space: space, hue: hue, luminance: luminance)
             g.colors = ramp.map(\.color)
             g.locations = ramp.map { NSNumber(value: ($0.position - lo) / (hi - lo)) }
+        }
+    }
+
+    /// A repeating radial or conic gradient drawn by Core Graphics into the tile's own layer, at its scale. One
+    /// `CAGradientLayer` over every period loses what is thin against the whole ramp (Core Animation draws a gradient
+    /// from a ramp of limited resolution: 1px rings every 16px, 2deg rays every 10deg came out washed out). A radial
+    /// gradient is Core Graphics' own (its ramp holds), stretched to the ellipse; a conic one is wedges: one per run of
+    /// one color, and a color change in steps of half a degree at most, each over the next one's start so no seam
+    /// shows (Core Graphics' conic gradient loses thin rays too, and is iOS 17's).
+    final class DrawnGradient: CALayer {
+        enum Shape {
+            /// `rx` × `ry` is the ellipse that position 1 of the ramp reaches.
+            case radial(center: CGPoint, rx: Double, ry: Double)
+            /// `from` in radians, clockwise from up; positions are shares of a turn.
+            case conic(center: CGPoint, from: Double)
+        }
+
+        private var shape: Shape = .conic(center: .zero, from: 0)
+        private var ramp: [(position: Double, color: CGColor)] = []
+
+        init(_ shape: Shape, ramp: [(position: Double, color: CGColor)]) {
+            self.shape = shape
+            self.ramp = ramp
+            super.init()
+            needsDisplayOnBoundsChange = true
+            setNeedsDisplay()
+        }
+
+        override init(layer: Any) {
+            if let other = layer as? DrawnGradient {
+                shape = other.shape
+                ramp = other.ramp
+            }
+            super.init(layer: layer)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func draw(in ctx: CGContext) {
+            guard let first = ramp.first else { return }
+            ctx.setShouldAntialias(true)
+            switch shape {
+            case .radial(let center, let rx, let ry):
+                guard rx > 1e-9, ry > 1e-9,
+                      let space = CGColorSpace(name: CGColorSpace.extendedSRGB),
+                      let gradient = CGGradient(colorsSpace: space, colors: ramp.map(\.color) as CFArray,
+                                                locations: ramp.map { CGFloat(min(max($0.position, 0), 1)) }) else { return }
+                ctx.saveGState()
+                ctx.translateBy(x: center.x, y: center.y)
+                ctx.scaleBy(x: 1, y: ry / rx)
+                ctx.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: rx,
+                                       options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                ctx.restoreGState()
+            case .conic(let center, let from):
+                let b = bounds
+                let reach = [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.maxX, y: b.maxY), CGPoint(x: b.minX, y: b.maxY)]
+                    .map { hypot($0.x - center.x, $0.y - center.y) }.max()! + 1
+                // Up, clockwise: in the layer's top-left coordinates an angle grows toward +y, which is clockwise.
+                func angle(_ p: Double) -> CGFloat { CGFloat(from + 2 * .pi * p - .pi / 2) }
+                let overlap = 0.1 / 360
+                func wedge(_ p0: Double, _ p1: Double, _ color: CGColor, last: Bool) {
+                    guard p1 > p0 else { return }
+                    let path = CGMutablePath()
+                    path.move(to: center)
+                    path.addArc(center: center, radius: reach, startAngle: angle(p0), endAngle: angle(last ? p1 : p1 + overlap), clockwise: false)
+                    path.closeSubpath()
+                    ctx.addPath(path)
+                    ctx.setFillColor(color)
+                    ctx.fillPath()
+                }
+                if ramp.count == 1 { wedge(0, 1, first.color, last: true); return }
+                for k in 1..<ramp.count {
+                    let a = ramp[k - 1], z = ramp[k]
+                    let span = z.position - a.position
+                    guard span > 1e-12 else { continue }
+                    let last = k == ramp.count - 1
+                    let ca = a.color.converted(to: CGColorSpace(name: CGColorSpace.extendedSRGB)!, intent: .defaultIntent, options: nil)?.components
+                    let cz = z.color.converted(to: CGColorSpace(name: CGColorSpace.extendedSRGB)!, intent: .defaultIntent, options: nil)?.components
+                    guard let ca, let cz, ca.count == 4, cz.count == 4, ca != cz else {
+                        wedge(a.position, z.position, a.color, last: last)
+                        continue
+                    }
+                    let steps = max(Int((span * 720).rounded(.up)), 1)
+                    for i in 0..<steps {
+                        let t0 = Double(i) / Double(steps), t1 = Double(i + 1) / Double(steps), tm = (t0 + t1) / 2
+                        let c = (0..<4).map { ca[$0] + (cz[$0] - ca[$0]) * CGFloat(tm) }
+                        let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!, components: c) ?? a.color
+                        wedge(a.position + span * t0, a.position + span * t1, color, last: last && i == steps - 1)
+                    }
+                }
+            }
         }
     }
 
