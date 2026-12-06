@@ -64,3 +64,17 @@
 /* Many thin periods: a 1deg tick every 3deg (120 periods), and 1px on, 1px off over 300px (150 periods). */
 .np-rep-ticks { width: 360px; height: 360px; background-color: rgb(255, 255, 255); background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, transparent 1deg 3deg); }
 .np-rep-comb { width: 300px; height: 20px; background-image: repeating-linear-gradient(90deg, rgb(255, 0, 0) 0 1px, rgb(0, 0, 255) 1px 2px); }
+/* Overlapping siblings, one turned in 3D. Without transform-style: preserve-3d an element is flattened into its
+   parent's plane (CSS Transforms 2, 3D rendering contexts), so siblings never cut through each other: the later one
+   covers. A box tilted by its own perspective() under the next box, a tilted box over the one before it, a box
+   tilted under its parent's perspective. */
+.np-flat { display: flex; flex-direction: column; width: 100px; padding: 20px; }
+.np-flat-p { perspective: 200px; }
+.np-flat-box { position: relative; height: 100px; }
+.np-flat-box + .np-flat-box { margin-top: -50px; }
+.np-flat-red { background-color: rgb(255, 0, 0); }
+.np-flat-blue { background-color: rgb(0, 0, 255); }
+.np-flat-tilt { transform: perspective(200px) rotateX(40deg); }
+.np-flat-tilt-p { transform: rotateX(40deg); }
+/* The tilted box moved up under its parent's perspective. */
+.np-flat-up { top: -30px; }

@@ -155,6 +155,9 @@ extension CssPaint {
         private var transform = ViewTransform()
         /// The view's own transforms before the first transform style.
         private var platformTransform: (own: CATransform3D, sublayer: CATransform3D)?
+        /// While the view is turned in 3D: its layer's moves, which change the perspective its
+        /// parent gives it (`parentPerspective`).
+        private var moves: NSKeyValueObservation?
         /// The view's rank among its siblings (`-nuc-stack`; `nil`: tree order), read by `Stacking`.
         var stackRank: Int32?
         /// How the view takes presses (`-nuc-hit` bits: 1 not itself, 2 nor its subtree).
@@ -557,24 +560,103 @@ extension CssPaint {
             view.alpha = (opacity ?? platformAlpha ?? 1) * f
         }
 
-        /// The transform styles on the view's layer: its own matrix as the layer's transform, its
-        /// children's perspective as its `sublayerTransform`. None set: the view's own.
+        /// The transform styles on the view's layer: its own matrix, drawn flat in its parent's
+        /// plane, as the layer's transform; its children's perspective as its `sublayerTransform`.
+        /// None set: the view's own.
         private func applyTransform(_ view: UIView) {
             let layer = view.layer
             if transform.isEmpty {
                 if let p = platformTransform {
                     layer.transform = p.own
-                    layer.sublayerTransform = p.sublayer
+                    setSublayerTransform(p.sublayer, view)
                     platformTransform = nil
                 }
+                followMoves(view, false)
                 return
             }
             if platformTransform == nil { platformTransform = (layer.transform, layer.sublayerTransform) }
             let size = view.bounds.size
-            let m = transform.matrix(size: size)
+            let m = drawnMatrix(transform, view: view)
             if !CATransform3DEqualToTransform(layer.transform, m) { layer.transform = m }
-            let s = transform.sublayer(size: size)
-            if !CATransform3DEqualToTransform(layer.sublayerTransform, s) { layer.sublayerTransform = s }
+            setSublayerTransform(transform.sublayer(size: size), view)
+            followMoves(view, !transform.isAffine(size: size))
+        }
+
+        /// The matrix the view's layer is drawn with for the transform styles `t`: flat in the
+        /// parent's plane, with the parent's perspective (`ViewTransform.drawn`); the parent's
+        /// transform styles `parent` instead of its own (a transition's explicit start).
+        func drawnMatrix(_ t: ViewTransform, view: UIView, parent: ViewTransform? = nil) -> CATransform3D {
+            let p = parent.flatMap { styles in view.superview.flatMap { Self.perspective(styles, of: $0, for: view) } }
+            return t.drawn(size: view.bounds.size, parent: parent == nil ? Self.parentPerspective(of: view) : p)
+        }
+
+        /// The children whose CSS turns them in 3D: their matrices hold this view's perspective.
+        func turnedChildren(_ view: UIView) -> [UIView] {
+            view.subviews.filter { child in
+                guard let paint = ViewPaint.existing(child), paint.platformTransform != nil else { return false }
+                return !paint.transform.isAffine(size: child.bounds.size)
+            }
+        }
+
+        /// The perspective the view's parent gives it (the parent's CSS `perspective` around its
+        /// `perspective-origin`), as a matrix of the view's layer, about its center; `nil` when the
+        /// parent has none. CSS draws a child turned in 3D through its parent's perspective and
+        /// then flattens it into the parent's plane. The parent's `sublayerTransform` would apply
+        /// the perspective after the child's own matrix, too late to flatten, so each child takes
+        /// it into its own matrix, as seen from where it is. (On a flat child the parent's
+        /// `sublayerTransform` changes nothing; it stays for a child NitroUI itself turns in 3D.)
+        static func parentPerspective(of view: UIView) -> CATransform3D? {
+            guard let parent = view.superview, let styles = existing(parent)?.transform else { return nil }
+            return perspective(styles, of: parent, for: view)
+        }
+
+        /// The perspective of `parent`'s transform styles `styles` for its child `view`, as
+        /// `parentPerspective` gives it.
+        private static func perspective(_ styles: ViewTransform, of parent: UIView, for view: UIView) -> CATransform3D? {
+            guard let distance = styles.perspective else { return nil }
+            let o = styles.perspectiveOrigin
+            let b = parent.bounds
+            // The origin in the parent's coordinates, which the view's position is in.
+            let x = b.minX + (o.count >= 2 ? CGFloat(o[0]) : b.width / 2)
+            let y = b.minY + (o.count >= 2 ? CGFloat(o[1]) : b.height / 2)
+            // The view's layer is anchored at its center (`Transforms.swift`).
+            let at = view.layer.position, size = view.bounds.size
+            return Transforms3D.perspective(distance, origin: CGPoint(x: x - at.x + size.width / 2, y: y - at.y + size.height / 2), size: size)
+        }
+
+        /// The children's perspective; the children turned in 3D take it into their own matrices.
+        private func setSublayerTransform(_ s: CATransform3D, _ view: UIView) {
+            guard !CATransform3DEqualToTransform(view.layer.sublayerTransform, s) else { return }
+            view.layer.sublayerTransform = s
+            for child in view.subviews { ViewPaint.existing(child)?.parentPerspectiveChanged(child) }
+        }
+
+        /// The perspective the view's parent gives it changed, or where the view is under it:
+        /// its matrix, and its keyframe animations sampled with it, again.
+        private func parentPerspectiveChanged(_ view: UIView) {
+            guard platformTransform != nil, !transform.isAffine(size: view.bounds.size) else { return }
+            applyTransform(view)
+            if !animations.isEmpty {
+                animationsDirty = true
+                buildAnimations(view)
+            }
+        }
+
+        /// Follows the layer's moves (NitroUI places a view by its center) while the view is turned
+        /// in 3D: a move changes the perspective its parent gives it.
+        private func followMoves(_ view: UIView, _ on: Bool) {
+            guard on else {
+                moves?.invalidate()
+                moves = nil
+                return
+            }
+            guard moves == nil else { return }
+            moves = view.layer.observe(\.position) { [weak self, weak view] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let view, ViewPaint.parentPerspective(of: view) != nil else { return }
+                    self.parentPerspectiveChanged(view)
+                }
+            }
         }
 
         /// `color-scheme` as the view's `overrideUserInterfaceStyle`; `null` the view's own.

@@ -125,7 +125,7 @@ style change.
 |---|---|
 | `opacity` | `layer.opacity`. |
 | `translate`, `rotate`, `scale` | Their own sub-key paths while the matrix is theirs alone, so a whole turn turns. Otherwise the matrix. |
-| `transform`, `transform-origin`, `perspective*` | `layer.transform` and `sublayerTransform`, with Core Animation's matrix interpolation. |
+| `transform`, `transform-origin`, `perspective*` | `layer.transform` and `sublayerTransform`, with Core Animation's matrix interpolation. A view turned in 3D holds its parent's perspective in its own matrix, drawn flat ([stacking](../STACKING.md#boxes-turned-in-3d)): a transition of the parent's `perspective` animates those children's matrices with the same timing. |
 | `background-color`, border and outline colors | The layer's color, or the painter's shape layers. |
 | `border-*-radius` | One layer's `cornerRadius` when all four corners are alike at both ends. Otherwise the box's shapes are drawn per display frame into key frames, once. |
 | `box-shadow` | Each shadow layer's offset, radius, color and path. The shorter list is padded with transparent shadows. |
@@ -147,6 +147,8 @@ Limits of the iOS host:
 | An outline that is not `solid` | Its width and offset change at once. |
 | A view that clips its content and has an outline | A ring that shrinks is cut to its final ring on the way. |
 | `opacity` and `filter: opacity()` together | In one style change, the layer's opacity animates with `opacity`'s timing. |
+| `@keyframes` of a parent's `perspective` | The children turned in 3D keep the base perspective; a debug build reports it. |
+| A view turned in 3D under a parent's `perspective` that moves while its matrix transitions | The transition keeps its old end until it finishes. |
 | Inside NitroUI's `view.animate` block | A batch with transitions is applied without UIKit's implicit animations. Read in the code, not tried. |
 
 ## Keyframe animations

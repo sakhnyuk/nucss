@@ -3,6 +3,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, TextInput, View } from '@nucss/core'
 import { useEffect, useState } from 'react'
+import { Platform } from 'nitro-ui-core'
 import { CssProbe } from '@nucss/bench'
 import { differences, fromBrowser, fromNative, nativeFrame, show, type NativeView, type Values } from '../../conformance/css/values'
 import { redExtent, underline } from '../../conformance/css/lines'
@@ -438,3 +439,71 @@ it('a role color (the system background) follows the element’s color-scheme to
   expect(luminance(d)).toBeLessThan(0.25)
   expect(luminance(l)).toBeGreaterThan(0.8)
 })
+
+// A box turned in 3D among overlapping siblings: without transform-style: preserve-3d it is flattened into its
+// parent's plane (CSS Transforms 2, 3D rendering contexts), so the later box covers it wherever they overlap and no
+// part of it cuts through. Core Animation, given the 3D matrix as is, sorts sibling layers by depth: the half that
+// comes toward the viewer shows through the box after it, the half that leans away hides behind the box before it.
+// Chrome 158 (conformance/css/paint-chrome.ts flat-3d/*): the same points. Android draws a 3D matrix flat by itself
+// but not a parent's perspective (docs/PLATFORMS.md): those cases are iOS's. The Android probe draws the views into a
+// bitmap in software, which leaves out a view's animation matrix (only the hardware renderer applies it), so there the
+// points that the 3D shape alone decides (`shape`) are not read; the points where the boxes overlap are.
+const R = 0xffff0000
+const B = 0xff0000ff
+const W = 0xffffffff
+const flatPoints: [number, number][] = [[70, 50], [70, 60], [70, 80], [70, 100], [70, 120], [70, 150], [123, 100], [5, 5]]
+/** name, the tilt's class, tilted box first, in a parent with a perspective, Chrome's pixels, the indexes of `shape`. */
+const flatCases: [string, string, boolean, boolean, number[], number[]][] = [
+  ['its own perspective(), under the next box', 'np-flat-tilt', true, false, [R, R, B, B, B, B, R, W], [6]],
+  ['its own perspective(), over the box before it', 'np-flat-tilt', false, false, [B, B, B, R, R, R, W, W], [2]],
+  ['the parent’s perspective, under the next box', 'np-flat-tilt-p', true, true, [R, R, B, B, B, B, R, W], []],
+]
+
+async function flatPixels(root: unknown, points: [number, number][], chrome: number[], shape: number[] = []): Promise<void> {
+  const read = points.map((_, i) => Platform.OS === 'ios' || !shape.includes(i))
+  const got = points.map(([x, y], i) => (read[i] ? probe.sample(root as never, x, y) >>> 0 : chrome[i]!))
+  console.log(`flat 3d pixels ${got.map((c, i) => (read[i] ? c.toString(16) : '-')).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+  expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+}
+
+for (const [name, tilt, first, parent, chrome, shape] of flatCases) {
+  if (parent && Platform.OS !== 'ios') continue
+  it(`a box turned in 3D is flat among its siblings: ${name} (pixels as Chrome)`, async () => {
+    let root: unknown
+    const tilted = <View key="t" className={`np-flat-box np-flat-red ${tilt}`} />
+    const plain = <View key="p" className="np-flat-box np-flat-blue" />
+    await render(
+      <View className={parent ? 'np-flat np-flat-p' : 'np-flat'} ref={(r: unknown) => { root = r }}>
+        {first ? [tilted, plain] : [plain, tilted]}
+      </View>,
+    )
+    await waitFor(() => expect(root).toBeDefined())
+    await new Promise((r) => setTimeout(r, 300))
+    await flatPixels(root, flatPoints, chrome, shape)
+  })
+}
+
+// The perspective a parent gives a child depends on where the child is: moved 30px up after its first paint (its
+// size and the parent's stay), the box is drawn as seen from its new place. Chrome: flat-3d/parent-perspective-moved.
+if (Platform.OS === 'ios') {
+  it('a box turned in 3D under its parent’s perspective is drawn from where it moved to (pixels as Chrome)', async () => {
+    let root: unknown
+    let move: () => void = () => {}
+    function Moving() {
+      const [up, setUp] = useState(false)
+      move = () => setUp(true)
+      return (
+        <View className="np-flat np-flat-p" ref={(r: unknown) => { root = r }}>
+          <View className={`np-flat-box np-flat-red np-flat-tilt-p${up ? ' np-flat-up' : ''}`} />
+          <View className="np-flat-box np-flat-blue" />
+        </View>
+      )
+    }
+    await render(<Moving />)
+    await waitFor(() => expect(root).toBeDefined())
+    await new Promise((r) => setTimeout(r, 300))
+    move()
+    await new Promise((r) => setTimeout(r, 300))
+    await flatPixels(root, [[70, 13], [70, 17], [70, 60], [70, 100], [5, 5]], [W, R, R, B, W])
+  })
+}

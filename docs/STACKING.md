@@ -1,7 +1,7 @@
 # Stacking, visibility, presses, `position: fixed`, truncation
 
-What `z-index`, `visibility`, `pointer-events`, `position: fixed`, `display: contents`, `white-space: nowrap` and
-`text-overflow` do in nucss, and where the result differs from CSS on purpose.
+What `z-index`, boxes turned in 3D, `visibility`, `pointer-events`, `position: fixed`, `display: contents`,
+`white-space: nowrap` and `text-overflow` do in nucss, and where the result differs from CSS on purpose.
 
 ## `z-index`
 
@@ -18,6 +18,17 @@ static siblings lies under them. Here, as on the web, it lies over them.
 The result equals Chrome's whenever the overlapping boxes are siblings, or their parent is a stacking context in CSS
 (`opacity` below 1, `transform`, `isolation: isolate`, `position: fixed`, a positioned box with a `z-index`). A box
 never rises above its parent's later siblings, so an [overlay](#overlays) is mounted at the root.
+
+## Boxes turned in 3D
+
+A box turned in 3D (`rotateX()`, `perspective()`, a parent's `perspective`) is drawn flat in its parent's plane, as
+CSS draws it without `transform-style: preserve-3d`, which nucss does not draw. Siblings keep the order above: a box
+tilted toward the viewer never shows through the box after it, and one tilted away never hides behind the box before
+it. A parent's `perspective` reaches each child as seen from where the child is.
+
+On iOS, Core Animation sorts sibling layers by their depth, so the painter gives a layer turned in 3D a matrix that
+keeps its picture and puts every point of it at depth 0, with the parent's perspective taken in. On Android a view
+draws its 3D matrix flat by itself, and a parent's `perspective` is not drawn ([iOS and Android](PLATFORMS.md)).
 
 ## `visibility`
 
@@ -96,3 +107,5 @@ extra work, and a node keeps one byte of flags.
   `departs`.
 - The app's tests press through each case, by `hitTest` on iOS and by real presses on Android
   (`bench/harness/stacking.harness.tsx`).
+- Boxes turned in 3D among overlapping siblings are read by their pixels, against Chrome's
+  (`bench/harness/paint.harness.tsx`, `conformance/css/paint-chrome.ts` `flat-3d/*`).

@@ -1,5 +1,7 @@
 // CSS Transforms 1 and 2 on Core Animation: each function as CSS defines its matrix, composed in
 // CSS's order, around the view's `transform-origin`; the `perspective` of a parent on its children.
+// A view turned in 3D is drawn flat in its parent's plane, as CSS draws it without
+// `transform-style: preserve-3d` (`Transforms3D.flattened`).
 // Core Animation multiplies row vectors and CSS column vectors: a function's CSS matrix is its
 // `CATransform3D` with the same numbers in reading order, and CSS's `f1 f2` — `f1(f2(p))` — is
 // `CATransform3DConcat(f2, f1)`.
@@ -112,6 +114,33 @@ extension CssPaint {
             m.m13 == 0 && m.m14 == 0 && m.m23 == 0 && m.m24 == 0 && m.m31 == 0 && m.m32 == 0
                 && m.m33 == 1 && m.m34 == 0 && m.m43 == 0 && m.m44 == 1
         }
+
+        /// `m` drawn flat in the parent's plane. Without `transform-style: preserve-3d` an element
+        /// turned in 3D is flattened into its parent's plane (CSS Transforms 2, 3D rendering
+        /// contexts): siblings paint in their order and never cut through each other. Core
+        /// Animation instead sorts sibling layers by the depth their matrices give them, so a card
+        /// tilted toward the viewer would show through the card after it. Flat, x, y and the
+        /// perspective divide are `m`'s and every point lies at z = 0. A layer's own content is at
+        /// z = 0 (Core Animation flattens a layer's sublayers into it), so it looks the same. `m33`
+        /// stays 1, so the matrix inverts and a press lands where the layer is drawn. Chromium's
+        /// `gfx::Transform::FlattenTo2d` is the same matrix.
+        static func flattened(_ m: CATransform3D) -> CATransform3D {
+            var f = m
+            f.m13 = 0; f.m23 = 0; f.m43 = 0 // nothing of x, y or w reaches z
+            f.m31 = 0; f.m32 = 0; f.m34 = 0 // z reaches nothing but z
+            f.m33 = 1
+            return f
+        }
+
+        /// The last factor of a matrix composed in the render server from factors
+        /// (`KeyframeTransforms.swift`), where `flattened` can't be applied to the product: the
+        /// parent's perspective (`parent`), then z dropped. It doesn't invert; only the
+        /// presentation layer holds it, and presses use the model layer's flattened matrix.
+        static func flatFactor(parent: CATransform3D?) -> CATransform3D {
+            var z = CATransform3DIdentity
+            z.m33 = 0
+            return CATransform3DConcat(parent ?? CATransform3DIdentity, z)
+        }
     }
 
     /// The transform styles a view holds and the matrices Core Animation draws them with. An
@@ -193,6 +222,19 @@ extension CssPaint {
                 : (size.width / 2, size.height / 2, 0)
             return Transforms3D.around(m, origin: at, size: size)
         }
+
+        /// The matrix the view's layer is drawn with: `matrix(size:)`, then `parent` (the
+        /// perspective the parent gives the view, `ViewPaint.parentPerspective`), flattened into
+        /// the parent's plane (`Transforms3D.flattened`). A transform of the plane stays as it is.
+        func drawn(size: CGSize, parent: CATransform3D?) -> CATransform3D {
+            let m = matrix(size: size)
+            if Transforms3D.isAffine(m) { return m }
+            return Transforms3D.flattened(parent.map { CATransform3DConcat(m, $0) } ?? m)
+        }
+
+        /// Whether the view's matrix is an affine transform of the plane: nothing of it depends on
+        /// a parent's perspective or on where the view is.
+        func isAffine(size: CGSize) -> Bool { Transforms3D.isAffine(matrix(size: size)) }
 
         /// The perspective the view gives its children (its layer's `sublayerTransform`).
         func sublayer(size: CGSize) -> CATransform3D {
