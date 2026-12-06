@@ -656,6 +656,8 @@ interface NativeLayer {
   /** Whether the path fills each corner of its bounds (top-left, top-right, bottom-right, bottom-left). */
   pathCorners?: boolean[]
   layers?: NativeLayer[]
+  /** iOS: the layer object's address (the same after a change: the layer was kept). */
+  address?: string
 }
 /** One view as the probe writes it (iOS: a `UIView` and its layer; a label's text). */
 export interface NativeView {

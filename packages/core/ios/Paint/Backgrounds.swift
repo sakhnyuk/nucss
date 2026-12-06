@@ -443,7 +443,7 @@ extension CssPaint {
 
     /// The boxes a layer clips to (CSS Backgrounds 3 §3.7): the border box, the padding box and the
     /// content box, each along its corners.
-    struct LayerBoxes {
+    struct LayerBoxes: Equatable {
         var geometry: BoxGeometry
         /// The used padding (only a view that draws its own content knows it).
         var padding: UIEdgeInsets
@@ -484,6 +484,13 @@ extension CssPaint {
         static let tileLimit = 10_000
         /// Problems already reported (a missing image, `clip: text` off a text).
         private var reported: Set<String> = []
+        /// What the layers were last drawn from. Drawn again from the same, they come out the same,
+        /// so they stay: a box drawn again for another reason (the end of a transition of its
+        /// `transform`, a radius) doesn't draw its images again, which for a gradient of many bands
+        /// takes the main thread for frames.
+        private var drawn: (layers: [Layer], boxes: LayerBoxes, traits: UITraitCollection, scale: CGFloat)?
+        /// A tile of the last drawing waits for its image: the next update draws.
+        private var waitsForImage = false
 
         init(mask: Bool) {
             isMask = mask
@@ -495,6 +502,13 @@ extension CssPaint {
         /// `view`: the view the layers are drawn for, drawn again when an image it waits for arrives.
         func update(_ layers: [Layer], boxes: LayerBoxes, traits: UITraitCollection, scale: CGFloat,
                     glyphs: (() -> CALayer)?, view: UIView? = nil, diagnose: (String) -> Void) {
+            // A text's glyphs (`clip: text`) are made again by the caller each time.
+            if glyphs == nil, !waitsForImage, let d = drawn, d.layers == layers, d.boxes == boxes, d.scale == scale,
+               !d.traits.hasDifferentColorAppearance(comparedTo: traits) {
+                return
+            }
+            waitsForImage = false
+            drawn = glyphs == nil ? (layers, boxes, traits, scale) : nil
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
@@ -561,6 +575,7 @@ extension CssPaint {
                 // An image of the stylesheet's table, drawn at the tile's size (its luminance for `mask-mode:
                 // luminance`); nothing until it is loaded, then the view's layers are drawn again.
                 guard let cg = CssPaint.Images.tile(Int(index), size: frame.size, scale: scale, luminance: luminance, for: view) else {
+                    waitsForImage = true
                     return nil
                 }
                 tile = CALayer()

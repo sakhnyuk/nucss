@@ -78,3 +78,7 @@
 .np-flat-tilt-p { transform: rotateX(40deg); }
 /* The tilted box moved up under its parent's perspective. */
 .np-flat-up { top: -30px; }
+/* A background of many bands under a transform transition: the transition's end leaves the background's layers as
+   they are. */
+.np-redraw { width: 60px; height: 40px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, rgb(0, 0, 255) 1deg 2deg); transition: transform 100ms linear; }
+.np-redraw-on { transform: rotate(5deg); }
