@@ -7,6 +7,7 @@ import {
   type StyleProps,
 } from 'nitro-ui-renderer'
 import type { CssBoxShadow, CssView } from './CssView.nitro'
+import { warnOnce } from './dev'
 import { engine } from './engine'
 import { paintMask } from './paintMask'
 
@@ -20,6 +21,12 @@ import { paintMask } from './paintMask'
  */
 export function viewStyle(view: CssView, next: StyleProps | undefined, previous: StyleProps | undefined): void {
   if (next === previous) return
+  if (next?.androidBoxShadowRenderer !== undefined) {
+    warnOnce(
+      "nucss: style.androidBoxShadowRenderer does nothing on nucss's View, which draws its box shadows itself. " +
+        "NitroUI's own View has it.",
+    )
+  }
   const gradient = isGradient(next?.background) ? next!.background : undefined
   const previousGradient = isGradient(previous?.background) ? previous!.background : undefined
   viewPropsSetters.style?.(view, shared(next), shared(previous))
@@ -41,7 +48,7 @@ export function viewStyle(view: CssView, next: StyleProps | undefined, previous:
 /** The style without what NitroUI's shared setters can't take: a gradient background and the shadows. */
 function shared(style: StyleProps | undefined) {
   if (style === undefined) return undefined
-  const { boxShadow: _shadows, background, ...rest } = style
+  const { boxShadow: _shadows, androidBoxShadowRenderer: _renderer, background, ...rest } = style
   return isGradient(background) ? rest : { ...rest, background }
 }
 

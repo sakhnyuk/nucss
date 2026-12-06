@@ -17,5 +17,7 @@ step "@nucss/tailwind: tests"
 step "type checks"
 TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core --noEmit
+# NitroUI's props, by name, against nucss's components (packages/core/test/props.ts).
+"$TSC" -p packages/core/test --noEmit
 "$TSC" -p packages/core/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit

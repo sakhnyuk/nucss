@@ -7,14 +7,8 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { Flag, attributeValue, controlSetters, withAttributes, type AttributeSink } from '../src/attributes'
 
-;(globalThis as Record<string, unknown>).__DEV__ = false
 // NitroUI's host config imports nitro-ui-core, whose hybrid classes come from the native runtime: a stand-in for it.
-const { version } = await import('../node_modules/nitro-core/js/lib/commonjs/version.js')
-;(globalThis as Record<string, unknown>).NitroModulesProxy = { version, getHybridClass: () => ({}) }
-;(globalThis as Record<string, unknown>).nitroLayout = new Proxy(
-  {},
-  { get: (_target, key) => (key === 'NLNodeFromHandle' ? (ptr: number) => ptr : () => 0) },
-)
+import './native'
 
 const { createNitroRenderer } = await import('../node_modules/nitro-ui-renderer/src/NitroRendererHostConfig.ts')
 const { viewRegistry } = await import('../node_modules/nitro-ui-renderer/src/ViewRegistry.ts')
