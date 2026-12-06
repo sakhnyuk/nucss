@@ -74,6 +74,7 @@ namespace margelo::nitro::css {
     void setNumberOfLines(double numberOfLines);
     ::NitroCss::CssEllipsizeMode getEllipsizeMode();
     void setEllipsizeMode(::NitroCss::CssEllipsizeMode ellipsizeMode);
+    double getLineCount();
     // Methods
     // Constructor
     static ::NitroCss::HybridCssRichTextSpec_cxx constructor();

@@ -102,6 +102,26 @@ it('the label is measured with its runs', async () => {
   expect(styled![3]! > plain![3]!).toBe(true)
 })
 
+it('a text with nested texts counts its lines as a text without them does', async () => {
+  type Counted = { lineCount: number }
+  const refs: { plain?: Counted; rich?: Counted; clamped?: Counted } = {}
+  const words = 'one two three four five six seven eight nine ten eleven twelve'
+  await render(
+    <View className="tr-col">
+      <Text layout={{ width: 120 }} ref={(r: unknown) => { refs.plain = r as Counted }}>{words}</Text>
+      <Text layout={{ width: 120 }} ref={(r: unknown) => { refs.rich = r as Counted }}>
+        one two three <Text>four five six</Text> seven eight nine ten eleven twelve
+      </Text>
+      <Text layout={{ width: 120 }} numberOfLines={1} ref={(r: unknown) => { refs.clamped = r as Counted }}>
+        one two three <Text>four five six</Text> seven eight nine ten eleven twelve
+      </Text>
+    </View>,
+  )
+  await waitFor(() => expect(refs.plain?.lineCount ?? 0).toBeGreaterThan(1))
+  await waitFor(() => expect(refs.rich!.lineCount).toBe(refs.plain!.lineCount))
+  expect(refs.clamped!.lineCount).toBe(1)
+})
+
 it('runs nest: an inner run inherits from the outer one, and a selector sees runs as elements', async () => {
   const read = await mount(
     <Text className="tr-p">
