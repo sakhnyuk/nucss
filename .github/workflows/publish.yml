@@ -1,54 +1,84 @@
-# Publishes the tarballs of a GitHub release to npm. Started by hand only; needs the repository secret NPM_TOKEN
-# (an npm automation token that may publish the three packages). The tarballs are the ones the Release workflow
-# built and attached: nothing is built here.
+# Stages the tarballs of a GitHub release on npm. Started by hand only. The tarballs are the ones the Release
+# workflow built and attached: nothing is built here.
+#
+# No token and no secret: npm exchanges this workflow's identity (OIDC) for a short-lived one, through the trusted
+# publisher set on each package (this repository, this file's name, the environment `npm`). A staged version is not
+# public; it becomes the release when the packages' owner approves it on npmjs.com.
 name: Publish to npm
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release tag whose tarballs are published (v0.1.0-alpha.0)
+        description: The release tag whose tarballs are staged (v0.1.0)
         required: true
         type: string
       dist-tag:
         description: The npm dist-tag
         required: true
-        default: alpha
+        default: latest
         type: string
       dry-run:
-        description: Only show what would be published
+        description: Only show what would be staged
         required: true
         default: true
         type: boolean
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  publish:
-    name: npm publish
+  # A draft release is listed only for a token that may write to the repository. This job has that token and
+  # nothing of npm; the next one has npm's identity and may only read.
+  tarballs:
+    name: The release's tarballs
     runs-on: ubuntu-24.04
-    environment: npm
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '24'
-          registry-url: https://registry.npmjs.org
-      - name: The release's tarballs
+      - name: Download and check
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           mkdir -p dist/npm
-          gh release download "$TAG" --dir dist/npm --pattern '*.tgz' --pattern SHA256SUMS
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist/npm --pattern '*.tgz' --pattern SHA256SUMS
           (cd dist/npm && sha256sum --check SHA256SUMS)
-      - name: Publish
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-tarballs
+          path: |
+            dist/npm/*.tgz
+            dist/npm/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
+  stage:
+    name: npm stage publish
+    needs: tarballs
+    runs-on: ubuntu-24.04
+    environment: npm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # No registry-url: it would write a token setting, and this job has no token.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      # `npm stage` is in npm 11.15.0 and later; the version is fixed so a run is repeatable.
+      - run: npm install --global npm@11.20.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-tarballs
+          path: dist/npm
+      - name: Stage
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ inputs.tag }}
           DIST_TAG: ${{ inputs.dist-tag }}
           DRY_RUN: ${{ inputs.dry-run }}
-        run: scripts/ci/publish.sh dist/npm "$DIST_TAG" "$DRY_RUN"
+        run: scripts/ci/publish.sh dist/npm "$TAG" "$DIST_TAG" "$DRY_RUN"
