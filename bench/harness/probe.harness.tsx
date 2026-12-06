@@ -4,6 +4,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
+import { Platform } from 'nitro-ui-core'
 import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../conformance/css/values'
 import './bench-probe.css'
 
@@ -39,4 +40,22 @@ it('reads a painted box and a text as Chrome computes them', async () => {
   expect(boxDiff).toEqual([])
   const textDiff = differences(nativelyRead(fromBrowser({ style: text, width: 0, height: 0, text: true })), fromNative(textView, true))
   expect(textDiff).toEqual([])
+})
+
+// NitroUI's label keeps the string of its `text` prop itself and compares a new prop with that. What the painter shows
+// under `text-transform` is another string and is not the label's own: a prop pass with the same text sets nothing.
+it('a text under text-transform shows the transformed string and keeps its prop as its own', async () => {
+  let root: unknown
+  let label: { text?: string } | undefined
+  await render(
+    <View ref={(r: unknown) => { root = r }}>
+      <Text className="nbp-plain nbp-upper" ref={(r: unknown) => { label = r as { text?: string } }}>Some words</Text>
+    </View>,
+  )
+  await waitFor(() => expect(root).toBeDefined())
+  const shown = () => ((JSON.parse(probe.read(root as never)) as NativeView).children![0] as NativeView & { text: { string: string } }).text.string
+  await waitFor(() => expect(shown()).toBe('SOME WORDS'))
+  // Android's label has no string of its own: its `text` is what its view shows, so the next prop pass with the same
+  // text sets it again (docs/internals/NITRO-UI.md, gap 19). When this fails NitroUI's Android label keeps its prop.
+  expect(label!.text).toBe(Platform.OS === 'ios' ? 'Some words' : 'SOME WORDS')
 })
