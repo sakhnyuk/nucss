@@ -5,7 +5,7 @@ import { Text, TextInput, View } from '@nucss/core'
 import { useEffect, useState } from 'react'
 import { Platform } from 'nitro-ui-core'
 import { CssProbe } from '@nucss/bench'
-import { differences, fromBrowser, fromNative, nativeFrame, show, type NativeView, type Values } from '../../conformance/css/values'
+import { differences, fromBrowser, fromNative, nativeFrame, show, type NativeLayer, type NativeView, type Values } from '../../conformance/css/values'
 import { redExtent, underline } from '../../conformance/css/lines'
 import './paint-probe.css'
 
@@ -505,5 +505,43 @@ if (Platform.OS === 'ios') {
     move()
     await new Promise((r) => setTimeout(r, 300))
     await flatPixels(root, [[70, 13], [70, 17], [70, 60], [70, 100], [5, 5]], [W, R, R, B, W])
+  })
+}
+
+/** The addresses of the layers the painter draws a view's background images with (`css.box.layers` and below). */
+function backgroundLayers(v: NativeView): string[] {
+  const out: string[] = []
+  const walk = (l: NativeLayer, inside: boolean): void => {
+    const here = inside || l.name === 'css.box.layers'
+    if (here && l.address !== undefined) out.push(l.address)
+    for (const c of l.layers ?? []) walk(c, here)
+  }
+  walk(v.layer, false)
+  return out
+}
+
+// A transition ends by drawing the box as its styles say then. The background's styles did not change, so its layers
+// stay: drawing 360 conic bands again on the main thread would stall the frames of whatever else moves (the Wallet
+// block's titanium card stopped a running margin-top transition for 200 ms that way).
+if (Platform.OS === 'ios') {
+  it('a transform transition leaves the background’s layers as they are when it ends', async () => {
+    let box: unknown
+    let turn: () => void = () => {}
+    function Box() {
+      const [on, setOn] = useState(false)
+      turn = () => setOn(true)
+      return <View className={`np-redraw${on ? ' np-redraw-on' : ''}`} ref={(r: unknown) => { box = r }} />
+    }
+    await render(<Box />)
+    await waitFor(() => expect(box).toBeDefined())
+    await new Promise((r) => setTimeout(r, 300))
+    const before = backgroundLayers(read(box))
+    turn()
+    await new Promise((r) => setTimeout(r, 500))
+    const after = read(box)
+    console.log(`background layers ${before.length}, kept ${backgroundLayers(after).filter((a) => before.includes(a)).length}`)
+    expect(before.length).toBeGreaterThan(0)
+    expect(after.layer.transform).not.toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+    expect(backgroundLayers(after)).toEqual(before)
   })
 }

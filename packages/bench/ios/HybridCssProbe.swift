@@ -272,6 +272,8 @@ private func describe(layer l: CALayer, deep: Bool) -> [String: Any] {
     "masksToBounds": l.masksToBounds,
   ]
   if let name = l.name { out["name"] = name }
+  // Which layer object it is: the same address after a change means the layer was kept, not made again.
+  out["address"] = String(describing: Unmanaged.passUnretained(l).toOpaque())
   if let p = l.shadowPath { out["shadowPathBounds"] = rect(p.boundingBoxOfPath) }
   if let s = l as? CAShapeLayer {
     out["fill"] = color(s.fillColor)
