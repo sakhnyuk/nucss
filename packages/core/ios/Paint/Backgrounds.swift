@@ -507,6 +507,7 @@ extension CssPaint {
                !d.traits.hasDifferentColorAppearance(comparedTo: traits) {
                 return
             }
+            if MotionStats.on { MotionStats.redrawn += 1 }
             waitsForImage = false
             drawn = glyphs == nil ? (layers, boxes, traits, scale) : nil
             CATransaction.begin()

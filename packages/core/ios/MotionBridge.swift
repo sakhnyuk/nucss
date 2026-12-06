@@ -70,6 +70,7 @@ final class MotionClock: NSObject {
       // The common modes: a scroll in progress must not stop a layout animation.
       l.add(to: .main, forMode: .common)
       link = l
+      if statsOn { redrawnBefore = MotionStats.redrawn }
     case 2:
       stopLink()
       let t = Timer(timeInterval: max(delay, 0), repeats: false) { _ in
@@ -98,6 +99,9 @@ final class MotionClock: NSObject {
       ticks.append(CACurrentMediaTime() - t0)
       stamps.append(link.timestamp)
       resizes.append(MotionStats.resized - resized)
+      // Every layer set drawn again since the last frame: in that frame's tick, its commit, a settle after it.
+      redraws.append(MotionStats.redrawn - redrawnBefore)
+      redrawnBefore = MotionStats.redrawn
     }
   }
 
@@ -105,14 +109,21 @@ final class MotionClock: NSObject {
 
   /// `-NitroCssMotionStats YES` on the command line: when a run of frames ends, how long the
   /// engine's ticks took (layout and frame delivery included), how regular the frames were and
-  /// how many painted views a tick gave a new size go to the log.
+  /// how many painted views a tick gave a new size and how many sets of background or mask layers
+  /// were drawn again go to the log.
   private let statsOn = MotionStats.on
   private var ticks: [Double] = []
   private var stamps: [Double] = []
   private var resizes: [Int] = []
+  private var redraws: [Int] = []
+  private var redrawnBefore = MotionStats.redrawn
 
   private func reportStats() {
-    guard statsOn, ticks.count > 1 else { return }
+    guard statsOn else { return }
+    // What the last frame's commit and the settles after it drew.
+    if !redraws.isEmpty { redraws[redraws.count - 1] += MotionStats.redrawn - redrawnBefore }
+    redrawnBefore = MotionStats.redrawn
+    guard ticks.count > 1 else { return }
     let ms = ticks.sorted().map { $0 * 1000 }
     // Without the first gap: a new display link's first timestamp is the last frame the screen
     // drew, which may be long ago.
@@ -121,11 +132,13 @@ final class MotionClock: NSObject {
     func at(_ v: [Double], _ q: Double) -> Double { v[min(Int(Double(v.count) * q), v.count - 1)] }
     // The views resized in the slowest tick, and the most in any tick.
     let slowest = ticks.indices.max { ticks[$0] < ticks[$1] } ?? 0
-    NSLog("nucss motion stats: %d frames; tick ms p50 %.3f p95 %.3f max %.3f; frame gap ms p50 %.2f p95 %.2f max %.2f; views resized: %d in the slowest tick, at most %d, median %d",
+    NSLog("nucss motion stats: %d frames; tick ms p50 %.3f p95 %.3f max %.3f; frame gap ms p50 %.2f p95 %.2f max %.2f; views resized: %d in the slowest tick, at most %d, median %d; layer sets drawn again: %d in the run, at most %d in a frame",
           ms.count, at(ms, 0.5), at(ms, 0.95), ms[ms.count - 1], at(gaps, 0.5), at(gaps, 0.95), gaps[gaps.count - 1],
-          resizes[slowest], resizes.max() ?? 0, resizes.sorted()[resizes.count / 2])
+          resizes[slowest], resizes.max() ?? 0, resizes.sorted()[resizes.count / 2],
+          redraws.reduce(0, +), redraws.max() ?? 0)
     ticks.removeAll(keepingCapacity: true)
     stamps.removeAll(keepingCapacity: true)
     resizes.removeAll(keepingCapacity: true)
+    redraws.removeAll(keepingCapacity: true)
   }
 }
