@@ -1,0 +1,6 @@
+/* A 1px line every 64px down a 960px box: fifteen lines, the first at the top edge. */
+.ruled {
+  height: 960px;
+  background-color: light-dark(#f1f5f9, #1e293b);
+  background-image: repeating-linear-gradient(to bottom, #64748b 0 1px, transparent 1px 64px);
+}
