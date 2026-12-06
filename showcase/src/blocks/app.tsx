@@ -31,6 +31,8 @@ export interface BlockApp {
   group?: string
   /** The first screen. */
   Root: ComponentType
+  /** The first screen's stack options (its title is `title`). */
+  options?: ScreenOptions
   screens?: AppScreen[]
   /** What the Source sheet shows, in this order: each file's path and its text (`import code from './X.tsx?source'`). */
   files: { path: string; code: string }[]
@@ -56,7 +58,7 @@ export function blockApp(app: BlockApp): PageEntry[] {
   apps.set(app.name, app)
   const group = app.group ?? 'Screens'
   return [
-    { name: app.name, title: app.title, summary: app.summary, Page: app.Root, group },
+    { name: app.name, title: app.title, summary: app.summary, Page: app.Root, group, options: app.options },
     ...(app.screens ?? []).map((s) => ({ name: appRoute(app.name, s.name), title: s.title, summary: '', Page: s.Screen, group, hidden: true, options: s.options })),
     { name: appRoute(app.name, 'source'), title: 'Source', summary: '', Page: sourceSheet(app), group, hidden: true, options: SOURCE_SHEET },
   ]

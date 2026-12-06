@@ -48,7 +48,7 @@ scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from 
 |---|---|---|
 | Docs | One page per feature: Block and position; Stacking and presses; Flexbox; Grid; Box model and sizing; Scrolling; Typography; Nested text; Fonts; Colors; Theming; Borders, shadows, gradients; Transforms; Transitions and animations; Selectors and states; Media and container queries; Platform variants; Cascade and layers; Values in JS | `src/docs/` |
 | Components | Button, Badge, Card, Avatar, Separator, Icon, Input, Textarea, Label, Alert, Progress, Skeleton, Switch, Checkbox, Radio group, Slider, Toggle, Toggle group, Tabs, Accordion, Collapsible | `src/kit/`, pages in `src/components/` |
-| Blocks | Screens made of the kit: Dashboard, Settings, Mail (an app: mailboxes, conversations, Compose in a sheet), Sign-up form | `src/blocks/` |
+| Blocks | Screens made of the kit: Dashboard, Settings, Mail (an app: mailboxes, conversations, Compose in a sheet), Sign-up form. Screens drawn in CSS: Boarding pass, Weather, Chat, Wallet, Day, Training | `src/blocks/` |
 | Theme | Light, dark or system; five color themes; the radius | `src/theme/` |
 
 **Pages** (`src/shell/doc.tsx`). An example is a live preview with its code below; chips switch a class or a value
@@ -60,6 +60,21 @@ the file's text, or the region between `// #region example` and `// #endregion`.
 first screen is pushed full-screen from the Blocks list, its other screens are routes of the same native stack
 (`<app>-<screen>`), and a "Source" row on its first screen opens the app's files as code in a native sheet
 (`<app>-source`). Blocks' own icons are in `src/blocks/icons/`, drawn as the kit's are.
+
+**Screens drawn in CSS** (`src/blocks/<screen>/`). Each has its own palette (`light-dark()` on its root class, not the
+kit's theme) and draws its pictures with gradients and masks:
+
+| Screen | What draws it |
+|---|---|
+| Boarding pass | Notches cut by composited radial-gradient masks, a perforation and a barcode of repeating gradients, fields in named grid areas, a stack of passes, skies of gradients and a photo |
+| Weather | Skies stacked and cross-faded by condition, day and night by the scheme, clouds and rain in `@keyframes`, ten-day bars that are windows onto one `in oklch` gradient, a horizontal `List` of hours |
+| Chat | Bubble corners by `:first-child` / `:last-child` in a run, reactions given room by `:has()`, a poll, a photo, typing dots, a sent message entering by `@starting-style`, a `List` that opens at the newest message |
+| Wallet | Card materials of gradients only (conic hairlines, crossed hatching, radial lights, blended guilloche), cards overlapping by a margin from their aspect ratio, a 3D tilt on press |
+| Day | Events placed from their times and set in columns, narrowed by `@container`, tinted by `color-mix()`, a hatched focus block |
+| Training | Conic arcs cut to rings by masks with round caps, entering by `@starting-style`, bars, zones, a stats grid |
+
+The photos are CC0 (`LICENSE.md` beside each). Where a platform draws something differently, the gaps are listed
+below.
 
 **Theme** (`src/theme.css`, `src/theme/ThemeProvider.tsx`). shadcn/ui's tokens (`--background`, `--primary`,
 `--radius`, …) are on `:root`, each as `light-dark(<light>, <dark>)`, and mapped into Tailwind with `@theme inline`.
@@ -121,3 +136,9 @@ What the kit needs and nucss or NitroUI does not do. Each page that meets a gap 
 | Buttons, a large title and a search field in the native navigation bar; a bottom toolbar; hiding the tab bar on a pushed screen | Mail: Compose, Reply, Archive, Delete and Star are in a toolbar drawn in CSS above the tab bar; search is a field at the top of the list | NitroUI |
 | Buttons in a sheet's navigation bar | Mail's Compose: Cancel and Send are a row of the sheet | NitroUI |
 | A text field's keyboard type, return key and focus when shown | Mail's Compose and search | NitroUI |
+| A `repeating-linear-gradient` over a tall box loses its first lines and softens the rest | Day: the hour lines | The engine |
+| Android: a view moved by `transform` takes presses at its untransformed box | Boarding pass: a press on a peeking pass (the trip list switches passes) | The engine |
+| Android: an icon goes blank in a `List` cell that is reused for another row | Weather: some hours scrolled into view | The engine |
+| A value from data in a paint property (an inline custom property, as `style={{ '--p': 0.72 }}` on the web) | Training: today's arcs are written in its CSS | The engine |
+| `headerTintColor` gives the navigation bar a background at the top too; a transparent bar | Weather: the title keeps the system's color over a haze | NitroUI |
+| Starting a `ScrollView` at its end, or scrolling it there | Chat: the thread is a `List` with an anchor | NitroUI |
