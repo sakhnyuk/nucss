@@ -87,6 +87,20 @@ pub struct Calcs {
     /// The live expressions that read a size keyword, with the size measured for them and the
     /// node they lay out (an owner the engine gives with [`Calcs::claim`]; 0 until then).
     sized: Vec<Sized>,
+    /// The live expressions of values in flight that are laid out a whole number of grid steps
+    /// from their end value ([`Calcs::add_stepped`]).
+    stepped: Vec<Stepped>,
+}
+
+/// A value in flight laid out a whole number of grid steps away from its end value: `end` and
+/// the value are resolved against the same basis, and their difference is rounded to `1 / scale`.
+#[derive(Clone, Debug, PartialEq)]
+struct Stepped {
+    index: u32,
+    end: CalcExpr,
+    scale: f32,
+    /// The least used value (0 for a property that takes no negative value).
+    min: f32,
 }
 
 /// An expression of [`Calcs`] that reads a size keyword (`calc-size()`).
@@ -143,7 +157,47 @@ impl Calcs {
         } else {
             e.eval_sized(basis, self.size(handle))
         };
+        let v = match self.stepped(handle) {
+            Some(s) => {
+                let end = f64::from(s.end.eval(basis));
+                let scale = f64::from(s.scale);
+                ((end + ((f64::from(v) - end) * scale).round() / scale) as f32).max(s.min)
+            }
+            None => v,
+        };
         if v.is_finite() { v } else { 0.0 }
+    }
+
+    fn stepped(&self, handle: CalcHandle) -> Option<&Stepped> {
+        if self.stepped.is_empty() {
+            return None;
+        }
+        let i = Self::index(handle)?;
+        self.stepped.iter().find(|s| s.index == i)
+    }
+
+    /// Stores the expression of a value in flight toward `end`: it resolves to `end`'s value plus
+    /// their difference rounded to a whole number of steps of `1 / scale` (`scale` > 0), and not
+    /// below `min`. So what follows a box whose value is in flight moves by whole steps, and two
+    /// values in flight with the same timing whose sum stays (one grows as the other shrinks) keep
+    /// it: their rounded differences cancel. Pending as [`Calcs::add`]'s handles are.
+    pub fn add_stepped(
+        &mut self,
+        expr: CalcExpr,
+        end: CalcExpr,
+        scale: f32,
+        min: f32,
+    ) -> CalcHandle {
+        let handle = self.add(expr);
+        if let Some(index) = Self::index(handle) {
+            self.stepped.push(Stepped {
+                index,
+                end,
+                scale,
+                min,
+            });
+        }
+        handle
     }
 
     fn index(handle: CalcHandle) -> Option<u32> {
@@ -211,6 +265,7 @@ impl Calcs {
             {
                 self.free.push(i);
                 self.sized.retain(|s| s.index != i);
+                self.stepped.retain(|s| s.index != i);
             }
         }
     }
@@ -244,6 +299,42 @@ mod tests {
         assert_eq!(clamp.eval(900.0), 60.0);
         let scaled = CalcExpr::Scale(Box::new(CalcExpr::Sum(vec![clamp, half_minus(0.0)])), 2.0);
         assert_eq!(scaled.eval(500.0), 600.0);
+    }
+
+    /// A value in flight is laid out a whole number of steps from its end, both of one basis; its
+    /// slot taken again by another expression is exact again.
+    #[test]
+    fn a_stepped_expression_is_whole_steps_from_its_end() {
+        let mut calcs = Calcs::default();
+        // calc(10px + 33.33%) toward 10%: 110.19 toward 30 of 300 pt.
+        let h = calcs.add_stepped(
+            CalcExpr::Linear(10.2, 0.3333),
+            CalcExpr::Linear(0.0, 0.1),
+            1.0,
+            f32::NEG_INFINITY,
+        );
+        assert_eq!(calcs.resolve(h, 300.0), 110.0);
+        assert_eq!(calcs.resolve(h, 600.0), 60.0 + 150.0);
+        let thirds = calcs.add_stepped(
+            CalcExpr::Linear(10.2, 0.3333),
+            CalcExpr::Linear(0.0, 0.1),
+            3.0,
+            f32::NEG_INFINITY,
+        );
+        assert_eq!(calcs.resolve(thirds, 300.0), (30.0 + 241.0 / 3.0) as f32);
+        // Not below its least value; an indefinite basis is NaN as for any percentage.
+        let floor = calcs.add_stepped(
+            CalcExpr::Linear(0.2, 0.0),
+            CalcExpr::Linear(0.0, 0.0),
+            1.0,
+            0.0,
+        );
+        assert_eq!(calcs.resolve(floor, 100.0), 0.0);
+        assert!(calcs.resolve(h, f32::NAN).is_nan());
+        let owned = calcs.take_pending();
+        calcs.release(owned);
+        let again = calcs.add(CalcExpr::Linear(10.2, 0.3333));
+        assert_eq!(calcs.resolve(again, 300.0), 10.2 + 0.3333 * 300.0);
     }
 
     /// A style owns the expressions made for it, with the node's bookkeeping done by hand: a

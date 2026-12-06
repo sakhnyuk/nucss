@@ -1289,8 +1289,12 @@ fn a_length_and_a_percentage_interpolate_as_a_calc() {
     solve(root);
     assert_eq!(size_of(1).0, 100.0);
     nuc_motion_tick(200.25);
-    // calc(75px + 12.5%) is 112.5 pt, a frame of 113 at one pixel per pt.
-    assert_eq!(size_of(1).0, (75.0f32 + 0.125 * 300.0).round());
+    // calc(75px + 12.5%) is 112.5 pt, 37.5 pt short of its end (50 % = 150 pt): laid out a whole
+    // number of points from the end at one pixel per pt, 150 − 38.
+    assert_eq!(
+        size_of(1).0,
+        150.0 - (150.0f32 - (75.0 + 0.125 * 300.0)).round()
+    );
     nuc_motion_tick(200.5);
     assert_eq!(size_of(1).0, 50.0 + 0.25 * 300.0);
     // The percentage is of the containing block as it is at each layout, not as it was when
@@ -1369,7 +1373,11 @@ fn a_mixed_value_in_flight_reverses_and_retargets() {
     solve(root);
     assert_eq!(size_of(1).0, 125.0);
     nuc_motion_tick(211.0);
-    assert_eq!(size_of(1).0, (125.0f32 + 0.125 * 300.0).round());
+    // calc(125px + 12.5%), 162.5 pt: a whole number of points from 200, 200 − 38.
+    assert_eq!(
+        size_of(1).0,
+        200.0 - (200.0f32 - (125.0 + 0.125 * 300.0)).round()
+    );
     nuc_motion_tick(211.5);
     assert_eq!(size_of(1).0, 200.0);
 }

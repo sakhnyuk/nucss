@@ -219,8 +219,9 @@ among key frames that each have their own easing.
 - While such an animation is in its iterations and not paused, the node is laid out at every display frame. An
   animation of a property shows over a transition of it. Before its delay ends the engine asks for one wake, and
   after its end or while paused for nothing. An infinite animation keeps the display link on.
-- The 27 properties of `interp::LAYOUT` interpolate between their key frames as in transitions, on the pixel grid
-  in flight and exact at a key frame.
+- The 27 properties of `interp::LAYOUT` interpolate between their key frames as in transitions: in flight a whole
+  number of grid steps from the segment's end key frame ([Layout per frame](#layout-per-frame)), exact at a key
+  frame.
 - A value that does not interpolate (`auto`, a sizing keyword, a keyword longhand such as `flex-direction`,
   `inherit`) switches at the eased middle of its segment. Its declarations join the node's cascade while that key
   frame shows, above the normal declarations and below the `!important` ones, where CSS Cascade 5 puts
@@ -302,15 +303,22 @@ is exact, because the engine itself moves it.
 ### Two rules that keep a frame cheap
 
 Frames are snapped as Yoga snaps them: a size is the difference of two edges, each rounded at its absolute
-position. A view that only moves by a fraction of a pixel can therefore get a size one device pixel larger or
-smaller. For UIKit that is a resize. A `UILabel` drops its text layout and draws its text again in the Core
-Animation commit after the tick, and the painter redraws the box's layers. That commit costs more than the tick
-that caused it.
+position. A view that only moves by a fraction of a grid step can therefore get a size one step larger or smaller.
+For UIKit that is a resize. A `UILabel` drops its text layout and draws its text again in the Core Animation commit
+after the tick, and the painter draws the box's background layers again: a gradient drawn on the CPU costs
+milliseconds. That commit costs more than the tick that caused it.
 
-- **A length in flight is on the device's pixel grid** (`motion_layout::stepped`). An interpolated absolute length
-  is rounded to `1 / scale` pt, so what is under a growing block moves by whole pixels and keeps its size. This
-  departs from CSS by at most half a device pixel, and only while the transition runs. The start and end values
-  are the styles' own, and a percentage is left as it is.
+The grid is `1 / scale` pt of the node's scale: a device pixel on Android, a whole point on iOS, where NitroUI
+creates every node at one pixel per point ([NitroUI](NITRO-UI.md), gap 1).
+
+- **A length in flight is a whole number of grid steps from its end value** (`motion_layout::set_in_flight`). An
+  interpolated length, percentage or `calc()` is laid out at its end value plus their difference rounded to the
+  grid; with a percentage both are resolved against the same containing block at the layout
+  (`Calcs::add_stepped`). So what follows a growing or moving block moves by whole steps and keeps its size. Rounding
+  the distance to the end, not the value, keeps the sum of two values that move the other way with the same timing
+  (one card's margin grows as the next one's shrinks): what follows them stays where it is. This departs from CSS by
+  at most half a step, and only while the transition runs. The start and end values are the styles' own, and a size
+  keyword's value (`calc-size()`) is left as it is.
 - **A text styled by CSS has its measured size wherever it is** (`apply.rs`, after the snapping). A text with a
   `className` gets its measured width and height rounded up to the pixel, not the difference of its rounded
   edges. Where the rule of edges would give a device pixel more, the text's box is that pixel shorter. The glyphs
