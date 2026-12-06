@@ -331,6 +331,32 @@ it('repeating tiles of a third of a row keep their pattern to the last device pi
   expect(results).toEqual(cases.map(([name, , , chrome]) => [name, chrome.map(() => true)]))
 })
 
+it('repeating gradients of many thin periods draw each one, as Chrome: 120 ticks of 1deg around, 150 lines of 1px across (pixels)', async () => {
+  let ticks: unknown
+  let comb: unknown
+  await render(
+    <View>
+      <View className="np-rep-comb" ref={(r: unknown) => { comb = r }} />
+      <View className="np-rep-ticks" ref={(r: unknown) => { ticks = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(ticks).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts gradients/repeating-many-*).
+  const cases: [string, unknown, [number, number][], number[]][] = [
+    ['ticks', ticks, [[181.5, 10.5], [185.5, 10.5], [242.5, 21.5], [246.5, 23.5], [323.5, 88.5], [325.5, 92.5], [349.5, 190.5], [349.5, 194.5], [305.5, 294.5], [302.5, 298.5], [196.5, 349.5], [191.5, 349.5], [86.5, 321.5], [82.5, 319.5], [13.5, 213.5], [12.5, 209.5], [29.5, 101.5], [31.5, 97.5], [120.5, 20.5], [124.5, 19.5], [172.5, 10.5], [177.5, 10.5]],
+      [0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff]],
+    ['lines', comb, [[0.5, 10], [1.5, 10], [2.5, 10], [3.5, 10], [56.5, 10], [57.5, 10], [148.5, 10], [149.5, 10], [262.5, 10], [263.5, 10], [298.5, 10], [299.5, 10]],
+      [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff]],
+  ]
+  const results = cases.map(([name, view, points, chrome]) => {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`many periods ${name} ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    return [name, got.map((c, i) => samePixel(c, chrome[i]!))]
+  })
+  expect(results).toEqual(cases.map(([name, , , chrome]) => [name, chrome.map(() => true)]))
+})
+
 it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
   let one: unknown
   let sides: unknown

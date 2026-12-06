@@ -63,6 +63,9 @@ import com.margelo.nitro.css.paint.TileRun
 import com.margelo.nitro.css.paint.PathSink
 import com.margelo.nitro.css.paint.PiecePaint
 import kotlin.math.ceil
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** Replays [BoxPath]s into an Android path, times a scale (dp to pixels). */
 internal class AndroidPathSink(private val path: Path) : PathSink {
@@ -214,6 +217,9 @@ internal class LayerDraw(
    * between them and leave a seam; the clip to the layer's box keeps its rounded corners smooth.
    */
   private val paint = Paint()
+  /** A repeating conic gradient's wedges in the tile's pixels, each with its color; `null` for another tile. */
+  private val wedges: List<Pair<Path, Int>>? = (plan as? GradientPlan.Wedges)?.let { wedgesOf(it, scale, tileWidth, tileHeight) }
+  private val wedgePaint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.FILL }
   private val drawn: Boolean
   /** Whether this layer blends with the ones under it (the painter isolates the background then). */
   val blends: Boolean
@@ -237,6 +243,7 @@ internal class LayerDraw(
         paint.color = plan.color
         true
       }
+      is GradientPlan.Wedges -> true
       else -> {
         paint.shader = shader(plan, scale)
         true
@@ -280,10 +287,22 @@ internal class LayerDraw(
         when {
           image != null -> image.draw(canvas)
           imageBitmap != null -> canvas.drawBitmap(imageBitmap, null, RectF(0f, 0f, tileWidth, tileHeight), bitmapPaint)
+          wedges != null -> drawWedges(canvas, wedges)
           else -> canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
         }
         canvas.translate(-x, -y)
       }
+    }
+    canvas.restoreToCount(save)
+  }
+
+  /** A tile of wedges: in a layer of its own when it blends, so the wedges blend as one image with what is under them. */
+  private fun drawWedges(canvas: Canvas, wedges: List<Pair<Path, Int>>) {
+    val save = if (blends) canvas.saveLayer(0f, 0f, tileWidth, tileHeight, paint) else canvas.save()
+    canvas.clipRect(0f, 0f, tileWidth, tileHeight)
+    for ((path, color) in wedges) {
+      wedgePaint.color = color
+      canvas.drawPath(path, wedgePaint)
     }
     canvas.restoreToCount(save)
   }
@@ -368,18 +387,83 @@ internal class LayerDraw(
       return out
     }
 
+    /**
+     * The wedges of a repeating conic gradient over a tile of `w` × `h` pixels at `s` pixels per dp: a wedge per run
+     * of one color, a color change in steps of half a degree at most (the colors between as the shader interpolates
+     * them: straight sRGB). A wedge reaches past the corners, and over the start of the next one when that one is
+     * opaque, so no seam shows between them.
+     */
+    fun wedgesOf(plan: GradientPlan.Wedges, s: Float, w: Float, h: Float): List<Pair<Path, Int>> {
+      val cx = (plan.cx * s).toFloat()
+      val cy = (plan.cy * s).toFloat()
+      val reach = listOf(0f to 0f, w to 0f, w to h, 0f to h).maxOf { hypot(it.first - cx, it.second - cy) } + 1f
+      val oval = RectF(cx - reach, cy - reach, cx + reach, cy + reach)
+      val r = plan.ramp
+      // The runs, as [from, to) shares of a turn with a color.
+      val runs = ArrayList<Triple<Double, Double, Int>>()
+      if (r.size == 1) runs.add(Triple(0.0, 1.0, r.colors[0]))
+      for (k in 1 until r.size) {
+        val a = r.positions[k - 1]
+        val span = r.positions[k] - a
+        if (!(span > 1e-12)) continue
+        val ca = r.colors[k - 1]
+        val cz = r.colors[k]
+        if (ca == cz) {
+          runs.add(Triple(a, a + span, ca))
+          continue
+        }
+        val steps = max(ceil(span * 720).toInt(), 1)
+        for (i in 0 until steps) {
+          val t = (i + 0.5) / steps
+          runs.add(Triple(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t)))
+        }
+      }
+      // Up, clockwise: Android's arcs start at 3 o'clock and turn clockwise on the screen.
+      fun angle(p: Double) = (plan.fromDegrees - 90 + 360 * p).toFloat()
+      val overlap = 0.1 / 360
+      val out = ArrayList<Pair<Path, Int>>(runs.size)
+      for ((k, run) in runs.withIndex()) {
+        val (p0, p1, color) = run
+        val next = runs.getOrNull(k + 1)
+        val end = if (next != null && (next.third ushr 24) == 0xFF) p1 + overlap else p1
+        val path = Path()
+        path.moveTo(cx, cy)
+        // An arc of a whole turn or more is taken modulo 360 degrees: in halves.
+        val mid = (p0 + end) / 2
+        path.arcTo(oval, angle(p0), angle(mid) - angle(p0), false)
+        path.arcTo(oval, angle(mid), angle(end) - angle(mid), false)
+        path.close()
+        out.add(path to color)
+      }
+      return out
+    }
+
+    /** The color a share `t` of the way from `a` to `b`, by channel of straight ARGB. */
+    private fun mixArgb(a: Int, b: Int, t: Double): Int {
+      var out = 0
+      for (shift in intArrayOf(24, 16, 8, 0)) {
+        val ca = (a ushr shift) and 0xFF
+        val cb = (b ushr shift) and 0xFF
+        out = out or ((ca + (cb - ca) * t).roundToInt().coerceIn(0, 255) shl shift)
+      }
+      return out
+    }
+
     /** The plan's shader in the tile's pixels. */
     fun shader(plan: GradientPlan, s: Float): Shader? =
       when (plan) {
         is GradientPlan.Linear ->
           LinearGradient(
             (plan.x0 * s).toFloat(), (plan.y0 * s).toFloat(), (plan.x1 * s).toFloat(), (plan.y1 * s).toFloat(), plan.colors,
-            plan.positions, Shader.TileMode.CLAMP,
+            plan.positions, if (plan.repeat) Shader.TileMode.REPEAT else Shader.TileMode.CLAMP,
           )
         is GradientPlan.Radial -> {
           val cx = (plan.cx * s).toFloat()
           val cy = (plan.cy * s).toFloat()
-          val g = RadialGradient(cx, cy, (plan.rx * s).toFloat(), plan.colors, plan.positions, Shader.TileMode.CLAMP)
+          val g = RadialGradient(
+            cx, cy, (plan.rx * s).toFloat(), plan.colors, plan.positions,
+            if (plan.repeat) Shader.TileMode.REPEAT else Shader.TileMode.CLAMP,
+          )
           if (plan.ry != plan.rx) {
             val m = Matrix()
             m.setScale(1f, (plan.ry / plan.rx).toFloat(), cx, cy)

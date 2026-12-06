@@ -267,13 +267,46 @@ class BackgroundsTests {
   }
 
   @Test
-  fun aRepeatingLinearGradientCoversTheTile() = expecting {
+  fun aRepeatingLinearGradientIsOnePeriodTheShaderRepeats() = expecting {
+    // Four periods over the tile: the shader holds one, 0…25 along the line, and repeats it.
     val tile = Frame(0f, 0f, 100f, 10f)
     val stops = listOf(GradientRamp.Stop(0.0, red), GradientRamp.Stop(0.25, blue))
     val plan = GradientPlan.make(Layer(LayerImage.Linear(0f, 0f, 100f, 0f), repeating = true, tile = tile), stops, 100.0, 10.0)
       as? GradientPlan.Linear
-    that(plan != null && plan.x0 == 0.0 && plan.x1 == 100.0) { "${plan?.x0} ${plan?.x1}" }
-    that(plan != null && plan.colors.size == 8)
+    that(plan != null && plan.repeat && plan.x0 == 0.0 && plan.x1 == 25.0) { "${plan?.x0} ${plan?.x1}" }
+    that(plan != null && plan.colors.size == 2)
+  }
+
+  @Test
+  fun aRepeatingRadialGradientIsOnePeriodFromTheCenter() = expecting {
+    // A period of 0.2 of the ray starting at 0.1: the shader's ramp is the period from the center out (0…0.2), its
+    // radius 0.2 of the ray's.
+    val tile = Frame(0f, 0f, 200f, 100f)
+    val stops = listOf(GradientRamp.Stop(0.1, red), GradientRamp.Stop(0.2, red), GradientRamp.Stop(0.2, blue), GradientRamp.Stop(0.3, blue))
+    val plan = GradientPlan.make(Layer(LayerImage.Radial(100f, 50f, 100f, 50f), repeating = true, tile = tile), stops, 200.0, 100.0)
+      as? GradientPlan.Radial
+    that(plan != null && plan.repeat && abs(plan.rx - 20.0) < 1e-9 && abs(plan.ry - 10.0) < 1e-9) { "${plan?.rx} ${plan?.ry}" }
+    // From the center: blue to 0.1 of the ray (the period from −0.1), red to 0.2, where the next period starts.
+    val r = GradientRamp.argb(red)
+    val b = GradientRamp.argb(blue)
+    that(plan != null && plan.colors.toList() == listOf(r, b, b, r, r)) { "${plan?.colors?.map { Integer.toHexString(it) }}" }
+    val expected = listOf(0f, 0f, 0.5f, 0.5f, 1f)
+    that(plan != null && plan.positions.size == expected.size && plan.positions.toList().zip(expected).all { (a, e) -> abs(a - e) < 1e-6f }) {
+      "${plan?.positions?.toList()}"
+    }
+  }
+
+  @Test
+  fun aRepeatingConicGradientIsWedgesOfEveryPeriod() = expecting {
+    // 120 periods of a quarter red, the rest blue: every period's edges, around the whole turn.
+    val tile = Frame(0f, 0f, 200f, 200f)
+    val p = 1.0 / 120
+    val stops = listOf(GradientRamp.Stop(0.0, red), GradientRamp.Stop(p / 4, red), GradientRamp.Stop(p / 4, blue), GradientRamp.Stop(p, blue))
+    val plan = GradientPlan.make(Layer(LayerImage.Conic(100f, 100f, 0f), repeating = true, tile = tile), stops, 200.0, 200.0)
+      as? GradientPlan.Wedges
+    that(plan != null && plan.ramp.positions.first() == 0.0 && abs(plan.ramp.positions.last() - 1.0) < 1e-9)
+    val reds = plan?.ramp?.let { r -> (1 until r.size).count { r.colors[it - 1] == GradientRamp.argb(red) && r.colors[it] == GradientRamp.argb(red) } }
+    that(reds == 120) { "$reds red runs" }
   }
 
   @Test

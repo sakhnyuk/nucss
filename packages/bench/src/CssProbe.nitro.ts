@@ -67,7 +67,7 @@ export declare class CssProbe extends HybridObject {
 
   /**
    * Android: the color the view draws at (`x`, `y`) in dp from its top left, its subviews included, as `0xAARRGGBB`
-   * (the view drawn into a bitmap; iOS: as the screen composites it, `drawHierarchy`); -1 outside it. What nucss's
+   * (the view drawn as the screen draws it, by the GPU, from Android 10; iOS: as the screen composites it, `drawHierarchy`); -1 outside it. What nucss's
    * painted backgrounds, masks and images are checked with
    * where the probe can't read them as values.
    */

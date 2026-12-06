@@ -5,7 +5,9 @@
 // Changes from the Swift:
 // - A tile is a plan for Android's shaders (`LinearGradient`, `RadialGradient` with a local matrix
 //   for an ellipse, `SweepGradient` rotated to CSS's `from` angle) where the Swift makes a
-//   `CAGradientLayer` (`axial`, `radial`, `conic`). Skia's gradients interpolate gamma-encoded sRGB
+//   `CAGradientLayer` (`axial`, `radial`, `conic`). A repeating linear or radial gradient is one
+//   period's shader in `TileMode.REPEAT`, a repeating conic one wedges (`Wedges`): on the GPU a shader
+//   of many stops is drawn from a color table, which loses a period that is thin against them all. Skia's gradients interpolate gamma-encoded sRGB
 //   with straight alpha, as Core Animation does, so the Swift's densification applies unchanged:
 //   between two stops whose interpolation the shader doesn't draw (another space, another alpha, a
 //   color out of sRGB) `GradientRamp.SEGMENTS` steps of CSS's interpolation are inserted.
@@ -22,9 +24,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * Where this platform-independent part reports CSS it draws otherwise than asked: the painter's report (CssPaint.kt sets
@@ -216,14 +216,19 @@ internal sealed class GradientPlan {
   /** One color over the tile (a degenerate gradient). */
   data class Solid(val color: Int) : GradientPlan()
 
-  /** `LinearGradient` from `(x0, y0)` to `(x1, y1)`, clamped. */
+  /** `LinearGradient` from `(x0, y0)` to `(x1, y1)`, clamped, or repeated (`repeat`: the ramp is one period). */
   class Linear(
     val x0: Double, val y0: Double, val x1: Double, val y1: Double, val colors: IntArray, val positions: FloatArray,
+    val repeat: Boolean = false,
   ) : GradientPlan()
 
-  /** `RadialGradient` at `(cx, cy)` of radius `rx`, scaled by `ry / rx` vertically about its center. */
+  /**
+   * `RadialGradient` at `(cx, cy)` of radius `rx`, scaled by `ry / rx` vertically about its center; clamped, or
+   * repeated (`repeat`: the ramp is one period, from the center out).
+   */
   class Radial(
     val cx: Double, val cy: Double, val rx: Double, val ry: Double, val colors: IntArray, val positions: FloatArray,
+    val repeat: Boolean = false,
   ) : GradientPlan()
 
   /**
@@ -232,6 +237,13 @@ internal sealed class GradientPlan {
    */
   class Conic(val cx: Double, val cy: Double, val fromDegrees: Double, val colors: IntArray, val positions: FloatArray) :
     GradientPlan()
+
+  /**
+   * A repeating conic gradient as wedges around `(cx, cy)` from `fromDegrees` clockwise from up (`SweepGradient` has
+   * no tile mode): the ramp over one turn (positions 0…1), every period of it. The painter fills a wedge per run of
+   * one color, and a color change in steps of half a degree at most (the Swift's `DrawnGradient`).
+   */
+  class Wedges(val cx: Double, val cy: Double, val fromDegrees: Double, val ramp: GradientRamp.Ramp) : GradientPlan()
 
   companion object {
     /** The plan of `layer`'s gradient for a tile `w` × `h`, its stops resolved (`stops`). */
@@ -256,8 +268,11 @@ internal sealed class GradientPlan {
           val len2 = dx * dx + dy * dy
           if (!(len2 > 1e-12)) return solidLast()
           if (layer.repeating) {
-            val ts = corners.map { ((it.first - x1) * dx + (it.second - y1) * dy) / len2 }
-            stops = GradientRamp.repeated(stops, ts.min(), ts.max())
+            // One period along the line, from the first stop, repeated by the shader both ways.
+            val first = stops.first().position
+            val last = stops.last().position
+            val ramp = ramp(stops, first, last, space, hue) ?: return solidLast()
+            return Linear(x1 + dx * first, y1 + dy * first, x1 + dx * last, y1 + dy * last, ramp.first, ramp.second, repeat = true)
           }
           var lo = stops.first().position
           var hi = stops.last().position
@@ -278,8 +293,11 @@ internal sealed class GradientPlan {
           val ry = image.ry.toDouble()
           if (!(rx > 1e-9 && ry > 1e-9)) return solidLast()
           if (layer.repeating) {
-            val far = corners.maxOf { sqrt(((it.first - cx) / rx).pow(2) + ((it.second - cy) / ry).pow(2)) }
-            stops = GradientRamp.repeated(stops, 0.0, far)
+            // One period from the center out (the stops again over 0…period, cut there), repeated by the shader.
+            val period = stops.last().position - stops.first().position
+            val one = GradientRamp.clipped(GradientRamp.repeated(stops, 0.0, period), 0.0, period, space, hue)
+            val ramp = ramp(one, 0.0, period, space, hue) ?: return solidLast()
+            return Radial(cx, cy, rx * period, ry * period, ramp.first, ramp.second, repeat = true)
           }
           stops = GradientRamp.clipped(stops, 0.0, Double.MAX_VALUE, space, hue)
           val hi = stops.last().position
@@ -290,6 +308,11 @@ internal sealed class GradientPlan {
         is LayerImage.Conic -> {
           if (layer.repeating) stops = GradientRamp.repeated(stops, 0.0, 1.0)
           stops = GradientRamp.clipped(stops, 0.0, 1.0, space, hue)
+          if (layer.repeating) {
+            val ramp = GradientRamp.densified(GradientRamp.edges(stops), space, hue)
+            if (ramp.size == 0) return solidLast()
+            return Wedges(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), ramp)
+          }
           val ramp = ramp(stops, 0.0, 1.0, space, hue) ?: return solidLast()
           Conic(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), ramp.first, ramp.second)
         }
