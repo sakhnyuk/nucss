@@ -15,7 +15,7 @@ import { componentPages } from './components'
 import { docPages } from './docs'
 import { PageList } from './shell/PageList'
 import { ThemeButton } from './shell/ThemeButton'
-import type { PageEntry } from './shell/registry'
+import { screenOptions, type PageEntry } from './shell/registry'
 import { ThemeProvider } from './theme/ThemeProvider'
 import { ThemeScreen } from './theme/ThemeScreen'
 
@@ -52,7 +52,7 @@ function stackOf(title: string, lead: string, pages: PageEntry[]): ComponentType
       <Stack.Navigator initialRouteName={initial}>
         <Stack.Screen name="List" component={List} options={{ title }} />
         {screens.map((p) => (
-          <Stack.Screen key={p.name} name={p.name} component={p.Screen} options={{ title: p.title, ...p.options }} />
+          <Stack.Screen key={p.name} name={p.name} component={p.Screen} options={screenOptions(p)} />
         ))}
       </Stack.Navigator>
     )
