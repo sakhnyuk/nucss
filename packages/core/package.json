@@ -1,8 +1,15 @@
 {
   "name": "@nucss/core",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0",
   "description": "Real CSS for NitroUI: className on views, a compiled stylesheet, the cascade and CSS layout",
-  "keywords": ["nitro-ui", "css", "react-native", "layout", "cascade", "stylesheet"],
+  "keywords": [
+    "nitro-ui",
+    "css",
+    "react-native",
+    "layout",
+    "cascade",
+    "stylesheet"
+  ],
   "author": "sakhnyuk",
   "license": "MIT",
   "repository": {
@@ -49,7 +56,7 @@
     "!ios/Paint/Tests"
   ],
   "dependencies": {
-    "@nucss/layout": "0.1.0-alpha.0"
+    "@nucss/layout": "0.1.0"
   },
   "peerDependencies": {
     "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",

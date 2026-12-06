@@ -1,8 +1,15 @@
 {
   "name": "@nucss/layout",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0",
   "description": "The layout engine of nucss as a NitroUI layout provider: CSS block, flex and grid layout, prebuilt for iOS and Android",
-  "keywords": ["nitro-ui", "css", "layout", "flexbox", "grid", "taffy"],
+  "keywords": [
+    "nitro-ui",
+    "css",
+    "layout",
+    "flexbox",
+    "grid",
+    "taffy"
+  ],
   "author": "sakhnyuk",
   "license": "MIT",
   "repository": {
