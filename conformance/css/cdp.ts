@@ -20,6 +20,8 @@ export interface PageEnvironment {
   width: number
   height: number
   dark?: boolean
+  /** Device pixels per CSS px (1 if absent): a screenshot then holds that many pixels per CSS px. */
+  scale?: number
   reducedMotion?: boolean
   /** `prefers-contrast: more`. */
   moreContrast?: boolean
@@ -40,7 +42,7 @@ export class Page {
   }
 
   async setEnvironment(env: PageEnvironment): Promise<void> {
-    await this.send('Emulation.setDeviceMetricsOverride', { width: env.width, height: env.height, deviceScaleFactor: 1, mobile: false })
+    await this.send('Emulation.setDeviceMetricsOverride', { width: env.width, height: env.height, deviceScaleFactor: env.scale ?? 1, mobile: false })
     // A phone: the primary pointer is a finger (`pointer: coarse`, `hover: none`), as in the engine's environment.
     await this.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
     await this.send('Emulation.setEmulatedMedia', {
@@ -93,7 +95,7 @@ export class Page {
     return forced.size
   }
 
-  /** A PNG of the page's area `clip` (CSS px at scale 1), as Chrome draws it. */
+  /** A PNG of the page's area `clip` (CSS px), as Chrome draws it: at the page's `scale` device pixels per CSS px. */
   async screenshot(clip: { x: number; y: number; width: number; height: number }): Promise<Uint8Array> {
     const { data } = await this.send<{ data: string }>('Page.captureScreenshot', { format: 'png', clip: { ...clip, scale: 1 }, captureBeyondViewport: true })
     return Uint8Array.from(Buffer.from(data, 'base64'))

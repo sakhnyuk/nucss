@@ -55,3 +55,9 @@
 .np-rep-rays-short { width: 200px; height: 200px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 10deg, rgb(0, 0, 255) 10deg 20deg); }
 .np-rep-rays-frac { width: 200px; height: 200px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 7.5deg, rgb(0, 0, 255) 7.5deg 15deg); }
 .np-rep-frac { width: 40px; height: 10px; background-image: repeating-linear-gradient(to right, rgb(255, 0, 0) 0 2.5px, rgb(0, 0, 255) 2.5px 5px); }
+/* Repeating tiles in a row as Docs → Paint shows them: three squares of 106.67px (336px less two gaps, in thirds) with
+   rounded corners; their last pixels along the right and bottom edges. */
+.np-rep-row { display: flex; flex-direction: row; width: 336px; gap: 8px; }
+.np-rep-cell { flex: 1; aspect-ratio: 1; border-radius: 8px; }
+.np-rep-stripes { background-image: repeating-linear-gradient(-45deg, rgb(255, 0, 0) 0 8px, rgb(0, 0, 255) 8px 16px); }
+.np-rep-wedges { background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 15deg, rgb(0, 0, 255) 15deg 30deg); }

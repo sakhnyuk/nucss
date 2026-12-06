@@ -293,6 +293,44 @@ it('repeating radial and conic gradients draw every period with hard edges, as C
   expect(results).toEqual(cases.map(([name, , chrome]) => [name, chrome.map(() => true)]))
 })
 
+it('repeating tiles of a third of a row keep their pattern to the last device pixel on the right and at the bottom, as Chrome at 3x: stripes and wedges (pixels)', async () => {
+  let stripes: unknown
+  let wedges: unknown
+  await render(
+    <View>
+      <View className="np-rep-row">
+        <View className="np-rep-cell np-rep-stripes" ref={(r: unknown) => { stripes = r }} />
+        <View className="np-rep-cell np-rep-wedges" ref={(r: unknown) => { wedges = r }} />
+        <View className="np-rep-cell" />
+      </View>
+    </View>,
+  )
+  await waitFor(() => expect(wedges).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome's points at 106.5 are in the last device pixel of a cell of 320/3 px at 3 device pixels a px. Here: the
+  // last device pixel of each view's own frame (a frame may be snapped to whole points: 107 or 106), at its start —
+  // iOS's probe reads the pixel that starts at the point, Android's the one the point is in.
+  const scale = read(stripes).pixelScale!
+  const last = (size: number) => (Math.ceil(size * scale - 1e-6) - 1) / scale + 1e-4 / scale
+  const at = (view: unknown, [x, y]: [number, number]): [number, number] => {
+    const [, , w, h] = nativeFrame(read(view))
+    return [x === 106.5 ? last(w) : x, y === 106.5 ? last(h) : y]
+  }
+  // Chrome 158 at 3 device pixels a px, the same CSS (conformance/css/paint-chrome.ts gradients/repeating-tile-edges-*).
+  const cases: [string, unknown, [number, number][], number[]][] = [
+    ['stripes', stripes, [[106.5, 10.5], [106.5, 19.5], [106.5, 30.5], [106.5, 41.5], [106.5, 53.5], [106.5, 64.5], [106.5, 75.5], [106.5, 87.5], [10.5, 106.5], [19.5, 106.5], [30.5, 106.5], [41.5, 106.5], [53.5, 106.5], [64.5, 106.5], [75.5, 106.5], [87.5, 106.5]],
+      [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff]],
+    ['wedges', wedges, [[106.5, 10.5], [106.5, 19.5], [106.5, 28.5], [106.5, 41.5], [106.5, 50.5], [106.5, 59.5], [106.5, 69.5], [106.5, 78.5], [106.5, 87.5], [10.5, 106.5], [19.5, 106.5], [28.5, 106.5], [41.5, 106.5], [50.5, 106.5], [59.5, 106.5], [69.5, 106.5], [78.5, 106.5], [87.5, 106.5]],
+      [0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff]],
+  ]
+  const results = cases.map(([name, view, points, chrome]) => {
+    const got = points.map((p) => probe.sample(view as never, ...at(view, p)) >>> 0)
+    console.log(`tile edges ${name} ${nativeFrame(read(view)).slice(2).join('x')}: ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    return [name, got.map((c, i) => samePixel(c, chrome[i]!))]
+  })
+  expect(results).toEqual(cases.map(([name, , , chrome]) => [name, chrome.map(() => true)]))
+})
+
 it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
   let one: unknown
   let sides: unknown

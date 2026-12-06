@@ -697,3 +697,34 @@ fn a_role_s_name_declared_at_the_root_is_the_author_s_everywhere() {
         assert!(got.contains(&(StyleProp::BackgroundColor, rgba(0x11, 0x22, 0x33))), "{owner}: {got:?}");
     }
 }
+
+#[test]
+fn a_background_tile_fills_the_frame_the_view_was_given() {
+    // Three boxes in thirds of 320px at one pixel a point: laid out 106.67 wide each, given frames
+    // snapped to whole pixels (107, 106, 107). A tile of the layout's size would leave the last
+    // pixel of a 107 frame to the next tile.
+    setup(
+        ".row { display: flex; flex-direction: row; width: 336px; gap: 8px; }\n\
+         .cell { flex: 1; height: 50px; background-image: repeating-linear-gradient(90deg, red 0 8px, blue 8px 16px); }",
+    );
+    let root = NLCreate(1.0);
+    let row = node(VIEW, "row", 9);
+    let cells = [node(VIEW, "cell", 1), node(VIEW, "cell", 2), node(VIEW, "cell", 3)];
+    add(row, &cells);
+    add(root, &[row]);
+    solve(root, 400.0, 100.0);
+    let painted = take();
+    let widths: Vec<f32> = (1..=3)
+        .map(|owner| {
+            let image = of(&painted, owner)
+                .into_iter()
+                .rev()
+                .find(|(p, _)| *p == StyleProp::BackgroundImage);
+            match image {
+                Some((_, StyleValue::Layers(layers))) => layers[0].tile[2],
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(widths, [107.0, 106.0, 107.0]);
+}
