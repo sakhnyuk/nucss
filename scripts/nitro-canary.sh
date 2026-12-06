@@ -22,6 +22,8 @@
 #   m1        the M1 harness (conformance/compare.ts) against the ref's Yoga and Starlight; with a baseline from the
 #             pin (this checkout's conformance/build/results, made on the pin) every provider's frames must equal it
 #   chrome    the Chrome harness (conformance/css): no scenario may differ or fail
+#   package   the package's own JavaScript tests (packages/core/test) against the ref's renderer: props and
+#             attributes through NitroUI's host config, with the native layer stubbed
 #   plugin    the CSS bundler plugin's tests (packages/core/bundler/test) against the ref's bundler and the
 #             Rolldown it pins: full builds through NitroUI's bundle(), hot updates through Rolldown's dev engine
 #             with NitroUI's HMR client; builds the compiler's WebAssembly module first
@@ -44,7 +46,7 @@ while [[ $# -gt 0 ]]; do
     --keep) KEEP=1 ;;
     --android) ANDROID=1 ;;
     --sim) SIM="$2"; shift ;;
-    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
     *) break ;;
   esac
   shift
@@ -207,6 +209,18 @@ if (cd "$COPY" && cargo build -q -p nuc-css -p nuc-paint-dump && cd conformance/
   else row chrome FAIL "$LINE"; fi
 else
   row chrome FAIL "see $LOGS/chrome.log"
+fi
+
+# package
+quiet
+if ok checkout; then
+  if (cd "$COPY/packages/core" && bun test ./test/) > "$LOGS/package.log" 2>&1; then
+    row package pass "$(grep -E '^ *[0-9]+ pass' "$LOGS/package.log" | tr -s ' ' | sed 's/^ //')"
+  else
+    row package FAIL "$(grep -E '^ *[0-9]+ (fail|error)' "$LOGS/package.log" | tr -s ' ' | sed 's/^ //' | paste -sd, -), see $LOGS/package.log"
+  fi
+else
+  row package skipped "needs checkout"
 fi
 
 # plugin
