@@ -187,6 +187,9 @@ extension CssPaint {
                 let dx = x2 - x1, dy = y2 - y1, len2 = dx * dx + dy * dy
                 guard len2 > 1e-12 else { return solid(stops.last!.color) }
                 if layer.repeating {
+                    if let bands = repeatedLinear(stops, from: (x1, y1), along: (dx, dy), corners: corners, space: space, hue: hue, luminance: luminance) {
+                        return bands
+                    }
                     let ts = corners.map { (($0.0 - x1) * dx + ($0.1 - y1) * dy) / len2 }
                     stops = GradientRamp.repeated(stops, over: ts.min()!...ts.max()!)
                 }
@@ -233,6 +236,50 @@ extension CssPaint {
                 return CALayer()
             }
             return g
+        }
+
+        /// A repeating linear gradient as one period's ramp repeated along its line (a `CAReplicatorLayer` turned to the
+        /// line's angle, in a layer that clips to the tile), so each ramp spans one period. Core Animation draws a
+        /// gradient from a ramp of limited resolution: one ramp of every period lost what is thin against its whole length
+        /// (a 1px line every 64px down 960px was missing over the first periods and blurred after). `nil` when the tile
+        /// holds one period or fewer, or more than `limit`: the single ramp then.
+        @MainActor
+        private static func repeatedLinear(_ stops: [GradientRamp.Stop], from start: (Double, Double), along d: (Double, Double),
+                                           corners: [(Double, Double)], space: ColorSpaceCode, hue: HueMethod,
+                                           luminance: Bool, limit: Int = 4_096) -> CALayer? {
+            let length = (d.0 * d.0 + d.1 * d.1).squareRoot()
+            let first = stops.first!.position, period = stops.last!.position - first
+            let periodPx = period * length
+            guard length > 1e-9, periodPx > 1e-6 else { return nil }
+            // u along the line, n across it; the tile's corners in those axes, from the line's start, px.
+            let u = (d.0 / length, d.1 / length), n = (-d.1 / length, d.0 / length)
+            let along = corners.map { ($0.0 - start.0) * u.0 + ($0.1 - start.1) * u.1 }
+            let across = corners.map { ($0.0 - start.0) * n.0 + ($0.1 - start.1) * n.1 }
+            let k0 = ((along.min()! - first * length) / periodPx).rounded(.down)
+            let k1 = ((along.max()! - first * length) / periodPx).rounded(.up)
+            let count = Int(k1 - k0)
+            guard count >= 2, count <= limit else { return nil }
+            let width = across.max()! - across.min()!
+            let band = CAGradientLayer()
+            band.type = .axial
+            band.frame = CGRect(x: 0, y: 0, width: periodPx, height: width)
+            band.startPoint = CGPoint(x: 0, y: 0.5)
+            band.endPoint = CGPoint(x: 1, y: 0.5)
+            fill(band, stops, from: first, to: first + period, space: space, hue: hue, luminance: luminance)
+            let bands = CAReplicatorLayer()
+            bands.instanceCount = count
+            bands.instanceTransform = CATransform3DMakeTranslation(periodPx, 0, 0)
+            bands.anchorPoint = .zero
+            bands.bounds = CGRect(x: 0, y: 0, width: periodPx * Double(count), height: width)
+            // The bands' (0, 0) at the first period's start on the line, at the near side across it; x along u, y along n.
+            let o = first * length + k0 * periodPx, v = across.min()!
+            bands.position = CGPoint(x: start.0 + u.0 * o + n.0 * v, y: start.1 + u.1 * o + n.1 * v)
+            bands.setAffineTransform(CGAffineTransform(a: u.0, b: u.1, c: n.0, d: n.1, tx: 0, ty: 0))
+            bands.addSublayer(band)
+            let tile = CALayer()
+            tile.masksToBounds = true
+            tile.addSublayer(bands)
+            return tile
         }
 
         @MainActor
@@ -409,7 +456,12 @@ extension CssPaint {
                 tile.contentsScale = scale
             } else {
                 tile = GradientTile.make(layer, size: frame.size, traits: traits, luminance: luminance)
-                tile.contentsScale = scale
+                // A repeating gradient's tile holds its bands: each at the screen's scale.
+                var scaled = [tile]
+                while let l = scaled.popLast() {
+                    l.contentsScale = scale
+                    scaled.append(contentsOf: l.sublayers ?? [])
+                }
             }
             tile.frame = frame
             return tile
