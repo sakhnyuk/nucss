@@ -205,7 +205,7 @@ Write a stylesheet, `src/app.css`:
 .title { color: #5b5bd6; font-size: 28px; font-weight: 600; }
 ```
 
-And use it in `src/App.tsx`:
+Use it in `src/App.tsx`:
 
 ```tsx
 import { Text, View } from '@nucss/core'
