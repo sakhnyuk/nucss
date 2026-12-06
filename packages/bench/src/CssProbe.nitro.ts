@@ -127,4 +127,11 @@ export declare class CssProbe extends HybridObject {
    * where it goes as a finger's scroll does (Android: before they are in the window).
    */
   scrollAnimated(view: View, x: number, y: number): boolean
+
+  /**
+   * Gives the view a trait that changes no colour the painter resolves, yet one UIKit counts as changing the appearance
+   * of colours (`UITraitDefinition.affectsColorAppearance`), as a container's own traits are: a navigation
+   * controller's floating bar adds one to a pushed screen once it is in the window. iOS 17 and later; `false` elsewhere.
+   */
+  addColorAppearanceTrait(view: View): boolean
 }

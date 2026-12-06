@@ -74,6 +74,7 @@ namespace margelo::nitro::cssbench {
     swift::Array<double> scrollState(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
     bool scrollTo(const ::NitroUIRenderer::HybridViewSpec_cxx& view, double x, double y, bool beyond);
     bool scrollAnimated(const ::NitroUIRenderer::HybridViewSpec_cxx& view, double x, double y);
+    bool addColorAppearanceTrait(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
     // Constructor
     static ::NitroCssBench::HybridCssProbeSpec_cxx constructor();
 

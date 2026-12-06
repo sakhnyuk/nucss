@@ -168,6 +168,14 @@ namespace margelo::nitro::cssbench {
     return std::move(__result.value());
   }
 
+  bool HybridCssProbeSpecSwift::addColorAppearanceTrait(const ::NitroUIRenderer::HybridViewSpec_cxx& view) {
+    auto __result = _swiftPart.addColorAppearanceTrait(view);
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+    return std::move(__result.value());
+  }
+
   // Constructor
 
   ::NitroCssBench::HybridCssProbeSpec_cxx HybridCssProbeSpecSwift::constructor() {
@@ -197,6 +205,7 @@ namespace margelo::nitro::cssbench {
       clazz.registerHybridMethod("scrollState", &HybridCssProbeSpecSwift::scrollState);
       clazz.registerHybridMethod("scrollTo", &HybridCssProbeSpecSwift::scrollTo);
       clazz.registerHybridMethod("scrollAnimated", &HybridCssProbeSpecSwift::scrollAnimated);
+      clazz.registerHybridMethod("addColorAppearanceTrait", &HybridCssProbeSpecSwift::addColorAppearanceTrait);
       clazz.registerHybridConstructor(&HybridCssProbeSpecSwift::constructor);
     });
     return hybridClass;

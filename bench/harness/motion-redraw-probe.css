@@ -1,0 +1,16 @@
+/* A stack of boxes that overlap by a margin with a percentage (a margin's percentage is of the width), whose height is
+   a fraction of a point (aspect-ratio): opening one moves the boxes after it. */
+.nm-stack { display: flex; flex-direction: column; width: 101px; }
+.nm-card {
+  aspect-ratio: 1.586;
+  background-image: radial-gradient(circle at 20% 30%, rgb(255, 0, 0), transparent 60%), linear-gradient(135deg, rgb(0, 0, 255), rgb(0, 128, 0));
+  transition: margin-top 1200ms linear;
+}
+.nm-card + .nm-card { margin-top: calc(10px - 50%); }
+.nm-card.nm-open + .nm-card { margin-top: 7px; }
+/* Two margins moving the other way at once, with the same timing: what follows them stays where it is. */
+.nm-card.nm-open-2 + .nm-card { margin-top: 7px; }
+/* A background of many bands under a transform transition, for a box whose traits change between its first drawing
+   and the transition's end. */
+.nm-traits { width: 60px; height: 40px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, rgb(0, 0, 255) 1deg 2deg); transition: transform 100ms linear; }
+.nm-traits-on { transform: rotate(5deg); }

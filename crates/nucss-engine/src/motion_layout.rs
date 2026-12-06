@@ -218,14 +218,9 @@ fn set(s: &mut Style, prop: StyleProp, v: &StyleValue, calcs: &mut Calcs) {
     let raw = match interp::linear(v) {
         Some((pt, 0.0)) => CompactLength::length(floor(pt)),
         Some((0.0, fraction)) => CompactLength::percent(floor(fraction)),
-        linear => {
-            let expr = match (linear, v) {
-                (Some((pt, fraction)), _) => CalcExpr::Linear(pt, fraction),
-                (None, StyleValue::Numbers(e)) => match decode(e) {
-                    Some((expr, [])) => expr,
-                    _ => return,
-                },
-                _ => return,
+        _ => {
+            let Some(expr) = expression(v) else {
+                return;
             };
             // The used value of a property that takes no negative value is 0 at least.
             let expr = if signed(prop) {
@@ -236,6 +231,80 @@ fn set(s: &mut Style, prop: StyleProp, v: &StyleValue, calcs: &mut Calcs) {
             CompactLength::calc(calcs.add(expr))
         }
     };
+    assign(s, prop, raw);
+}
+
+/// A length, a percentage or a `calc()` in the forms of `css_motion::interp` as an expression.
+fn expression(v: &StyleValue) -> Option<CalcExpr> {
+    match (interp::linear(v), v) {
+        (Some((pt, fraction)), _) => Some(CalcExpr::Linear(pt, fraction)),
+        (None, StyleValue::Numbers(e)) => match decode(e) {
+            Some((expr, [])) => Some(expr),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Sets a layout property of a style to a value in flight toward `end`, laid out a whole number
+/// of grid steps (`1 / scale` pt; `scale` 0: no grid) from `end`'s value. Between two lengths, or
+/// two values of the same percentage, the difference is known now; otherwise the value is a
+/// `calc()` that [`Calcs::add_stepped`] rounds against its end at layout. A value that reads a
+/// size keyword (`calc-size()`) is set as it is: its end moves with the content it measures.
+fn set_in_flight(
+    s: &mut Style,
+    prop: StyleProp,
+    v: &StyleValue,
+    end: &StyleValue,
+    scale: f32,
+    calcs: &mut Calcs,
+) {
+    if scale <= 0.0 {
+        set(s, prop, v, calcs);
+        return;
+    }
+    if let (Some((pt, fraction)), Some((end_pt, end_fraction))) =
+        (interp::linear(v), interp::linear(end))
+        && fraction == end_fraction
+    {
+        let (pt, end_pt, k) = (f64::from(pt), f64::from(end_pt), f64::from(scale));
+        let stepped = end_pt + ((pt - end_pt) * k).round() / k;
+        set(
+            s,
+            prop,
+            &interp::from_linear(stepped as f32, fraction),
+            calcs,
+        );
+        return;
+    }
+    let (Some(expr), Some(end)) = (expression(v), expression(end)) else {
+        set(s, prop, v, calcs);
+        return;
+    };
+    if expr.size_basis().is_some() || end.size_basis().is_some() {
+        set(s, prop, v, calcs);
+        return;
+    }
+    let (expr, end, min) = if signed(prop) {
+        (expr, end, f32::NEG_INFINITY)
+    } else {
+        let zero = || CalcExpr::Linear(0.0, 0.0);
+        (
+            CalcExpr::Max(vec![expr, zero()]),
+            CalcExpr::Max(vec![end, zero()]),
+            0.0,
+        )
+    };
+    assign(
+        s,
+        prop,
+        CompactLength::calc(calcs.add_stepped(expr, end, scale, min)),
+    );
+}
+
+/// Writes a length, a percentage or a `calc()` into the field of a layout property.
+fn assign(s: &mut Style, prop: StyleProp, raw: CompactLength) {
+    use StyleProp as P;
     // SAFETY: `raw` is a length, a percentage or a `calc()`, which each of the three types
     // takes (it is never `auto` or a keyword).
     let (dim, lpa, lp) = unsafe {
@@ -459,13 +528,16 @@ enum Side<'a> {
 /// `target` with every transitioning layout property where it is at `now`, and over them the
 /// layout properties its keyframe animations animate.
 ///
-/// A length in flight is put on the device's pixel grid (`scale` pixels per pt; 0: no grid). The
-/// frames are snapped against their absolute position (`apply::snap`, Yoga's rule), so a block
-/// that grows by a fraction of a pixel changes the size of what is under it by a pixel here and
-/// there, at every frame; by whole pixels, what is under it only moves. This departs from CSS by
-/// at most half a device pixel, only while the value is between two styles or two key frames:
-/// the value before a transition's first frame, its end value and a key frame's own value are
-/// exact. A percentage is left as it is.
+/// A length in flight is laid out a whole number of grid steps from its end value (`scale`
+/// pixels per pt; 0: no grid), percentages and `calc()` included ([`set_in_flight`]). The frames
+/// are snapped against their absolute position (`apply::snap`, Yoga's rule), so a block that
+/// grows or moves by a fraction of a step changes the size of what follows it by a step here and
+/// there, at every frame: for a host, a resize that draws its paint again. By whole steps, what
+/// follows only moves. Rounding the distance to the end, not the value itself, keeps the sum of
+/// two values in flight with the same timing (one grows as the other shrinks): what follows them
+/// stays. This departs from CSS by at most half a step, only while the value is between two
+/// styles or two key frames: the value before a transition's first frame, its end value and a
+/// key frame's own value are exact. A value that reads a size keyword is left as it is.
 ///
 /// A value between a length and a percentage is a `calc()` of the node's own, kept with its
 /// motion state: those of the style it had until now are released here, after the new ones
@@ -484,7 +556,7 @@ fn stepped(
             && let Some(v) = r.current(now)
         {
             if r.progress(now) > 0.0 {
-                set(&mut style, r.prop, &on_grid(v, scale), calcs);
+                set_in_flight(&mut style, r.prop, &v, &r.to, scale, calcs);
             } else {
                 set(&mut style, r.prop, &v, calcs);
             }
@@ -566,11 +638,13 @@ fn stepped(
                 let (from, to) = (side(a), side(b));
                 let between = a != b && share != 0.0 && share != 1.0;
                 let mixed = match (value(&from), value(&to)) {
-                    (Some(x), Some(y)) if between => interp::layout_mix(&x, &y, share),
+                    (Some(x), Some(y)) if between => {
+                        interp::layout_mix(&x, &y, share).map(|v| (v, y))
+                    }
                     _ => None,
                 };
-                if let Some(v) = mixed {
-                    set(&mut style, track.style, &on_grid(v, scale), calcs);
+                if let Some((v, end)) = mixed {
+                    set_in_flight(&mut style, track.style, &v, &end, scale, calcs);
                     continue;
                 }
                 // At a key frame, or between values that don't interpolate: one of the two,
@@ -598,21 +672,6 @@ fn stepped(
         frames,
         wake,
         overrides_changed,
-    }
-}
-
-/// A length in pt on the grid of `scale` pixels per pt; anything else (a percentage, a
-/// `calc()` with one, a number) as it is.
-fn on_grid(v: StyleValue, scale: f32) -> StyleValue {
-    if scale <= 0.0 {
-        return v;
-    }
-    match interp::linear(&v) {
-        Some((pt, 0.0)) => interp::from_linear(
-            (f64::from(pt) * f64::from(scale)).round() as f32 / scale,
-            0.0,
-        ),
-        _ => v,
     }
 }
 
@@ -666,22 +725,71 @@ mod tests {
         interp::from_linear(n, 0.0)
     }
 
+    /// The used value of `prop` in `s`, of a basis of `basis` pt.
+    fn used(s: &Style, prop: StyleProp, calcs: &Calcs, basis: f32) -> f32 {
+        let Raw::Length(raw) = raw(s, prop) else {
+            panic!("not a length")
+        };
+        match raw.tag() {
+            CompactLength::LENGTH_TAG => raw.value(),
+            CompactLength::PERCENT_TAG => raw.value() * basis,
+            _ => calcs.resolve(raw.calc_value(), basis),
+        }
+    }
+
     #[test]
-    fn a_length_in_flight_is_on_the_pixel_grid() {
-        assert_eq!(on_grid(pt(133.4665), 1.0), pt(133.0));
-        assert_eq!(on_grid(pt(133.4665), 2.0), pt(133.5));
-        assert_eq!(on_grid(pt(133.4665), 3.0), pt(400.0 / 3.0));
-        assert_eq!(on_grid(pt(-0.3), 2.0), pt(-0.5));
-        // No grid (a host that doesn't snap), and what isn't a length in pt.
-        assert_eq!(on_grid(pt(133.4665), 0.0), pt(133.4665));
-        let percent = interp::from_linear(0.0, 0.3333);
-        assert_eq!(on_grid(percent.clone(), 3.0), percent);
-        let mixed = interp::from_linear(10.2, 0.3333);
-        assert_eq!(on_grid(mixed.clone(), 3.0), mixed);
+    fn a_length_in_flight_is_a_whole_number_of_steps_from_its_end() {
+        use StyleProp as P;
+        let mut calcs = Calcs::default();
+        let mut s = Style::default();
+        let mut flight = |v: StyleValue, end: StyleValue, scale: f32, calcs: &mut Calcs| {
+            set_in_flight(&mut s, P::MarginTop, &v, &end, scale, calcs);
+            used(&s, P::MarginTop, calcs, 300.0)
+        };
+        // An end on the grid: the value is on it too.
+        assert_eq!(flight(pt(133.4665), pt(20.0), 1.0, &mut calcs), 133.0);
+        assert_eq!(flight(pt(133.4665), pt(20.0), 2.0, &mut calcs), 133.5);
         assert_eq!(
-            on_grid(StyleValue::Number(0.25), 3.0),
-            StyleValue::Number(0.25)
+            flight(pt(133.4665), pt(20.0), 3.0, &mut calcs),
+            (20.0 + 340.0 / 3.0) as f32
         );
+        assert_eq!(flight(pt(-0.3), pt(0.0), 2.0, &mut calcs), -0.5);
+        // An end off the grid: whole steps from it.
+        assert_eq!(flight(pt(133.4665), pt(20.2), 1.0, &mut calcs), 133.2);
+        // No grid (a host that doesn't snap).
+        assert_eq!(flight(pt(133.4665), pt(20.0), 0.0, &mut calcs), 133.4665);
+        // A length toward a percentage, resolved against the same basis (300 pt): 110.19 toward 30.
+        let mixed = interp::from_linear(10.2, 0.3333);
+        assert_eq!(
+            flight(mixed, interp::from_linear(0.0, 0.1), 1.0, &mut calcs),
+            110.0
+        );
+        // The same percentage at both ends, lengths apart: known without the basis.
+        let v = interp::from_linear(10.4, 0.5);
+        assert_eq!(
+            flight(v, interp::from_linear(4.0, 0.5), 1.0, &mut calcs),
+            160.0
+        );
+        // A property that takes no negative value stays at 0 at least.
+        set_in_flight(
+            &mut s,
+            P::PaddingTop,
+            &interp::from_linear(0.2, 0.0),
+            &interp::from_linear(-0.0, 0.1),
+            1.0,
+            &mut calcs,
+        );
+        assert!(used(&s, P::PaddingTop, &calcs, 3.0) >= 0.0);
+        // A number (flex-grow) is not a length.
+        set_in_flight(
+            &mut s,
+            P::FlexGrow,
+            &StyleValue::Number(0.25),
+            &StyleValue::Number(1.0),
+            3.0,
+            &mut calcs,
+        );
+        assert_eq!(s.flex_grow, 0.25);
     }
 }
 

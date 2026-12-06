@@ -47,6 +47,7 @@ namespace margelo::nitro::cssbench {
       clazz.registerHybridMethod("scrollState", &JHybridCssProbeSpec::scrollState);
       clazz.registerHybridMethod("scrollTo", &JHybridCssProbeSpec::scrollTo);
       clazz.registerHybridMethod("scrollAnimated", &JHybridCssProbeSpec::scrollAnimated);
+      clazz.registerHybridMethod("addColorAppearanceTrait", &JHybridCssProbeSpec::addColorAppearanceTrait);
       clazz.registerHybridConstructor(&JHybridCssProbeSpec::constructor);
     });
     return hybridClass;
@@ -170,6 +171,11 @@ namespace margelo::nitro::cssbench {
   jboolean JHybridCssProbeSpec::scrollAnimated(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y) {
     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jboolean(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */, jdouble /* x */, jdouble /* y */)>("scrollAnimated");
     auto __result = __method(_javaPart, CxxPart::getClass(), view, x, y);
+    return __result;
+  }
+  jboolean JHybridCssProbeSpec::addColorAppearanceTrait(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view) {
+    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jboolean(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */)>("addColorAppearanceTrait");
+    auto __result = __method(_javaPart, CxxPart::getClass(), view);
     return __result;
   }
 

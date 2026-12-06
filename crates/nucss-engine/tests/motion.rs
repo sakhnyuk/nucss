@@ -1289,8 +1289,12 @@ fn a_length_and_a_percentage_interpolate_as_a_calc() {
     solve(root);
     assert_eq!(size_of(1).0, 100.0);
     nuc_motion_tick(200.25);
-    // calc(75px + 12.5%) is 112.5 pt, a frame of 113 at one pixel per pt.
-    assert_eq!(size_of(1).0, (75.0f32 + 0.125 * 300.0).round());
+    // calc(75px + 12.5%) is 112.5 pt, 37.5 pt short of its end (50 % = 150 pt): laid out a whole
+    // number of points from the end at one pixel per pt, 150 − 38.
+    assert_eq!(
+        size_of(1).0,
+        150.0 - (150.0f32 - (75.0 + 0.125 * 300.0)).round()
+    );
     nuc_motion_tick(200.5);
     assert_eq!(size_of(1).0, 50.0 + 0.25 * 300.0);
     // The percentage is of the containing block as it is at each layout, not as it was when
@@ -1369,7 +1373,11 @@ fn a_mixed_value_in_flight_reverses_and_retargets() {
     solve(root);
     assert_eq!(size_of(1).0, 125.0);
     nuc_motion_tick(211.0);
-    assert_eq!(size_of(1).0, (125.0f32 + 0.125 * 300.0).round());
+    // calc(125px + 12.5%), 162.5 pt: a whole number of points from 200, 200 − 38.
+    assert_eq!(
+        size_of(1).0,
+        200.0 - (200.0f32 - (125.0 + 0.125 * 300.0)).round()
+    );
     nuc_motion_tick(211.5);
     assert_eq!(size_of(1).0, 200.0);
 }
@@ -1495,6 +1503,104 @@ fn what_is_under_a_growing_block_moves_and_keeps_its_size() {
         nuc_set_animator(None, None, None, None);
         let (_, plain) = pushed(scale);
         assert_eq!(end, plain, "at scale {scale}");
+    }
+}
+
+/// Boxes of a height that is a fraction of a point overlapping by a margin with a percentage (of
+/// the column's 200 pt): `.open` moves the card after it down, `.open2` the one after the second.
+const OVERLAP: &str = ".col { display: flex; flex-direction: column; width: 200px; } \
+                       .k { height: 63.68px; transition: margin-top 1s linear; } \
+                       .k + .k { margin-top: calc(10px - 50%); } \
+                       .k.open + .k, .k.open2 + .k { margin-top: 7px; }";
+
+/// A column of four cards (owners 1..=4) at `scale`, after `first` is given to the first card's
+/// class and laid out.
+fn overlapping(scale: f32, first: &str) -> (*mut Node, Vec<*mut Node>) {
+    FRAMES.with(|f| f.borrow_mut().clear());
+    let root = NLCreate(scale);
+    let col = node_at("col", 9, scale);
+    add(root, &[col]);
+    let cards: Vec<*mut Node> = (1..5)
+        .map(|o| node_at(if o == 1 { first } else { "k" }, o, scale))
+        .collect();
+    add(col, &cards);
+    solve(root);
+    (root, cards)
+}
+
+/// The frames given to `owners` from the `start`th delivery on, in order.
+fn frames_since(start: usize, owners: std::ops::RangeInclusive<usize>) -> Sizes {
+    FRAMES.with(|f| {
+        f.borrow()[start..]
+            .iter()
+            .filter(|(o, _, _)| owners.contains(o))
+            .map(|(_, w, h)| (*w, *h))
+            .collect()
+    })
+}
+
+#[test]
+fn what_follows_a_margin_with_a_percentage_in_flight_moves_and_keeps_its_size() {
+    for scale in [1.0, 2.0, 3.0] {
+        setup(OVERLAP);
+        let (root, cards) = overlapping(scale, "k");
+        at(200.0);
+        set_class(cards[0], "k open");
+        solve(root);
+        let start = FRAMES.with(|f| f.borrow().len());
+        for i in 1..30 {
+            nuc_motion_tick(200.0 + f64::from(i) * 0.0331);
+        }
+        // The second card's margin goes from -90 pt to 7 pt; it and the cards after it only move.
+        // Snapped against their absolute positions, a move by a fraction of a step would give a
+        // card of 63.68 pt one step more or less here and there: for a host, a resize that draws
+        // its paint again. Its margin in flight is a whole number of steps from its end, so the
+        // cards keep one size through the frames (it may differ from the size at rest once, at the
+        // first frame, where the exact start gives way to the steps).
+        let in_flight = frames_since(start, 2..=4);
+        assert!(!in_flight.is_empty(), "the cards moved");
+        // Each card keeps one size through the frames.
+        for owner in 2..5usize {
+            let mut own: Vec<f32> = FRAMES.with(|f| {
+                f.borrow()[start..]
+                    .iter()
+                    .filter(|(o, _, _)| *o == owner)
+                    .map(|(_, _, h)| *h)
+                    .collect()
+            });
+            own.dedup();
+            own.sort_by(f32::total_cmp);
+            own.dedup();
+            assert!(
+                own.len() <= 1,
+                "at scale {scale}: card {owner} had the heights {own:?}"
+            );
+        }
+        nuc_motion_tick(201.5);
+    }
+}
+
+#[test]
+fn what_follows_two_margins_moving_the_other_way_at_once_stays() {
+    for scale in [1.0, 2.0, 3.0] {
+        setup(OVERLAP);
+        let (root, cards) = overlapping(scale, "k open");
+        at(200.0);
+        // The second card's margin goes back to -90 pt as the third card's goes to 7 pt, with the
+        // same timing: their sum stays, and so does the fourth card.
+        set_class(cards[0], "k");
+        set_class(cards[1], "k open2");
+        solve(root);
+        let start = FRAMES.with(|f| f.borrow().len());
+        for i in 1..30 {
+            nuc_motion_tick(200.0 + f64::from(i) * 0.0331);
+        }
+        nuc_motion_tick(201.5);
+        assert_eq!(
+            frames_since(start, 4..=4),
+            [],
+            "at scale {scale}: the fourth card was given frames"
+        );
     }
 }
 
