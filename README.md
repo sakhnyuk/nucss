@@ -239,6 +239,9 @@ bun add @nucss/tailwind tailwindcss@4.3.5
   `npm run start`. With Tailwind: `npm install --save-exact @nucss/tailwind tailwindcss@4.3.5`; without
   `--save-exact`, npm writes `^4.3.5` and a later update can leave the one version the plugin accepts. NitroUI's own
   tools run in Bun under either.
+- `i` builds for a booted iPhone simulator, or boots one; `a` builds for the first device `adb devices` lists. To
+  choose the device, leave the dev server running and build from another terminal:
+  `bun run nitro-ui ios --device <simulator UDID>` or `bun run nitro-ui android --device <adb serial>`.
 - A build that stops says what to change: [troubleshooting](docs/TROUBLESHOOTING.md#the-app-does-not-build).
 
 Next: [getting started](docs/GETTING-STARTED.md).

@@ -46,6 +46,18 @@ First look for a warning in the dev server's terminal.
 | npm refuses to install: a peer dependency on `nitro-ui-renderer` | The app is on another NitroUI minor version than nucss is built for ([install](../README.md#install)) |
 | `The CSS layout engine has no prebuilt library for …` | The device's ABI is not `arm64-v8a` or `x86_64` |
 
+## The app opens on another device
+
+The dev server's `i` and `a` choose the device themselves, by NitroUI's rules:
+
+- `i` takes a booted simulator whose name starts with "iPhone"; with none booted it boots the first such simulator
+  Xcode lists. A simulator under another name is not chosen.
+- `a` takes the first device `adb devices` lists, a phone, a tablet or an emulator.
+
+To build for one device, leave the dev server running and name it from another terminal:
+`bun run nitro-ui ios --device <simulator UDID>` (`xcrun simctl list devices`) or
+`bun run nitro-ui android --device <adb serial>` (`adb devices`).
+
 ## Reporting
 
 [Open an issue](https://github.com/sakhnyuk/nucss/issues/new/choose) with the CSS, the component, the platform and OS
