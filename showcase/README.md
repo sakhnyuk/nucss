@@ -32,14 +32,19 @@ xcodebuild -project showcase/ios/NitroUI.xcodeproj -scheme NitroUI -configuratio
   ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
 ```
 
-**As an app author installs it.** Neither nucss nor a NitroUI release with `bundler.plugins` is on npm. To install
-what `showcase/package.json` lists from npm tarballs, through a registry on localhost and with no link into the
-checkout:
+**As an app author installs it.** `showcase/package.json` lists what an app installs, at the released versions:
+
+```sh
+cd showcase
+bun install --no-save                      # nucss and NitroUI from npm; no link into the checkout
+bun run nitro-ui prepare
+```
+
+The same with nucss from this checkout's tarballs, through a registry on localhost, and NitroUI from npm:
 
 ```sh
 scripts/release/pack.sh --publishable --out dist/npm         # nucss's three packages, every binary built from scratch
-scripts/clean-install/nitro-pack.sh dist/nitro               # NitroUI at the pinned commit, as 0.4.0
-scripts/showcase-setup.sh --packages dist/npm dist/nitro     # bun install from the tarballs
+scripts/showcase-setup.sh --packages dist/npm                # bun install from the tarballs
 ```
 
 ## What is in it

@@ -382,7 +382,9 @@ if [[ $IOS == 1 && $GENERIC == 1 ]]; then
   run build-ios-generic "${NITRO_CLI[@]}" ios --build-only
 fi
 echo
-summary="$PM, NitroUI $NITRO_VERSION from $NITRO, ours $VERSION from $FROM, variant $VARIANT, platform $PLATFORM$([[ $RELEASE == 1 ]] && echo ', Debug and Release' || echo ', Debug')$([[ $MISTAKES == 1 ]] && echo ', mistakes')"
+summary="$PM, NitroUI $NITRO_VERSION from $NITRO, ours $VERSION from $FROM, variant $VARIANT, platform $PLATFORM"
+[[ $PLATFORM == none ]] || { [[ $RELEASE == 1 ]] && summary+=", Debug and Release" || summary+=", Debug"; }
+[[ $MISTAKES == 0 ]] || summary+=", mistakes"
 if [[ $status == 0 ]]; then echo "clean-install: PASS ($summary)"; else echo "clean-install: FAIL ($summary)"; fi
 [[ $KEEP == 1 ]] && cat "$COMMANDS"
 exit "$status"

@@ -4,7 +4,8 @@ nucss runs CSS in [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and
 put `className` on views. A native engine runs the cascade, selectors, custom properties and block, flex and grid
 layout, and paints the result. The CSS is executed as written, not translated into style objects.
 
-Alpha. What works: [CSS support](docs/CSS-SUPPORT.md). What does not yet: the [roadmap](ROADMAP.md).
+The packages are `0.x`: APIs and behavior may change between minor versions. What works: [CSS support](docs/CSS-SUPPORT.md).
+What does not yet: the [roadmap](ROADMAP.md).
 
 <p>
   <img src="docs/screens/showcase-weather.png" width="30%" alt="A weather screen, light: a blue sky of gradients with a sun and a cloud over the temperature, a row of hours and the ten-day forecast's temperature bars">
@@ -101,7 +102,8 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 - **CSS is compiled at build time:** a mistake is a build error with its file and line.
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
 
-Running the same CSS on the web is a goal, not part of the alpha. [Architecture](docs/internals/ARCHITECTURE.md).
+Running the same CSS on the web is a goal; nucss runs on iOS and Android.
+[Architecture](docs/internals/ARCHITECTURE.md).
 
 ## A whole component
 
@@ -176,46 +178,75 @@ the system in light appearance, from the render to the layout effect.
 
 ## Install
 
-You need an app on a NitroUI release that has bundler plugins, iOS 16.0 or Android API 26 and up, and Bun or npm.
-No Rust toolchain: the CSS compiler ships as WebAssembly and the engine prebuilt.
+You need what a [NitroUI app](https://github.com/margelo/nitro-ui/blob/main/packages/create-nitro-ui/README.md)
+needs: Bun, Xcode for iOS, a JDK and the Android SDK with `adb` on `PATH` for Android. nucss is built for NitroUI
+`0.4`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain: the CSS compiler ships as WebAssembly and
+the engine prebuilt.
 
-A new app (`<nitro-ui-version>` stands for that NitroUI release, which is not on npm yet):
+A new app:
 
 ```sh
-bunx create-nitro-ui@<nitro-ui-version> MyApp --no-install
+bunx create-nitro-ui@0.4.0 MyApp --no-install
 cd MyApp
-bun install
-bun add @nucss/core@0.1.0-alpha.0
+bun add @nucss/core @nucss/layout
 ```
 
-In `app.json`:
+In `app.json`, select the layout engine and add the bundler plugin:
 
 ```json
 "layoutEngine": "@nucss/layout",
 "bundler": { "plugins": ["@nucss/core/bundler"] }
 ```
 
+Write a stylesheet, `src/app.css`:
+
+```css
+.screen { padding: calc(env(safe-area-inset-top) + 24px) 24px; }
+.title { color: #5b5bd6; font-size: 28px; font-weight: 600; }
+```
+
+And use it in `src/App.tsx`:
+
+```tsx
+import { Text, View } from '@nucss/core'
+import './app.css'
+
+export function App() {
+  return (
+    <View className="screen">
+      <Text className="title">Hello, CSS</Text>
+    </View>
+  )
+}
+```
+
 ```sh
 bun run nitro-ui prepare
-bun run nitro-ui ios        # or: bun run nitro-ui android
+bun run start               # then press i for an iOS simulator, a for Android
 ```
 
-With Tailwind CSS 4, install these instead, and list `"@nucss/tailwind/bundler"` as the plugin:
+Save `src/app.css` with another color: the running app changes without a reload.
+
+An app that is already on NitroUI `0.4` starts at `bun add`.
+
+With Tailwind CSS 4, add its package and list `"@nucss/tailwind/bundler"` as the plugin in place of
+`"@nucss/core/bundler"` ([setup](packages/tailwind/README.md)):
 
 ```sh
-bun add @nucss/core@0.1.0-alpha.0 @nucss/tailwind@0.1.0-alpha.0 tailwindcss@4.3.5
+bun add @nucss/tailwind tailwindcss@4.3.5
 ```
 
-- npm: `npm install --save-exact …` and `npx nitro-ui prepare`. Without `--save-exact`, npm writes `^4.3.5` for
-  Tailwind and the plugin refuses mixed versions.
-- pnpm, Bun's isolated linker, a workspace: also add `@nucss/layout` to the app's own dependencies.
-- Android: `adb` must be on `PATH`.
+- npm as the package manager: `npm install @nucss/core @nucss/layout`, then `npx nitro-ui prepare` and
+  `npm run start`. With Tailwind: `npm install --save-exact @nucss/tailwind tailwindcss@4.3.5`; without
+  `--save-exact`, npm writes `^4.3.5` and a later update can leave the one version the plugin accepts. NitroUI's own
+  tools run in Bun under either.
+- A build that stops says what to change: [troubleshooting](docs/TROUBLESHOOTING.md#the-app-does-not-build).
 
 Next: [getting started](docs/GETTING-STARTED.md).
 
 ## Status
 
-Alpha: APIs and behavior may change between releases.
+The packages are `0.x`: APIs and behavior may change between minor versions.
 
 - Valid CSS that is not supported is dropped with a warning in the dev server's terminal. Text that is not CSS is a
   build error.

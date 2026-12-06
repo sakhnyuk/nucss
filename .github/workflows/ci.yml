@@ -162,6 +162,8 @@ jobs:
       # Every Rust test on the Mac, the motion vectors too (scripts/ci/rust.sh leaves that one out on Linux).
       - run: scripts/ci/rust.sh
       - run: scripts/ci/pack.sh
+      # The tarballs installed as an app author installs them, with NitroUI from npm: install, prepare, type check.
+      - run: scripts/ci/install.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npm-tarballs

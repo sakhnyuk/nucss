@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packs NitroUI's own packages at scripts/nitro-pin into npm tarballs, as its release does (`bun scripts/release.ts`
-# without --publish), for scripts/clean-install.sh. Needed only while no NitroUI release on npm has what we use
-# (`bundler.plugins`, #927): then the clean install takes NitroUI from npm (--nitro npm).
+# without --publish), for scripts/clean-install.sh --nitro pin and scripts/showcase-setup.sh --packages: an app
+# installed against a pin that is not a NitroUI release. For a pin that is one, both take NitroUI from npm.
 #
 #   scripts/clean-install/nitro-pack.sh <out dir> [work dir]
 #

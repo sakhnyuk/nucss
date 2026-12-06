@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports and requests for CSS help the most during the alpha:
+Bug reports and requests for CSS help the most:
 [open an issue](https://github.com/sakhnyuk/nucss/issues/new/choose).
 
 ## Rules for a change

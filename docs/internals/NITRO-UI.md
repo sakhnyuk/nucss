@@ -36,8 +36,11 @@ Two of these have no compile-time check:
   probe view in the window; on Android it wraps the `Window.Callback` and the background drawable.
 - **Generated code.** `packages/core/nitrogen/` matches the `nitro-core` / `nitrogen` version in NitroUI's catalog.
   When that version changes, generate it again: `bun run specs` in `packages/core`.
-- **The app template.** `bench/` and `showcase/` are made from `create-nitro-ui`'s template. NitroUI's packages reach
-  them as links into the pinned checkout (`scripts/bench-setup.sh`, `scripts/showcase-setup.sh`).
+- **The app template.** `bench/` and `showcase/` are made from `create-nitro-ui`'s template. For work in this
+  repository, NitroUI's packages and React reach them as links into the pinned checkout (`scripts/bench-setup.sh`,
+  `scripts/showcase-setup.sh`): nucss's packages are links too, and a linked package resolves `react` and
+  `nitro-ui-renderer` from its own folder, so one copy of each needs one place. An app made by the README's
+  commands takes NitroUI from npm; `scripts/clean-install.sh` builds that app.
 
 ### What breaks without a build error
 
@@ -138,11 +141,17 @@ read it.
 The range says what nucss is built against; the pin says what it is tested against. While the pin is a `main` commit
 between two releases, the ranges are those of the earlier release: NitroUI's packages keep its version number.
 
-This command writes the three NitroUI ranges as `~` ranges and the exact `nitro-core`:
+This command writes the three NitroUI ranges as `~` ranges and the exact `nitro-core`, and the same NitroUI version
+into `showcase/package.json` and `scripts/clean-install/nitro-pack.sh`:
 
 ```sh
 bun scripts/release/set-version.ts --nitro <version> --nitro-core <the nitro-core that release pins>
 ```
+
+`bun scripts/release/set-version.ts --check` (CI's licences job) fails when these places disagree, or when the
+pinned checkout is another NitroUI version than the ranges name. A release tag also needs the pin to be the commit
+of NitroUI's tag `v<version>` (`scripts/ci/release-tag.sh`): nucss is released against a NitroUI release, and an
+app gets that release from npm.
 
 ## Updating the pin
 

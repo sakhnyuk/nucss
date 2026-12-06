@@ -2,8 +2,10 @@
 // Checks the repository's pages:
 //   1. every relative Markdown link, and every link to this repository's files on GitHub, has its file and anchor;
 //   2. every `docs/….md` named anywhere in a tracked file (code comments too) exists;
-//   3. the public pages hold no placeholder and no path of one machine.
-//
+//   3. the public pages hold no placeholder and no path of one machine;
+//   4. a version written beside a package's name in a public page (`bun add tailwindcss@4.3.5`,
+//      `create-nitro-ui@0.4.0`) is the one the packages declare, and no public page speaks of a pre-release (an
+//      "alpha" stage, a `@beta` tag, a `1.0.0-rc.1`) while the packages' version is a release.
 //
 // A placeholder still waiting for its numbers, pictures or a release's version (`TODO(docs)`, `<nitro-ui-version>`) is
 // listed and fails only with `--release`.
@@ -30,7 +32,37 @@ const files = git.stdout
 /** Not ours to check: other projects' files. */
 const foreign = (f: string) => /^(third_party|vendor\/taffy\/src|patches)\/|^vendor\/taffy\/README\.md$/.test(f)
 const publicPage = (f: string) =>
-  /^(README|ROADMAP|CONTRIBUTING|CLAUDE)\.md$/.test(f) || /^(docs|\.github)\//.test(f) || /^packages\/[^/]+\/README\.md$/.test(f)
+  /^(README|ROADMAP|CONTRIBUTING|CLAUDE)\.md$/.test(f) || /^(docs|\.github)\//.test(f) || /^(packages\/[^/]+|showcase)\/README\.md$/.test(f)
+
+/** The versions the packages declare (scripts/release/set-version.ts keeps them in agreement). */
+function declared(): { ours: string; names: string[]; nitro: string | undefined; tailwind: string | undefined } {
+  const manifest = (folder: string) =>
+    JSON.parse(readFileSync(join(root, folder, 'package.json'), 'utf8')) as { name: string; version: string; peerDependencies?: Record<string, string> }
+  const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind', string>
+  const main = manifest(roles.main)
+  const tailwind = manifest(roles.tailwind)
+  return {
+    ours: main.version,
+    names: [manifest(roles.layout).name, main.name, tailwind.name],
+    nitro: main.peerDependencies?.['nitro-ui-renderer']?.replace(/^~/, ''),
+    tailwind: tailwind.peerDependencies?.tailwindcss,
+  }
+}
+const versions = existsSync(join(root, 'scripts/release/packages.json')) ? declared() : undefined
+
+/**
+ * How a page speaks of a pre-release: a stage ("during the alpha", "Alpha: …" as a status), a dist-tag (`@beta`), a
+ * version (`1.0.0-rc.1`). "alpha" as a color's channel is not one of these shapes. NitroUI's `nitro-core` nightlies
+ * carry "alpha" in their own version and are theirs.
+ */
+const PRE_RELEASE: RegExp[] = [
+  /(?:^|[|>(]\s*)(?:Alpha|Beta)[.:]/,
+  /\b(?:during|part of|in|of|for|after|before|until) the (?:alpha|beta)\b/i,
+  /\b(?:alpha|beta|canary|preview) (?:release|version|stage|phase|build|tag|channel)s?\b/i,
+  /\bpre-?release\b/i,
+  /@(?:alpha|beta|next|canary|rc)\b/,
+  /\b\d+\.\d+\.\d+-(?:alpha|beta|rc|canary|next)\b(?!\.nightly)/,
+]
 
 const LEFTOVERS: [RegExp, string][] = [
   [/\/Users\//, 'a path of one machine'],
@@ -145,6 +177,21 @@ for (const file of files) {
     content.split('\n').forEach((line, i) => {
       if (line.includes('TODO(docs)') || /<[a-z-]*-version>/.test(line)) (release ? problems : pending).push(`${file}:${i + 1}: a placeholder: ${line.trim().slice(0, 120)}`)
       for (const [pattern, what] of LEFTOVERS) if (pattern.test(line)) problems.push(`${file}:${i + 1}: ${what}: ${line.trim().slice(0, 120)}`)
+      if (versions === undefined) return
+      for (const match of line.matchAll(/((?:@[a-z0-9-]+\/)?[a-z][a-z0-9-]*)@(\d+\.\d+[0-9A-Za-z.+-]*)/g)) {
+        const [, name, found] = match as unknown as [string, string, string]
+        const expected = versions.names.includes(name) ? versions.ours : name === 'tailwindcss' ? versions.tailwind : /^(create-nitro-ui|nitro-ui-[a-z-]+)$/.test(name) ? versions.nitro : undefined
+        if (expected !== undefined && found !== expected) problems.push(`${file}:${i + 1}: ${name}@${found}, and the packages declare ${expected}: ${line.trim().slice(0, 100)}`)
+      }
+      if (/^\.github\/workflows\//.test(file)) {
+        for (const match of line.matchAll(/\bv(\d+\.\d+\.\d+[0-9A-Za-z.-]*)/g)) {
+          if (!/@[0-9a-f]{40} # v/.test(line) && match[1] !== versions.ours) problems.push(`${file}:${i + 1}: the tag v${match[1]}, and the packages are ${versions.ours}: ${line.trim().slice(0, 100)}`)
+        }
+      }
+      if (/-/.test(versions.ours)) return
+      for (const pattern of PRE_RELEASE) {
+        if (pattern.test(line)) problems.push(`${file}:${i + 1}: a pre-release in a page of a release (${versions.ours}): ${line.trim().slice(0, 120)}`)
+      }
     })
   }
 }
