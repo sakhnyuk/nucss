@@ -365,6 +365,23 @@ const CHECKS: Check[] = [
     expect: [0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff],
   },
   {
+    name: 'gradients/repeating-many-ticks',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-ticks"></div>',
+    // 170px out from the middle: inside a tick (red) and between two (white) all around, at least 1.1px from an edge.
+    pixels: { selector: '.np-rep-ticks', points: [[181.5, 10.5], [185.5, 10.5], [242.5, 21.5], [246.5, 23.5], [323.5, 88.5], [325.5, 92.5], [349.5, 190.5], [349.5, 194.5], [305.5, 294.5], [302.5, 298.5], [196.5, 349.5], [191.5, 349.5], [86.5, 321.5], [82.5, 319.5], [13.5, 213.5], [12.5, 209.5], [29.5, 101.5], [31.5, 97.5], [120.5, 20.5], [124.5, 19.5], [172.5, 10.5], [177.5, 10.5]] },
+    expect: [0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff],
+  },
+  {
+    name: 'gradients/repeating-many-lines',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-comb"></div>',
+    pixels: { selector: '.np-rep-comb', points: [[0.5, 10], [1.5, 10], [2.5, 10], [3.5, 10], [56.5, 10], [57.5, 10], [148.5, 10], [149.5, 10], [262.5, 10], [263.5, 10], [298.5, 10], [299.5, 10]] },
+    expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
     name: 'overflow/clip-padding-box',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),

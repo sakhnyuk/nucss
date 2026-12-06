@@ -61,3 +61,6 @@
 .np-rep-cell { flex: 1; aspect-ratio: 1; border-radius: 8px; }
 .np-rep-stripes { background-image: repeating-linear-gradient(-45deg, rgb(255, 0, 0) 0 8px, rgb(0, 0, 255) 8px 16px); }
 .np-rep-wedges { background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 15deg, rgb(0, 0, 255) 15deg 30deg); }
+/* Many thin periods: a 1deg tick every 3deg (120 periods), and 1px on, 1px off over 300px (150 periods). */
+.np-rep-ticks { width: 360px; height: 360px; background-color: rgb(255, 255, 255); background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, transparent 1deg 3deg); }
+.np-rep-comb { width: 300px; height: 20px; background-image: repeating-linear-gradient(90deg, rgb(255, 0, 0) 0 1px, rgb(0, 0, 255) 1px 2px); }

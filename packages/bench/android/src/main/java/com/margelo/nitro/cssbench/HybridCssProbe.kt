@@ -2,10 +2,16 @@ package com.margelo.nitro.cssbench
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorSpace
+import android.graphics.HardwareRenderer
 import android.graphics.Matrix
+import android.graphics.PixelFormat
+import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
 import android.os.Build
 import android.os.SystemClock
 import android.os.Trace
@@ -17,6 +23,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.Keep
+import androidx.annotation.RequiresApi
 import androidx.core.view.ScrollingView
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.proguard.annotations.DoNotStrip
@@ -31,6 +38,7 @@ import com.margelo.nitro.renderer.ViewState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.WeakReference
 
 /**
  * nuc-bench's probe on Android (src/CssProbe.nitro.ts): what a `View` holds, as JSON, in dp like the layout; read by
@@ -76,11 +84,77 @@ class HybridCssProbe : HybridCssProbeSpec() {
     val px = (x * density).toInt()
     val py = (y * density).toInt()
     if (android.width <= 0 || android.height <= 0 || px !in 0 until android.width || py !in 0 until android.height) return -1.0
-    val bitmap = Bitmap.createBitmap(android.width, android.height, Bitmap.Config.ARGB_8888)
-    android.draw(Canvas(bitmap))
-    val color = bitmap.getPixel(px, py)
-    bitmap.recycle()
+    val color = drawn(android).getPixel(px, py)
     return (color.toLong() and 0xffffffffL).toDouble()
+  }
+
+  /**
+   * The last view drawn for `sample`, at the frame it was drawn in (`View.getDrawingTime`): the pixels of one view read
+   * one after another (a scan of its text) come from one drawing until the window draws a new frame.
+   */
+  private var last: Triple<WeakReference<View>, Long, Bitmap>? = null
+
+  private fun drawn(view: View): Bitmap {
+    val frame = view.drawingTime
+    last?.let { (v, time, bitmap) ->
+      if (v.get() === view && time == frame && bitmap.width == view.width && bitmap.height == view.height) return bitmap
+      bitmap.recycle()
+    }
+    val bitmap = draw(view)
+    last = Triple(WeakReference(view), frame, bitmap)
+    return bitmap
+  }
+
+  /**
+   * The view drawn as the screen draws it: its display list rendered by the GPU (HWUI's renderer, as a window's
+   * content) into a buffer of the view's size. A software canvas draws some things otherwise (a gradient of many
+   * stops exactly, where the GPU samples a color table), so it is the fallback only before Android 10.
+   */
+  private fun draw(view: View): Bitmap {
+    if (Build.VERSION.SDK_INT < 29 || !view.isHardwareAccelerated) {
+      val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+      view.draw(Canvas(bitmap))
+      return bitmap
+    }
+    return drawnByGpu(view)
+  }
+
+  @RequiresApi(29)
+  private fun drawnByGpu(view: View): Bitmap {
+    val reader = ImageReader.newInstance(
+      view.width, view.height, PixelFormat.RGBA_8888, 1,
+      HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+    )
+    val node = RenderNode("css-probe")
+    val renderer = HardwareRenderer()
+    try {
+      node.setPosition(0, 0, view.width, view.height)
+      val canvas = node.beginRecording()
+      try {
+        view.draw(canvas)
+      } finally {
+        node.endRecording()
+      }
+      renderer.setSurface(reader.surface)
+      renderer.setContentRoot(node)
+      renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+      val image = reader.acquireNextImage()
+      try {
+        val buffer = image.hardwareBuffer ?: error("no hardware buffer")
+        try {
+          val wrapped = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB)) ?: error("no bitmap")
+          return wrapped.copy(Bitmap.Config.ARGB_8888, false)
+        } finally {
+          buffer.close()
+        }
+      } finally {
+        image.close()
+      }
+    } finally {
+      renderer.destroy()
+      node.discardDisplayList()
+      reader.close()
+    }
   }
 
   /** The view's measure function (NitroUI's label for a text), called directly by the engine on its node. */
