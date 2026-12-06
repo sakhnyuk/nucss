@@ -17,7 +17,8 @@
 //   passes through `renderChunk`, so there the sheet module's `load` compiles: by then the graph is known.
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Plugin, PluginContext } from 'rolldown'
 import { appFiles, appName, compile, stylesheetAssets, stylesheetFiles, type Diagnostic, type StyleFontFace, type StyleImage } from './compiler'
@@ -282,11 +283,44 @@ interface Sheet {
 }
 
 /**
+ * Stops the build when the app's layout engine is not this package's: the components call the engine's own
+ * functions, and without them the native build ends in a linker error (iOS) or a missing header (Android) that
+ * names neither `app.json` nor the fix. Read from the app as NitroUI's CLI reads it: `layoutEngine` in `app.json`,
+ * resolved from the app's folder. The engine is known by a file it ships, not by its name, and must be the build
+ * this package is. A folder without `app.json` is not an app of NitroUI's CLI and is not checked.
+ */
+export function checkLayoutEngine(root: string): void {
+  const config = join(root, 'app.json')
+  if (!existsSync(config)) return
+  const named = (JSON.parse(readFileSync(config, 'utf8')) as { layoutEngine?: unknown }).layoutEngine
+  const own = (JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')) as { version: string }).version
+  const then = 'then run `nitro-ui prepare` and build the app again'
+  const set = `Set "layoutEngine": "@nucss/layout", ${then}.`
+  if (typeof named !== 'string' || named === '') {
+    throw new Error(`nucss: app.json has no "layoutEngine", so the app is built with NitroUI's default layout engine, which does not run CSS. ${set}`)
+  }
+  let manifest: string
+  try {
+    manifest = createRequire(join(root, 'package.json')).resolve(`${named}/package.json`)
+  } catch {
+    throw new Error(`nucss: app.json's "layoutEngine" is "${named}", and the app's own node_modules has no such package. Add @nucss/layout@${own} to the app's dependencies and name it in "layoutEngine", ${then}.`)
+  }
+  if (!existsSync(join(dirname(manifest), 'include/NitroLayoutCss.h'))) {
+    throw new Error(`nucss: app.json's "layoutEngine" is "${named}", which does not run CSS. ${set}`)
+  }
+  const engine = (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version
+  if (engine !== own) {
+    throw new Error(`nucss: the layout engine "${named}" is ${engine} and @nucss/core is ${own}. They are one build: install both at the same version, ${then}.`)
+  }
+}
+
+/**
  * The plugin, for use from code: a package that generates CSS wraps it with its `preprocess`
  * (`export default (context) => cssPlugin(context, { preprocess })`) and the app lists that package in
  * `bundler.plugins` instead of this one.
  */
 export function cssPlugin(context: BuildContext, options: CssPluginOptions = {}): Plugin {
+  checkLayoutEngine(context.root)
   const stamp = resolve(context.root, 'node_modules/.cache/nucss', `${context.platform ?? 'any'}-${context.mode}.stamp`)
   /**
    * The module graph as the plugin last saw it whole: each module's static and dynamic imports, taken from

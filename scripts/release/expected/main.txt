@@ -76,6 +76,7 @@ css.d.ts
 ios/HybridCssFonts.swift
 ios/HybridCssImages.swift
 ios/HybridStateTracker.swift
+ios/LayoutEngine.swift
 ios/Motion/EffectMotion.swift
 ios/Motion/IndividualTransforms.swift
 ios/Motion/KeyframeBox.swift
