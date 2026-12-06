@@ -24,6 +24,8 @@ interface Check {
   expect: unknown
   /** `prefers-color-scheme: dark`. */
   dark?: boolean
+  /** Device pixels per CSS px (1 if absent): `pixels` reads the device pixel under each point, as on a phone's screen. */
+  scale?: number
   /**
    * Pixels instead of `probe`: the element `selector`'s color at each point (CSS px from its top left), as
    * `0xAARRGGBB` drawn over white; `expect` lists them. The same points are read from the app's views
@@ -342,6 +344,27 @@ const CHECKS: Check[] = [
     expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
   },
   {
+    name: 'gradients/repeating-tile-edges-stripes',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-row"><div class="np-rep-cell np-rep-stripes"></div><div class="np-rep-cell"></div><div class="np-rep-cell"></div></div>',
+    // The last device pixel (at 3 a px) along the right edge, then along the bottom: each point at least 1.5px from
+    // a stripe's edge, in this box and in one of 106 or 107px (a box whose frame is snapped to whole pixels).
+    scale: 3,
+    pixels: { selector: '.np-rep-stripes', points: [[106.5, 10.5], [106.5, 19.5], [106.5, 30.5], [106.5, 41.5], [106.5, 53.5], [106.5, 64.5], [106.5, 75.5], [106.5, 87.5], [10.5, 106.5], [19.5, 106.5], [30.5, 106.5], [41.5, 106.5], [53.5, 106.5], [64.5, 106.5], [75.5, 106.5], [87.5, 106.5]] },
+    expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-tile-edges-wedges',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-row"><div class="np-rep-cell np-rep-wedges"></div><div class="np-rep-cell"></div><div class="np-rep-cell"></div></div>',
+    // As the stripes: each point at least 1.5px from a wedge's edge.
+    scale: 3,
+    pixels: { selector: '.np-rep-wedges', points: [[106.5, 10.5], [106.5, 19.5], [106.5, 28.5], [106.5, 41.5], [106.5, 50.5], [106.5, 59.5], [106.5, 69.5], [106.5, 78.5], [106.5, 87.5], [10.5, 106.5], [19.5, 106.5], [28.5, 106.5], [41.5, 106.5], [50.5, 106.5], [59.5, 106.5], [69.5, 106.5], [78.5, 106.5], [87.5, 106.5]] },
+    expect: [0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xff0000ff, 0xffff0000, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff, 0xffff0000, 0xffff0000, 0xff0000ff],
+  },
+  {
     name: 'overflow/clip-padding-box',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
@@ -422,7 +445,8 @@ async function run(page: Page, check: Check): Promise<unknown> {
       `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`,
     )
     const shot = readPng(await page.screenshot(box))
-    return points.map(([x, y]) => pixelAt(shot, x, y))
+    const s = check.scale ?? 1
+    return points.map(([x, y]) => pixelAt(shot, x * s, y * s))
   }
   if (check.force !== undefined) {
     await page.forceStates(check.force)
@@ -443,7 +467,7 @@ try {
   console.log(await browser.version())
   for (const check of CHECKS) {
     if (filter !== undefined && !check.name.includes(filter)) continue
-    const page = await browser.newPage({ width: 500, height: 300, dark: check.dark })
+    const page = await browser.newPage({ width: 500, height: 300, dark: check.dark, scale: check.scale })
     try {
       const got = await run(page, check)
       const same = check.red !== undefined

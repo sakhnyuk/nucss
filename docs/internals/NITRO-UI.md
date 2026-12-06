@@ -195,7 +195,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
-| 1 | Layout runs on a 1-point grid: every node is `NLCreate(1)` and nothing calls `NLSetScale` | iOS | none: frames are whole points | NitroUI passing the screen scale, as on Android |
+| 1 | Layout runs on a 1-point grid: every node is `NLCreate(1)` and nothing calls `NLSetScale` | iOS | none: frames are whole points (a third of 320 is 107 or 106, not 106.67); what is painted in a box is resolved for its frame | NitroUI passing the screen scale, as on Android |
 | 2 | The measure callback cannot ask for a min-content size | both | a text's min-content width goes through nucss's own `nuc_node_set_min_content` | a min-content mode in the callback |
 | 3 | `requestLayout` is internal | both | the engine lays its roots out again itself when the stylesheet or the environment changes | a public `requestLayout` |
 | 4 | NitroUI's own components cannot say which `layout` fields are set | both | for them a value equal to NitroUI's default counts as unset; nucss's components send a mask (`src/layoutMask.ts`) | — |

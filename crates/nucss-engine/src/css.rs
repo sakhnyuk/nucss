@@ -3526,11 +3526,15 @@ pub(crate) unsafe fn paint_after_layout(n: *mut Node, resized: bool) {
     }
 }
 
-/// A node's boxes after layout, as painting takes them.
+/// A node's boxes after layout, as painting takes them. The size is the frame the view was given,
+/// snapped to the host's grid: what is painted in the box (a background's tiles, a gradient's line,
+/// the radii) fills the view to its last pixel. The layout's own size can be a fraction of a pixel
+/// off it (a third of a row of 320px is 106.67, snapped to whole points 107 on iOS), which left the
+/// next tile's start in the last pixel.
 fn geom_of(node: &Node) -> css_paint::Geom {
     let l = &node.layout;
     css_paint::Geom {
-        size: (l.size.width, l.size.height),
+        size: (node.frame.width, node.frame.height),
         border: [l.border.top, l.border.right, l.border.bottom, l.border.left],
         padding: [
             l.padding.top,
