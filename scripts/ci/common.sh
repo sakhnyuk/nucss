@@ -25,6 +25,8 @@ need_nitro() {
 # NUC_COMPILE_CACHE=<dir>: the C and C++ of an app build (NitroUI's runtime and Hermes, compiled from source) are
 # cached in <dir> across runs. Android: ccache under CMake (CMake reads CMAKE_<LANG>_COMPILER_LAUNCHER from the
 # environment). iOS: Xcode's compilation caching, its store in <dir>, set for every target through XCODE_XCCONFIG_FILE.
+# Both leave the checkout's path out of the cache key (ccache: CCACHE_BASEDIR; Xcode: prefix mapping of the checkout
+# to /^nucss, of the SDK, the toolchain and Xcode), so checkouts at different paths share one <dir>.
 # Unset: nothing is cached. A miss only costs the compile that would have run anyway.
 compile_cache() {
   [[ -n "${NUC_COMPILE_CACHE:-}" ]] || return 0
@@ -38,8 +40,14 @@ compile_cache() {
       ;;
     ios)
       mkdir -p "$ROOT/target"
-      printf 'COMPILATION_CACHE_ENABLE_CACHING = YES\nCOMPILATION_CACHE_CAS_PATH = %s\n' "$NUC_COMPILE_CACHE/xcode-cas" \
-        > "$ROOT/target/compile-cache.xcconfig"
+      cat > "$ROOT/target/compile-cache.xcconfig" <<EOF
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_CAS_PATH = $NUC_COMPILE_CACHE/xcode-cas
+CLANG_ENABLE_PREFIX_MAPPING = YES
+CLANG_OTHER_PREFIX_MAPPINGS = "$ROOT=/^nucss"
+SWIFT_ENABLE_PREFIX_MAPPING = YES
+SWIFT_OTHER_PREFIX_MAPPINGS = "$ROOT=/^nucss"
+EOF
       export XCODE_XCCONFIG_FILE="$ROOT/target/compile-cache.xcconfig"
       ;;
   esac
