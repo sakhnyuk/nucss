@@ -11,6 +11,7 @@ variants.
 | `overflow: hidden` with a border | Clips children at the outer edge and draws the border over them | Clips them to the padding box, as a browser |
 | `clip-path`, `mix-blend-mode` | Drawn | Not drawn |
 | `perspective` on a parent | Applied | Not applied to children |
+| A press on a box transformed by a skew or a perspective | Lands where the box is drawn | Lands where the box is laid out (translate, rotate and scale: where it is drawn) |
 | `text-decoration-style` other than `solid` | Drawn; `wavy` is drawn solid | Only with a thickness, an offset or an overline |
 | `::placeholder` of a multiline `TextInput` | Color only | Applied |
 | Animations while the UI thread is busy ([motion](MOTION.md)) | Those that Core Animation plays keep running | Drop frames: a 50 ms commit drops three frames of every running animation |

@@ -309,10 +309,14 @@ class HybridCssProbe : HybridCssProbeSpec() {
     return out
   }
 
-  /** The view's animation matrix in dp from its top left (x, y and w rows of the plane z = 0), or `null`. */
+  /**
+   * The view's matrix in dp from its top left (x, y and w rows of the plane z = 0), or `null` for none: its translation,
+   * rotation and scale (`getMatrix`), then its animation matrix, as the render node composes them.
+   */
   private fun plane(v: View, density: Float): JSONArray? {
-    if (Build.VERSION.SDK_INT < 29) return null
-    val m: Matrix = v.animationMatrix ?: return null
+    val m = Matrix(v.matrix)
+    if (Build.VERSION.SDK_INT >= 29) v.animationMatrix?.let(m::preConcat)
+    if (m.isIdentity) return null
     val px = FloatArray(9).also(m::getValues)
     // S⁻¹ · M · S with S = scale(density): translations in dp, the perspective row per dp.
     val d = density.toDouble()

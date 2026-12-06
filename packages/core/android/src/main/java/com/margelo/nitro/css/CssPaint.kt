@@ -152,7 +152,10 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
 
   /** `transform-origin` as set, dp from the top left (empty: the centre): for nuc-bench's probe, which reads the matrix from the view. */
   val transformOrigin: List<Float> get() = transform.origin
+  /** The transform is the view's animation matrix (a skew or a perspective: not hit-tested by Android). */
   private var platformMatrix: Boolean = false
+  /** The transform is the view's translation, rotation and scale (pivot at its top left): Android hit-tests it. */
+  private var viewProperties: Boolean = false
   /** `opacity` (`null`: the view's own alpha). */
   private var opacity: Float? = null
   /** `filter` as sent, and its `opacity()`. */
@@ -326,7 +329,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     box?.boundsChanged(view)
     (view as? TextView)?.let { text?.resized(it) }
     if (hidden) conceal(view)
-    if (platformMatrix) applyTransform(view)
+    if (platformMatrix || viewProperties) applyTransform(view)
   }
 
   fun traitsChanged(view: View) {
@@ -367,23 +370,50 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     Effects.applyShadow(view, state, shadow, color)
   }
 
-  /** The transform styles as the view's animation matrix; none set: no matrix (the view's own). */
+  /**
+   * The transform styles on the view. A matrix without skew or perspective (translate, rotate, scale, a flip: what UI
+   * transforms are) is the view's own translation, rotation and scale about its top left, which Android's touch
+   * dispatch and accessibility follow, so a press lands where the box is drawn (CSS Transforms 1 §6). Any other matrix
+   * is the view's animation matrix, drawn exactly and hit-tested at the layout box (reported). None set: the view's
+   * own properties as NitroUI's `translation`, `scale` and `rotation` left them, which CSS shares on both platforms.
+   */
   private fun applyTransform(view: View) {
     val t = if (shown.isEmpty()) transform else transform.with(shown)
     if (t.isEmpty) {
-      if (platformMatrix) {
-        if (Build.VERSION.SDK_INT >= 29) view.animationMatrix = null
-        platformMatrix = false
-      }
+      clearMatrix(view)
+      clearProperties(view)
       return
     }
+    val density = view.resources.displayMetrics.density
+    val matrix = t.androidMatrix(view.width / density, view.height / density, density)
+    val parts = if (matrix == null) ViewTransformParts.IDENTITY else ViewTransformParts.of(matrix)
+    if (parts != null) {
+      clearMatrix(view)
+      viewProperties = true
+      parts.applyTo(view)
+      return
+    }
+    clearProperties(view)
     if (Build.VERSION.SDK_INT < 29) {
       CssPaint.report("transform needs Android 10 (API 29) or later")
       return
     }
+    CssPaint.report("a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out")
     platformMatrix = true
-    val density = view.resources.displayMetrics.density
-    view.animationMatrix = t.androidMatrix(view.width / density, view.height / density, density)
+    view.animationMatrix = matrix
+  }
+
+  private fun clearMatrix(view: View) {
+    if (!platformMatrix) return
+    if (Build.VERSION.SDK_INT >= 29) view.animationMatrix = null
+    platformMatrix = false
+  }
+
+  private fun clearProperties(view: View) {
+    if (!viewProperties) return
+    ViewTransformParts.IDENTITY.applyTo(view)
+    if (Build.VERSION.SDK_INT >= 28) view.resetPivot()
+    viewProperties = false
   }
 
   // MARK: Motion

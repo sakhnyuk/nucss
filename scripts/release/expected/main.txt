@@ -38,6 +38,7 @@ android/src/main/java/com/margelo/nitro/css/TextHit.kt
 android/src/main/java/com/margelo/nitro/css/TextMinContent.kt
 android/src/main/java/com/margelo/nitro/css/TextRuns.kt
 android/src/main/java/com/margelo/nitro/css/Transforms.kt
+android/src/main/java/com/margelo/nitro/css/ViewTransformParts.kt
 android/src/main/java/com/margelo/nitro/css/Visibility.kt
 android/src/main/java/com/margelo/nitro/css/WindowProbe.kt
 android/src/main/java/com/margelo/nitro/css/motion/MotionCurves.kt
