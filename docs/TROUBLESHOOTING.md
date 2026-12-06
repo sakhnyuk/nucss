@@ -36,7 +36,7 @@ First look for a warning in the dev server's terminal.
 
 | The build says | Cause and fix |
 |---|---|
-| `app.json has no "layoutEngine"`, or `"layoutEngine" is "…", which does not run CSS` (the dev server, a bundle) | Set `"layoutEngine": "@nucss/layout"` in `app.json`, run `nitro-ui prepare`, build the app again |
+| `app.json has no "layoutEngine"`, or `"layoutEngine" is "…", which does not run CSS` (a bundle; the dev server's terminal when the app connects, while the app shows its last bundle as offline) | Set `"layoutEngine": "@nucss/layout"` in `app.json`, run `nitro-ui prepare`, build the app again |
 | `@nucss/core needs its own layout engine, and the app is built with another` (Xcode, Gradle) | The same. If `app.json` is right, `nitro-ui prepare` has not run since it was edited: the native projects still link the earlier engine |
 | `the app's own node_modules has no such package` | `@nucss/layout` is a dependency of `@nucss/core` only. Add it to the app: `bun add @nucss/layout` |
 | `the layout engine … is … and @nucss/core is …` | The two are one build. Install both at the same version |
