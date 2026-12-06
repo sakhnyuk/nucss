@@ -80,7 +80,6 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 | A clear error when `layoutEngine` is not `@nucss/layout` | iOS: a linker error about `nuc_*` symbols. Android: `nucss_engine.h` is not found |
 | The layout provider inside `@nucss/core` | Isolated installs (pnpm, Bun's isolated linker, workspaces) add `@nucss/layout` themselves |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
-| NitroUI's exported `ImageView` ([#1025](https://github.com/margelo/nitro-ui/pull/1025), merged) | The class is looked up by its registered name |
 
 For contributors: engine tests on an x86_64 emulator in CI; motion test vectors independent of the platform's math
 library; a Chrome comparison of nested text that needs no device; unattended Yoga and Starlight bench builds on
