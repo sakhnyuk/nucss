@@ -20,7 +20,7 @@ its path from the CSS file, or holds a `data:` URL.
 | Android | Drawable resources. An SVG becomes a `VectorDrawable` at build time; a feature that can't be converted fails the app's build |
 | Sizes | Read from the files at build time, so `background-size`, `-position` and `-repeat` are resolved before a file is loaded |
 | An SVG's size | Its root `width` and `height` in absolute units, else its `viewBox` ratio |
-| Development | A new bitmap shows at once. A new SVG shows after the app is built again |
+| Development | iOS: a new bitmap shows at once. Android: a bitmap the installed app wasn't built with needs the app built again; until then NitroUI's loader for development images ends the app at launch. A new SVG shows after the app is built again, on both |
 
 ## Fonts
 
