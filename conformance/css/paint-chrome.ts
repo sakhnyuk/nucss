@@ -19,8 +19,8 @@ interface Check {
   body: string
   /** States forced on the elements a selector matches, before `probe`. */
   force?: [string, ForcedState[]][]
-  /** A JavaScript expression (may be a promise) whose JSON value is compared with `expect`. */
-  probe: string
+  /** A JavaScript expression (may be a promise) whose JSON value is compared with `expect`; none with `pixels`, `lines` or `red`. */
+  probe?: string
   expect: unknown
   /** `prefers-color-scheme: dark`. */
   dark?: boolean
@@ -40,6 +40,14 @@ interface Check {
 
 const timing = (selector: string): string =>
   `document.querySelector(${JSON.stringify(selector)}).getAnimations().map((a) => [a.animationName, a.effect.getTiming().duration])`
+
+/** The points read in a `.np-flat` pair of boxes (bench/harness/paint-probe.css), and the colors they take. */
+const FLAT_POINTS: [number, number][] = [[70, 50], [70, 60], [70, 80], [70, 100], [70, 120], [70, 150], [123, 100], [5, 5]]
+/** The points read after the tilted box of a `.np-flat-p` pair moved (`.np-flat-up`). */
+const FLAT_MOVED_POINTS: [number, number][] = [[70, 13], [70, 17], [70, 60], [70, 100], [5, 5]]
+const R = 0xffff0000
+const B = 0xff0000ff
+const W = 0xffffffff
 
 const CHECKS: Check[] = [
   {
@@ -237,6 +245,30 @@ const CHECKS: Check[] = [
     body: '<div class="np-grad-conic"></div>',
     pixels: { selector: '.np-grad-conic', points: [[30, 10], [10, 10], [10, 30], [30, 30]] },
     expect: [0xffff0000, 0xff0000ff, 0xff0000ff, 0xff0000ff],
+  },
+  // Chrome 158: the later box covers wherever the two overlap, the tilted one's 3D shape shows where nothing covers it.
+  ...([
+    ['under', '<div class="np-flat-box np-flat-red np-flat-tilt"></div><div class="np-flat-box np-flat-blue"></div>', '', [R, R, B, B, B, B, R, W]],
+    ['over', '<div class="np-flat-box np-flat-blue"></div><div class="np-flat-box np-flat-red np-flat-tilt"></div>', '', [B, B, B, R, R, R, W, W]],
+    ['parent-perspective', '<div class="np-flat-box np-flat-red np-flat-tilt-p"></div><div class="np-flat-box np-flat-blue"></div>', ' np-flat-p', [R, R, B, B, B, B, R, W]],
+  ] as const).map(([name, boxes, parent, expect]): Check => ({
+    name: `flat-3d/${name}`,
+    engine: 'bench/harness/paint.harness.tsx (a box turned in 3D among overlapping siblings)',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: `<div class="np-flat${parent}">${boxes}</div>`,
+    pixels: { selector: '.np-flat', points: FLAT_POINTS },
+    expect: [...expect],
+  })),
+  {
+    // The tilted box moved 30px up under its parent's perspective (the app test moves it after the first paint): it
+    // is seen from the parent's perspective origin, further below it now, so its top edge is at y 15. Drawn as it was
+    // before the move and shifted, the edge would be at y 11.
+    name: 'flat-3d/parent-perspective-moved',
+    engine: 'bench/harness/paint.harness.tsx (a box turned in 3D among overlapping siblings)',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-flat np-flat-p"><div class="np-flat-box np-flat-red np-flat-tilt-p np-flat-up"></div><div class="np-flat-box np-flat-blue"></div></div>',
+    pixels: { selector: '.np-flat', points: FLAT_MOVED_POINTS },
+    expect: [W, R, R, B, W],
   },
   {
     name: 'gradients/linear-angle-wide',
@@ -469,7 +501,7 @@ async function run(page: Page, check: Check): Promise<unknown> {
     await page.forceStates(check.force)
     await page.evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
   }
-  return page.evaluate(check.probe)
+  return page.evaluate(check.probe ?? 'null')
 }
 
 /** Two `0xAARRGGBB` pixels within 16 of 255 per channel (anti-aliasing, color management). */
