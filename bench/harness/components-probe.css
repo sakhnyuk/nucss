@@ -1,0 +1,23 @@
+/* What components.harness.tsx renders: NitroUI's props on nucss's components, beside CSS. */
+.cp-wrap { width: 200px; margin-top: 120px; background-color: rgb(255, 255, 255); }
+.cp-img { width: 160px; height: 100px; }
+.cp-fit { object-fit: contain; }
+.cp-round { border-radius: 30px; }
+/* The top half of the picture only. */
+.cp-mask { mask-image: linear-gradient(black, black); mask-size: 100% 50px; mask-repeat: no-repeat; }
+.cp-shadow { filter: drop-shadow(0 2px 4px rgb(255, 0, 0)); }
+.cp-fade { opacity: 0.99; transition: opacity 0.1s; }
+
+.cp-field { box-sizing: border-box; width: 120px; height: 40px; background-color: rgb(255, 0, 0); }
+.cp-box { width: 120px; height: 40px; background-color: rgb(255, 0, 0); }
+
+/* The styles of a text that NitroUI's own `Text` must not get. */
+.cp-loud { color: rgb(0, 0, 255); font-size: 40px; letter-spacing: 10px; }
+.cp-text { font-size: 20px; }
+
+.cp-half { width: 50px; height: 40px; background-color: rgb(0, 0, 0); }
+.cp-fill { width: 100px; height: 40px; background-color: rgb(255, 0, 0); }
+
+/* Which rules reach a component of NitroUI's own: the universal one does, a type selector names nucss's only. */
+.cp-scope > * { width: 60px; height: 20px; background-color: rgb(255, 0, 0); }
+.cp-scope > View { background-color: rgb(0, 0, 255); }

@@ -55,13 +55,26 @@ pull request #1011). Use [NitroUI's `List`](#horizontal-content-on-android) ther
 
 ## Props
 
-NitroUI's own props of its scroll view pass through unchanged:
+NitroUI's own props of its scroll view pass through unchanged ([components](COMPONENTS.md#scrollview)):
 
 | Prop | What it sets |
 |---|---|
+| `onScroll` | A function called with `{ contentOffset: { x, y } }` whenever the content moves: under a finger, in a deceleration, in a bounce |
 | `showsVerticalScrollIndicator`, `showsHorizontalScrollIndicator` | The scroll indicators. CSS's `scrollbar-width` is not read |
 | `contentInsetAdjustmentBehavior` | iOS: how the safe area is added to the scrollable area |
 | `isNestedScrollingEnabled` | Android: the scroll view scrolls before a scrolling parent takes the drag. Off by default |
+| `ref` | NitroUI's native scroll view |
+
+```tsx
+import { ScrollView, type ScrollEvent } from '@nucss/core'
+
+<ScrollView className="feed" onScroll={(event: ScrollEvent) => setScrolled(event.contentOffset.y > 0)}>
+  {posts}
+</ScrollView>
+```
+
+The offset counts from where the content rests: a CSS border or padding on the scroll view does not shift it. The
+handler runs for every frame of a scroll, on the thread that renders.
 
 ## Styling the scroll view's box
 
@@ -105,7 +118,7 @@ source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 | What | Result, and what to do |
 |---|---|
 | A horizontal `ScrollView`, Android | Does not scroll (NitroUI #904). Use NitroUI's `List` with `horizontal` |
-| Scroll events, the scroll position, programmatic scrolling | Not available: NitroUI has no props for them |
+| Scrolling from code, a start offset | Not available: NitroUI's scroll view has no method for it. Its `List` has `anchorItem` |
 | Pull to refresh | Not on a `ScrollView`. NitroUI's `List` has it |
 | `position: sticky` | A warning. The box stays in flow |
 | `scroll-snap-*`, `scroll-padding-*`, `scroll-margin-*`, `overscroll-behavior`, `scroll-behavior`, `scrollbar-*` | A warning, no effect |
@@ -117,5 +130,6 @@ source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 ## How it is tested
 
 The app's tests paint a scroll view with a background, a gradient, borders, radii, an inset shadow, an inner outline,
-a clip path (iOS) and a mask (`bench/harness/scroll-style.harness.tsx`), and render nucss's components as cells of
-NitroUI's `List` on both platforms (`bench/harness/list.harness.tsx`).
+a clip path (iOS) and a mask (`bench/harness/scroll-style.harness.tsx`), read `onScroll`'s offsets on both axes
+(`bench/harness/scroll-events.harness.tsx`), and render nucss's components as cells of NitroUI's `List` on both
+platforms (`bench/harness/list.harness.tsx`).

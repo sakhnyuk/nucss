@@ -6,7 +6,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { documentElement, Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { createListDataSource, List, type ListRenderers } from 'nitro-ui-renderer'
+import { createListDataSource, List, type ListRenderers, type ScrollEvent } from 'nitro-ui-renderer'
 import { useState } from 'react'
 import './list-probe.css'
 
@@ -34,14 +34,14 @@ const renderers: ListRenderers<Rows> = {
   card: ({ item }) => <Card id={item.key} title={item.data.title} />,
 }
 
-async function mount() {
+async function mount(onScroll?: (event: ScrollEvent) => void) {
   for (const k of Object.keys(cards)) delete cards[k]
   const source = createListDataSource<Rows>()
   source.replaceData(Array.from({ length: 12 }, (_, i) => ({ key: String(i), type: 'card' as const, data: { title: `Card ${i}` } })))
   let wrap: unknown
   await render(
     <View className="ls-wrap" ref={(r: unknown) => { wrap = r }}>
-      <List dataSource={source} renderers={renderers} horizontal estimatedItemSize={120} layout={{ flex: 0, height: 80 }} />
+      <List dataSource={source} renderers={renderers} horizontal estimatedItemSize={120} layout={{ flex: 0, height: 80 }} onScroll={onScroll} />
     </View>,
   )
   await waitFor(() => expect(cards['0'] !== undefined && cards['1'] !== undefined).toBe(true), { timeout: 5000 })
@@ -85,4 +85,15 @@ it('the list scrolls sideways', async () => {
     const state = probe.scrollState(list.wrap as never) as number[]
     expect([state.length, state[4]]).toEqual([6, 1])
   })
+})
+
+it("the list's onScroll gives the offset while nucss's views are its cells", async () => {
+  const events: ScrollEvent[] = []
+  const list = await mount((e) => events.push(e))
+  await waitFor(() => expect((probe.scrollState(list.wrap as never) as number[])[4]).toBe(1))
+  probe.scrollTo(list.wrap as never, 240, 0, false)
+  await waitFor(() => expect(Math.round(events.at(-1)?.contentOffset.x ?? -1)).toBe(240))
+  // The cells keep their CSS where they are now: the third card is at the list's start.
+  await waitFor(() => expect(cards['2'] !== undefined).toBe(true))
+  expect(hex(probe.sample(cards['2'] as never, 110, 70))).toBe('#ff0000')
 })

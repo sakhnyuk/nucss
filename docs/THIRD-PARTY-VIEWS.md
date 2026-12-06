@@ -2,7 +2,8 @@
 
 A NitroUI app can hold views that neither NitroUI nor nucss made: any class a package registers with NitroUI's
 `registerView`, such as `nitro-ui-glass`'s `LiquidGlassView`, a map or a video player. This page says what CSS does
-to such a view and how to style around it.
+to such a view and how to style around it. NitroUI's own components follow the same rules
+([components](COMPONENTS.md#what-css-does-to-nitrouis-own-components)).
 
 ## Rules that match it
 

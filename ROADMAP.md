@@ -21,7 +21,7 @@ Scrolling belongs to NitroUI; nucss styles its `ScrollView` ([scrolling](docs/SC
 |---|---|
 | `position: sticky` | Warns; the box stays in flow |
 | Scroll snapping, `overscroll-behavior` | Warn |
-| Scroll events, programmatic scrolling | None |
+| Scrolling a `ScrollView` from code | None. `onScroll` reports the offset |
 | A horizontal `ScrollView` on Android | Does not scroll sideways. Use NitroUI's `List` with `horizontal` |
 | `overflow: auto` that scrolls a plain `View` | Clips. Use `ScrollView` |
 | `pointer-events: none` on a `ScrollView` | It still takes presses on its own area |
@@ -94,7 +94,7 @@ The full list: [NitroUI](docs/internals/NITRO-UI.md).
 |---|---|---|
 | `bundler.plugins` is merged but not released | The first npm publish waits for the release | [#927](https://github.com/margelo/nitro-ui/pull/927) |
 | Android's `ScrollView` scrolls vertically only | A `ScrollView` does not scroll sideways on Android; NitroUI's `List` with `horizontal` does | [#904](https://github.com/margelo/nitro-ui/issues/904), draft [#1011](https://github.com/margelo/nitro-ui/pull/1011) |
-| No paging or snapping; no scroll offsets | `scroll-snap-*` warn; no scroll events | [#741](https://github.com/margelo/nitro-ui/issues/741), draft [#760](https://github.com/margelo/nitro-ui/pull/760) |
+| No paging or snapping; no method that scrolls | `scroll-snap-*` warn; a `ScrollView` cannot be scrolled from code | [#741](https://github.com/margelo/nitro-ui/issues/741), [#992](https://github.com/margelo/nitro-ui/issues/992) |
 | `Label` takes no nested texts | A `Text` with nested texts is nucss's own label class | [#1029](https://github.com/margelo/nitro-ui/issues/1029), drafts [#1034](https://github.com/margelo/nitro-ui/pull/1034), [#634](https://github.com/margelo/nitro-ui/pull/634) |
 | Views have no accessibility props | `aria-*` props do not reach a screen reader | [#838](https://github.com/margelo/nitro-ui/issues/838); pull requests #861, #864, #866, #874 |
 | Android gestures choose no winner between a view and a view around it | A press on a nested text also runs the outer view's tap recognizer | |

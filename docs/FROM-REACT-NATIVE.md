@@ -76,7 +76,8 @@ Scrolling is NitroUI's scroll view: nucss styles it and lays out its content. Mo
 | `scrollEnabled={false}` | a prop | `overflow: hidden` on the `ScrollView`, or on one axis | a `hidden` axis is not scrolled by a drag |
 | `contentContainerStyle` | styles the content view | none: the `ScrollView`'s own `display`, `padding`, `gap` lay out its children, and its padding scrolls with them | a CSS scroll container has no content box of its own |
 | `showsVerticalScrollIndicator`, `showsHorizontalScrollIndicator`, `contentInsetAdjustmentBehavior`, `nestedScrollEnabled` | props | NitroUI's props (`isNestedScrollingEnabled` for the last) | component behavior is NitroUI's |
-| `onScroll`, `scrollTo`, `refreshControl` | props and methods | none on `ScrollView`; NitroUI's `List` has `refreshControl` | NitroUI has none |
+| `onScroll` | a prop; the event is `nativeEvent.contentOffset` and more | NitroUI's prop: the event is `{ contentOffset }`. No `scrollEventThrottle`: every frame is reported | component behavior is NitroUI's |
+| `scrollTo`, `refreshControl` | a method and a prop | none on `ScrollView`; NitroUI's `List` has `refreshControl` and `anchorItem` | NitroUI has none |
 | `stickyHeaderIndices` | a prop | none: `position: sticky` warns and the box stays in flow | planned ([roadmap](../ROADMAP.md#scrolling)) |
 | `snapToInterval`, `snapToOffsets`, `pagingEnabled`, `decelerationRate` | props | none: `scroll-snap-*` warn | planned |
 | `bounces`, `overScrollMode` | props | none: `overscroll-behavior` warns, and the platform's bounce or stretch stays | planned |

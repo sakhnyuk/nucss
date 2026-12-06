@@ -4,6 +4,7 @@
 
 - [Getting started](GETTING-STARTED.md)
 - [From React Native](FROM-REACT-NATIVE.md): where the defaults and behavior differ
+- [Components](COMPONENTS.md): which to import, nucss's or NitroUI's, and the props of each
 - [CSS support](CSS-SUPPORT.md): every name CSS has, and what the compiler does with it
 - [Layout](LAYOUT.md)
 - [Selectors, attributes and states](SELECTORS.md)
