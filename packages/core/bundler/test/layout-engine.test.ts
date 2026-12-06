@@ -53,7 +53,7 @@ test('the plugin checks when it is made: as app.json lists it, and wrapped by an
   made = app({ 'app.json': '{ "name": "App" }' })
   const context = { root: made.root, platform: 'ios', mode: 'development' } as const
   expect(() => factory(context)).toThrow('app.json has no "layoutEngine"')
-  expect(() => cssPlugin(context, { preprocess: (input) => input.css })).toThrow('app.json has no "layoutEngine"')
+  expect(() => cssPlugin(context, { preprocess: (input) => ({ css: input.css }) })).toThrow('app.json has no "layoutEngine"')
 })
 
 test('a folder without app.json is not an app of NitroUI\'s CLI: nothing is checked', () => {
