@@ -151,9 +151,8 @@ dark mode. No state, no event handlers, no React re-render.
 
 ## Cost
 
-**App size** over NitroUI's default layout engine: +2.5 MB in the iPhone binary, +2.3 MB in the arm64 Android APK,
-measured on an engine without font files, nested text and the scroll box, which the current one has
-([how it is measured](docs/internals/SIZE.md)).
+**App size** over NitroUI's default layout engine: +3.2 MB in the iPhone binary, +3.3 MB of code in the arm64
+Android APK ([how it is measured](docs/internals/SIZE.md)).
 
 **Speed** beside NitroUI's own layout engines: 1000 cards, ms, on an iPad Pro 11-inch (M2, iPadOS 27.2.1), release
 builds.

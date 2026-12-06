@@ -3,8 +3,8 @@
 What nucss adds to an app and to `node_modules`, where the bytes are, and which build settings keep them down. For
 contributors who change the build or add a dependency.
 
-In short: an iPhone app with nucss is about 2.5 MB larger than the same app with NitroUI's default layout provider
-(stripped arm64 binary), and an Android APK about 2.3 MB larger. The three npm packages are 9.7 MB packed.
+In short: nucss adds about 3.2 MB to an iPhone app's stripped arm64 binary over NitroUI's default layout provider,
+and about 3.3 MB of native code and bytecode to an arm64 Android APK. The three npm packages are 9.75 MB packed.
 
 ## How to measure
 
@@ -24,48 +24,59 @@ In short: an iPhone app with nucss is about 2.5 MB larger than the same app with
 
 ## What nucss adds to an app
 
-Release builds, bytes, at NitroUI `15814d51d052`. The app is NitroUI's example app with the nucss gallery wired in:
-its own screens are in every provider's build, so the differences between providers carry over to another app and
-the absolute sizes do not. The engine measured here has no font files, no text with nested runs and no scroll box,
-which the tarballs below include. `scripts/app-size.sh` gives the numbers of the current tree.
+Release builds, bytes, at NitroUI `2d2f0b0d660b` (`v0.4.0`). The app is the bench app, `bench/`, built once per
+layout provider (its flavors `css`, `starlight`, `yoga`). The three builds are not the same app: the nucss build
+shows the gallery and also has NitroUI's glass module, and on Android the bench's probe module; the other two show
+a cards screen. So the table gives each build, and the lines below it say what in a difference is nucss's.
+`scripts/app-size.sh` gives the numbers of the current tree.
 
 | | nucss | Starlight (NitroUI's default) | Yoga | nucss over Starlight |
 |---|---|---|---|---|
-| iPhone arm64 binary, stripped | 15,020,744 | 12,491,592 | 12,409,776 | +2,529,152 |
-| iPhone `.app` zipped, stripped binary | 5,745,071 | | | |
-| Android arm64-v8a APK | 31,266,016 | 28,945,676 | 28,847,376 | +2,320,340 |
+| iPhone arm64 binary, stripped | 15,709,528 | 12,390,464 | 12,308,640 | +3,319,064 |
+| iPhone `.app` zipped, stripped binary | 5,919,258 | 4,314,384 | 4,277,310 | +1,604,874 |
+| Android arm64-v8a APK | 32,139,832 | 28,354,562 | 28,256,254 | +3,785,270 |
+| Android `libNitroUIRuntime.so` in the APK | 17,394,008 | 14,200,112 | 14,102,216 | +3,193,896 |
 
-Outside an app: `nuc_css.wasm` is 1,363,193 bytes (436,265 with gzip -9).
+- **iPhone.** Of the 3,319,064 bytes, 110,151 are NitroUI's glass module, which only the nucss build has. Without
+  it nucss adds 3,208,913: its Rust and its Swift and C++ less the provider it replaces (the next section).
+- **Android.** The APK's difference is 3,193,896 bytes in the runtime library (the engine, the C++ bridges, and the
+  probe's and the glass module's C++), 136,863 in the dex files (the Kotlin painter, with the probe's and the glass
+  module's Kotlin), 366,049 in the JavaScript bundle (the gallery's code, and nucss's own, which runs as Hermes
+  bytecode) and 88,462 in resources and the rest. The first two, 3,330,759 bytes, are code that comes with nucss.
+
+Outside an app: `nuc_css.wasm` is 1,424,274 bytes (459,838 with gzip -9).
 
 The App Store's download size is not measured: it needs a signed build. It is larger than the zipped app, because
 the App Store's encryption makes `__TEXT` incompressible.
 
 ### Where the bytes are
 
-The stripped iPhone binary by owner, from the link map:
+The stripped iPhone binary of the nucss build by owner, from the link map:
 
 | Owner | Bytes |
 |---|---|
-| NitroUI and its dependencies | 7,606,936 |
-| Hermes | 3,753,624 |
-| nucss's Rust | 1,832,734 |
-| nucss's Swift and C++ (painter, bridges, Nitro's generated code) | 727,206 |
+| NitroUI and its dependencies | 7,382,139 |
+| Hermes | 3,753,594 |
+| nucss's Rust | 2,022,550 |
+| nucss's Swift and C++ (painter, bridges, Nitro's generated code) | 1,182,941 |
+| The bench's probe module | 148,462 |
+| NitroUI's glass module | 110,151 |
 
-The provider that nucss replaces is 127,650 bytes in the Starlight app and 57,032 in the Yoga app.
+The provider that nucss replaces is 127,650 bytes in the Starlight build and 57,032 in the Yoga build.
 
 nucss's Rust by crate. Generic code is counted where its type comes from, so the code of std's `Vec<Style>` is
 "std":
 
 | Crate | Bytes | What it is |
 |---|---|---|
-| std / core / alloc | 643,924 | Collections, formatting, float parsing; about 156,000 is the backtrace printer that the panic machinery links. |
-| css_compiler | 403,772 | The value grammar of every property, which `var()` substitution needs, and color math. No stylesheet parser. |
-| nucss_engine | 207,600 | The provider, cascade glue, motion layout. |
-| taffy | 171,705 | Layout. Grid track sizing alone is 58 KB. |
-| css_schema | 117,403 | Style codes, property tables, stylesheet deserialization. |
-| css_paint | 100,802 | Computed visual values, paint records. |
-| postcard + serde | 65,235 | The compiled stylesheet's reader. |
-| css_match, css_motion, css_vars, css_values, smallvec | 121,677 | |
+| std / core / alloc | 697,148 | Collections, formatting, float parsing, and the backtrace printer that the panic machinery links. |
+| css_compiler | 413,307 | The value grammar of every property, which `var()` substitution needs, and color math. No stylesheet parser. |
+| nucss_engine | 267,244 | The provider, cascade glue, motion layout. |
+| taffy | 198,613 | Layout. |
+| css_schema | 121,731 | Style codes, property tables, stylesheet deserialization. |
+| css_paint | 110,110 | Computed visual values, paint records. |
+| postcard + serde | 66,959 | The compiled stylesheet's reader. |
+| css_match, css_motion, css_vars, css_values, smallvec | 146,822 | |
 
 The gap to Starlight is code that runs, not dead weight: the engine and the value grammar. The pieces that are not
 needed at run time are each small ([Known savings not taken](#known-savings-not-taken)).
@@ -77,8 +88,8 @@ debug information, no test files, no path of the build machine, and a size under
 
 | Tarball | Packed | Unpacked | What is in it |
 |---|---|---|---|
-| `@nucss/layout` | 8.90 MB | 29.43 MB | The engine: iOS device arm64 5.13 MB, iOS simulator arm64 + x86_64 10.48 MB, Android arm64-v8a 6.51 MB, Android x86_64 7.25 MB |
-| `@nucss/core` | 0.83 MB | 2.92 MB | `nuc_css.wasm` 1.43 MB, Swift 0.55 MB, Kotlin 0.45 MB, generated bindings 0.28 MB, TypeScript |
+| `@nucss/layout` | 8.90 MB | 29.42 MB | The engine: iOS device arm64 5.13 MB, iOS simulator arm64 + x86_64 10.51 MB, Android arm64-v8a 6.50 MB, Android x86_64 7.24 MB |
+| `@nucss/core` | 0.84 MB | 2.97 MB | `nuc_css.wasm` 1.42 MB, Swift 0.57 MB, Kotlin 0.47 MB, generated bindings 0.28 MB, TypeScript |
 | `@nucss/tailwind` | 0.01 MB | 0.03 MB | Two CSS files and the plugin |
 
 The engine archives ship without debug information (`NUC_ENGINE_DEBUG_INFO=1` keeps it). Most of an unstripped
