@@ -35,4 +35,18 @@ final class CssLabel: UILabel {
     let contentRect = rect.inset(by: contentInsets)
     super.drawText(in: contentRect)
   }
+
+  /// The number of lines UILabel laid the text out in, up to `numberOfLines`.
+  /// It reads a private UILabel property, so only Debug builds have it. Release builds return 0.
+  /// UILabel measures its full bounds, so the count does not account for `contentInsets`.
+  func countLines() -> Int {
+    #if DEBUG
+      guard let attributedText, attributedText.length > 0 else { return 0 }
+      let key = "_measuredNumberOfLines"
+      guard responds(to: NSSelectorFromString(key)) else { return 0 }
+      return (value(forKey: key) as? Int) ?? 0
+    #else
+      return 0
+    #endif
+  }
 }

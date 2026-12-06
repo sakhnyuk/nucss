@@ -2,10 +2,10 @@
 // what the painter does because its box is one.
 //
 // - The border. NitroUI's content view sits at the border's offset (the engine's frame for it starts at the padding
-//   box) and sets the scroll view's `contentSize` to its own size. The scrollable area would then end short of the
-//   content's end by the border at both ends: the scroll view gets the missing length as its content inset at the far
-//   edges (bottom, right), and its indicators are kept inside the border. Properties set when a border width
-//   changes; nothing per scroll frame.
+//   box) and sets the scroll view's `contentSize` to where it ends: its offset plus its size. The scrollable area
+//   would then end at the content's end, under the far border: the scroll view gets the far border's width as its
+//   content inset at the far edges (bottom, right), and its indicators are kept inside the border. Properties set
+//   when a border width changes; nothing per scroll frame.
 // - The painter's own layers. What this painter draws with layers of its own (a gradient or image background, a border
 //   that is not one solid line all around, corners with different radii, shadows, an outline) is a sublayer of the
 //   view's layer, and a clip path or a mask is the layer's mask; all are laid out in the box's own coordinates, from
@@ -24,7 +24,7 @@ extension CssPaint {
         /// painter has layers of its own on it.
         static func sync(_ view: UIView, borders w: [CGFloat], paintsLayers: Bool) {
             guard let scroll = view as? UIScrollView else { return }
-            let inset = UIEdgeInsets(top: 0, left: 0, bottom: w[0] + w[2], right: w[1] + w[3])
+            let inset = UIEdgeInsets(top: 0, left: 0, bottom: w[2], right: w[1])
             if scroll.contentInset != inset { scroll.contentInset = inset }
             let bars = UIEdgeInsets(top: w[0], left: w[3], bottom: w[2], right: w[1])
             if scroll.verticalScrollIndicatorInsets != bars { scroll.verticalScrollIndicatorInsets = bars }

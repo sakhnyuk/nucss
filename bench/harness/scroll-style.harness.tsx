@@ -211,15 +211,9 @@ it('an axis its overflow closes does not pan', async () => {
   await waitFor(() => expect([y.state().rangeY, y.state().canY]).toEqual([300, true]))
 })
 
-it('content wider than the scroll view scrolls sideways (not on Android yet: NitroUI #904)', async () => {
+it('content wider than the scroll view scrolls sideways', async () => {
   const s = await mount('', <View className="ss-wide" />)
-  if (ios) {
-    await waitFor(() => expect([s.state().rangeX, s.state().canX]).toEqual([300, true]))
-  } else {
-    // NitroUI's Android scroll view is a vertical `android.widget.ScrollView` (issue #904, draft pull request #1011).
-    // When this fails NitroUI has the axis: docs/SCROLL.md and docs/internals/NITRO-UI.md say what to revisit.
-    expect([s.state().rangeX, s.state().canX]).toEqual([0, false])
-  }
+  await waitFor(() => expect([s.state().rangeX, s.state().canX]).toEqual([300, true]))
 })
 
 it("NitroUI's own ScrollView with a border: where its content starts", async () => {
@@ -244,4 +238,8 @@ it("NitroUI's own ScrollView with a border: where its content starts", async () 
   // padding for its border; docs/internals/NITRO-UI.md). nucss's `ScrollView` is told its border (`ScrollBox.kt`), so the
   // test above holds on both. When this one fails on Android, NitroUI places the content itself.
   expect([Math.round(f.x - s.x), Math.round(f.y - s.y)]).toEqual(ios ? [10, 10] : [0, 0])
+  // The range: 300 of content in a padding box of 80 is 220 in CSS. NitroUI's is short by the far border on iOS (its
+  // content size ends where the content ends, under that border) and by both borders on Android.
+  const rangeY = (probe.scrollState(scroll as never) as number[])[3]
+  expect(rangeY).toBe(ios ? 210 : 200)
 })

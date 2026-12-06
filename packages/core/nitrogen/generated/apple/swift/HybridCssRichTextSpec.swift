@@ -23,6 +23,7 @@ public protocol HybridCssRichTextSpec_protocol: HybridCssRichTextSpec_base, Hybr
   var textAlign: CssTextAlignment? { get set }
   var numberOfLines: Double { get set }
   var ellipsizeMode: CssEllipsizeMode { get set }
+  var lineCount: Double { get }
 
   // Methods
 

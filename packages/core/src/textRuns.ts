@@ -84,7 +84,7 @@ export function split(children: ReactNode): { content: string[]; elements: React
 
 /**
  * What NitroUI's renderer throws when React hands it a string outside a text component (its host config's
- * `createTextInstance`, at NitroUI `de71d9d594c8`). Inside a `Text` that is a component that returned a string, or
+ * `createTextInstance`, at NitroUI `2d2f0b0d660b`). Inside a `Text` that is a component that returned a string, or
  * a fragment with one: `split` above joins only the strings written in the text itself.
  */
 const NO_TEXT_NODES = 'This should never be reached as we use the performance optimized shouldSetTextContent'

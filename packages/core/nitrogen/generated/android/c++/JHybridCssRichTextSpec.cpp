@@ -41,6 +41,7 @@ namespace margelo::nitro::css {
       clazz.registerHybridProperty("textAlign", &JHybridCssRichTextSpec::getTextAlign, &JHybridCssRichTextSpec::setTextAlign);
       clazz.registerHybridProperty("numberOfLines", &JHybridCssRichTextSpec::getNumberOfLines, &JHybridCssRichTextSpec::setNumberOfLines);
       clazz.registerHybridProperty("ellipsizeMode", &JHybridCssRichTextSpec::getEllipsizeMode, &JHybridCssRichTextSpec::setEllipsizeMode);
+      clazz.registerHybridProperty("lineCount", &JHybridCssRichTextSpec::getLineCount);
       clazz.registerHybridConstructor(&JHybridCssRichTextSpec::constructor);
     });
     return hybridClass;
@@ -160,6 +161,11 @@ namespace margelo::nitro::css {
   void JHybridCssRichTextSpec::setEllipsizeMode(const jni::local_ref<JCssEllipsizeMode>& ellipsizeMode) {
     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jni::alias_ref<JCssEllipsizeMode> /* ellipsizeMode */)>("setEllipsizeMode");
     __method(_javaPart, CxxPart::getClass(), ellipsizeMode);
+  }
+  jdouble JHybridCssRichTextSpec::getLineCount() {
+    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jdouble()>("getLineCount");
+    auto __result = __method(_javaPart, CxxPart::getClass());
+    return __result;
   }
 
   // Methods

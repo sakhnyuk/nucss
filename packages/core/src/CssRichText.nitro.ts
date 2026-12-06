@@ -42,4 +42,10 @@ export declare class CssRichText extends View {
   numberOfLines: number
   /** Truncation at the line limit. Defaults to tail. */
   ellipsizeMode: CssEllipsizeMode
+  /**
+   * Number of lines the text took in its last layout, up to `numberOfLines`; zero for empty text. For development
+   * checks, as NitroUI's `Label.lineCount`: on iOS only Debug builds have it (Release returns 0) and the count
+   * ignores padding.
+   */
+  readonly lineCount: number
 }

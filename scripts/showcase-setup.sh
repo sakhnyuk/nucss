@@ -11,7 +11,7 @@
 #
 # - With `--packages` the packages come from their npm tarballs, as an app author gets them: ours packed by
 #   `scripts/release/pack.sh --publishable --out <dir>`, NitroUI's by `scripts/clean-install/nitro-pack.sh <dir>`
-#   (the pin, as 0.3.1). A registry on localhost serves them (scripts/clean-install/registry.sh, the clean install's)
+#   (the pin, as 0.4.0). A registry on localhost serves them (scripts/clean-install/registry.sh, the clean install's)
 #   and passes every other name to npm; `bun install` runs against it. No link into this checkout remains.
 # - Without it, for working on the packages themselves: everything npm has is installed from npm, then NitroUI's
 #   packages and React (NitroUI's copy, so there is one React) are linked from this checkout's third_party/nitro-ui

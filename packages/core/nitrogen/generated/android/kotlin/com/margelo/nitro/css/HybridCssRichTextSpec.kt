@@ -82,6 +82,10 @@ abstract class HybridCssRichTextSpec: com.margelo.nitro.renderer.HybridViewSpec(
   @set:Keep
   abstract var ellipsizeMode: CssEllipsizeMode
 
+  @get:DoNotStrip
+  @get:Keep
+  abstract val lineCount: Double
+
   // Methods
 
 

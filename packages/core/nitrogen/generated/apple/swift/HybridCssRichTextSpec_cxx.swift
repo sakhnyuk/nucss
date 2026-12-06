@@ -215,6 +215,11 @@ public final class HybridCssRichTextSpec_cxx: HybridViewSpec_cxx {
     __implementation.ellipsizeMode = ellipsizeMode
   }
 
+  public final func getLineCount() -> Double {
+    let value = __implementation.lineCount
+    return value
+  }
+
   // Methods
 
   // Constructor

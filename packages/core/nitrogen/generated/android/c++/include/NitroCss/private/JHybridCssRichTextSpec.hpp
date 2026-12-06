@@ -92,6 +92,7 @@ namespace margelo::nitro::css {
     void setNumberOfLines(jdouble numberOfLines);
     jni::local_ref<JCssEllipsizeMode> getEllipsizeMode();
     void setEllipsizeMode(const jni::local_ref<JCssEllipsizeMode>& ellipsizeMode);
+    jdouble getLineCount();
 
   public:
     // Methods

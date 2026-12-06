@@ -165,6 +165,17 @@ private constructor(
       nativeState.layoutNode.markDirty()
     }
 
+  override val lineCount: Double
+    get() {
+      // TextView lays out empty text as one line, and as one line per character without a width.
+      if (label.text.isEmpty()) return 0.0
+      val width = label.width - label.totalPaddingLeft - label.totalPaddingRight
+      if (width <= 0) return 0.0
+      // ViewState.setFrame measures the label at its frame, so its layout matches the drawn text.
+      // Without an ellipsis the layout keeps every line and the view clips them at maxLines.
+      return label.lineCount.coerceAtMost(label.maxLines).toDouble()
+    }
+
   override fun afterUpdate() {
     nativeState.afterUpdate()
     if (needsFontUpdate) {

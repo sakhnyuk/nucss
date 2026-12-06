@@ -1,5 +1,5 @@
 // NitroUI's dev server, as far as a plugin sees it, in this process: Rolldown's dev engine with the options of
-// NitroUI's packages/bundler/src/dev.ts (pin 15814d51d052), and NitroUI's own HMR client applying the patches to
+// NitroUI's packages/bundler/src/dev.ts (pin 2d2f0b0d660b), and NitroUI's own HMR client applying the patches to
 // this process's globals. The app's bundle is served as NitroUI serves `/app.js`: the latest output, built again if
 // a hot update left it stale.
 import { resolve } from 'node:path'

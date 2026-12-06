@@ -115,6 +115,7 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
   }
   var numberOfLines: Double = 0 { didSet { needsTextUpdate = true } }
   var ellipsizeMode: CssEllipsizeMode = .tail { didSet { needsTextUpdate = true } }
+  var lineCount: Double { Double(view.countLines()) }
 
   func afterUpdate() throws {
     try rebuild()
