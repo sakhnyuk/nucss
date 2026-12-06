@@ -95,7 +95,7 @@ The full list: [NitroUI](docs/internals/NITRO-UI.md).
 | No paging or snapping; no method that scrolls | `scroll-snap-*` warn; a `ScrollView` cannot be scrolled from code | [#741](https://github.com/margelo/nitro-ui/issues/741), [#992](https://github.com/margelo/nitro-ui/issues/992) |
 | `Label` takes no nested texts | A `Text` with nested texts is nucss's own label class | [#1029](https://github.com/margelo/nitro-ui/issues/1029), drafts [#1034](https://github.com/margelo/nitro-ui/pull/1034), [#634](https://github.com/margelo/nitro-ui/pull/634) |
 | Views have no accessibility props | `aria-*` props do not reach a screen reader | [#838](https://github.com/margelo/nitro-ui/issues/838); pull requests #861, #864, #866, #874 |
-| Android gestures choose no winner between a view and a view around it | A press on a nested text also runs the outer view's tap recognizer | |
-| `View` and `TextInput` have no `disabled` or read-only props; `TextInput` has no focus events | nucss's components add `disabled` and `readOnly` and watch focus themselves | |
+| Android gestures choose no winner between a view and a view around it | A press on a nested text also runs the outer view's tap recognizer | [#813](https://github.com/margelo/nitro-ui/issues/813) |
+| `View` and `TextInput` have no `disabled` or read-only props; `TextInput` has no focus events | nucss's components add `disabled` and `readOnly` and watch focus themselves | draft [#924](https://github.com/margelo/nitro-ui/pull/924) |
 | The measure callback cannot ask a view for its smallest content width | The engine measures a text's widest word itself | |
 | The image loader does not report a picture's size | An `Image` has no intrinsic size: set `width`, `height` or `aspect-ratio` | |
