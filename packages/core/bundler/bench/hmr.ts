@@ -5,9 +5,11 @@
 //
 // For each sheet: the time from writing the file to the patch being ready (the watcher's delay, the plugin reading
 // every file, the compile, Rolldown building the patch), and the patch's size. Milliseconds, median (min–max).
-import { app } from '../test/app'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { app, plugin, stub } from '../test/app'
 import { DevServer } from '../test/devServer'
-import { sheets, summary } from './sheets'
+import { repo, sheets, summary } from './sheets'
 
 const RUNS = 15
 
@@ -20,10 +22,14 @@ for (const { name, sources } of sheets()) {
   sources.forEach((source, index) => {
     files[`src/css/${index}.css`] = source.css
     imports.push(`import './css/${index}.css'`)
+    // The files a sheet names beside itself (an SVG mask) go beside its copy: the plugin reads them.
+    for (const [, name] of source.css.matchAll(/url\(\s*["']?\.\/([^"')\s]+)/g)) {
+      files[`src/css/${name}`] = readFileSync(resolve(repo, dirname(source.name.replace(/\.\d+\.css$/, '.css')), name!), 'utf8')
+    }
   })
   files['src/index.ts'] = `${imports.join('\n')}\nglobalThis.__runs += 1\n`
   const made = app(files)
-  const dev = await DevServer.start(made)
+  const dev = await DevServer.start(made, 'bench', [plugin, stub, resolve(import.meta.dir, 'assets.ts')])
   await dev.open()
   await dev.settle()
   const edited = 'src/css/1.css'
