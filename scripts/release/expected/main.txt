@@ -32,6 +32,7 @@ android/src/main/java/com/margelo/nitro/css/PaintBridge.kt
 android/src/main/java/com/margelo/nitro/css/Painter.kt
 android/src/main/java/com/margelo/nitro/css/Placeholder.kt
 android/src/main/java/com/margelo/nitro/css/ScrollBox.kt
+android/src/main/java/com/margelo/nitro/css/ShadowMasks.kt
 android/src/main/java/com/margelo/nitro/css/Stacking.kt
 android/src/main/java/com/margelo/nitro/css/StateObservers.kt
 android/src/main/java/com/margelo/nitro/css/TextHit.kt
@@ -58,6 +59,7 @@ android/src/main/java/com/margelo/nitro/css/paint/FilterDrawn.kt
 android/src/main/java/com/margelo/nitro/css/paint/FontMatch.kt
 android/src/main/java/com/margelo/nitro/css/paint/MaterialRoles.kt
 android/src/main/java/com/margelo/nitro/css/paint/ShadowPaths.kt
+android/src/main/java/com/margelo/nitro/css/paint/ShadowSlices.kt
 android/src/main/java/com/margelo/nitro/css/paint/TransformMath.kt
 android/src/main/java/com/margelo/nitro/css/paint/WireValues.kt
 android/src/main/java/com/margelo/nitro/css/text/CssTextView.kt
