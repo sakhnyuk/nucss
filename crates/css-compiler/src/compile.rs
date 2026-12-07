@@ -17,7 +17,7 @@ use css_schema::{
     StyleRule, StyleSheet,
 };
 
-use crate::error::{CssError, CssWarning, Problem, did_you_mean};
+use crate::error::{CssError, CssWarning, LineIndex, Problem, did_you_mean, utf16_col_to_byte};
 use crate::fonts::{FontFaceDecl, RawFace};
 use crate::media;
 use crate::props;
@@ -237,6 +237,7 @@ struct Reader<'t> {
     file: usize,
     name: &'t str,
     text: &'t str,
+    lines: Option<LineIndex>,
     rules: Vec<RawRule<'t>>,
     faces: Vec<RawFace<'t>>,
     properties: Vec<RawProperty<'t>>,
@@ -304,9 +305,22 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
+    fn line_index(&mut self) -> &LineIndex {
+        let text = self.text;
+        self.lines.get_or_insert_with(|| LineIndex::new(text))
+    }
+
+    fn utf16_offset(&mut self, line: u32, column: u32) -> usize {
+        let text = self.text;
+        self.line_index().utf16_offset(text, line, column)
+    }
+
     fn error(&mut self, at: usize, len: usize, message: String, help: Option<String>) {
+        let text = self.text;
+        let name = self.name;
+        let idx = self.lines.get_or_insert_with(|| LineIndex::new(text));
         self.errors
-            .push(CssError::at(self.name, self.text, at, len, message).help(help));
+            .push(CssError::at_indexed(name, text, idx, at, len, message).help(help));
     }
 
     fn problem(&mut self, base: usize, p: Problem) {
@@ -314,10 +328,11 @@ impl Reader<'_> {
     }
 
     fn warn(&mut self, at: usize, len: usize, message: String, help: Option<String>) {
-        let w = CssWarning::at(self.name, self.text, at, len, message).help(help);
-        if !self.warnings.contains(&w) {
-            self.warnings.push(w);
-        }
+        let text = self.text;
+        let name = self.name;
+        let idx = self.lines.get_or_insert_with(|| LineIndex::new(text));
+        self.warnings
+            .push(CssWarning::at_indexed(name, text, idx, at, len, message).help(help));
     }
 
     /// `@media`'s condition, with what is CSS and false here as warnings.
@@ -448,7 +463,7 @@ impl<'t> Reader<'t> {
         for (slice, loc) in items {
             let trimmed = slice.trim();
             if !trimmed.is_empty() {
-                let at = line_col_offset(self.text, loc.line, loc.column);
+                let at = self.utf16_offset(loc.line, loc.column);
                 self.error(
                     at,
                     trimmed.len().min(40),
@@ -962,7 +977,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
             }
         }
         for (slice, loc) in failed {
-            let at = line_col_offset(self.text, loc.line, loc.column);
+            let at = self.utf16_offset(loc.line, loc.column);
             self.error(
                 at,
                 slice.trim().len().clamp(1, 40),
@@ -990,7 +1005,7 @@ impl<'t> Reader<'t> {
             }
         }
         for (slice, loc) in failed {
-            let at = line_col_offset(self.text, loc.line, loc.column);
+            let at = self.utf16_offset(loc.line, loc.column);
             self.error(
                 at,
                 slice.trim().len().clamp(1, 40),
@@ -1043,7 +1058,7 @@ impl<'t> Reader<'t> {
                 let slice = slice.trim();
                 if !slice.is_empty() {
                     failed.push((
-                        line_col_offset(self.text, loc.line, loc.column),
+                        self.utf16_offset(loc.line, loc.column),
                         format!(
                             "`{}` is not a keyframe: `30% {{ scale: 1.2 }}`",
                             short(slice)
@@ -1255,12 +1270,13 @@ fn read<'t>(
     name: &'t str,
     text: &'t str,
     (media, import_layers): (Vec<MediaQuery>, &[Option<String>]),
-    (errors, warnings): (&mut Vec<CssError>, &mut Vec<CssWarning>),
+    (errors, warnings, lines): (&mut Vec<CssError>, &mut Vec<CssWarning>, &mut Option<LineIndex>),
 ) -> Read<'t> {
     let mut reader = Reader {
         file,
         name,
         text,
+        lines: lines.take(),
         rules: Vec::new(),
         faces: Vec::new(),
         properties: Vec::new(),
@@ -1290,7 +1306,7 @@ fn read<'t>(
         }
     }
     for (slice, loc) in failed {
-        let at = line_col_offset(text, loc.line, loc.column);
+        let at = reader.utf16_offset(loc.line, loc.column);
         reader.error(
             at,
             slice.trim().len().clamp(1, 40),
@@ -1298,6 +1314,7 @@ fn read<'t>(
             None,
         );
     }
+    *lines = reader.lines;
     errors.append(&mut reader.errors);
     warnings.append(&mut reader.warnings);
     (
@@ -1678,7 +1695,7 @@ fn line_col_offset(text: &str, line: u32, column: u32) -> usize {
     let mut off = 0;
     for (i, l) in text.split_inclusive('\n').enumerate() {
         if i == line as usize {
-            return off + (column as usize).saturating_sub(1).min(l.len());
+            return off + utf16_col_to_byte(l, column);
         }
         off += l.len();
     }
@@ -1913,6 +1930,7 @@ impl Decls {
 pub(crate) struct Ctx<'a> {
     pub names: &'a [&'a str],
     pub(crate) texts: &'a [&'a str],
+    lines: Vec<Option<LineIndex>>,
     errors: Vec<CssError>,
     warnings: Vec<CssWarning>,
     /// The image files the values name, in the order they are first named.
@@ -2078,6 +2096,12 @@ impl Ctx<'_> {
         }
     }
 
+    pub(crate) fn line_col(&mut self, file: usize, offset: usize) -> (usize, usize) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
+        idx.line_col(text, offset)
+    }
+
     pub(crate) fn err(
         &mut self,
         file: usize,
@@ -2086,17 +2110,26 @@ impl Ctx<'_> {
         message: String,
         help: Option<String>,
     ) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
         self.errors
-            .push(CssError::at(self.names[file], self.texts[file], at, len, message).help(help));
+            .push(CssError::at_indexed(self.names[file], text, idx, at, len, message).help(help));
     }
 
-    /// A warning at `at..at + len` of `file`; the same one at the same place is kept once (a
-    /// rule nesting rules is read once per nested part).
-    pub(crate) fn warn(&mut self, file: usize, at: usize, len: usize, message: String, help: Option<String>) {
-        let w = CssWarning::at(self.names[file], self.texts[file], at, len, message).help(help);
-        if !self.warnings.contains(&w) {
-            self.warnings.push(w);
-        }
+    /// A warning at `at..at + len` of `file`; duplicates are removed after sorting at the end
+    /// (first occurrence wins).
+    pub(crate) fn warn(
+        &mut self,
+        file: usize,
+        at: usize,
+        len: usize,
+        message: String,
+        help: Option<String>,
+    ) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
+        self.warnings
+            .push(CssWarning::at_indexed(self.names[file], text, idx, at, len, message).help(help));
     }
 
     /// A problem of a value that starts at `base` of `file`.
@@ -2429,6 +2462,7 @@ pub fn stylesheet_images(
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut warnings = Vec::new();
     let mut raw = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2437,13 +2471,14 @@ pub fn stylesheet_images(
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut warnings),
+            (&mut errors, &mut warnings, &mut lines[i]),
         );
         raw.extend(rules);
     }
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings,
         images: Vec::new(),
@@ -2469,6 +2504,7 @@ pub fn stylesheet_fonts(
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut warnings = Vec::new();
     let mut raw_faces = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2477,13 +2513,14 @@ pub fn stylesheet_fonts(
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut warnings),
+            (&mut errors, &mut warnings, &mut lines[i]),
         );
         raw_faces.extend(faces);
     }
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings,
         images: Vec::new(),
@@ -2502,6 +2539,7 @@ pub fn compile_locating(
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut raw = Vec::new();
     let mut raw_faces = Vec::new();
     let mut raw_kf: Vec<RawKeyframes<'_>> = Vec::new();
@@ -2514,7 +2552,7 @@ pub fn compile_locating(
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut read_warnings),
+            (&mut errors, &mut read_warnings, &mut lines[i]),
         );
         raw.extend(rules);
         raw_kf.extend(keyframes);
@@ -2529,6 +2567,7 @@ pub fn compile_locating(
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings: read_warnings,
         images: Vec::new(),
@@ -2860,6 +2899,7 @@ pub fn compile_locating(
     let mut warnings = ctx.warnings;
     let file_of = |w: &CssWarning| names.iter().position(|n| *n == w.file).unwrap_or(0);
     warnings.sort_by_key(|w| (file_of(w), w.offset));
+    let warnings = dedupe_warnings(warnings);
     Ok(Compiled {
         sheet,
         fonts,
@@ -2868,6 +2908,25 @@ pub fn compile_locating(
         custom,
         warnings,
     })
+}
+
+/// Removes duplicate warnings from a list stably sorted by `(file, offset)`, keeping the first
+/// occurrence of each warning.
+fn dedupe_warnings(warnings: Vec<CssWarning>) -> Vec<CssWarning> {
+    let mut out: Vec<CssWarning> = Vec::with_capacity(warnings.len());
+    let mut group_start = 0usize;
+    for w in warnings {
+        let same_place = out
+            .get(group_start)
+            .is_some_and(|first| first.file == w.file && first.offset == w.offset);
+        if !same_place {
+            group_start = out.len();
+        } else if out[group_start..].contains(&w) {
+            continue;
+        }
+        out.push(w);
+    }
+    out
 }
 
 /// The warnings of a rule's selectors: each part that selects nothing here, and what that
@@ -3215,6 +3274,7 @@ pub fn parse_inline_all(
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines: vec![None],
         errors,
         warnings: Vec::new(),
         images: Vec::new(),

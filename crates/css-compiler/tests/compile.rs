@@ -1803,3 +1803,28 @@ fn important_with_comments() {
         vec![css_schema::Component::Str("hello !important".into())]
     );
 }
+
+/// Non-ASCII characters (including emoji, two UTF-16 code units) before a syntax error on the same
+/// line report the exact byte offset and column of the error, and duplicate warnings appear once.
+#[test]
+fn non_ascii_error_position_and_warning_dedupe() {
+    // `.a { /* café 🎉 */ broken; }` — `broken` starts at byte 22, column 19 (1-based chars).
+    let css = ".a { /* café 🎉 */ broken; }\n";
+    let errs = compile(&[("app.css", css)]).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    let e = &errs[0];
+    let expected_offset = css.find("broken").unwrap();
+    assert_eq!(e.offset, expected_offset, "offset wrong: {e:?}");
+    assert_eq!((e.line, e.column), (1, 19), "line/col wrong: {e:?}");
+    assert!(
+        e.render(css).contains("1 | .a { /* café 🎉 */ broken; }\n  |                   ^^^^^^"),
+        "rendered caret misaligned:\n{}",
+        e.render(css)
+    );
+
+    // Duplicate warnings at the same place (e.g. a rule split around a nested rule re-emitting
+    // the parent's selector warning) appear only once.
+    let css_warn = ".a::before {\n  color: red;\n  .b { color: blue; }\n  opacity: 0.5;\n}\n";
+    let c = compile(&[("app.css", css_warn)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+}

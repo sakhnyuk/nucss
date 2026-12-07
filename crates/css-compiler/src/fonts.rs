@@ -465,9 +465,7 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
                 && f.style == style
                 && f.stretch == stretch)
         });
-        let before = &ctx.texts[face.file][..offset.min(ctx.texts[face.file].len())];
-        let line = before.matches('\n').count() + 1;
-        let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        let (line, column) = ctx.line_col(face.file, offset);
         out.push(FontFaceDecl {
             family,
             sources,

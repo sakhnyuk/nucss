@@ -20,6 +20,66 @@ pub struct CssError {
     pub help: Option<String>,
 }
 
+/// Precomputed byte offsets of the start of each 0-based line in a source file.
+pub(crate) struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(crate) fn new(text: &str) -> Self {
+        let mut starts = vec![0];
+        for (i, &b) in text.as_bytes().iter().enumerate() {
+            if b == b'\n' {
+                starts.push(i + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    /// 1-based `(line, column)` (in Unicode scalar values) of byte `offset`.
+    pub(crate) fn line_col(&self, text: &str, offset: usize) -> (usize, usize) {
+        let offset = floor(text, offset);
+        let idx = self
+            .starts
+            .partition_point(|&s| s <= offset)
+            .saturating_sub(1);
+        let line_start = self.starts[idx];
+        let line_slice = &text[line_start..offset];
+        let column = if line_slice.is_ascii() {
+            line_slice.len() + 1
+        } else {
+            line_slice.chars().count() + 1
+        };
+        (idx + 1, column)
+    }
+
+    /// Byte offset of `cssparser`'s 0-based `line` and 1-based UTF-16 `column`.
+    pub(crate) fn utf16_offset(&self, text: &str, line: u32, column: u32) -> usize {
+        let idx = line as usize;
+        let Some(&line_start) = self.starts.get(idx) else {
+            return text.len();
+        };
+        let line_end = self.starts.get(idx + 1).copied().unwrap_or(text.len());
+        line_start + utf16_col_to_byte(&text[line_start..line_end], column)
+    }
+}
+
+/// Converts a 1-based UTF-16 column within a single line slice into a byte offset.
+pub(crate) fn utf16_col_to_byte(line_str: &str, column: u32) -> usize {
+    let target = (column as usize).saturating_sub(1);
+    if line_str.is_ascii() {
+        return target.min(line_str.len());
+    }
+    let mut utf16 = 0usize;
+    for (byte_idx, c) in line_str.char_indices() {
+        if utf16 >= target {
+            return byte_idx;
+        }
+        utf16 += c.len_utf16();
+    }
+    line_str.len()
+}
+
 impl CssError {
     /// An error at `offset..offset + len` of `text`.
     pub(crate) fn at(file: &str, text: &str, offset: usize, len: usize, message: String) -> Self {
@@ -27,6 +87,28 @@ impl CssError {
         let before = &text[..floor(text, offset)];
         let line = before.matches('\n').count() + 1;
         let column = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+        CssError {
+            file: file.to_owned(),
+            offset,
+            len: len.max(1),
+            line,
+            column,
+            message,
+            help: None,
+        }
+    }
+
+    /// An error at `offset..offset + len` of `text`, using precomputed line starts.
+    pub(crate) fn at_indexed(
+        file: &str,
+        text: &str,
+        lines: &LineIndex,
+        offset: usize,
+        len: usize,
+        message: String,
+    ) -> Self {
+        let offset = offset.min(text.len());
+        let (line, column) = lines.line_col(text, offset);
         CssError {
             file: file.to_owned(),
             offset,
@@ -95,8 +177,20 @@ impl CssError {
 pub struct CssWarning(pub CssError);
 
 impl CssWarning {
+    #[cfg(test)]
     pub(crate) fn at(file: &str, text: &str, offset: usize, len: usize, message: String) -> Self {
         CssWarning(CssError::at(file, text, offset, len, message))
+    }
+
+    pub(crate) fn at_indexed(
+        file: &str,
+        text: &str,
+        lines: &LineIndex,
+        offset: usize,
+        len: usize,
+        message: String,
+    ) -> Self {
+        CssWarning(CssError::at_indexed(file, text, lines, offset, len, message))
     }
 
     pub(crate) fn help(self, help: Option<String>) -> Self {
@@ -188,5 +282,19 @@ mod tests {
             w.to_string(),
             "app.css:2:3: warning: `::before` selects nothing (help: add an element)"
         );
+    }
+
+    #[test]
+    fn line_index_matches_direct_lookup_and_utf16_columns() {
+        let text = "abc\n/* café 🎉 */ x;\n";
+        let idx = LineIndex::new(text);
+        for offset in 0..=text.len() {
+            let direct = CssError::at("a.css", text, offset, 1, String::new());
+            let indexed = CssError::at_indexed("a.css", text, &idx, offset, 1, String::new());
+            assert_eq!((direct.line, direct.column), (indexed.line, indexed.column));
+        }
+        // Line 1: `/* café 🎉 */ x;`
+        // `/* ` (3) + `caf` (3) + `é` (1 utf16) + ` ` (1) + `🎉` (2 utf16) + ` */ ` (4) = 14 utf16 units -> col 15
+        assert_eq!(idx.utf16_offset(text, 1, 15), text.find("x;").unwrap());
     }
 }
