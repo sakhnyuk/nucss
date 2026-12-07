@@ -2926,5 +2926,60 @@ fn holding_and_animating_lists_survive_churn_retarget_hide_and_destroy() {
     unsafe { NLDestroy(root) };
 }
 
+#[test]
+fn repeated_delivery_with_same_box_sends_no_new_animations_and_resize_updates_same_id() {
+    setup(
+        "@keyframes slide { from { opacity: 0; } to { opacity: 1; translate: 50% 0; } } \
+         .a { width: 100px; height: 40px; animation: slide 1s linear; } \
+         .a.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    let first = take();
+    let first_id = first
+        .iter()
+        .find_map(|g| match g {
+            Got::Motion(1, recs) => recs.iter().find_map(|r| match r {
+                Record::Animations(list) => list.first().map(|a| a.id),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("initial Animations record");
+
+    // Repeated solve with the exact same box sends no new Animations record.
+    at(100.2);
+    set_class(a, "a");
+    solve(root);
+    assert!(
+        take().is_empty(),
+        "repeated delivery with unchanged box sends nothing"
+    );
+
+    // Resize updates the box-dependent frame and sends one updated record with the same id.
+    at(100.4);
+    set_class(a, "a wide");
+    solve(root);
+    let resized = take();
+    let anims: Vec<_> = resized
+        .iter()
+        .filter_map(|g| match g {
+            Got::Motion(1, recs) => Some(recs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|r| match r {
+            Record::Animations(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(anims.len(), 1, "one updated Animations record on resize");
+    assert_eq!(anims[0][0].id, first_id, "run keeps its id across resize");
+}
+
+
 
 

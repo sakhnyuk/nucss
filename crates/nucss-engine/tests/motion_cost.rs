@@ -190,6 +190,48 @@ fn tick_over_200_held_transitions_allocates_no_list_buffer() {
 }
 
 #[test]
+fn unchanged_animation_restyle_does_not_rebuild_records() {
+    let run = |count: usize, css: &'static str| {
+        std::thread::spawn(move || {
+            let (root, nodes) = setup_scene(count, css);
+            for &n in &nodes {
+                unsafe { nuc_node_set_class_name(n, b"item noop".as_ptr().cast(), 9) };
+            }
+            unsafe {
+                NLSolve(root, 400.0, 8000.0);
+                NLApplyLayout(root);
+            }
+            for &n in &nodes {
+                unsafe { nuc_node_set_class_name(n, b"item".as_ptr().cast(), 4) };
+            }
+            let (_, allocs, bytes) = measure_allocs(|| unsafe {
+                NLSolve(root, 400.0, 8000.0);
+                NLApplyLayout(root);
+            });
+            destroy_scene(root, nodes);
+            (allocs, bytes)
+        })
+        .join()
+        .unwrap()
+    };
+
+    let css = ".root { width: 400px; } \
+               @keyframes fade { 0% { opacity: 0; } 50% { opacity: 0.6; } 100% { opacity: 1; } } \
+               .item { width: 40px; height: 20px; animation: fade 1s infinite; }";
+    let (a50, b50) = run(50, css);
+    let (a200, b200) = run(200, css);
+
+    println!("  restyle 50 nodes (unchanged animation):   {a50} / {b50}");
+    println!("  restyle 200 nodes (unchanged animation):  {a200} / {b200}");
+    // `Keyframes::resolve` runs once per shared cascade result; the remaining nodes must not
+    // rebuild animation tracks or records per node.
+    assert_eq!(
+        a200, a50,
+        "unchanged animation restyle must do O(1) allocations regardless of node count"
+    );
+}
+
+#[test]
 #[ignore]
 fn bench_ticks_release() {
     let median = std::thread::spawn(|| {

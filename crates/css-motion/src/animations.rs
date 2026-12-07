@@ -136,6 +136,15 @@ impl Animations {
     /// name that is new starts, one that left stops. A name listed twice is two animations,
     /// matched from the end of the list. `next_id` gives the ids of new runs.
     pub fn update(&mut self, declared: &[AnimationItem], now: f64, next_id: &mut u32) -> Changes {
+        if self.running.len() == declared.len()
+            && self
+                .running
+                .iter()
+                .zip(declared)
+                .all(|(r, d)| r.name == d.name && r.paused_at.is_some() == d.paused)
+        {
+            return Changes::default();
+        }
         let mut old = std::mem::take(&mut self.running);
         let mut changes = Changes::default();
         let mut next: Vec<Option<Running>> = vec![None; declared.len()];

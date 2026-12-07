@@ -8,6 +8,7 @@
 //! restyle pass (`Motion::sheet`), and a node whose rules declare none costs one branch
 //! (`css::take_style`).
 
+use std::borrow::Cow;
 use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 
@@ -172,6 +173,11 @@ pub(crate) struct NodeMotion {
     pub(crate) keyframes: Option<Rc<Keyframes>>,
     /// The animations the host was last sent, without their elapsed times.
     sent: Vec<css_motion::Animation>,
+    /// The `declared`, `keyframes`, and box geometry `sent` was last built from, so unchanged
+    /// rebuilds return early.
+    sent_declared: Option<Rc<Declared>>,
+    sent_keyframes: Option<Rc<Keyframes>>,
+    sent_geom: Option<css_paint::Geom>,
     /// Its animations must be built (again) once its box is known.
     pub(crate) animations_due: bool,
     /// Records for the animator, delivered before the node's next paint batch.
@@ -391,6 +397,8 @@ impl NodeMotion {
             && self.animations.is_empty()
             && self.keyframes.is_none()
             && self.sent.is_empty()
+            && self.sent_declared.is_none()
+            && self.sent_keyframes.is_none()
             && !self.animations_due
             && self.transitions.is_empty()
             && self.records.is_empty()
@@ -1148,11 +1156,17 @@ pub(crate) struct Keyframes {
 
 #[derive(Debug)]
 struct KeyframeSet {
+    /// Only populated when `needs_box` is true, to recompute box-dependent frames on resize.
     frames: Vec<FrameInput>,
     /// A frame declares a value that needs the node's box (a percentage of it, a radius).
     needs_box: bool,
-    /// The frames computed without the box: everything, when no frame needs it.
+    /// The frames computed without the box: everything when `!needs_box`, and the cached frames
+    /// for non-box frames when `needs_box`.
     resolved: Vec<ResolvedFrame>,
+    /// Pre-built host tracks when `!needs_box`, shared across all nodes using this cascade.
+    host_tracks: Vec<css_motion::Track>,
+    /// The animation's default segment curve (`segment_curve(&item.easing)`), cached once.
+    curve: css_motion::Curve,
     /// The layout properties its frames declare, each with its key frames: the engine steps
     /// them itself (`motion_layout`), no host gets them. A frame's value is one that
     /// interpolates (a length, a percentage, a `calc()`, a number), or `Int(i)` for one that
@@ -1171,8 +1185,9 @@ struct FrameInput {
     offset: f32,
     /// Its `animation-timing-function`.
     easing: Option<Easing>,
-    /// The node's declarations with the frame's over them: a frame's value is computed as the
-    /// node's would be with it declared.
+    /// Whether this frame declares a box-dependent visual property (`follows_frame`).
+    needs_box: bool,
+    /// The node's declarations with the frame's over them (populated only when `needs_box`).
     decls: Vec<Decl>,
     /// The visual styles the frame declares.
     props: Vec<StyleProp>,
@@ -1209,6 +1224,8 @@ impl Keyframes {
             .filter(|d| !matches!(d, Decl::Wide(..)))
             .cloned()
             .collect();
+        let mut decls_buf: Vec<Decl> = Vec::new();
+        let mut plain_buf: Vec<Decl> = Vec::new();
         let sets = declared
             .animations
             .iter()
@@ -1221,6 +1238,8 @@ impl Keyframes {
                     .max_by_key(|(i, k)| (k.layer.map_or(u32::MAX, u32::from), *i))?
                     .1;
                 let mut frames = Vec::new();
+                let mut resolved: Vec<ResolvedFrame> = Vec::new();
+                let mut metric_frames: Vec<ResolvedFrame> = Vec::new();
                 let mut layout_frames: Vec<ResolvedFrame> = Vec::new();
                 let mut layout_decls: Vec<Vec<Decl>> = Vec::new();
                 for block in &rule.frames {
@@ -1253,27 +1272,69 @@ impl Keyframes {
                             props.push(p);
                         }
                     }
-                    let mut decls = node_decls.to_vec();
-                    decls.extend(own.iter().filter(|d| props.contains(&d.prop())).cloned());
+                    decls_buf.clear();
+                    decls_buf.extend_from_slice(node_decls);
+                    decls_buf.extend(own.iter().filter(|d| props.contains(&d.prop())).cloned());
+                    let frame_needs_box = decls_buf[node_decls.len()..]
+                        .iter()
+                        .any(|d| d.prop().follows_frame());
                     // Its font size, when it declares one: of the parent's, as the node's own.
                     let lens = if props.contains(&StyleProp::FontSize) {
-                        let sized: Vec<Decl> = decls
-                            .iter()
-                            .filter(|d| !matches!(d, Decl::Wide(..)))
-                            .cloned()
-                            .collect();
-                        let em = css_values::font_size(&sized, &lens.with_em(parent_em), &|_| None)
-                            .unwrap_or(lens.em);
+                        plain_buf.clear();
+                        plain_buf.extend(
+                            decls_buf
+                                .iter()
+                                .filter(|d| !matches!(d, Decl::Wide(..)))
+                                .cloned(),
+                        );
+                        let em = css_values::font_size(
+                            &plain_buf,
+                            &lens.with_em(parent_em),
+                            &|_| None,
+                        )
+                        .unwrap_or(lens.em);
                         lens.with_em(em)
                     } else {
                         lens
                     };
-                    for offset in &block.offsets {
-                        frames.push(FrameInput {
-                            offset: *offset,
+                    let env = css_paint::PaintEnv { lens };
+                    let (list, computed) = css_paint::compute(kind, &decls_buf, parent, &env);
+                    let metric_values: PaintList = props
+                        .iter()
+                        .filter(|p| css_motion::interp::is_metric(**p))
+                        .map(|p| (*p, computed.text_metric(*p)))
+                        .collect();
+                    let visual_values: PaintList = list
+                        .into_iter()
+                        .filter(|(p, _)| props.contains(p) && !css_motion::interp::is_metric(*p))
+                        .collect();
+                    for &offset in &block.offsets {
+                        if !metric_values.is_empty() {
+                            metric_frames.push(ResolvedFrame {
+                                offset,
+                                easing: easing.clone(),
+                                values: metric_values.clone(),
+                            });
+                        }
+                        resolved.push(ResolvedFrame {
+                            offset,
                             easing: easing.clone(),
-                            decls: decls.clone(),
-                            props: props.clone(),
+                            values: visual_values.clone(),
+                        });
+                        frames.push(FrameInput {
+                            offset,
+                            easing: easing.clone(),
+                            needs_box: frame_needs_box,
+                            decls: if frame_needs_box {
+                                decls_buf.clone()
+                            } else {
+                                Vec::new()
+                            },
+                            props: if frame_needs_box {
+                                props.clone()
+                            } else {
+                                Vec::new()
+                            },
                             lens,
                         });
                     }
@@ -1292,14 +1353,15 @@ impl Keyframes {
                         continue;
                     }
                     let style = base.map(|base| {
-                        let mut all = plain.clone();
-                        all.extend(
+                        plain_buf.clear();
+                        plain_buf.extend_from_slice(&plain);
+                        plain_buf.extend(
                             layout_own
                                 .iter()
                                 .filter(|d| !matches!(d, Decl::Wide(..)))
                                 .map(|d| (*d).clone()),
                         );
-                        css_values::layout_style(base.clone(), &all, &lens, calcs)
+                        css_values::layout_style(base.clone(), &plain_buf, &lens, calcs)
                     });
                     let mut values: PaintList = Vec::new();
                     for d in &layout_own {
@@ -1323,9 +1385,9 @@ impl Keyframes {
                         });
                         values.push((p, value));
                     }
-                    for offset in &block.offsets {
+                    for &offset in &block.offsets {
                         layout_frames.push(ResolvedFrame {
-                            offset: *offset,
+                            offset,
                             easing: easing.clone(),
                             values: values.clone(),
                         });
@@ -1335,40 +1397,21 @@ impl Keyframes {
                 let made = calcs.take_pending();
                 calcs.release(made);
                 let layout = css_motion::animations::tracks(&layout_frames, &item.easing);
-                let needs_box = frames.iter().any(|f| {
-                    f.decls[node_decls.len()..]
-                        .iter()
-                        .any(|d| d.prop().follows_frame())
-                });
-                let mut metric_frames: Vec<ResolvedFrame> = Vec::new();
-                let resolved = frames
-                    .iter()
-                    .map(|f| {
-                        let env = css_paint::PaintEnv { lens: f.lens };
-                        let (list, computed) = css_paint::compute(kind, &f.decls, parent, &env);
-                        // The text metrics it declares, as the node would compute them: its
-                        // own for a text, what it hands down for a container.
-                        let values: PaintList = f
-                            .props
-                            .iter()
-                            .filter(|p| css_motion::interp::is_metric(**p))
-                            .map(|p| (*p, computed.text_metric(*p)))
-                            .collect();
-                        if !values.is_empty() {
-                            metric_frames.push(ResolvedFrame {
-                                offset: f.offset,
-                                easing: f.easing.clone(),
-                                values,
-                            });
-                        }
-                        f.resolved(list)
-                    })
-                    .collect();
                 let metrics = css_motion::animations::tracks(&metric_frames, &item.easing);
+                let needs_box = frames.iter().any(|f| f.needs_box);
+                let host_tracks = if needs_box {
+                    Vec::new()
+                } else {
+                    frames.clear();
+                    css_motion::animations::tracks(&resolved, &item.easing)
+                };
+                let curve = css_motion::segment_curve(&item.easing);
                 Some(KeyframeSet {
                     frames,
                     needs_box,
                     resolved,
+                    host_tracks,
+                    curve,
                     layout,
                     layout_decls,
                     metrics,
@@ -1384,6 +1427,18 @@ impl Keyframes {
 
     fn needs_box(&self) -> bool {
         self.sets.iter().flatten().any(|s| s.needs_box)
+    }
+
+    /// Pre-built host tracks and cached default curve of set `i` when none of its frames need
+    /// the box.
+    fn host_tracks(&self, i: usize) -> Option<(&[css_motion::Track], &css_motion::Curve)> {
+        let set = self.sets.get(i)?.as_ref()?;
+        (!set.needs_box).then_some((&set.host_tracks[..], &set.curve))
+    }
+
+    /// Cached default curve of set `i`.
+    fn curve(&self, i: usize) -> Option<&css_motion::Curve> {
+        Some(&self.sets.get(i)?.as_ref()?.curve)
     }
 
     /// Whether a key frame of one of the animations declares a text metric.
@@ -1410,14 +1465,23 @@ impl Keyframes {
         (!set.layout.is_empty()).then_some((&set.layout[..], &set.layout_decls[..]))
     }
 
-    /// The frames of set `i`: with the node's box when a frame needs it.
-    fn frames(&self, i: usize, paint: Option<&css_paint::Paint<'_>>) -> Option<Vec<ResolvedFrame>> {
+    /// The frames of set `i`: borrowed when cached, computing only the frames that need the
+    /// node's box on resize.
+    fn frames<'a>(
+        &'a self,
+        i: usize,
+        paint: Option<&css_paint::Paint<'_>>,
+    ) -> Option<Cow<'a, [ResolvedFrame]>> {
         let set = self.sets.get(i)?.as_ref()?;
         match paint {
-            Some(paint) if set.needs_box => Some(
+            Some(paint) if set.needs_box => Some(Cow::Owned(
                 set.frames
                     .iter()
-                    .map(|f| {
+                    .zip(&set.resolved)
+                    .map(|(f, cached)| {
+                        if !f.needs_box {
+                            return cached.clone();
+                        }
                         let env = css_paint::PaintEnv { lens: f.lens };
                         let (list, _) = css_paint::compute_in_box(
                             self.kind,
@@ -1429,8 +1493,8 @@ impl Keyframes {
                         f.resolved(list)
                     })
                     .collect(),
-            ),
-            _ => Some(set.resolved.clone()),
+            )),
+            _ => Some(Cow::Borrowed(&set.resolved)),
         }
     }
 }
@@ -1505,8 +1569,38 @@ pub(crate) fn animations_changed(
             state.arm_animations(now);
         }
     }
+    if changes.any() {
+        state.sent_declared = None;
+        state.sent_keyframes = None;
+        state.sent_geom = None;
+    }
     state.keyframes = if declares { keyframes.cloned() } else { None };
-    if state.keyframes.as_ref().is_some_and(|k| k.needs_box()) {
+    let same_declared =
+        matches!((&state.sent_declared, &state.declared), (Some(a), Some(b)) if Rc::ptr_eq(a, b));
+    let same_keyframes = match (&state.sent_keyframes, &state.keyframes) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    let has_compose = match &state.declared {
+        Some(d) if !state.hidden => d
+            .animations
+            .iter()
+            .any(|i| i.composition != css_schema::motion::Composition::Replace),
+        _ => false,
+    };
+    let needs_box = state.keyframes.as_ref().is_some_and(|k| k.needs_box());
+    if !changes.any()
+        && same_declared
+        && same_keyframes
+        && !state.animations_due
+        && !has_compose
+        && (!needs_box || state.sent_geom.is_some())
+    {
+        track_holding(motion, css, n);
+        return false;
+    }
+    if needs_box {
         state.animations_due = true;
         track_holding(motion, css, n);
         return true;
@@ -1524,25 +1618,113 @@ pub(crate) fn build_animations(
     css: &mut node::CssNode,
     paint: Option<&css_paint::Paint<'_>>,
 ) {
-    let now = motion.now();
     let Some(state) = css.motion.as_mut() else {
         return;
     };
-    state.animations_due = false;
     let list = match &state.declared {
         Some(d) if !state.hidden => &d.animations[..],
         _ => &[][..],
     };
+    let needs_box = state.keyframes.as_ref().is_some_and(|k| k.needs_box());
+    let same_declared = match (&state.sent_declared, &state.declared) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        _ => false,
+    };
+    let same_keyframes = match (&state.sent_keyframes, &state.keyframes) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    let same_geom = if needs_box {
+        paint.is_some_and(|p| state.sent_geom == Some(p.geom))
+    } else {
+        true
+    };
+    let has_compose = match &state.declared {
+        Some(d) if !state.hidden => d
+            .animations
+            .iter()
+            .any(|i| i.composition != css_schema::motion::Composition::Replace),
+        _ => false,
+    };
+    if !state.animations_due && same_declared && same_keyframes && same_geom && !has_compose {
+        return;
+    }
+    state.animations_due = false;
+    // Fast check by reference when no frame needs the box and no animation composes over
+    // `css.paint`: if every active animation matches `state.sent` in place, skip allocating
+    // `out` and cloning tracks altogether (even across passes where the cascade cache cleared).
+    if !needs_box && !has_compose {
+        let mut sent_idx = 0usize;
+        let mut matches = true;
+        for (i, (item, run)) in list.iter().zip(&state.animations.running).enumerate() {
+            let Some((cached, curve)) = state.keyframes.as_ref().and_then(|k| k.host_tracks(i))
+            else {
+                continue;
+            };
+            if cached.is_empty() {
+                continue;
+            }
+            let Some(prev) = state.sent.get(sent_idx) else {
+                matches = false;
+                break;
+            };
+            if prev.id != run.id
+                || prev.name != item.name
+                || prev.duration != item.duration
+                || prev.delay != item.delay
+                || prev.iterations != item.iterations
+                || prev.direction != item.direction
+                || prev.fill != item.fill
+                || prev.paused != item.paused
+                || prev.curve != *curve
+                || prev.tracks.as_slice() != cached
+            {
+                matches = false;
+                break;
+            }
+            sent_idx += 1;
+        }
+        if matches && sent_idx == state.sent.len() {
+            if list.is_empty() {
+                state.sent_declared = None;
+                state.sent_keyframes = None;
+                state.sent_geom = None;
+            } else {
+                state.sent_declared = state.declared.clone();
+                state.sent_keyframes = state.keyframes.clone();
+                state.sent_geom = None;
+            }
+            settle(css);
+            return;
+        }
+    }
+    let now = motion.now();
     let mut out: Vec<css_motion::Animation> = Vec::new();
     let mut elapsed: Vec<f32> = Vec::new();
     for (i, (item, run)) in list.iter().zip(&state.animations.running).enumerate() {
-        let Some(frames) = state.keyframes.as_ref().and_then(|k| k.frames(i, paint)) else {
-            continue;
-        };
-        let mut tracks = css_motion::animations::tracks(&frames, &item.easing);
-        if tracks.is_empty() {
-            continue;
-        }
+        let (mut tracks, curve) =
+            if let Some((cached, curve)) = state.keyframes.as_ref().and_then(|k| k.host_tracks(i)) {
+                if cached.is_empty() {
+                    continue;
+                }
+                (cached.to_vec(), curve.clone())
+            } else {
+                let Some(frames) = state.keyframes.as_ref().and_then(|k| k.frames(i, paint)) else {
+                    continue;
+                };
+                let t = css_motion::animations::tracks(&frames, &item.easing);
+                if t.is_empty() {
+                    continue;
+                }
+                let curve = state
+                    .keyframes
+                    .as_ref()
+                    .and_then(|k| k.curve(i))
+                    .cloned()
+                    .unwrap_or_else(|| css_motion::segment_curve(&item.easing));
+                (t, curve)
+            };
         // `animation-composition`: a key frame's value over the node's own, folded in here so
         // that a host plays `add` and `accumulate` as it plays `replace`.
         if item.composition != css_schema::motion::Composition::Replace {
@@ -1575,7 +1757,7 @@ pub(crate) fn build_animations(
             fill: item.fill,
             paused: item.paused,
             elapsed: 0.0,
-            curve: css_motion::segment_curve(&item.easing),
+            curve,
             tracks,
         });
     }
@@ -1589,6 +1771,19 @@ pub(crate) fn build_animations(
             .records
             .retain(|r| !matches!(r, Record::Animations(_)));
         state.records.push(Record::Animations(out));
+    }
+    if list.is_empty() {
+        state.sent_declared = None;
+        state.sent_keyframes = None;
+        state.sent_geom = None;
+    } else {
+        state.sent_declared = state.declared.clone();
+        state.sent_keyframes = state.keyframes.clone();
+        state.sent_geom = if needs_box {
+            paint.map(|p| p.geom)
+        } else {
+            None
+        };
     }
     settle(css);
 }
