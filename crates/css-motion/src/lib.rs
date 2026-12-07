@@ -23,6 +23,8 @@
 //!
 //! See docs/internals/MOTION.md for the C ABI and what runs.
 
+#![forbid(unsafe_code)]
+
 pub mod animations;
 pub mod compose;
 pub mod decl;
