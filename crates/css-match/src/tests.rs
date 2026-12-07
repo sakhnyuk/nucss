@@ -1098,3 +1098,32 @@ fn match_node_into_reports_whole_match_id_or_subset() {
     assert_ne!(id_c2, id_p1);
     assert_eq!(buf.len(), 2);
 }
+
+#[test]
+fn kind_match_by_id_reuses_one_entry_and_same_arc() {
+    let s = css(".a { opacity: 0.01 } .b { opacity: 0.02 }");
+    let mut cache = MatchCache::new();
+    let ab = vec!["a".to_string(), "b".to_string()];
+    let ba = vec!["b".to_string(), "a".to_string(), "a".to_string()];
+    let none = vec!["unmatched".to_string()];
+
+    // First node populates both `kinds` and `by_kind_id[1]`.
+    let first = s.kind_match_by_id(&mut cache, 1, BOX, &ab).unwrap();
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // Second node with the same kind_id hits `by_kind_id` without matching again and shares Arc.
+    let second = s.kind_match_by_id(&mut cache, 1, BOX, &ab).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // Another kind_id with the same classes (unsorted/duplicated) hits `kinds` and shares Arc.
+    let alias = s.kind_match_by_id(&mut cache, 2, BOX, &ba).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &alias));
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // An unmatched kind is also cached in `by_kind_id` without matching again.
+    assert!(s.kind_match_by_id(&mut cache, 3, BOX, &none).is_none());
+    assert_eq!(cache.stats.kind_matchings, 2);
+    assert!(s.kind_match_by_id(&mut cache, 3, BOX, &none).is_none());
+    assert_eq!(cache.stats.kind_matchings, 2);
+}

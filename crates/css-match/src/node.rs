@@ -75,12 +75,11 @@ pub struct MatchStats {
 /// rules share one [`NodeMatch`]. Use one cache with one sheet only, and drop it with the sheet.
 #[derive(Debug, Default)]
 pub struct MatchCache {
-    kinds: FxHashMap<(ComponentId, Vec<String>), Arc<NodeMatch>>,
-    /// [`MatchCache::kinds`] by the host's kind numbers ([`crate::MatchTree::kind_id`]).
-    by_kind_id: Vec<Option<Arc<NodeMatch>>>,
+    kinds: FxHashMap<ComponentId, FxHashMap<Vec<String>, Option<Arc<NodeMatch>>>>,
+    /// [`MatchCache::kinds`] by the host's kind numbers ([`crate::MatchTree::kind_id`]):
+    /// `None` when not cached yet, `Some(None)` when cached with no simple rules.
+    by_kind_id: Vec<Option<Option<Arc<NodeMatch>>>>,
     interned: FxHashMap<Vec<u32>, Arc<NodeMatch>>,
-    /// The empty [`NodeMatch`] (`id == 0`), shared by kinds matching no simple rule.
-    empty: Option<Arc<NodeMatch>>,
     /// Next non-zero identifier for a newly interned non-empty [`NodeMatch`].
     next_id: u32,
     pub stats: MatchStats,
@@ -114,6 +113,31 @@ fn selector_fits(sel: &Selector, component: ComponentId, classes: &[String]) -> 
 }
 
 impl Sheet {
+    /// Looks up or computes the simple-rule match for `(component, classes)` where `classes` is
+    /// already sorted and deduplicated.
+    fn kind_match_sorted(
+        &self,
+        cache: &mut MatchCache,
+        component: ComponentId,
+        classes: Cow<'_, [String]>,
+    ) -> Option<Arc<NodeMatch>> {
+        if let Some(found) = cache
+            .kinds
+            .get(&component)
+            .and_then(|m| m.get(classes.as_ref()))
+        {
+            return found.clone();
+        }
+        cache.stats.kind_matchings += 1;
+        let m = self.match_kind(cache, component, classes.as_ref());
+        cache
+            .kinds
+            .entry(component)
+            .or_default()
+            .insert(classes.into_owned(), m.clone());
+        m
+    }
+
     /// The simple rules (one compound, no pseudo-class but states) that can apply to a kind of
     /// node, by its component and classes; computed once per kind. `None`: none can.
     pub fn kind_match(
@@ -122,17 +146,15 @@ impl Sheet {
         component: ComponentId,
         classes: &[String],
     ) -> Option<Arc<NodeMatch>> {
-        let mut sorted = classes.to_vec();
-        sorted.sort();
-        sorted.dedup();
-        let key = (component, sorted);
-        if let Some(m) = cache.kinds.get(&key) {
-            return Some(m.clone()).filter(|m| !m.is_empty());
-        }
-        cache.stats.kind_matchings += 1;
-        let m = self.match_kind(cache, component, &key.1);
-        cache.kinds.insert(key, m.clone());
-        Some(m).filter(|m| !m.is_empty())
+        let sorted = if classes.windows(2).all(|w| w[0] < w[1]) {
+            Cow::Borrowed(classes)
+        } else {
+            let mut v = classes.to_vec();
+            v.sort();
+            v.dedup();
+            Cow::Owned(v)
+        };
+        self.kind_match_sorted(cache, component, sorted)
     }
 
     /// [`Sheet::kind_match`] by the host's number for the kind ([`crate::MatchTree::kind_id`]):
@@ -145,18 +167,14 @@ impl Sheet {
         classes: &[String],
     ) -> Option<Arc<NodeMatch>> {
         let at = id as usize;
-        if let Some(Some(m)) = cache.by_kind_id.get(at) {
-            return Some(m.clone()).filter(|m| !m.is_empty());
+        if let Some(Some(entry)) = cache.by_kind_id.get(at) {
+            return entry.clone();
         }
         let m = self.kind_match(cache, component, classes);
         if cache.by_kind_id.len() <= at {
             cache.by_kind_id.resize(at + 1, None);
         }
-        // What `kind_match` keeps, empty matches included.
-        let mut sorted = classes.to_vec();
-        sorted.sort();
-        sorted.dedup();
-        cache.by_kind_id[at] = cache.kinds.get(&(component, sorted)).cloned();
+        cache.by_kind_id[at] = Some(m.clone());
         m
     }
 
@@ -166,7 +184,7 @@ impl Sheet {
         cache: &mut MatchCache,
         component: ComponentId,
         classes: &[String],
-    ) -> Arc<NodeMatch> {
+    ) -> Option<Arc<NodeMatch>> {
         let mut seen = FxHashSet::default();
         let mut rules: Vec<u32> = Vec::new();
         let rules_of = &self.stylesheet().rules;
@@ -186,20 +204,18 @@ impl Sheet {
         consider(self.by_component.get(&component), &mut visits);
         consider(Some(&self.other), &mut visits);
         cache.stats.rule_visits += visits;
-        self.intern_match(cache, rules)
+        if rules.is_empty() {
+            return None;
+        }
+        Some(self.intern_match(cache, rules))
     }
 
-    /// Interns a rule set in `cache` (sorted in cascade order, deduplicated), returning a shared
-    /// [`NodeMatch`] with a stable `id` within `cache` (`0` for empty).
+    /// Interns a non-empty rule set in `cache` (sorted in cascade order, deduplicated), returning
+    /// a shared [`NodeMatch`] with a stable non-zero `id` within `cache`.
     fn intern_match(&self, cache: &mut MatchCache, mut rules: Vec<u32>) -> Arc<NodeMatch> {
+        debug_assert!(!rules.is_empty());
         rules.sort_by_key(|&i| self.cascade_key(i));
         rules.dedup();
-        if rules.is_empty() {
-            return cache
-                .empty
-                .get_or_insert_with(|| Arc::new(NodeMatch::default()))
-                .clone();
-        }
         if let Some(found) = cache.interned.get(&rules) {
             return found.clone();
         }
