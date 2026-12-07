@@ -13,7 +13,7 @@ export function ScrollPage() {
   return (
     <Screen>
       <Lead>{"A ScrollView is the scroll container: its overflow says which axes scroll, its display, padding and gap lay out what scrolls, and its own box takes a background, a border, a radius and an outline as any view does."}</Lead>
-      <Support ios="yes" android="partly" note={"Scrolling is NitroUI's scroll view. On Android it scrolls vertically only: a horizontal row doesn't move there, and NitroUI's List with horizontal is what scrolls sideways. A scroll view inside this page's own takes the drag on Android by NitroUI's isNestedScrollingEnabled prop."} />
+      <Support ios="yes" android="yes" note={"Scrolling is NitroUI's scroll view, along either axis. A scroll view inside this page's own takes the drag on Android by NitroUI's isNestedScrollingEnabled prop."} />
       <Section title="The box stays, the content scrolls">
         <Example code={DecoratedCode} description={"The gradient, the border at the bottom, the rounded corners and the outline belong to the scroll view's box: they stay where they are while the rows scroll, during a bounce too. The rows go under the bottom border, never over it."}>
           <Decorated />
@@ -28,7 +28,7 @@ export function ScrollPage() {
         </Example>
       </Section>
       <Section title="A horizontal row">
-        <Example code={RowCode} description={"overflow-y-hidden closes the vertical axis, and the row scrolls along the other one where its cards don't fit. iOS scrolls it sideways; Android doesn't yet."}>
+        <Example code={RowCode} description={"overflow-y-hidden closes the vertical axis, and the row scrolls along the other one where its cards don't fit."}>
           <Row />
         </Example>
       </Section>

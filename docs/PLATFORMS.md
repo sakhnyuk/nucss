@@ -17,7 +17,6 @@ variants.
 | Animations while the UI thread is busy ([motion](MOTION.md)) | Those that Core Animation plays keep running | Drop frames: a 50 ms commit drops three frames of every running animation |
 | Platform color roles (`var(--label)`) and CSS system colors (`Canvas`) ([values in JS](JS-VALUES.md)) | UIKit's system colors | Material 3 colors |
 | `@media (prefers-contrast: more)` | Follows Increase Contrast | Never matches |
-| A `ScrollView` with content wider than it ([scrolling](SCROLL.md)) | Scrolls sideways | Does not: NitroUI's `ScrollView` is vertical only |
 | A press on a nested `Text` in a pressable view ([nested text](TEXT.md)) | Only the text's `onPress` runs | The outer view's tap recognizer runs too |
 | A bold text in a family without a bold face ([fonts](FONTS-AND-IMAGES.md)) | Drawn with the lighter face | The lighter face is emboldened |
 

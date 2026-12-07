@@ -22,3 +22,9 @@
 .ss-pad { padding: 7px; border: 10px solid rgb(255, 0, 0); }
 .ss-lock-x { overflow-x: hidden; }
 .ss-lock-y { overflow-y: hidden; }
+
+/* Sideways: content larger than the scroll view on both axes, and a row of five cells of 100 that show a press. */
+.ss-big { width: 500px; height: 300px; background-color: rgb(0, 0, 255); }
+.ss-row { display: flex; }
+.ss-cell { flex-shrink: 0; width: 100px; height: 30px; background-color: rgb(0, 0, 255); }
+.ss-cell:active { background-color: rgb(255, 0, 0); }

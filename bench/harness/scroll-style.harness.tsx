@@ -216,6 +216,78 @@ it('content wider than the scroll view scrolls sideways', async () => {
   await waitFor(() => expect([s.state().rangeX, s.state().canX]).toEqual([300, true]))
 })
 
+it('sideways under a border and padding: the range is the content less the padding box, to its end', async () => {
+  // Border 10, padding 7: a padding box of 180 wide; a child of 500 and the padding, 514.
+  let wide: Ref
+  const s = await mount('ss-pad', <View className="ss-wide" ref={(r: unknown) => { wide = r as Ref }} />)
+  await waitFor(() => expect(s.state().rangeX).toBe(514 - 180))
+  s.scrollTo(10_000, 0)
+  expect(s.state().x).toBe(514 - 180)
+  // After the platform's own layout pass, which places a scroll view's content (Android).
+  await settled()
+  const scroll = (s.refs.scroll as Ref)!.getFrameInWindow()
+  const child = wide!.getFrameInWindow()
+  // The child's end and the padding after it reach the padding box's end.
+  expect(Math.round(child.x + child.width + 7)).toBe(Math.round(scroll.x + scroll.width - 10))
+})
+
+it('the content does not cover the left and right borders while it scrolls sideways', async () => {
+  // A child of 500 x 30 under the top border: the left border, the child, the right border, along its row.
+  const s = await mount('ss-border', <View className="ss-wide" />)
+  await waitFor(() => expect(s.state().rangeX).toBeGreaterThan(150))
+  await settled()
+  const read = () => [s.at(5, 25), s.at(50, 25), s.at(195, 25)]
+  expect(read()).toEqual([RED, BLUE, RED])
+  for (const x of [150, 10_000]) {
+    s.scrollTo(x, 0)
+    expect(read()).toEqual([RED, BLUE, RED])
+  }
+})
+
+it('content larger on both axes: each axis pans unless its overflow closes it', async () => {
+  const big = <View className="ss-big" />
+  const pans = (s: { state(): { rangeX: number; canX: boolean; rangeY: number; canY: boolean } }) => {
+    const { rangeX, canX, rangeY, canY } = s.state()
+    return [rangeX, canX, rangeY, canY]
+  }
+  const both = await mount('', big)
+  await waitFor(() => expect(pans(both)).toEqual([300, true, 200, true]))
+  const x = await mount('ss-lock-y', big)
+  await waitFor(() => expect(pans(x)).toEqual([300, true, 0, false]))
+  const y = await mount('ss-lock-x', big)
+  await waitFor(() => expect(pans(y)).toEqual([0, false, 200, true]))
+})
+
+it('a press in a row scrolled sideways lands on the cell under it', async () => {
+  const cells: unknown[] = []
+  const s = await mount(
+    'ss-row',
+    [0, 1, 2, 3, 4].map((i) => <View key={i} className="ss-cell" ref={(r: unknown) => { cells[i] = r }} />),
+  )
+  await waitFor(() => expect(s.state().rangeX).toBe(300))
+  s.scrollTo(150, 0)
+  expect(s.state().x).toBe(150)
+  // The scroll is over: a scroll that starts ends a press, and the platform reports this one with its next frame.
+  await settled()
+  // 60 from the scroll view's left is 210 of the row: the third cell. 160 is 310: the fourth.
+  if (probe.press(s.refs.wrap as never, 60, 15, true)) {
+    // Android: a press through the window; the pressed cell is `:active`, its neighbor is not.
+    await waitFor(() => expect([s.at(60, 15), s.at(160, 15)]).toEqual([RED, BLUE]))
+    probe.press(s.refs.wrap as never, 60, 15, false)
+    await waitFor(() => expect([s.at(60, 15), s.at(160, 15)]).toEqual([BLUE, BLUE]))
+    // A sideways scroll that starts under a press ends it, before the finger lifts.
+    probe.press(s.refs.wrap as never, 60, 15, true)
+    await waitFor(() => expect(s.at(60, 15)).toBe(RED))
+    s.scrollTo(100, 0)
+    await waitFor(() => expect([s.at(10, 15), s.at(110, 15)]).toEqual([BLUE, BLUE]))
+    probe.press(s.refs.wrap as never, 60, 15, false)
+  } else {
+    // iOS: where UIKit's hit test gives the press.
+    expect(probe.hit(s.refs.wrap as never, 60, 15, cells as never)).toBe(2)
+    expect(probe.hit(s.refs.wrap as never, 160, 15, cells as never)).toBe(3)
+  }
+})
+
 it("NitroUI's own ScrollView with a border: where its content starts", async () => {
   // NitroUI's components only (their `layout` and `style` props): what the platform's scroll view does with a
   // border by itself, for docs/internals/NITRO-UI.md.

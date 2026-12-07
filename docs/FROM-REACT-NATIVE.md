@@ -72,7 +72,6 @@ Scrolling is NitroUI's scroll view: nucss styles it and lays out its content. Mo
 |---|---|---|---|
 | What scrolls | `ScrollView`, `FlatList` | `ScrollView` and NitroUI's `List`. `overflow: auto` on a plain `View` clips | a native view's class is chosen when it is created, before its CSS is known |
 | `horizontal` | a prop | none: a `ScrollView` scrolls every axis its content overflows. A row is `overflow-x: auto; overflow-y: hidden; display: flex` | CSS Overflow 3 |
-| Sideways scrolling on Android | `horizontal` | NitroUI's `List` with `horizontal`: its `ScrollView` is vertical only ([#904](https://github.com/margelo/nitro-ui/issues/904)) | NitroUI |
 | `scrollEnabled={false}` | a prop | `overflow: hidden` on the `ScrollView`, or on one axis | a `hidden` axis is not scrolled by a drag |
 | `contentContainerStyle` | styles the content view | none: the `ScrollView`'s own `display`, `padding`, `gap` lay out its children, and its padding scrolls with them | a CSS scroll container has no content box of its own |
 | `showsVerticalScrollIndicator`, `showsHorizontalScrollIndicator`, `contentInsetAdjustmentBehavior`, `nestedScrollEnabled` | props | NitroUI's props (`isNestedScrollingEnabled` for the last) | component behavior is NitroUI's |

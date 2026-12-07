@@ -219,7 +219,7 @@ Alpha: APIs and behavior may change between releases.
 
 - Valid CSS that is not supported is dropped with a warning in the dev server's terminal. Text that is not CSS is a
   build error.
-- Main limits: no `position: sticky` or scroll snapping; on Android a `ScrollView` does not scroll sideways; layout
+- Main limits: no `position: sticky` or scroll snapping; layout
   is left to right; `aria-*` props do not reach a screen reader.
 - First on the [roadmap](ROADMAP.md): right-to-left layout and accessibility.
 - [All documentation](docs/README.md).

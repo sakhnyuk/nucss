@@ -50,9 +50,6 @@ A horizontal row:
 <ScrollView className="row">{cards}</ScrollView>
 ```
 
-On Android this row does not scroll: NitroUI's Android scroll view scrolls vertically only (NitroUI issue #904, draft
-pull request #1011). Use [NitroUI's `List`](#horizontal-content-on-android) there.
-
 ## Props
 
 NitroUI's own props of its scroll view pass through unchanged ([components](COMPONENTS.md#scrollview)):
@@ -84,9 +81,10 @@ mask. They stay in place while the content scrolls, also during a bounce and und
 A border is outside what scrolls: the content starts at the padding box and never covers the border. The scroll view
 clips its content at its edge.
 
-## Horizontal content on Android
+## A long row or column: NitroUI's `List`
 
-NitroUI's `List` scrolls horizontally on both platforms, and nucss's components work as its cells:
+A `ScrollView` creates and lays out every child, on screen or not. For many items use NitroUI's `List`, which
+recycles its cells and scrolls along either axis; nucss's components work as its cells:
 
 ```tsx
 import { createListDataSource, List } from 'nitro-ui-renderer'
@@ -117,7 +115,6 @@ source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 
 | What | Result, and what to do |
 |---|---|
-| A horizontal `ScrollView`, Android | Does not scroll (NitroUI #904). Use NitroUI's `List` with `horizontal` |
 | Scrolling from code, a start offset | Not available: NitroUI's scroll view has no method for it. Its `List` has `anchorItem` |
 | Pull to refresh | Not on a `ScrollView`. NitroUI's `List` has it |
 | `position: sticky` | A warning. The box stays in flow |
@@ -130,6 +127,7 @@ source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 ## How it is tested
 
 The app's tests paint a scroll view with a background, a gradient, borders, radii, an inset shadow, an inner outline,
-a clip path (iOS) and a mask (`bench/harness/scroll-style.harness.tsx`), read `onScroll`'s offsets on both axes
+a clip path (iOS) and a mask, scroll it along both axes under a border and padding, and press a cell of a row
+scrolled sideways (`bench/harness/scroll-style.harness.tsx`); they read `onScroll`'s offsets on both axes
 (`bench/harness/scroll-events.harness.tsx`), and render nucss's components as cells of NitroUI's `List` on both
 platforms (`bench/harness/list.harness.tsx`).
