@@ -525,14 +525,20 @@ pub(crate) fn style_changed(
             .iter()
             .find(|(p, _)| *p == prop)
             .map_or(&StyleValue::Null, |(_, v)| v);
-        let before_it = state.transition_of(prop);
+        let before_running = state
+            .transitions
+            .running
+            .iter()
+            .find(|r| r.prop == prop)
+            .map(|r| ((r.created, r.delay), !r.discrete));
+        let before_it = before_running.map(|(b, _)| b);
         let was_running = before_it.is_some();
+        let was_continuous = before_running.is_some_and(|(_, c)| c);
         let decision = state.transitions.change(declared, prop, old, &after, now);
         state.note_transition(prop, before_it, now);
-        // Whatever was held for the style is replaced by this change.
-        state.held.retain(|(p, _, _)| *p != prop);
         match decision {
             Decision::Jump => {
+                state.held.retain(|(p, _, _)| *p != prop);
                 // A paint record alone leaves a running animation be: a cancelled one is said.
                 if was_running {
                     state.records.push(Record::Cancel(prop));
@@ -540,11 +546,23 @@ pub(crate) fn style_changed(
                 out.push((prop, after));
             }
             Decision::Start(t) => {
+                state.held.retain(|(p, _, _)| *p != prop);
                 state.records.push(Record::Transition(t));
                 out.push((prop, after));
             }
-            Decision::Hold { at } => state.held.push((prop, after, at)),
-            Decision::Nothing => {}
+            Decision::Hold { at } => {
+                state.held.retain(|(p, _, _)| *p != prop);
+                // A discrete flip replacing a running continuous transition must cancel the
+                // compositor's running animation first.
+                if was_continuous {
+                    state.records.push(Record::Cancel(prop));
+                }
+                state.held.push((prop, after, at));
+            }
+            Decision::Nothing => {
+                state.held.retain(|(p, _, _)| *p != prop);
+            }
+            Decision::Kept => {}
         }
     }
     if whole {
@@ -696,7 +714,7 @@ pub(crate) fn entered(
             }
             // A discrete value would have to be shown at its start first: it shows its own.
             Decision::Hold { .. } => state.transitions.forget(prop),
-            Decision::Jump | Decision::Nothing => {}
+            Decision::Jump | Decision::Nothing | Decision::Kept => {}
         }
     }
     settle(css);
@@ -1794,4 +1812,79 @@ pub(crate) fn animations_at_delivery(css: &node::CssNode, resized: bool) -> bool
     css.motion.as_ref().is_some_and(|m| {
         m.animations_due || (resized && m.keyframes.as_ref().is_some_and(|k| k.needs_box()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use css_schema::{Style, TransitionTarget};
+
+    #[test]
+    fn decision_kept_preserves_held_discrete_value() {
+        let prop = StyleProp::MixBlendMode;
+        let k0 = StyleValue::Keyword(0);
+        let k1 = StyleValue::Keyword(1);
+        let declared = Rc::new(
+            Declared::of(&[
+                Style::TransitionProperty(vec![TransitionTarget::Prop(prop)]),
+                Style::TransitionDuration(vec![1000.0]),
+                Style::TransitionTimingFunction(vec![Easing::Linear]),
+                Style::TransitionBehavior(vec![true]),
+            ])
+            .unwrap(),
+        );
+        let mut motion = Motion::default();
+        let mut node = Box::new(Node::new(1.0));
+        let n: *mut Node = &mut *node;
+
+        // First change 0 -> 1 at t = 10.0: held until 10.5.
+        motion.tick = Some(10.0);
+        let out = style_changed(
+            &mut motion,
+            &mut node.css,
+            n,
+            Some(&declared),
+            &[(prop, k0.clone())],
+            vec![(prop, k1.clone())],
+            true,
+        );
+        assert!(out.is_empty());
+        assert_eq!(node.css.motion.as_ref().unwrap().held.len(), 1);
+
+        // Same target 0 -> 1 reported again at t = 10.2 (`Decision::Kept`): held value must stay.
+        motion.tick = Some(10.2);
+        let out = style_changed(
+            &mut motion,
+            &mut node.css,
+            n,
+            Some(&declared),
+            &[(prop, k0.clone())],
+            vec![(prop, k1.clone())],
+            true,
+        );
+        assert!(out.is_empty());
+        let held = &node.css.motion.as_ref().unwrap().held;
+        assert_eq!(held.len(), 1, "Decision::Kept must preserve held value");
+        assert_eq!(held[0].0, prop);
+        assert_eq!(held[0].1, k1);
+
+        // Taking it back 1 -> 0 before the flip (`Decision::Nothing`) still clears `held`.
+        motion.tick = Some(10.3);
+        let out = style_changed(
+            &mut motion,
+            &mut node.css,
+            n,
+            Some(&declared),
+            &[(prop, k1)],
+            vec![(prop, k0)],
+            true,
+        );
+        assert!(out.is_empty());
+        assert!(
+            node.css.motion.as_ref().is_none_or(|m| m.held.is_empty()),
+            "Decision::Nothing must drop held value"
+        );
+        // Clean up `motion.holding` before dropping `node`.
+        unsafe { forget(&mut motion, &mut css_values::Calcs::default(), n) };
+    }
 }

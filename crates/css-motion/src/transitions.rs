@@ -186,9 +186,11 @@ pub enum Decision {
     /// value held for the style before is dropped.
     Hold { at: f64 },
     /// Nothing to send: the host already shows the new value (a discrete transition taken
-    /// back before its flip) or already animates to it. Any value held for the style is
-    /// dropped.
+    /// back before its flip). Any value held for the style is dropped.
     Nothing,
+    /// Nothing to send: a running transition already animates (or waits to flip) to the new
+    /// value. Any value held for the style is kept.
+    Kept,
 }
 
 /// The running transitions of one node.
@@ -244,7 +246,7 @@ impl Transitions {
         if old.to == *after {
             // Its end value is the new value: it goes on.
             self.running.push(old);
-            return Decision::Nothing;
+            return Decision::Kept;
         }
         let current = old.current(now);
         // Its current value is the new value: cancelled, with nothing to animate.
@@ -747,7 +749,7 @@ mod tests {
         let before = t.clone();
         assert_eq!(
             t.change(Some(&d), OPACITY, &n(1.0), &n(1.0), 0.3),
-            Decision::Nothing
+            Decision::Kept
         );
         assert_eq!(t, before);
     }

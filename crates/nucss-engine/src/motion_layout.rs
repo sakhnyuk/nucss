@@ -562,7 +562,10 @@ pub(crate) fn changed(
                         // A layout value that can't be interpolated changes at once: a flip at
                         // half time would be a second layout jump with nothing in between.
                         Decision::Hold { .. } => state.transitions.forget(prop),
-                        Decision::Start(_) | Decision::Jump | Decision::Nothing => {}
+                        Decision::Start(_)
+                        | Decision::Jump
+                        | Decision::Nothing
+                        | Decision::Kept => {}
                     }
                 }
             }

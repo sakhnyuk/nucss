@@ -2980,6 +2980,112 @@ fn repeated_delivery_with_same_box_sends_no_new_animations_and_resize_updates_sa
     assert_eq!(anims[0][0].id, first_id, "run keeps its id across resize");
 }
 
+#[test]
+fn a_held_discrete_transition_survives_an_unrelated_change_before_its_flip() {
+    setup(
+        ".a { width: 40px; height: 40px; mix-blend-mode: normal; opacity: 1; \
+              transition: mix-blend-mode 1s linear allow-discrete; } \
+         .a.on { mix-blend-mode: multiply; } \
+         .a.dim { opacity: 0.5; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    take();
+
+    // Hold 0 -> 1 until t = 100.5.
+    at(100.0);
+    set_class(a, "a on");
+    solve(root);
+    assert!(take().is_empty(), "discrete change is held before flip");
+
+    // Another property changes before the flip; the held flip must survive.
+    at(100.2);
+    set_class(a, "a on dim");
+    solve(root);
+    let mid = take();
+    assert!(
+        !mid.iter().any(|g| matches!(g, Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::MixBlendMode))),
+        "held property does not paint early"
+    );
+
+    // Tick after the flip: the held mix-blend-mode goes out.
+    nuc_motion_tick(100.6);
+    let after = take();
+    assert!(
+        after.iter().any(|g| matches!(g, Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::MixBlendMode))),
+        "held value must be delivered after its flip: {after:?}"
+    );
+}
+
+#[test]
+fn a_discrete_hold_interrupting_a_continuous_transition_cancels_first() {
+    setup(
+        ".a { width: 40px; height: 40px; box-shadow: 0 0 0 #000000; \
+              transition: box-shadow 1s linear allow-discrete; } \
+         .a.mid { box-shadow: 0 4px 8px #000000; } \
+         .a.inset { box-shadow: inset 0 2px 4px #ff0000; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    take();
+
+    // Start a continuous box-shadow transition (non-inset -> non-inset).
+    at(100.0);
+    set_class(a, "a mid");
+    solve(root);
+    let started = take();
+    assert!(
+        started.iter().any(|g| matches!(
+            g,
+            Got::Motion(1, recs) if recs.iter().any(|r| matches!(r, Record::Transition(t) if t.style == StyleProp::BoxShadow))
+        )),
+        "continuous box-shadow transition started: {started:?}"
+    );
+
+    // Interrupt at t = 100.2 with an inset shadow (non-interpolable, held with allow-discrete):
+    // must emit Cancel(BoxShadow) immediately and hold the inset shadow until half duration (100.7).
+    at(100.2);
+    set_class(a, "a inset");
+    solve(root);
+    let interrupted = take();
+    assert!(
+        interrupted.iter().any(|g| matches!(
+            g,
+            Got::Motion(1, recs) if recs.contains(&Record::Cancel(StyleProp::BoxShadow))
+        )),
+        "expected Cancel(BoxShadow) when Hold interrupts running continuous transition: {interrupted:?}"
+    );
+    assert!(
+        !interrupted.iter().any(|g| matches!(
+            g,
+            Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::BoxShadow)
+        )),
+        "inset shadow must be held until flip: {interrupted:?}"
+    );
+
+    // Still before the flip at t = 100.6.
+    nuc_motion_tick(100.6);
+    assert!(take().is_empty(), "must not flip before half duration");
+
+    // After the flip at t = 100.75: inset shadow is painted.
+    nuc_motion_tick(100.75);
+    let flipped = take();
+    assert!(
+        flipped.iter().any(|g| matches!(
+            g,
+            Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::BoxShadow)
+        )),
+        "inset shadow must flip at half duration: {flipped:?}"
+    );
+}
+
+
 
 
 
