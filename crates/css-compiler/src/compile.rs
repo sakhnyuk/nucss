@@ -5,6 +5,7 @@
 //! `light-dark()` are expanded here, at build time: the stylesheet holds
 //! typed declarations under typed conditions only.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use cssparser::{
@@ -46,11 +47,11 @@ pub struct Compiled {
 
 /// A declaration as read: its name and value text with their offsets in the file.
 #[derive(Clone, Debug)]
-pub(crate) struct RawDecl {
-    pub name: String,
+pub(crate) struct RawDecl<'t> {
+    pub name: CowRcStr<'t>,
     pub name_at: usize,
     /// The value without its `!important`.
-    pub value: String,
+    pub value: &'t str,
     pub value_at: usize,
     pub important: bool,
 }
@@ -135,14 +136,14 @@ fn split_important(value: &str) -> (&str, bool) {
 
 /// A style rule as read, with the `@media` and `@starting-style` blocks around it.
 #[derive(Clone, Debug)]
-struct RawRule {
+struct RawRule<'t> {
     file: usize,
-    prelude: String,
+    prelude: Cow<'t, str>,
     prelude_at: usize,
     /// A selector made by nesting: the length of what was written at `prelude_at`,
     /// where its mistakes are reported.
     prelude_len: Option<usize>,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
     media: Vec<MediaQuery>,
     /// The `@container` queries around it, outermost first.
     containers: Vec<css_schema::ContainerQuery>,
@@ -152,7 +153,7 @@ struct RawRule {
     exit: bool,
 }
 
-impl RawRule {
+impl RawRule<'_> {
     /// Where a selector of the rule is written: its own place, or — for a selector made by
     /// nesting — the nested selector as written.
     fn span(&self, sel: &select::Sel) -> (usize, usize) {
@@ -165,13 +166,13 @@ impl RawRule {
 
 /// An `@property` block as read.
 #[derive(Clone, Debug)]
-struct RawProperty {
+struct RawProperty<'t> {
     file: usize,
     /// Where `@property` starts, and the name after it.
     at: usize,
-    name: String,
+    name: &'t str,
     name_at: usize,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
 }
 
 /// Whether `name` is read as the platform's role here: a role's name that the stylesheet doesn't
@@ -236,9 +237,9 @@ struct Reader<'t> {
     file: usize,
     name: &'t str,
     text: &'t str,
-    rules: Vec<RawRule>,
-    faces: Vec<RawFace>,
-    properties: Vec<RawProperty>,
+    rules: Vec<RawRule<'t>>,
+    faces: Vec<RawFace<'t>>,
+    properties: Vec<RawProperty<'t>>,
     errors: Vec<CssError>,
     /// CSS that is read and does nothing here (`crate::standing`): a media feature with no
     /// answer, an at-rule nucss has none of.
@@ -252,24 +253,24 @@ struct Reader<'t> {
     anonymous: u32,
     starting: bool,
     exit: bool,
-    keyframes: Vec<RawKeyframes>,
+    keyframes: Vec<RawKeyframes<'t>>,
 }
 
 /// An `@keyframes` block as read.
 #[derive(Clone, Debug)]
-struct RawKeyframes {
+struct RawKeyframes<'t> {
     file: usize,
-    name: String,
+    name: &'t str,
     media: Vec<MediaQuery>,
     layer: Option<String>,
-    blocks: Vec<RawKfBlock>,
+    blocks: Vec<RawKfBlock<'t>>,
 }
 
 /// One block of an `@keyframes`: its offsets (0 … 1) and declarations.
 #[derive(Clone, Debug)]
-struct RawKfBlock {
+struct RawKfBlock<'t> {
     offsets: Vec<f32>,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
 }
 
 impl Reader<'_> {
@@ -320,9 +321,9 @@ impl Reader<'_> {
     }
 
     /// `@media`'s condition, with what is CSS and false here as warnings.
-    fn media_query(&mut self, p: &Prelude) -> Result<MediaQuery, Problem> {
+    fn media_query(&mut self, p: &Prelude<'_>) -> Result<MediaQuery, Problem> {
         let mut notes = Vec::new();
-        let q = media::parse_noting(&p.text, &mut notes)?;
+        let q = media::parse_noting(p.text, &mut notes)?;
         for note in notes {
             self.warn(p.at + note.offset, note.len, note.message, note.help);
         }
@@ -331,39 +332,39 @@ impl Reader<'_> {
 }
 
 /// The prelude of a rule or at-rule: its text and where it starts.
-struct Prelude {
-    text: String,
+struct Prelude<'i> {
+    text: &'i str,
     at: usize,
 }
 
-fn rest<'i>(input: &mut Parser<'i>) -> Prelude {
+fn rest<'i>(input: &mut Parser<'i>) -> Prelude<'i> {
     let start = input.position();
     while input.next_including_whitespace_and_comments().is_ok() {}
     Prelude {
-        text: input.slice_from(start).to_owned(),
+        text: input.slice_from(start),
         at: start.byte_index(),
     }
 }
 
-enum AtKind {
-    Media(Prelude),
+enum AtKind<'i> {
+    Media(Prelude<'i>),
     /// `@import`: the files were taken in before.
     Import,
     Starting,
     /// `@font-face`, and where it starts.
     FontFace(usize),
     /// `@property <name>`, where it starts.
-    Property(Prelude, usize),
+    Property(Prelude<'i>, usize),
     /// `@container name? <condition>`.
-    Container(Prelude),
+    Container(Prelude<'i>),
     /// `@supports <condition>`.
-    Supports(Prelude),
+    Supports(Prelude<'i>),
     /// `@layer <names>?`: a block of a layer, or the statement that orders layers.
-    Layer(Prelude),
+    Layer(Prelude<'i>),
     /// `@-nuc-exit-style`.
     Exit,
     /// `@keyframes <name>`, where it starts.
-    Keyframes(Prelude, usize),
+    Keyframes(Prelude<'i>, usize),
     /// An at-rule of CSS that nucss has none of (`@scope`, `@page`, `@counter-style`): read
     /// past, with a warning.
     Unsupported,
@@ -383,36 +384,39 @@ const HANDLED_AT_RULES: [&str; 10] = [
     "property",
 ];
 
-impl<'i> QualifiedRuleParser<'i> for Reader<'_> {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for Reader<'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
-        self.rule_body(prelude.text.trim().to_owned(), prelude.at, None, input);
+        self.rule_body(Cow::Borrowed(prelude.text.trim()), prelude.at, None, input);
         Ok(())
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The body of a rule of `selector`: its declarations, and the rules and conditional
     /// blocks nested in it (CSS Nesting), each in its own place after the rule.
     /// `exact` is the length of the selector as written when `selector` was made from it.
     fn rule_body(
         &mut self,
-        selector: String,
+        selector: Cow<'t, str>,
         at: usize,
         exact: Option<usize>,
-        input: &mut Parser<'_>,
+        input: &mut Parser<'t>,
     ) {
         let index = self.rules.len();
         self.rules.push(RawRule {
@@ -438,7 +442,7 @@ impl Reader<'_> {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                items.push((slice.to_owned(), loc));
+                items.push((slice, loc));
             }
         }
         for (slice, loc) in items {
@@ -506,14 +510,14 @@ fn split_top(text: &str) -> Vec<&str> {
 /// reader.
 struct Nest<'a, 't> {
     r: &'a mut Reader<'t>,
-    selector: String,
+    selector: Cow<'t, str>,
     /// The rule the declarations read now go to: the parent's until a nested rule, then —
     /// CSS Nesting's nested declarations — a rule of the parent's selector after it.
     rule: usize,
     after_nested: bool,
 }
 
-impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
+impl<'i> DeclarationParser<'i> for Nest<'_, 'i> {
     type Declaration = ();
     type Error = Reported;
 
@@ -530,17 +534,25 @@ impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
             // selector — its specificity — after the nested one (CSS Nesting §3.2).
             let parent = &self.r.rules[self.rule];
             let next = RawRule {
+                file: parent.file,
+                prelude: parent.prelude.clone(),
+                prelude_at: parent.prelude_at,
+                prelude_len: parent.prelude_len,
                 decls: Vec::new(),
-                ..parent.clone()
+                media: parent.media.clone(),
+                containers: parent.containers.clone(),
+                layer: parent.layer.clone(),
+                starting: parent.starting,
+                exit: parent.exit,
             };
             self.rule = self.r.rules.len();
             self.r.rules.push(next);
         }
-        let (value, important) = split_important(&v.text);
+        let (value, important) = split_important(v.text);
         self.r.rules[self.rule].decls.push(RawDecl {
-            name: name.to_string(),
+            name,
             name_at: start.position().byte_index(),
-            value: value.to_owned(),
+            value,
             value_at: v.at + lead,
             important,
         });
@@ -548,18 +560,21 @@ impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for Nest<'_, 'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -567,7 +582,7 @@ impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
         let written = prelude.text.trim();
         let selector = nest_selector(&self.selector, written);
         self.r.rule_body(
-            selector,
+            Cow::Owned(selector),
             prelude.at + lead,
             Some(written.len().max(1)),
             input,
@@ -577,8 +592,8 @@ impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
-    type Prelude = (String, Prelude, usize);
+impl<'i> AtRuleParser<'i> for Nest<'_, 'i> {
+    type Prelude = (CowRcStr<'i>, Prelude<'i>, usize);
     type AtRule = ();
     type Error = Reported;
 
@@ -586,21 +601,26 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
         &mut self,
         name: CowRcStr<'i>,
         input: &mut Parser<'i>,
-    ) -> Result<(String, Prelude, usize), ParseError<Reported>> {
+    ) -> Result<(CowRcStr<'i>, Prelude<'i>, usize), ParseError<Reported>> {
         let at = input.position().byte_index().saturating_sub(name.len() + 1);
-        Ok((name.to_ascii_lowercase(), rest(input), at))
+        Ok((name, rest(input), at))
     }
 
     fn parse_block(
         &mut self,
-        (name, p, at): (String, Prelude, usize),
+        (name, p, at): (CowRcStr<'i>, Prelude<'i>, usize),
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
         // A conditional block inside a rule: its declarations are the rule's, under it.
         let selector = self.selector.clone();
         self.after_nested = true;
-        match name.as_str() {
+        let lower: Cow<'_, str> = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(&*name)
+        };
+        match lower.as_ref() {
             "media" => match self.r.media_query(&p) {
                 Ok(q) => {
                     self.r.media.push(q);
@@ -609,7 +629,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
                 }
                 Err(e) => self.r.problem(p.at, e),
             },
-            "supports" => match supports(&p.text) {
+            "supports" => match supports(p.text) {
                 Ok(q) => {
                     self.r.media.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
@@ -617,7 +637,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
                 }
                 Err(e) => self.r.problem(p.at, e),
             },
-            "container" => match media::parse_container(&p.text) {
+            "container" => match media::parse_container(p.text) {
                 Ok(q) => {
                     self.r.containers.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
@@ -670,7 +690,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for Nest<'_, '_> {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for Nest<'_, 'i> {
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -684,8 +704,8 @@ fn short(s: &str) -> &str {
     &s[..end]
 }
 
-impl<'i> AtRuleParser<'i> for Reader<'_> {
-    type Prelude = AtKind;
+impl<'i> AtRuleParser<'i> for Reader<'i> {
+    type Prelude = AtKind<'i>;
     type AtRule = ();
     type Error = Reported;
 
@@ -693,12 +713,16 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
         &mut self,
         name: CowRcStr<'i>,
         input: &mut Parser<'i>,
-    ) -> Result<AtKind, ParseError<Reported>> {
+    ) -> Result<AtKind<'i>, ParseError<Reported>> {
         let start = input.position().byte_index();
         let at = start.saturating_sub(name.len() + 1);
         let prelude = rest(input);
-        let lower = name.to_ascii_lowercase();
-        let hint = match lower.as_str() {
+        let lower: Cow<'_, str> = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(&*name)
+        };
+        let hint = match lower.as_ref() {
             "media" => return Ok(AtKind::Media(prelude)),
             "container" => return Ok(AtKind::Container(prelude)),
             "supports" => return Ok(AtKind::Supports(prelude)),
@@ -740,14 +764,13 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
         Err(reported())
     }
 
-    fn rule_without_block(&mut self, prelude: AtKind, start: &ParserState) -> Result<(), ()> {
+    fn rule_without_block(&mut self, prelude: AtKind<'i>, start: &ParserState) -> Result<(), ()> {
         if matches!(prelude, AtKind::Import | AtKind::Unsupported) {
             return Ok(());
         }
         // `@layer a, b;`: the order of the layers, before their rules.
         if let AtKind::Layer(p) = prelude {
-            let names: Vec<String> = p.text.split(',').map(|n| n.trim().to_owned()).collect();
-            if names.iter().any(|n| !layer_name_ok(n)) {
+            if p.text.split(',').any(|n| !layer_name_ok(n.trim())) {
                 self.error(
                     p.at,
                     p.text.len().max(1),
@@ -756,8 +779,8 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 );
                 return Err(());
             }
-            for n in names {
-                self.name_layer(Some(&n));
+            for n in p.text.split(',') {
+                self.name_layer(Some(n.trim()));
             }
             return Ok(());
         }
@@ -772,7 +795,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
 
     fn parse_block(
         &mut self,
-        prelude: AtKind,
+        prelude: AtKind<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -804,7 +827,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
             self.properties.push(RawProperty {
                 file: self.file,
                 at,
-                name: p.text.trim().to_owned(),
+                name: p.text.trim(),
                 name_at: p.at + lead,
                 decls: body.decls,
             });
@@ -935,7 +958,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                failed.push((slice.to_owned(), loc));
+                failed.push((slice, loc));
             }
         }
         for (slice, loc) in failed {
@@ -955,15 +978,15 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The rules of a block, read with the conditions around it.
-    fn nested_rules(&mut self, input: &mut Parser<'_>) -> Result<(), ParseError<Reported>> {
+    fn nested_rules(&mut self, input: &mut Parser<'t>) -> Result<(), ParseError<Reported>> {
         let mut failed = Vec::new();
         for item in StyleSheetParser::new(input, self) {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                failed.push((slice.to_owned(), loc));
+                failed.push((slice, loc));
             }
         }
         for (slice, loc) in failed {
@@ -979,19 +1002,19 @@ impl Reader<'_> {
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The blocks of `@keyframes <name> { … }`.
     fn keyframes_block(
         &mut self,
-        p: Prelude,
+        p: Prelude<'t>,
         at: usize,
-        input: &mut Parser<'_>,
+        input: &mut Parser<'t>,
     ) -> Result<(), ParseError<Reported>> {
-        let name = p.text.trim().trim_matches(['"', '\'']).to_owned();
+        let name = p.text.trim().trim_matches(['"', '\'']);
         let ok = !name.is_empty()
             && !name.contains(char::is_whitespace)
             && !matches!(
-                name.as_str(),
+                name,
                 "none" | "initial" | "inherit" | "unset" | "default" | "revert" | "revert-layer"
             );
         if !ok || self.starting || self.exit {
@@ -1017,13 +1040,13 @@ impl Reader<'_> {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                let slice = slice.trim().to_owned();
+                let slice = slice.trim();
                 if !slice.is_empty() {
                     failed.push((
                         line_col_offset(self.text, loc.line, loc.column),
                         format!(
                             "`{}` is not a keyframe: `30% {{ scale: 1.2 }}`",
-                            short(&slice)
+                            short(slice)
                         ),
                     ));
                 }
@@ -1045,8 +1068,8 @@ impl Reader<'_> {
 }
 
 /// The blocks of an `@keyframes`.
-struct KfList {
-    blocks: Vec<RawKfBlock>,
+struct KfList<'t> {
+    blocks: Vec<RawKfBlock<'t>>,
     /// `(offset, message)` of what isn't a keyframe.
     errors: Vec<(usize, String)>,
 }
@@ -1072,18 +1095,21 @@ fn keyframe_offsets(text: &str) -> Option<Vec<f32>> {
     Some(out)
 }
 
-impl<'i> QualifiedRuleParser<'i> for KfList {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for KfList<'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -1098,7 +1124,7 @@ impl<'i> QualifiedRuleParser<'i> for KfList {
             self.errors
                 .push((at, "a keyframe takes declarations, not rules".into()));
         }
-        match keyframe_offsets(&prelude.text) {
+        match keyframe_offsets(prelude.text) {
             Some(offsets) => self.blocks.push(RawKfBlock {
                 offsets,
                 decls: body.decls,
@@ -1115,7 +1141,7 @@ impl<'i> QualifiedRuleParser<'i> for KfList {
     }
 }
 
-impl<'i> AtRuleParser<'i> for KfList {
+impl<'i> AtRuleParser<'i> for KfList<'i> {
     type Prelude = ();
     type AtRule = ();
     type Error = Reported;
@@ -1133,12 +1159,12 @@ impl<'i> AtRuleParser<'i> for KfList {
     }
 }
 
-impl<'i> DeclarationParser<'i> for KfList {
+impl<'i> DeclarationParser<'i> for KfList<'i> {
     type Declaration = ();
     type Error = Reported;
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList<'i> {
     fn parse_declarations(&self) -> bool {
         false
     }
@@ -1148,13 +1174,13 @@ impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList {
 }
 
 /// Declarations of one rule body.
-struct Body {
-    decls: Vec<RawDecl>,
+struct Body<'t> {
+    decls: Vec<RawDecl<'t>>,
     /// Where a nested rule starts.
     nested: Vec<usize>,
 }
 
-impl<'i> DeclarationParser<'i> for Body {
+impl<'i> DeclarationParser<'i> for Body<'i> {
     type Declaration = ();
     type Error = Reported;
 
@@ -1166,11 +1192,11 @@ impl<'i> DeclarationParser<'i> for Body {
     ) -> Result<(), ParseError<Reported>> {
         let v = rest(input);
         let lead = v.text.len() - v.text.trim_start().len();
-        let (value, important) = split_important(&v.text);
+        let (value, important) = split_important(v.text);
         self.decls.push(RawDecl {
-            name: name.to_string(),
+            name,
             name_at: start.position().byte_index(),
-            value: value.to_owned(),
+            value,
             value_at: v.at + lead,
             important,
         });
@@ -1178,7 +1204,7 @@ impl<'i> DeclarationParser<'i> for Body {
     }
 }
 
-impl<'i> AtRuleParser<'i> for Body {
+impl<'i> AtRuleParser<'i> for Body<'i> {
     type Prelude = ();
     type AtRule = ();
     type Error = Reported;
@@ -1193,7 +1219,7 @@ impl<'i> AtRuleParser<'i> for Body {
     }
 }
 
-impl<'i> QualifiedRuleParser<'i> for Body {
+impl<'i> QualifiedRuleParser<'i> for Body<'i> {
     type Prelude = ();
     type QualifiedRule = ();
     type Error = Reported;
@@ -1204,7 +1230,7 @@ impl<'i> QualifiedRuleParser<'i> for Body {
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for Body {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for Body<'i> {
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -1215,22 +1241,22 @@ impl<'i> RuleBodyItemParser<'i, (), Reported> for Body {
 
 /// What one file holds: its rules, `@font-face` and `@property` blocks, layer names and
 /// `@keyframes`.
-type Read = (
-    Vec<RawRule>,
-    Vec<RawFace>,
-    Vec<RawProperty>,
+type Read<'t> = (
+    Vec<RawRule<'t>>,
+    Vec<RawFace<'t>>,
+    Vec<RawProperty<'t>>,
     Vec<String>,
-    Vec<RawKeyframes>,
+    Vec<RawKeyframes<'t>>,
 );
 
 /// Reads one file into raw rules and `@font-face` blocks.
-fn read(
+fn read<'t>(
     file: usize,
-    name: &str,
-    text: &str,
+    name: &'t str,
+    text: &'t str,
     (media, import_layers): (Vec<MediaQuery>, &[Option<String>]),
     (errors, warnings): (&mut Vec<CssError>, &mut Vec<CssWarning>),
-) -> Read {
+) -> Read<'t> {
     let mut reader = Reader {
         file,
         name,
@@ -1260,7 +1286,7 @@ fn read(
         if let Err((e, slice, loc)) = item
             && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
         {
-            failed.push((slice.to_owned(), loc));
+            failed.push((slice, loc));
         }
     }
     for (slice, loc) in failed {
@@ -1287,7 +1313,7 @@ fn read(
 /// only, `animation-timing-function` for the segment.
 fn keyframes(
     ctx: &mut Ctx<'_>,
-    raw: &[RawKeyframes],
+    raw: &[RawKeyframes<'_>],
     defs: &HashMap<String, Vec<Def>>,
     declared: &std::collections::HashSet<String>,
     ranks: &HashMap<String, u16>,
@@ -1393,7 +1419,7 @@ fn keyframes(
             });
         }
         out.push(css_schema::KeyframesRule {
-            name: k.name.clone(),
+            name: k.name.to_owned(),
             media: and(k.media.clone()).map(|q| index_of(media, q)),
             layer: k.layer.as_ref().and_then(|l| ranks.get(l)).copied(),
             frames,
@@ -1444,7 +1470,7 @@ fn layer_ranks(names: &[String]) -> HashMap<String, u16> {
 /// The `@property` rules: each checked — a name, a syntax the compiler takes,
 /// `inherits`, an initial value that fits the syntax and depends on nothing — a later one of a
 /// name replacing an earlier, as CSS registers.
-fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::PropertyRule> {
+fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty<'_>]) -> Vec<css_schema::PropertyRule> {
     let mut out: Vec<css_schema::PropertyRule> = Vec::new();
     for p in raw {
         if !p.name.starts_with("--") || p.name.len() < 3 || p.name.contains(char::is_whitespace) {
@@ -1478,7 +1504,7 @@ fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::Propert
         };
         let mut ok = true;
         for d in &p.decls {
-            if !matches!(d.name.as_str(), "syntax" | "inherits" | "initial-value") {
+            if !matches!(d.name.as_ref(), "syntax" | "inherits" | "initial-value") {
                 ctx.err(
                     p.file,
                     d.name_at,
@@ -1604,7 +1630,7 @@ fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::Propert
         }
         out.retain(|q| q.name != p.name);
         out.push(css_schema::PropertyRule {
-            name: p.name.clone(),
+            name: p.name.to_owned(),
             syntax,
             inherits,
             initial,
@@ -2089,7 +2115,7 @@ fn dropped() -> Variants {
 fn parse_decl(
     ctx: &mut Ctx<'_>,
     file: usize,
-    d: &RawDecl,
+    d: &RawDecl<'_>,
     defs: &HashMap<String, Vec<Def>>,
     declared: Option<&std::collections::HashSet<String>>,
 ) -> Option<Variants> {
@@ -2389,7 +2415,7 @@ pub fn stylesheet_files(
     load: crate::imports::Loader<'_>,
 ) -> Vec<String> {
     let (sources, _) = crate::imports::expand(roots, locate, load);
-    sources.into_iter().map(|s| s.name).collect()
+    sources.into_iter().map(|s| s.name.into_owned()).collect()
 }
 
 /// The image files and `data:` URLs a stylesheet's declarations name, as [`compile_locating`]
@@ -2401,8 +2427,8 @@ pub fn stylesheet_images(
     load: crate::imports::Loader<'_>,
 ) -> Vec<ImageDecl> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut warnings = Vec::new();
     let mut raw = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2441,8 +2467,8 @@ pub fn stylesheet_fonts(
     load: crate::imports::Loader<'_>,
 ) -> Vec<FontFaceDecl> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut warnings = Vec::new();
     let mut raw_faces = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2474,11 +2500,11 @@ pub fn compile_locating(
     load: crate::imports::Loader<'_>,
 ) -> Result<Compiled, Vec<CssError>> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut raw = Vec::new();
     let mut raw_faces = Vec::new();
-    let mut raw_kf: Vec<RawKeyframes> = Vec::new();
+    let mut raw_kf: Vec<RawKeyframes<'_>> = Vec::new();
     let mut raw_props = Vec::new();
     let mut read_warnings = Vec::new();
     let mut layer_names: Vec<String> = Vec::new();
@@ -2557,7 +2583,7 @@ pub fn compile_locating(
             // A CSS-wide keyword is a value of every custom property, whatever its syntax
             // (`--tw-gradient-from: inherit`): css-vars gives it its meaning.
             let wide = css_wide(&d.value).is_some();
-            if let Some(reg) = registered.iter().find(|p| p.name == d.name)
+            if let Some(reg) = registered.iter().find(|p| p.name == d.name.as_ref())
                 && !wide
                 && !css_schema::Component::reads_var(&value)
                 && !crate::grammar::fits(&reg.syntax, &value)
@@ -2575,11 +2601,11 @@ pub fn compile_locating(
                 );
                 continue;
             }
-            declared.insert(d.name.clone());
+            declared.insert(d.name.to_string());
             let own = &mut own[usize::from(d.important)];
-            own.retain(|c| c.name != d.name);
+            own.retain(|c| c.name != d.name.as_ref());
             own.push(css_schema::CustomDecl {
-                name: d.name.clone(),
+                name: d.name.to_string(),
                 value,
             });
         }
@@ -2593,7 +2619,7 @@ pub fn compile_locating(
             .cloned()
             .collect();
         if let Some(name) = rule_cycle(&given) {
-            let d = r.decls.iter().rev().find(|d| d.name == name);
+            let d = r.decls.iter().rev().find(|d| d.name.as_ref() == name);
             ctx.err(
                 r.file,
                 d.map_or(r.prelude_at, |d| d.name_at),
@@ -2785,7 +2811,7 @@ pub fn compile_locating(
         &ranks,
         &mut sheet.media,
     );
-    let defined: Vec<&str> = raw_kf.iter().map(|k| k.name.as_str()).collect();
+    let defined: Vec<&str> = raw_kf.iter().map(|k| k.name).collect();
     for (r, p) in raw.iter().zip(&parsed) {
         for (i, variants) in &p.items {
             for st in variants.iter().flat_map(|(_, st)| st.iter()) {
@@ -2847,7 +2873,7 @@ pub fn compile_locating(
 /// The warnings of a rule's selectors: each part that selects nothing here, and what that
 /// does to the rule. A selector made by nesting reports what its own written text
 /// holds; what came from its parent was reported with the parent.
-fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel]) {
+fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule<'_>, sels: &[Sel]) {
     let dead = !sels.is_empty() && sels.iter().all(|s| select::never_matches(&s.selector));
     for sel in sels {
         let never = select::never_matches(&sel.selector);
@@ -2893,7 +2919,7 @@ fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel]) {
 
 /// The warnings of a rule that can apply: a block nucss doesn't apply, a part it
 /// doesn't draw, declarations it doesn't apply ([`crate::noeffect`]).
-fn rule_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel], p: &Decls) {
+fn rule_warnings(ctx: &mut Ctx<'_>, r: &RawRule<'_>, sels: &[Sel], p: &Decls) {
     let live: Vec<&Sel> = sels
         .iter()
         .filter(|s| !select::never_matches(&s.selector))
@@ -3046,7 +3072,7 @@ fn custom_names(sheet: &StyleSheet) -> Vec<String> {
 fn emit(
     sheet: &mut StyleSheet,
     selector: &Selector,
-    r: &RawRule,
+    r: &RawRule<'_>,
     p: &Decls,
     custom: &[Vec<css_schema::CustomDecl>; 2],
 ) {
@@ -3057,7 +3083,7 @@ fn emit(
 fn emit_pass(
     sheet: &mut StyleSheet,
     selector: &Selector,
-    r: &RawRule,
+    r: &RawRule<'_>,
     p: &Decls,
     custom: &[css_schema::CustomDecl],
     important: bool,
@@ -3156,7 +3182,7 @@ pub fn parse_inline_all(
         if let Err((e, slice, loc)) = item
             && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
         {
-            bad.push((slice.to_owned(), loc));
+            bad.push((slice, loc));
         }
     }
     for at in &body.nested {
@@ -3198,11 +3224,11 @@ pub fn parse_inline_all(
     let mut custom: Vec<css_schema::CustomDecl> = Vec::new();
     for d in &body.decls {
         if d.name.starts_with("--") {
-            match value::tokens(&d.value) {
+            match value::tokens(d.value) {
                 Ok(ts) => {
-                    custom.retain(|c| c.name != d.name);
+                    custom.retain(|c| c.name != d.name.as_ref());
                     custom.push(css_schema::CustomDecl {
-                        name: d.name.clone(),
+                        name: d.name.to_string(),
                         value: crate::grammar::to_wire(&ts),
                     });
                 }

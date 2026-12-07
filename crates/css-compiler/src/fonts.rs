@@ -65,11 +65,11 @@ impl FontFaceDecl {
 
 /// An `@font-face` block as read.
 #[derive(Clone, Debug)]
-pub(crate) struct RawFace {
+pub(crate) struct RawFace<'t> {
     pub file: usize,
     /// Where `@font-face` starts.
     pub at: usize,
-    pub decls: Vec<RawDecl>,
+    pub decls: Vec<RawDecl<'t>>,
 }
 
 const DESCRIPTORS: [&str; 9] = [
@@ -309,7 +309,7 @@ fn sources(ts: &[T], sheet: &str) -> Result<(Vec<FontSource>, Option<(usize, usi
 }
 
 /// The faces of the `@font-face` rules read, with their mistakes.
-pub(crate) fn faces(raw: &[RawFace], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl> {
+pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl> {
     let mut out: Vec<FontFaceDecl> = Vec::new();
     for face in raw {
         let (mut name, mut src, mut weights, mut style) = (None, None, (400u16, 400u16), FaceStyle::Normal);
