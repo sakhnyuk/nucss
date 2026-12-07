@@ -1127,3 +1127,124 @@ fn kind_match_by_id_reuses_one_entry_and_same_arc() {
     assert!(s.kind_match_by_id(&mut cache, 3, BOX, &none).is_none());
     assert_eq!(cache.stats.kind_matchings, 2);
 }
+
+#[test]
+fn appended_extends_sibling_index_without_rebuilding() {
+    let mut t = Tree {
+        siblings: Some(Siblings::new()),
+        ..Tree::default()
+    };
+    let r = t.add(None, BOX, "");
+    let mut kids: Vec<usize> = (0..50)
+        .map(|i| t.add(Some(r), if i % 3 == 0 { TEXT } else { BOX }, ""))
+        .collect();
+    // Build the index once.
+    for &k in &kids {
+        let _ = t.position(k);
+    }
+
+    // Append a child without `forget`, signalling `appended` instead.
+    let push_appended = |t: &mut Tree, component: ComponentId| -> usize {
+        let id = t.nodes.len();
+        t.nodes.push(N {
+            component,
+            classes: Vec::new(),
+            parent: Some(r),
+            children: Vec::new(),
+            states: 0,
+            text: false,
+            has_text: false,
+        });
+        t.nodes[r].children.push(id);
+        t.siblings.as_ref().unwrap().appended(r);
+        id
+    };
+
+    t.steps.set(0);
+    let late = push_appended(&mut t, TEXT);
+    kids.push(late);
+    // Extending indexes only the 1 appended child.
+    let pos_late = t.position(late);
+    assert_eq!(t.steps.get(), 1);
+    assert_eq!(pos_late.index, 51);
+    assert_eq!(t.position(kids[0]).count, 51);
+    assert_eq!(t.steps.get(), 1);
+
+    // Second walk over every child costs 0 steps.
+    t.steps.set(0);
+    let cached: Vec<Position> = kids.iter().map(|&k| t.position(k)).collect();
+    assert_eq!(t.steps.get(), 0);
+    for (&k, got) in kids.iter().zip(cached) {
+        assert_eq!(got, scan_position(&t, k));
+    }
+
+    // Multiple appends before the next query extend once for the tail only.
+    for i in 0..5 {
+        let c = push_appended(&mut t, if i % 2 == 0 { BOX } else { TEXT });
+        kids.push(c);
+    }
+    t.steps.set(0);
+    let cached: Vec<Position> = kids.iter().map(|&k| t.position(k)).collect();
+    assert_eq!(t.steps.get(), 5);
+    for (&k, got) in kids.iter().zip(cached) {
+        assert_eq!(got, scan_position(&t, k));
+    }
+
+    // Second walk after multi-append costs 0 steps.
+    t.steps.set(0);
+    for &k in &kids {
+        let _ = t.position(k);
+    }
+    assert_eq!(t.steps.get(), 0);
+
+    // Middle insert and removal with `forget` match `scan_position`.
+    let mid = t.nodes.len();
+    t.nodes.push(N {
+        component: BOX,
+        classes: Vec::new(),
+        parent: Some(r),
+        children: Vec::new(),
+        states: 0,
+        text: false,
+        has_text: false,
+    });
+    t.nodes[r].children.insert(10, mid);
+    kids.insert(10, mid);
+    t.siblings.as_ref().unwrap().forget(r);
+    for &k in &kids {
+        assert_eq!(t.position(k), scan_position(&t, k));
+    }
+
+    let removed = t.nodes[r].children.remove(20);
+    kids.remove(20);
+    t.nodes[removed].parent = None;
+    t.siblings.as_ref().unwrap().forget(r);
+    for &k in &kids {
+        assert_eq!(t.position(k), scan_position(&t, k));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a sibling index outlived its list")]
+fn unannounced_append_still_triggers_stale_debug_assert() {
+    let mut t = Tree {
+        siblings: Some(Siblings::new()),
+        ..Tree::default()
+    };
+    let r = t.add(None, BOX, "");
+    let a = t.add(Some(r), BOX, "");
+    let _ = t.position(a);
+    let b = t.nodes.len();
+    t.nodes.push(N {
+        component: BOX,
+        classes: Vec::new(),
+        parent: Some(r),
+        children: Vec::new(),
+        states: 0,
+        text: false,
+        has_text: false,
+    });
+    t.nodes[r].children.push(b);
+    let _ = t.position(b);
+}

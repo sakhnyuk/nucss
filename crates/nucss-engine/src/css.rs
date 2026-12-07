@@ -1492,17 +1492,37 @@ pub(crate) unsafe fn states_changed(n: *mut Node, changed: u16) {
 ///
 /// As [`mark`], for the parent, its children and ancestors.
 pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut Node) {
-    // The list's sibling index is stale; selectors see a scroll view's anonymous content's
-    // children as the scroll view's, so that list is the scroll view's.
+    // The list's sibling index is stale unless a child was appended at the end; selectors see a
+    // scroll view's anonymous content's children as the scroll view's, so that list is the scroll
+    // view's.
     // SAFETY: the caller's contract.
-    let owner = match unsafe { node::at(parent) } {
-        p if p.css.anonymous && !p.parent.is_null() => p.parent,
-        _ => parent,
+    let (owner, appended) = unsafe {
+        let p = node::at(parent);
+        let c = node::at(child);
+        let owner = if p.css.anonymous && !p.parent.is_null() {
+            p.parent
+        } else {
+            parent
+        };
+        let appended = c.parent == parent
+            && at + 1 == p.children.len()
+            && !c.css.anonymous
+            && !(p.children.len() == 2 && node::at(p.children[0]).css.anonymous);
+        (owner, appended)
     };
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
-        e.siblings.forget(parent);
-        e.siblings.forget(owner);
+        if appended {
+            e.siblings.appended(parent);
+            if owner != parent {
+                e.siblings.appended(owner);
+            }
+        } else {
+            e.siblings.forget(parent);
+            if owner != parent {
+                e.siblings.forget(owner);
+            }
+        }
         // Nothing of stacking to keep when no node has stacking state, the parent takes presses and the child left
         // (a tree being torn down pays nothing more for it).
         // SAFETY: the caller's contract.
