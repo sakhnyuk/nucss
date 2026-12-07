@@ -76,12 +76,31 @@ impl CalcExpr {
     }
 }
 
+/// Number of low bits in an opaque owner id used for the slot index (up to 1,048,576 slots).
+const INDEX_BITS: u32 = 20;
+const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
+/// 12-bit generation tag (`0..=4095`): after 4095 reuses of the same slot the tag wraps and can
+/// alias an uncollected stale id/handle from 4096 allocations earlier.
+const GEN_MASK: u32 = (1 << (32 - INDEX_BITS)) - 1;
+
+#[derive(Debug)]
+struct Slot {
+    generation: u16,
+    expr: Option<CalcExpr>,
+}
+
 /// The `calc()` expressions of the styles of a tree. The handles made since the last
 /// [`Calcs::take_pending`] belong to the next style the engine gives a node, and are free again
 /// when they are [released](Calcs::release).
+///
+/// Owner ids returned by [`Calcs::take_pending`] and stored in [`Sized::index`] are opaque `u32`
+/// values packing `(generation << 20) | slot_index`. Reusing a freed slot bumps its 12-bit
+/// generation so a stale release or stale [`CalcHandle`] will not free or resolve the new
+/// expression. Caveat: after 4095 reuses of the same slot the 12-bit generation wraps and can
+/// alias again.
 #[derive(Debug, Default)]
 pub struct Calcs {
-    slots: Vec<Option<CalcExpr>>,
+    slots: Vec<Slot>,
     free: Vec<u32>,
     pending: Vec<u32>,
     /// The live expressions that read a size keyword, with the size measured for them and the
@@ -96,6 +115,7 @@ pub struct Calcs {
 /// the value are resolved against the same basis, and their difference is rounded to `1 / scale`.
 #[derive(Clone, Debug, PartialEq)]
 struct Stepped {
+    /// Opaque `(generation << 20) | slot_index` id.
     index: u32,
     end: CalcExpr,
     scale: f32,
@@ -106,32 +126,58 @@ struct Stepped {
 /// An expression of [`Calcs`] that reads a size keyword (`calc-size()`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sized {
+    /// Opaque `(generation << 20) | slot_index` id.
     pub index: u32,
     pub owner: usize,
     pub size: f32,
 }
 
 impl Calcs {
+    fn encode(slot_index: u32, generation: u16) -> u32 {
+        ((u32::from(generation) & GEN_MASK) << INDEX_BITS) | (slot_index & INDEX_MASK)
+    }
+
+    fn decode(id: u32) -> (usize, u16) {
+        ((id & INDEX_MASK) as usize, ((id >> INDEX_BITS) & GEN_MASK) as u16)
+    }
+
+    fn is_live(&self, id: u32) -> bool {
+        let (idx, generation) = Self::decode(id);
+        self.slots
+            .get(idx)
+            .is_some_and(|s| s.generation == generation && s.expr.is_some())
+    }
+
     /// Stores an expression and returns the handle a style refers to it by. The handle is
     /// pending until [`Calcs::take_pending`].
     pub fn add(&mut self, expr: CalcExpr) -> CalcHandle {
         let sized = expr.size_basis().is_some();
-        let i = match self.free.pop() {
-            Some(i) => {
-                self.slots[i as usize] = Some(expr);
-                i
+        let id = match self.free.pop() {
+            Some(idx) => {
+                let slot = &mut self.slots[idx as usize];
+                slot.generation = (slot.generation + 1) & (GEN_MASK as u16);
+                slot.expr = Some(expr);
+                Self::encode(idx, slot.generation)
             }
             None => {
-                self.slots.push(Some(expr));
-                u32::try_from(self.slots.len() - 1).unwrap_or(u32::MAX)
+                let idx = self.slots.len();
+                assert!(idx <= INDEX_MASK as usize, "Calcs table capacity exceeded");
+                self.slots.push(Slot {
+                    generation: 0,
+                    expr: Some(expr),
+                });
+                Self::encode(idx as u32, 0)
             }
         };
-        self.pending.push(i);
+        self.pending.push(id);
         if sized {
-            self.sized.push(Sized { index: i, owner: 0, size: 0.0 });
+            self.sized.push(Sized {
+                index: id,
+                owner: 0,
+                size: 0.0,
+            });
         }
-        // A handle is not zero and its low three bits are Taffy's.
-        CalcHandle::from_bits((u64::from(i) + 1) << 3)
+        Self::handle(id)
     }
 
     /// The value of an expression for what its percentages are of; 0 for a handle that is not
@@ -173,8 +219,11 @@ impl Calcs {
         if self.stepped.is_empty() {
             return None;
         }
-        let i = Self::index(handle)?;
-        self.stepped.iter().find(|s| s.index == i)
+        let id = Self::index(handle)?;
+        if !self.is_live(id) {
+            return None;
+        }
+        self.stepped.iter().find(|s| s.index == id)
     }
 
     /// Stores the expression of a value in flight toward `end`: it resolves to `end`'s value plus
@@ -205,15 +254,21 @@ impl Calcs {
         u32::try_from((handle.to_bits() >> 3).checked_sub(1)?).ok()
     }
 
-    /// The size measured for an expression that reads a size keyword; 0 before one is.
+    /// The size measured for an expression that reads a size keyword; 0 before one is or when
+    /// the handle is stale.
     pub fn size(&self, handle: CalcHandle) -> f32 {
         Self::index(handle)
-            .and_then(|i| self.sized.iter().find(|s| s.index == i))
+            .filter(|&id| self.is_live(id))
+            .and_then(|id| self.sized.iter().find(|s| s.index == id))
             .map_or(0.0, |s| s.size)
     }
 
     /// Sets the size measured for an expression that reads a size keyword; whether it changed.
+    /// Returns `false` if the id is stale.
     pub fn set_size(&mut self, index: u32, size: f32) -> bool {
+        if !self.is_live(index) {
+            return false;
+        }
         match self.sized.iter_mut().find(|s| s.index == index) {
             Some(s) if s.size != size => {
                 s.size = size;
@@ -240,40 +295,49 @@ impl Calcs {
         &self.sized
     }
 
-    /// The handle of an index.
+    /// The handle of an opaque owner id (`(generation << 20) | slot_index`).
+    /// A handle is non-zero and its low three bits are zero (reserved by Taffy).
     pub fn handle(index: u32) -> CalcHandle {
         CalcHandle::from_bits((u64::from(index) + 1) << 3)
     }
 
-    /// The expression of a handle of this table.
+    /// The expression of a handle of this table; `None` if freed or from a prior generation.
     pub fn expr(&self, handle: CalcHandle) -> Option<&CalcExpr> {
-        let i = (handle.to_bits() >> 3).checked_sub(1)?;
-        self.slots.get(usize::try_from(i).ok()?)?.as_ref()
+        let id = Self::index(handle)?;
+        let (idx, generation) = Self::decode(id);
+        let slot = self.slots.get(idx)?;
+        if slot.generation != generation {
+            return None;
+        }
+        slot.expr.as_ref()
     }
 
-    /// The handles made since the last call, as indices: the node that gets the style holding
-    /// them owns them from now on.
+    /// The handles made since the last call, as opaque owner ids: the node that gets the style
+    /// holding them owns them from now on.
     pub fn take_pending(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.pending)
     }
 
     /// Frees the expressions a node owned: its style was replaced or the node was removed.
-    /// Releasing an index twice is harmless.
+    /// Releasing an id twice (even after the slot has been reused) is harmless unless the 12-bit
+    /// generation tag has wrapped after 4095 reuses.
     pub fn release(&mut self, owned: Vec<u32>) {
-        for i in owned {
-            if let Some(slot) = self.slots.get_mut(i as usize)
-                && slot.take().is_some()
+        for id in owned {
+            let (idx, generation) = Self::decode(id);
+            if let Some(slot) = self.slots.get_mut(idx)
+                && slot.generation == generation
+                && slot.expr.take().is_some()
             {
-                self.free.push(i);
-                self.sized.retain(|s| s.index != i);
-                self.stepped.retain(|s| s.index != i);
+                self.free.push(idx as u32);
+                self.sized.retain(|s| s.index != id);
+                self.stepped.retain(|s| s.index != id);
             }
         }
     }
 
     /// The number of expressions stored, owned or pending.
     pub fn live(&self) -> usize {
-        self.slots.iter().flatten().count()
+        self.slots.iter().filter(|s| s.expr.is_some()).count()
     }
 }
 
@@ -366,26 +430,106 @@ mod tests {
         assert_eq!(calcs.resolve(second, 300.0), 120.0);
         assert_eq!(calcs.live(), 2);
 
-        // Another style for `a`: its old expression goes, and the slot is used again.
+        // Another style for `a`: its old expression goes, and the slot is reused with a bumped
+        // generation so `fourth` does not alias `first`.
         let third = calcs.add(half_minus(40.0));
         let a2 = calcs.take_pending();
-        calcs.release(a);
+        calcs.release(a.clone());
         assert_eq!(calcs.live(), 2);
         assert_eq!(calcs.resolve(third, 300.0), 110.0);
         let fourth = calcs.add(half_minus(50.0));
-        assert_eq!(fourth, first);
+        assert_ne!(fourth, first);
+        assert_eq!(
+            Calcs::decode(Calcs::index(fourth).unwrap()).0,
+            Calcs::decode(Calcs::index(first).unwrap()).0
+        );
+        assert_eq!(fourth.to_bits() & 0b111, 0);
+        // Stale release of `a` after its slot was reused by `fourth` is harmless: `fourth` stays
+        // live and still resolves, while `first` does not resolve `fourth`'s value.
+        calcs.release(a);
+        assert_eq!(calcs.live(), 3);
+        assert_eq!(calcs.resolve(fourth, 300.0), 100.0);
+        assert_eq!(calcs.resolve(first, 300.0), 0.0);
         let b2 = calcs.take_pending();
         calcs.release(b);
         assert_eq!(calcs.live(), 2);
 
         calcs.release(a2.clone());
         calcs.release(b2);
-        // Twice is harmless.
+        // Releasing an already-freed id again is harmless (even after reuse, thanks to the
+        // generation tag).
         calcs.release(a2);
         assert_eq!(calcs.live(), 0);
         assert_eq!(calcs.resolve(third, 300.0), 0.0);
         assert_eq!(calcs.resolve(CalcHandle::from_bits(1 << 20), 300.0), 0.0);
         assert!(calcs.take_pending().is_empty());
+    }
+
+    #[test]
+    fn stale_release_and_handle_do_not_affect_reused_slot() {
+        let mut calcs = Calcs::default();
+        let h_a = calcs.add(CalcExpr::Linear(10.0, 0.5));
+        let id_a = calcs.take_pending();
+        calcs.release(id_a.clone());
+
+        // Reuse the freed slot for `b`.
+        let h_b = calcs.add(CalcExpr::Linear(25.0, 0.25));
+        let id_b = calcs.take_pending();
+        assert_eq!(Calcs::decode(id_a[0]).0, Calcs::decode(id_b[0]).0);
+        assert_ne!(id_a[0], id_b[0]);
+        assert_ne!(h_a, h_b);
+        assert_eq!(h_b.to_bits() & 0b111, 0);
+
+        // Stale release of `a` must not free `b`.
+        calcs.release(id_a);
+        assert_eq!(calcs.live(), 1);
+        assert_eq!(calcs.resolve(h_b, 200.0), 75.0);
+        // Stale handle `h_a` must not resolve `b`'s expression.
+        assert!(calcs.expr(h_a).is_none());
+        assert_eq!(calcs.resolve(h_a, 200.0), 0.0);
+
+        // Sized (`calc-size()`) expressions reject stale ids and handles too.
+        calcs.release(id_b);
+        let s_a = calcs.add(CalcExpr::Size(css_schema::SizeBasis::Auto));
+        let sid_a = calcs.take_pending();
+        assert!(calcs.set_size(sid_a[0], 80.0));
+        assert_eq!(calcs.size(s_a), 80.0);
+        calcs.release(sid_a.clone());
+
+        let s_b = calcs.add(CalcExpr::Size(css_schema::SizeBasis::Auto));
+        let sid_b = calcs.take_pending();
+        assert!(calcs.set_size(sid_b[0], 120.0));
+        // Stale id cannot overwrite `s_b`'s size or free `s_b`.
+        assert!(!calcs.set_size(sid_a[0], 999.0));
+        calcs.release(sid_a);
+        assert_eq!(calcs.size(s_a), 0.0);
+        assert_eq!(calcs.size(s_b), 120.0);
+        assert_eq!(calcs.resolve(s_a, 0.0), 0.0);
+        assert_eq!(calcs.resolve(s_b, 0.0), 120.0);
+        calcs.release(sid_b);
+
+        // Stepped expressions preserve generation isolation as well.
+        let st_a = calcs.add_stepped(
+            CalcExpr::Linear(10.2, 0.0),
+            CalcExpr::Linear(0.0, 0.0),
+            1.0,
+            0.0,
+        );
+        let stid_a = calcs.take_pending();
+        assert_eq!(calcs.resolve(st_a, 100.0), 10.0);
+        calcs.release(stid_a.clone());
+        let st_b = calcs.add_stepped(
+            CalcExpr::Linear(20.4, 0.0),
+            CalcExpr::Linear(0.0, 0.0),
+            1.0,
+            0.0,
+        );
+        let stid_b = calcs.take_pending();
+        calcs.release(stid_a);
+        assert_eq!(calcs.resolve(st_a, 100.0), 0.0);
+        assert_eq!(calcs.resolve(st_b, 100.0), 20.0);
+        calcs.release(stid_b);
+        assert_eq!(calcs.live(), 0);
     }
 
     #[test]
