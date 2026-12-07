@@ -881,3 +881,37 @@ fn resolve_matches_naive_retain_on_large_alternating_input() {
     assert_eq!(got.invalid, expected_invalid);
     assert!(!got.invalid.is_empty());
 }
+
+#[test]
+fn build_cache_shares_rc_and_caches_invalid_without_rebuilding() {
+    use std::rc::Rc;
+    use crate::resolve::{build_cached, clear_built_cache, take_build_misses};
+
+    clear_built_cache();
+    let _ = take_build_misses();
+
+    let first = build_cached("padding", vec![px(8.0), px(16.0)]);
+    let second = build_cached("padding", vec![px(8.0), px(16.0)]);
+    assert_eq!(take_build_misses(), 1);
+    assert!(Rc::ptr_eq(first.as_ref().unwrap(), second.as_ref().unwrap()));
+
+    let bad_first = build_cached("width", vec![ident("not-a-width")]);
+    let bad_second = build_cached("width", vec![ident("not-a-width")]);
+    assert!(bad_first.is_none() && bad_second.is_none());
+    assert_eq!(take_build_misses(), 1);
+
+    // Repeating an identical `Pending` across separate `resolve` calls hits the cache too.
+    let vars = compute(
+        None,
+        &[decl("--p", vec![px(8.0), px(16.0)]), decl("--bad", vec![ident("not-a-width")])],
+        &[],
+        false,
+    );
+    let decls = [
+        pending(StyleProp::PaddingTop, "padding", vec![var("--p", None)]),
+        pending(StyleProp::Width, "width", vec![var("--bad", None)]),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(take_build_misses(), 0);
+    assert_eq!(out.invalid, [StyleProp::Width]);
+}

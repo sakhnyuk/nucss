@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use css_schema::{Component, CssWide, Style, StyleProp};
 
@@ -205,10 +206,14 @@ impl PropHead {
 }
 
 /// The longhands of a built declaration; `None`: its value doesn't fit.
-type Built = Option<Vec<Style>>;
+pub(crate) type Built = Option<Rc<[Style]>>;
 
 /// [`build`]'s cache: by property and a hash of the value, the values and what they built.
-type BuiltCache = HashMap<(String, u64), Vec<(Vec<Component>, Built)>>;
+#[derive(Default)]
+struct BuiltCache {
+    by_prop: HashMap<String, HashMap<u64, Vec<(Vec<Component>, Built)>>>,
+    entries: usize,
+}
 
 /// The most built declarations [`build`] keeps; past it, it starts again.
 const MAX_BUILT: usize = 4096;
@@ -216,7 +221,31 @@ const MAX_BUILT: usize = 4096;
 thread_local! {
     /// Built declarations by property and substituted value: a thousand rows with one theme
     /// build theirs once.
-    static BUILT: RefCell<BuiltCache> = RefCell::new(HashMap::new());
+    static BUILT: RefCell<BuiltCache> = RefCell::new(BuiltCache::default());
+}
+
+#[cfg(test)]
+thread_local! {
+    static BUILD_MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn build_cached(from: &str, comps: Vec<Component>) -> Built {
+    build(from, comps)
+}
+
+#[cfg(test)]
+pub(crate) fn take_build_misses() -> usize {
+    BUILD_MISSES.with(|c| c.replace(0))
+}
+
+#[cfg(test)]
+pub(crate) fn clear_built_cache() {
+    BUILT.with(|b| {
+        let mut b = b.borrow_mut();
+        b.by_prop.clear();
+        b.entries = 0;
+    });
 }
 
 /// A declaration of `from` with its `var()`s substituted, built with the value grammar; `None`
@@ -225,22 +254,34 @@ fn build(from: &str, comps: Vec<Component>) -> Built {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     hash_components(&comps, &mut h);
-    let key = (from.to_owned(), h.finish());
+    let hash = h.finish();
     if let Some(hit) = BUILT.with(|b| {
         b.borrow()
-            .get(&key)
+            .by_prop
+            .get(from)
+            .and_then(|by_hash| by_hash.get(&hash))
             .and_then(|v| v.iter().find(|(c, _)| *c == comps).map(|(_, s)| s.clone()))
     }) {
         return hit;
     }
+    #[cfg(test)]
+    BUILD_MISSES.with(|c| c.set(c.get() + 1));
     let ts = css_compiler::grammar::from_wire(&comps);
-    let built = css_compiler::grammar::declaration(from, &ts).ok();
+    let built: Built = css_compiler::grammar::declaration(from, &ts)
+        .ok()
+        .map(Rc::from);
     BUILT.with(|b| {
         let mut b = b.borrow_mut();
-        if b.len() >= MAX_BUILT {
-            b.clear();
+        if b.entries >= MAX_BUILT {
+            b.by_prop.clear();
+            b.entries = 0;
         }
-        b.entry(key).or_default().push((comps, built.clone()));
+        let by_hash = match b.by_prop.get_mut(from) {
+            Some(m) => m,
+            None => b.by_prop.entry(from.to_owned()).or_default(),
+        };
+        by_hash.entry(hash).or_default().push((comps, built.clone()));
+        b.entries += 1;
     });
     return built;
 
