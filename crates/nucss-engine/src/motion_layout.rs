@@ -607,9 +607,7 @@ fn stepped(
                 {
                     continue;
                 }
-                let Some((a, b, share)) =
-                    sample::segment(track.frames.iter().map(|f| (f.offset, &f.curve)), progress)
-                else {
+                let Some((a, b, share)) = sample::segment(&track.frames, progress) else {
                     continue;
                 };
                 let side = |i: usize| match &track.frames[i].value {

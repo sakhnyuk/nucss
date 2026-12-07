@@ -130,9 +130,7 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
                 let Some(index) = METRICS.iter().position(|p| *p == track.style) else {
                     continue;
                 };
-                let Some((a, b, share)) =
-                    sample::segment(track.frames.iter().map(|f| (f.offset, &f.curve)), progress)
-                else {
+                let Some((a, b, share)) = sample::segment(&track.frames, progress) else {
                     continue;
                 };
                 // A key frame without a value is the node's own; one with a value shows it

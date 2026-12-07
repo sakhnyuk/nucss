@@ -114,12 +114,8 @@ fn report_css_motion_allocations() {
     let (_, lin_a, lin_b) = measure_allocs(|| black_box(easing::linear_points(&points, 0.42)));
     assert_eq!(lin_a, 0, "linear_points must not allocate");
 
-    let (_, seg_a, seg_b) = measure_allocs(|| {
-        black_box(sample::segment(
-            frames.iter().map(|f| (f.offset, &f.curve)),
-            0.55,
-        ))
-    });
+    let (_, seg_a, seg_b) = measure_allocs(|| black_box(sample::segment(&frames, 0.55)));
+    assert_eq!(seg_a, 0, "sample::segment must not allocate");
 
     let running_opacity = Running {
         prop: StyleProp::Opacity,
