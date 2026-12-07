@@ -43,7 +43,7 @@ extension CssPaint {
             l.borderWidth = 0
             l.shadowOpacity = 0
             let children = Set(view.subviews.map { ObjectIdentifier($0.layer) })
-            for s in l.sublayers ?? [] where !children.contains(ObjectIdentifier(s)) && !s.isHidden {
+            for s in l.sublayers ?? [] where !children.contains(ObjectIdentifier(s)) && !s.isHidden && !(s is WindowWatch) {
                 s.isHidden = true
                 layers.append(s)
             }

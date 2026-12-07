@@ -185,6 +185,50 @@ the list changes.
   per property, each with its own animation's timing (`KeyframeTransforms.swift`).
 - A view's keyframe animations are built again after every paint batch of that view and on a new size, because a
   base value or a layer may have changed.
+- Every build puts each animation where the engine's clock says it is: the record carries how far the animation
+  is, the host keeps the media time its active time began (`KeyframeRunner.Run`), and `beginTime` is that moment.
+  A build is never a restart.
+
+### Animations taken off the layers
+
+An animation can be taken off a layer by someone else: UIKit removes every animation of a list cell's views when it
+reuses the cell (`prepareForReuse`), and NitroUI's `List` keeps a row's views in the cell. The engine counts such
+an animation as running and sends no record. So a view with keyframe animations has two things on it
+(`Motion/WindowWatch.swift`):
+
+- **A delegate of its animations** (`AnimationsStopped`, one per build). Core Animation tells it when an
+  animation stops before its end. If one of the build's animations is then missing from its layer, the
+  animations are built again in the next layout pass, before the frame is drawn. The runner's own removals are
+  not a loss: a build takes the old ones off and puts the new ones on in one step.
+- **A watch layer** (`WindowWatch`, named `nucss.window`): a layer of nucss's on the view's layer, with no size
+  and nothing to draw. Core Animation says "stopped" once per animation, and says it also when the layer leaves
+  its window with the animation still on it (a screen that goes under another one, another tab). An animation
+  taken off after that is not reported. Core Animation also tells a layer when it comes into a window's layer
+  tree (the layer event `kCAOnOrderIn`): then the watch has the animations built again if one was reported
+  stopped while the view was away or is missing, in the layout pass that follows the event. The new animations
+  are reported again.
+
+Both go through the same build as a record does, so an animation that was lost for a while is where it would be
+had it never been lost: an animation that ended does not play again, an infinite one is in step with the rows
+around it.
+
+An animation added to a layer outside a window is kept, and plays when the layer comes into one: a view styled
+before it is on screen needs neither of the two.
+
+| | Cost |
+|---|---|
+| A view without keyframe animations | Nothing: no layer, no delegate, no callback. |
+| A view with them, per frame | Nothing. |
+| A view with them comes into a window | One check per animation that it is on its layer; a build if the view left a window with them before, or one is missing. |
+| Its animations are taken off | One build. |
+
+When something takes the animations off as they are added (eight builds in a row, each lost within 50 ms), the
+runner builds once a second until a build stays.
+
+A **transition** in flight is taken off the same way, and is not put back: the host keeps nothing of a
+transition once it is added (the value on screen at its start is gone), and Core Animation reports its end, so
+what the transition kept for itself (a text's color layer, the box's layers) is settled. The view shows the
+transition's end value from then on.
 
 ### Key frames of what the box draws
 
@@ -471,6 +515,7 @@ shown(style) = the last keyframe animation in the list that has an effect on it 
 | `box-shadow`'s explicit start in `@starting-style` | Used. | Not used: the shadow fades in from none. |
 | `filter` | `opacity()` and the last `drop-shadow()` of a list (API 31). | `opacity()` and the last `drop-shadow()` of a list. |
 | `prefers-reduced-motion` | The animator duration scale at 0. | Reduce Motion. |
+| A reused list cell | The host plays every frame itself: nothing is lost. A view out of a window is not sampled, and is shown at the right place when it is back in one. | UIKit takes the animations off the cell's views. Keyframe animations are put back; a transition in flight is not ("Animations taken off the layers"). |
 
 - The matrix interpolation takes a matrix apart into translation, rotation, skew and scale. CSS's separate method
   for 2D matrices is not implemented, so in-between frames can differ from a browser's where an axis is flipped.
@@ -539,6 +584,7 @@ statistics come from the log tag `NitroCssMotion` ([ANDROID.md](ANDROID.md)).
 | The Kotlin ports of the curves and the timing | Vectors that a Rust test writes (`crates/css-motion/tests/vectors`): curves within 1e-9, the spring within 1e-5, timing within 1e-12. |
 | `interpolate-size` | The same values as Chrome with the animations held at set times (`conformance/css/paint-chrome.ts`). |
 | What a host shows at fixed moments | The "Frozen" page and `scripts/motion-frozen.py`, on both platforms. |
+| Keyframe animations in the cells of NitroUI's `List`, on a pushed screen and on a screen that was under another one: that they run, and where their clock says | `bench/harness/list-motion.harness.tsx`, on both platforms: the value on screen at several moments. |
 | Everything else on screen | By eye, in recordings of the gallery's Motion page cut into frames. |
 
 Not checked on screen on iOS: transitions of `transform-origin`, `perspective` and `outline-color`.

@@ -81,9 +81,35 @@ extension CssPaint {
             return run
         }
 
+        /// A Core Animation animation of a build: its layer and its key there.
+        struct Built {
+            weak var layer: CALayer?
+            let key: String
+        }
+
+        /// The build under way: the delegate its animations get, and what it added.
+        private static var building: (delegate: AnimationsStopped, added: [Built])?
+
+        /// Puts an animation of the build under way on its layer.
+        static func attach(_ animation: CAAnimation, to layer: CALayer, key: String) {
+            if building != nil {
+                animation.delegate = building?.delegate
+                building?.added.append(Built(layer: layer, key: key))
+            }
+            layer.add(animation, forKey: key)
+        }
+
+        /// Whether an animation of a build is no longer on its layer.
+        static func missing(_ built: [Built]) -> Bool {
+            built.contains { b in b.layer.map { $0.animation(forKey: b.key) == nil } ?? false }
+        }
+
         /// Builds the view's animations from `list`, each where `runs` says it is: everything of
-        /// the earlier build goes (the base values may have changed).
-        static func build(_ view: UIView, paint: ViewPaint, _ list: [AnimationSpec], runs: [UInt32: Run]) {
+        /// the earlier build goes (the base values may have changed). Returns what it added;
+        /// `delegate` hears of each one that stops before its end.
+        static func build(_ view: UIView, paint: ViewPaint, _ list: [AnimationSpec], runs: [UInt32: Run], delegate: AnimationsStopped) -> [Built] {
+            building = (delegate, [])
+            defer { building = nil }
             removeAll(view, paint: paint)
             // The box draws what the key frames animate (a painter for the radii, a layer per
             // shadow, the outline's ring) before they are added to its layers.
@@ -106,6 +132,7 @@ extension CssPaint {
             if let label = view as? UILabel, let o = paint.decorationOverlay, (o.layer.animationKeys() ?? []).isEmpty {
                 TextColor.finishDecoration(label, paint: paint)
             }
+            return building?.added ?? []
         }
 
         struct Run {
@@ -407,7 +434,7 @@ extension CssPaint {
                 h.beginTime = layer.convertTime(run.begin, from: nil) + total * Double(a.duration) / 1000
             }
             h.isRemovedOnCompletion = false
-            layer.add(h, forKey: caKey(a.id, key) + "#hold")
+            attach(h, to: layer, key: caKey(a.id, key) + "#hold")
         }
 
         /// A property's value at progress `p` of one iteration, as CSS computes it.
@@ -463,7 +490,7 @@ extension CssPaint {
             // Kept on the layer until the runner removes it: without a fill, a kept animation that
             // has ended shows nothing (the model's value).
             ca.isRemovedOnCompletion = false
-            layer.add(ca, forKey: caKey(a.id, key))
+            attach(ca, to: layer, key: caKey(a.id, key))
         }
     }
 
