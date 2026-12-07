@@ -1643,12 +1643,47 @@ fn is_role(name: &str) -> bool {
     value::color_role(name).is_some() || value::text_style_role(name).is_some()
 }
 
+/// The result of [`expand`]: either the text needed no substitution (no allocation), or the
+/// expanded variants.
+enum Expanded {
+    Unchanged,
+    Variants(Vec<Variant>),
+}
+
+/// A CSS-wide keyword (`initial`, `inherit`, `unset`, `revert`, `revert-layer`) without
+/// allocating a lowercased copy in the common case.
+fn css_wide(s: &str) -> Option<css_schema::CssWide> {
+    let s = s.trim();
+    if s.len() > 16 {
+        return None;
+    }
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        css_schema::CssWide::from_name(&s.to_ascii_lowercase())
+    } else {
+        css_schema::CssWide::from_name(s)
+    }
+}
+
+fn expand_variants(
+    text: &str,
+    defs: &HashMap<String, Vec<Def>>,
+    depth: usize,
+) -> Result<Vec<Variant>, String> {
+    match expand(text, defs, depth)? {
+        Expanded::Unchanged => Ok(vec![Variant {
+            cond: Vec::new(),
+            text: text.to_owned(),
+        }]),
+        Expanded::Variants(v) => Ok(v),
+    }
+}
+
 /// Expands every `var()` of an author property and every `light-dark()` of `text`.
 fn expand(
     text: &str,
     defs: &HashMap<String, Vec<Def>>,
     depth: usize,
-) -> Result<Vec<Variant>, String> {
+) -> Result<Expanded, String> {
     if depth > 8 {
         return Err("custom properties refer to each other in a cycle".into());
     }
@@ -1675,7 +1710,7 @@ fn expand(
             let unconditional = list.is_some_and(|l| l.iter().any(|d| d.cond.is_empty()));
             if !unconditional {
                 match fallback {
-                    Some(fb) => out.extend(expand(&splice(fb), defs, depth + 1)?),
+                    Some(fb) => out.extend(expand_variants(&splice(fb), defs, depth + 1)?),
                     None if list.is_none() => {
                         let known: Vec<&str> = defs.keys().map(String::as_str).collect();
                         let roles: Vec<String> = role_names().collect();
@@ -1690,7 +1725,7 @@ fn expand(
                 }
             }
             for d in list.into_iter().flatten() {
-                for mut v in expand(&splice(&d.value), defs, depth + 1)? {
+                for mut v in expand_variants(&splice(&d.value), defs, depth + 1)? {
                     let mut cond = d.cond.clone();
                     cond.append(&mut v.cond);
                     v.cond = cond;
@@ -1702,7 +1737,7 @@ fn expand(
                     "this value expands into more than {MAX_VARIANTS} rules"
                 ));
             }
-            return Ok(out);
+            return Ok(Expanded::Variants(out));
         }
         if boundary && tail.starts_with("light-dark(") {
             let open = i + "light-dark".len();
@@ -1715,7 +1750,7 @@ fn expand(
                 (ColorScheme::Dark, &inner[c + 1..]),
             ] {
                 let spliced = format!("{}{}{}", &text[..i], part.trim(), &text[close + 1..]);
-                for mut v in expand(&spliced, defs, depth + 1)? {
+                for mut v in expand_variants(&spliced, defs, depth + 1)? {
                     v.cond.insert(
                         0,
                         MediaQuery::Feature(Ext::Known(MediaFeature::ColorScheme(scheme))),
@@ -1723,14 +1758,11 @@ fn expand(
                     out.push(v);
                 }
             }
-            return Ok(out);
+            return Ok(Expanded::Variants(out));
         }
         from = i + 1;
     }
-    Ok(vec![Variant {
-        cond: Vec::new(),
-        text: text.to_owned(),
-    }])
+    Ok(Expanded::Unchanged)
 }
 
 /// A condition of several parts as one.
@@ -2043,23 +2075,25 @@ fn parse_decl(
             return None;
         }
     };
-    let lower = d.value.to_ascii_lowercase();
     // A CSS-wide keyword: on every longhand of the property, for the core's cascade.
-    if let Some(kw) = css_schema::CssWide::from_name(lower.trim()) {
+    if let Some(kw) = css_wide(&d.value) {
         let styles = props::longhands_of(prop)
             .into_iter()
             .map(|p| Style::Wide(p, kw))
             .collect();
         return Some(vec![(Vec::new(), styles)]);
     }
+    // Tokenize the declaration's value once and reuse it across `var()`, `light-dark()`,
+    // parsing, and error diagnostics whenever expansion leaves the value text unchanged.
+    let orig_tokens = value::tokens(&d.value);
     // A value that reads an author's custom property is the core's to build: its
     // longhands wait for the value, as typed components.
-    if let Ok(ts) = value::tokens(&d.value)
-        && reads_author_var(&ts, declared)
+    if let Ok(ts) = &orig_tokens
+        && reads_author_var(ts, declared)
     {
-        ctx.note_images(file, d.value_at, &ts);
+        ctx.note_images(file, d.value_at, ts);
         let mut bare = Vec::new();
-        bare_vars(&ts, &mut bare);
+        bare_vars(ts, &mut bare);
         let mut ok = true;
         for (name, at, len) in bare {
             let Some(declared) = declared else { continue };
@@ -2096,7 +2130,7 @@ fn parse_decl(
                 .collect();
             return Some(vec![(Vec::new(), styles)]);
         }
-        let value = crate::grammar::to_wire(&ts);
+        let value = crate::grammar::to_wire(ts);
         let from = props::kebab(&d.name).to_ascii_lowercase();
         let styles = props::longhands_of(prop)
             .into_iter()
@@ -2108,7 +2142,7 @@ fn parse_decl(
             .collect();
         return Some(vec![(Vec::new(), styles)]);
     }
-    let variants = match expand(&d.value, defs, 0) {
+    let expanded = match expand(&d.value, defs, 0) {
         Ok(v) => v,
         Err(m) => {
             ctx.err(file, d.value_at, d.value.len(), m, None);
@@ -2116,17 +2150,21 @@ fn parse_decl(
         }
     };
     let mut out = Vec::new();
-    for v in variants {
-        let exact = v.text == d.value;
-        let parsed = value::tokens(&v.text).and_then(|ts| {
-            let styles = props::declaration(prop, &ts)?;
-            Ok((ts, styles))
-        });
+    let mut parse_one = |cond: Vec<MediaQuery>,
+                         text: &str,
+                         exact: bool,
+                         tokens: &Result<Vec<value::T>, Problem>|
+     -> Result<(), Option<Variants>> {
+        let parsed = match tokens {
+            Ok(ts) => props::declaration(prop, ts).map(|styles| (ts.as_slice(), styles)),
+            Err(p) => Err(p.clone()),
+        };
         match parsed {
             Ok((ts, mut styles)) => {
-                ctx.note_images(file, if exact { d.value_at } else { 0 }, &ts);
+                ctx.note_images(file, if exact { d.value_at } else { 0 }, ts);
                 ctx.resolve_images(file, &mut styles);
-                out.push((v.cond, styles));
+                out.push((cond, styles));
+                Ok(())
             }
             Err(p) => {
                 let (at, len) = if exact {
@@ -2138,64 +2176,93 @@ fn parse_decl(
                 // of the property, a unit, a function): CSS nucss doesn't support, not a
                 // mistake. The declaration is dropped, as a browser without the value drops it,
                 // and a declaration of the property that comes before it stays.
-                let tokens = value::tokens(&v.text).ok();
+                let ts = tokens.as_deref().ok();
                 // A function CSS has and this compiler has no grammar for where it stands (a
                 // math function outside `calc()`'s own, `if()`, `attr()`, `anchor()` …): the
                 // same, and the warning names it rather than what the grammar expected instead.
                 let lacking = (!p.unsupported())
-                    .then(|| tokens.as_deref().and_then(|ts| standing::lacking_function(ts, p.offset)))
+                    .then(|| ts.and_then(|ts| standing::lacking_function(ts, p.offset)))
                     .flatten();
                 if let Some(function) = lacking {
                     // A math function is read in the channels of a color: not "here".
-                    let here = if standing::math_function(&function) { " here" } else { "" };
+                    let here = if standing::math_function(&function) {
+                        " here"
+                    } else {
+                        ""
+                    };
                     let message = format!(
                         "`{}: {}` has no effect: nucss doesn't support `{function}()`{here} yet",
                         d.name,
-                        v.text.trim(),
+                        text.trim(),
                     );
                     ctx.warn(file, at, len, message, None);
-                    return Some(dropped());
+                    return Err(Some(dropped()));
                 }
                 let css = p.unsupported()
-                    || tokens
-                        .as_deref()
-                        .is_some_and(|ts| standing::refused_token_is_css(&d.name, &ts, p.offset));
+                    || ts.is_some_and(|ts| standing::refused_token_is_css(&d.name, ts, p.offset));
                 if css {
                     let message = format!(
                         "`{}: {}` has no effect: nucss doesn't support this value ({})",
                         d.name,
-                        v.text.trim(),
+                        text.trim(),
                         p.message
                     );
                     ctx.warn(file, at, len, message, p.help);
-                    return Some(dropped());
+                    return Err(Some(dropped()));
                 }
                 // A function CSS doesn't have: said so, with the nearest one it has.
                 if let Some((function, help)) =
-                    tokens.as_deref().and_then(|ts| standing::unknown_function(ts, p.offset))
+                    ts.and_then(|ts| standing::unknown_function(ts, p.offset))
                 {
-                    ctx.err(file, at, len, format!("`{function}()` is not a function of CSS"), help);
-                    return None;
+                    ctx.err(
+                        file,
+                        at,
+                        len,
+                        format!("`{function}()` is not a function of CSS"),
+                        help,
+                    );
+                    return Err(None);
                 }
                 let msg = if exact {
                     p.message
                 } else {
                     format!(
                         "{} (in `{}`, after its custom properties)",
-                        p.message, v.text
+                        p.message, text
                     )
                 };
                 ctx.err(file, at, len, msg, p.help);
-                return None;
+                Err(None)
+            }
+        }
+    };
+    match expanded {
+        Expanded::Unchanged => {
+            if let Err(early) = parse_one(Vec::new(), &d.value, true, &orig_tokens) {
+                return early;
+            }
+        }
+        Expanded::Variants(variants) => {
+            for v in variants {
+                let exact = v.text == d.value;
+                let res = if exact {
+                    parse_one(v.cond, &v.text, true, &orig_tokens)
+                } else {
+                    let v_tokens = value::tokens(&v.text);
+                    parse_one(v.cond, &v.text, false, &v_tokens)
+                };
+                if let Err(early) = res {
+                    return early;
+                }
             }
         }
     }
     // `light-dark()` follows the used scheme of the element: the core picks its branch,
     // or sends both as a color per appearance. Both were checked above.
-    if let Ok(ts) = value::tokens(&d.value)
-        && reads_light_dark(&ts)
+    if let Ok(ts) = &orig_tokens
+        && reads_light_dark(ts)
     {
-        let value = crate::grammar::to_wire(&ts);
+        let value = crate::grammar::to_wire(ts);
         let from = props::kebab(&d.name).to_ascii_lowercase();
         let styles = props::longhands_of(prop)
             .into_iter()
@@ -2423,7 +2490,7 @@ pub fn compile_locating(
             // A registered property's value is checked where it is known (Р-М3).
             // A CSS-wide keyword is a value of every custom property, whatever its syntax
             // (`--tw-gradient-from: inherit`): css-vars gives it its meaning.
-            let wide = css_schema::CssWide::from_name(d.value.trim().to_ascii_lowercase().as_str()).is_some();
+            let wide = css_wide(&d.value).is_some();
             if let Some(reg) = registered.iter().find(|p| p.name == d.name)
                 && !wide
                 && !css_schema::Component::reads_var(&value)
@@ -3235,5 +3302,35 @@ fn supports_in_parens(text: &str, t: &value::T) -> Result<MediaQuery, Problem> {
             })
         }
         other => Err(t.problem(format!("`{other}()` is not a condition of `@supports`"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_skips_allocation_when_unchanged() {
+        let defs = HashMap::new();
+        assert!(matches!(expand("red", &defs, 0), Ok(Expanded::Unchanged)));
+        assert!(matches!(
+            expand("var(--label)", &defs, 0),
+            Ok(Expanded::Unchanged)
+        ));
+        assert!(matches!(
+            expand("light-dark(white, black)", &defs, 0),
+            Ok(Expanded::Variants(v)) if v.len() == 2
+        ));
+    }
+
+    #[test]
+    fn css_wide_matches_case_insensitively() {
+        assert_eq!(css_wide("initial"), Some(css_schema::CssWide::Initial));
+        assert_eq!(css_wide("  INHERIT "), Some(css_schema::CssWide::Inherit));
+        assert_eq!(
+            css_wide("Revert-Layer"),
+            Some(css_schema::CssWide::RevertLayer)
+        );
+        assert_eq!(css_wide("not-a-css-wide-keyword-at-all"), None);
     }
 }
