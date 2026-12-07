@@ -293,6 +293,50 @@ fn the_corpus_carries_every_tag_from_css() {
 }
 
 #[test]
+fn corpus_styles_are_strictly_sorted_with_no_duplicates() {
+    let paint = Paint {
+        geom: geom(200.0, 100.0),
+        images: &[],
+    };
+    let check = |line: &str, label: &str, styles: &[(StyleProp, StyleValue)]| {
+        assert!(
+            styles.windows(2).all(|w| w[0].0.code() < w[1].0.code()),
+            "{line} ({label}): styles not strictly sorted or have duplicate codes: {:?}",
+            styles.iter().map(|(p, _)| (*p, p.code())).collect::<Vec<_>>()
+        );
+        assert!(
+            styles.iter().all(|(_, v)| *v != StyleValue::Null),
+            "{line} ({label}): unexpected Null in computed styles"
+        );
+    };
+    for line in CORPUS {
+        let (outer, inner) = line.split_once('|').expect("box | text");
+        let decls = css(outer);
+        let lens = lens_of(&decls, &css_values::Lens::rf(RF));
+        let (before, _) = compute(NodeKind::Box, &decls, &Inherited::root(RF), &env(lens));
+        check(line, "box before layout", &before);
+        let (styles, inherited) = compute_in_box(
+            NodeKind::Box,
+            &decls,
+            &Inherited::root(RF),
+            &env(lens),
+            &paint,
+        );
+        check(line, "box in box", &styles);
+        let (kind, inner) = match inner.trim_start().strip_prefix("image:") {
+            Some(rest) => (NodeKind::Image, rest),
+            None => (NodeKind::Text, inner),
+        };
+        let text = css(inner);
+        let text_lens = lens_of(&text, &lens);
+        let (text_before, _) = compute(kind, &text, &inherited, &env(text_lens));
+        check(line, "inner before layout", &text_before);
+        let (text_styles, _) = compute_in_box(kind, &text, &inherited, &env(text_lens), &paint);
+        check(line, "inner in box", &text_styles);
+    }
+}
+
+#[test]
 fn the_committed_style_vectors_are_what_the_code_produces() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/style-values.txt");
     let text = file();
