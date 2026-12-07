@@ -97,9 +97,10 @@ pub const RUN: &[StyleProp] = &[
 ];
 
 impl NodeKind {
-    /// The styles a node of this kind takes, given its computed `styles` (a control the author
-    /// draws, `appearance: none`, takes its custom list).
-    pub fn accepted(self, styles: &[(StyleProp, StyleValue)]) -> &'static [StyleProp] {
+    fn accepted_by<'a>(
+        self,
+        get: impl Fn(StyleProp) -> Option<&'a StyleValue>,
+    ) -> &'static [StyleProp] {
         match self {
             NodeKind::Box => styles::BOX,
             NodeKind::Scroll => styles::SCROLL,
@@ -108,19 +109,26 @@ impl NodeKind {
             NodeKind::Run => RUN,
             NodeKind::TextField => {
                 let none = StyleValue::Keyword(schema::Appearance::None.code());
-                let custom = |p: &StyleProp| {
-                    styles::TEXT_FIELD_CUSTOM.contains(p) && !styles::TEXT_FIELD.contains(p)
-                };
-                if styles.iter().any(|(p, v)| {
-                    (*p == StyleProp::Appearance && *v == none)
-                        || (custom(p) && *v != StyleValue::Null)
-                }) {
+                if get(StyleProp::Appearance) == Some(&none)
+                    || styles::TEXT_FIELD_CUSTOM.iter().any(|p| {
+                        styles::TEXT_FIELD
+                            .binary_search_by_key(&p.code(), |q| q.code())
+                            .is_err()
+                            && get(*p).is_some_and(|v| *v != StyleValue::Null)
+                    })
+                {
                     styles::TEXT_FIELD_CUSTOM
                 } else {
                     styles::TEXT_FIELD
                 }
             }
         }
+    }
+
+    /// The styles a node of this kind takes, given its computed `styles` (a control the author
+    /// draws, `appearance: none`, takes its custom list).
+    pub fn accepted(self, styles: &[(StyleProp, StyleValue)]) -> &'static [StyleProp] {
+        self.accepted_by(|p| styles.iter().find(|(q, _)| *q == p).map(|(_, v)| v))
     }
 }
 
@@ -973,10 +981,6 @@ impl Values {
         &self.list
     }
 
-    fn into_vec(self) -> Vec<(StyleProp, StyleValue)> {
-        self.list
-    }
-
     #[inline]
     fn get(&self, p: StyleProp) -> Option<&StyleValue> {
         let code = usize::from(p.code());
@@ -1179,11 +1183,21 @@ pub(crate) fn with_scheme(
     parent: &Inherited,
     own: &Inherited,
 ) {
-    styles.retain(|(p, _)| *p != StyleProp::ColorScheme);
+    let code = StyleProp::ColorScheme.code();
+    let at = styles.partition_point(|(p, _)| p.code() < code);
+    let has = styles
+        .get(at)
+        .is_some_and(|(p, _)| *p == StyleProp::ColorScheme);
     let view = own.scheme.view();
     if view != parent.scheme.view() {
-        styles.push((StyleProp::ColorScheme, StyleValue::Keyword(view.code())));
-        styles.sort_by_key(|(p, _)| p.code());
+        let val = StyleValue::Keyword(view.code());
+        if has {
+            styles[at].1 = val;
+        } else {
+            styles.insert(at, (StyleProp::ColorScheme, val));
+        }
+    } else if has {
+        styles.remove(at);
     }
 }
 
@@ -1735,18 +1749,25 @@ pub(crate) fn compute_visual(
         em: units.em,
         own,
     };
-    let accepted = kind.accepted(computed.as_slice());
-    let mut out: Vec<(StyleProp, StyleValue)> = computed
-        .into_vec()
-        .into_iter()
-        .filter(|(p, v)| *v != StyleValue::Null && accepted.contains(p))
-        .filter_map(|(p, v)| match (p, v) {
+    let accepted = kind.accepted_by(|p| computed.get(p));
+    let mut out: Vec<(StyleProp, StyleValue)> = Vec::with_capacity(computed.len());
+    for &p in accepted {
+        if computed.len() == 0 {
+            break;
+        }
+        let Some(v) = computed.take(p) else {
+            continue;
+        };
+        if v == StyleValue::Null {
+            continue;
+        }
+        let v = match (p, v) {
             // Only `break-spaces` goes to the host: the other values don't change a `Text` yet
             // (the compiler warns).
             (StyleProp::WhiteSpaceCollapse, v)
                 if v != StyleValue::Keyword(schema::WhiteSpaceCollapse::BreakSpaces.code()) =>
             {
-                None
+                continue;
             }
             // An indent: pt, `hanging`, `each-line`; a percentage is of the content box's width,
             // after layout.
@@ -1754,7 +1775,10 @@ pub(crate) fn compute_visual(
                 let v = if n[3] == 0.0 {
                     n[0]
                 } else {
-                    let g = paint?.geom;
+                    let Some(paint) = paint else {
+                        continue;
+                    };
+                    let g = paint.geom;
                     let w = g.size.0 - g.border[1] - g.border[3] - g.padding[1] - g.padding[3];
                     let w = w.max(0.0);
                     if n[3] == 2.0 {
@@ -1765,13 +1789,16 @@ pub(crate) fn compute_visual(
                         w * n[0] / 100.0
                     }
                 };
-                Some((p, StyleValue::Numbers(Arc::from([v, n[1], n[2]]))))
+                StyleValue::Numbers(Arc::from([v, n[1], n[2]]))
             }
-            pv => Some(pv),
-        })
-        .collect();
-    out.sort_by_key(|(p, _)| p.code());
-    if accepted.contains(&StyleProp::ColorScheme) {
+            (_, v) => v,
+        };
+        out.push((p, v));
+    }
+    if accepted
+        .binary_search_by_key(&StyleProp::ColorScheme.code(), |p| p.code())
+        .is_ok()
+    {
         with_scheme(&mut out, parent, &inherited);
     }
     (out, inherited)
@@ -1852,5 +1879,57 @@ mod values_tests {
         assert_eq!(v.take(unk), Some(StyleValue::Int(9)));
         assert_eq!(v.get(unk), None);
         assert_eq!(v.len(), 1);
+    }
+
+    #[test]
+    fn run_styles_are_sorted_by_code() {
+        assert!(
+            RUN.windows(2).all(|w| w[0].code() < w[1].code()),
+            "RUN must be strictly sorted by property code"
+        );
+    }
+
+    #[test]
+    fn with_scheme_inserts_replaces_and_removes_in_order() {
+        let light = Inherited {
+            scheme: schema::SchemeAllow::Light,
+            ..Inherited::root(16.0)
+        };
+        let dark = Inherited {
+            scheme: schema::SchemeAllow::Dark,
+            ..Inherited::root(16.0)
+        };
+        let mut styles = vec![
+            (StyleProp::Color, StyleValue::Rgba { r: 0, g: 0, b: 0, a: 255 }),
+            (StyleProp::Visibility, StyleValue::Keyword(1)),
+        ];
+        with_scheme(&mut styles, &light, &dark);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::ColorScheme, StyleProp::Visibility]
+        );
+        assert_eq!(
+            styles[1].1,
+            StyleValue::Keyword(schema::SchemeAllow::Dark.view().code())
+        );
+
+        // Replacing an existing entry keeps sorted order and updates value.
+        let follow = Inherited::root(16.0);
+        with_scheme(&mut styles, &light, &follow);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::ColorScheme, StyleProp::Visibility]
+        );
+        assert_eq!(
+            styles[1].1,
+            StyleValue::Keyword(schema::SchemeAllow::LightDark.view().code())
+        );
+
+        // Matching parent removes the entry.
+        with_scheme(&mut styles, &dark, &dark);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::Visibility]
+        );
     }
 }
