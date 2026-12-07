@@ -1828,3 +1828,86 @@ fn non_ascii_error_position_and_warning_dedupe() {
     let c = compile(&[("app.css", css_warn)]).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
 }
+
+/// Nesting respects escaped commas/ampersands and attribute strings, and `{}` blocks in custom
+/// properties survive as `Function("{", ...)` instead of `Delim('C')`.
+#[test]
+fn nesting_escapes_and_curly_custom_properties() {
+    let css = r#"
+.a {
+  .b\,c { color: red; }
+  .grid-cols-\[1fr\,2fr\] { color: green; }
+  [data-x=","] { color: blue; }
+  [data-x="&"] { color: black; }
+  .b\&c { color: white; }
+  &[data-x="&"] { opacity: 0.5; }
+}
+:root { --blk: { 10px; 20px }; }
+.use { --copy: var(--blk); color: red; }
+"#;
+    let c = compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let sheet = text(&c.sheet);
+    assert!(sheet.contains(".a .b,c { Color("), "{sheet}");
+    assert!(sheet.contains(".a .grid-cols-[1fr,2fr] { Color("), "{sheet}");
+    assert!(sheet.contains(".a .b&c { Color("), "{sheet}");
+    assert!(sheet.contains(".a { Opacity(0.5) }"), "{sheet}");
+
+    // Check attribute selectors `[data-x=","]`, `[data-x="&"]`, and `&[data-x="&"]` directly.
+    let attrs: Vec<(&[String], bool, &str)> = c
+        .sheet
+        .rules
+        .iter()
+        .filter_map(|r| {
+            let a = r.selector.subject.pseudo.iter().find_map(|p| match p.known() {
+                Some(css_schema::Pseudo::Attr(a)) => Some(a),
+                _ => None,
+            })?;
+            Some((
+                r.selector.subject.classes.as_slice(),
+                !r.selector.rest.is_empty(),
+                a.value.as_str(),
+            ))
+        })
+        .collect();
+    assert_eq!(
+        attrs,
+        vec![
+            (&[][..], true, ","),
+            (&[][..], true, "&"),
+            (&["a".to_owned()][..], false, "&"),
+        ]
+    );
+
+    // The custom property's `{}` block is stored as `Function("{", ...)`, never `Delim('C')`.
+    let root_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.root && !r.custom.is_empty())
+        .expect("missing :root custom rule");
+    assert_eq!(root_rule.custom[0].name, "--blk");
+    assert!(
+        matches!(
+            root_rule.custom[0].value.as_slice(),
+            [css_schema::Component::Function(name, args)] if name == "{" && args.len() == 1 && !args[0].is_empty()
+        ),
+        "unexpected wire value for --blk: {:?}",
+        root_rule.custom[0].value
+    );
+    // And substituting `--blk` via `var()` in `css_vars` preserves the block intact.
+    let use_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["use"] && !r.custom.is_empty())
+        .expect("missing .use custom rule");
+    assert_eq!(use_rule.custom[0].name, "--copy");
+    assert_eq!(
+        use_rule.custom[0].value,
+        vec![css_schema::Component::Function(
+            "var".into(),
+            vec![vec![css_schema::Component::Ident("--blk".into())]]
+        )]
+    );
+}

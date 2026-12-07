@@ -157,6 +157,21 @@ fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, _nested: bool) -> Result<(), us
                 }
                 Tok::Func("[".into(), vec![items.0])
             }
+            // A curly block (e.g. in a custom property) is the function `{` of its items.
+            Token::CurlyBracketBlock => {
+                let items = p
+                    .parse_nested_block(|p| {
+                        let mut all = Vec::new();
+                        let err = collect(p, &mut all, true).err();
+                        Ok::<_, cssparser::ParseError<()>>((all, err))
+                    })
+                    .map_err(|_| start)?;
+                if let Some(at) = items.1 {
+                    return Err(at);
+                }
+                Tok::Func("{".into(), vec![items.0])
+            }
+            Token::Semicolon => Tok::Delim(';'),
             Token::BadString(_) | Token::BadUrl(_) => return Err(start),
             other => Tok::Other(format!("{other:?}")),
         };

@@ -184,7 +184,7 @@ pub(crate) fn unknown_function(ts: &[T], offset: usize) -> Option<(String, Optio
     let (t, _) = token_at(ts, offset)?;
     let Tok::Func(name, _) = &t.tok else { return None };
     let lower = name.to_ascii_lowercase();
-    if name.is_empty() || function(&lower) || own_function(&lower) {
+    if name.is_empty() || matches!(name.as_str(), "[" | "{") || function(&lower) || own_function(&lower) {
         return None;
     }
     // Swapped letters first (`clac`): the same letters as a function of CSS; else the nearest name.

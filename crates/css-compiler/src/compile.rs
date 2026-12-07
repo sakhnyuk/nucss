@@ -476,6 +476,63 @@ impl<'t> Reader<'t> {
     }
 }
 
+/// Replaces unescaped `&` outside strings with `replacement`; returns `None` if no such `&`
+/// appears in `text`.
+fn replace_ampersand(text: &str, replacement: &str) -> Option<String> {
+    if !text.as_bytes().contains(&b'&') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut last = 0usize;
+    let mut i = 0usize;
+    let mut found = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += text[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += text[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'&' => {
+                if !found {
+                    out.reserve(text.len() + replacement.len());
+                    found = true;
+                }
+                out.push_str(&text[last..i]);
+                out.push_str(replacement);
+                i += 1;
+                last = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if found {
+        out.push_str(&text[last..]);
+        Some(out)
+    } else {
+        None
+    }
+}
+
 /// `child` nested in a rule of `parent` (CSS Nesting): `&` is the parent — the parent itself
 /// when it is one compound, else `:is(<parent>)` — and a selector without `&` is a
 /// descendant of it (or the combinator it starts with).
@@ -493,29 +550,57 @@ fn nest_selector(parent: &str, child: &str) -> String {
         .into_iter()
         .map(|c| {
             let c = c.trim();
-            if c.contains('&') {
-                c.replace('&', &p)
-            } else {
-                format!("{p} {c}")
-            }
+            replace_ampersand(c, &p).unwrap_or_else(|| format!("{p} {c}"))
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// A selector list split at its top-level commas.
+/// A selector list split at its top-level commas, respecting `()`, `[]`, `{}`, strings, and
+/// backslash escapes.
 fn split_top(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let (mut depth, mut from) = (0i32, 0);
-    for (i, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
+    let bytes = text.as_bytes();
+    let (mut depth, mut from, mut i) = (0i32, 0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += text[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += text[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                i += 1;
+            }
+            b',' if depth == 0 => {
                 out.push(&text[from..i]);
                 from = i + 1;
+                i += 1;
             }
-            _ => {}
+            _ => i += 1,
         }
     }
     out.push(&text[from..]);
