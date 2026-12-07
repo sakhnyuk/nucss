@@ -374,17 +374,18 @@ fn substitute_inherit<'a>(decls: &'a [Decl], parent: &Inherited) -> std::borrow:
         return std::borrow::Cow::Borrowed(decls);
     }
     let from = parent.own.as_deref().unwrap_or(&[]);
-    std::borrow::Cow::Owned(
-        decls
-            .iter()
-            .filter_map(|d| match d {
-                Decl::Wide(p, schema::CssWide::Inherit) => {
-                    from.iter().rev().find(|x| x.prop() == *p).cloned()
+    let mut out = Vec::with_capacity(decls.len());
+    for d in decls {
+        match d {
+            Decl::Wide(p, schema::CssWide::Inherit) => {
+                if let Some(x) = from.iter().rev().find(|x| x.prop() == *p) {
+                    out.push(x.clone());
                 }
-                d => Some(d.clone()),
-            })
-            .collect(),
-    )
+            }
+            d => out.push(d.clone()),
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// The node's last declaration of each visual property that doesn't inherit, its `em`
@@ -997,9 +998,14 @@ struct Values {
 }
 
 impl Values {
+    #[cfg(test)]
     fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    fn with_capacity(cap: usize) -> Self {
         Self {
-            list: Vec::new(),
+            list: Vec::with_capacity(cap),
             at: [0; VALUE_SLOTS],
         }
     }
@@ -1241,7 +1247,7 @@ pub(crate) fn compute_visual(
 ) -> (Vec<(StyleProp, StyleValue)>, Inherited) {
     let decls = substitute_inherit(decls, parent);
     let decls: &[Decl] = &decls;
-    let mut computed = Values::new();
+    let mut computed = Values::with_capacity(decls.len().min(VALUE_SLOTS));
     // The background's longhands and the transform properties: most nodes declare none, so
     // their state is made at the first.
     let mut ext: Option<Box<Extras<'_>>> = None;

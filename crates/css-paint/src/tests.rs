@@ -1424,4 +1424,40 @@ fn huge_percentage_border_radius_on_huge_box_is_finite() {
         }
     }
 }
+
+#[test]
+fn with_radii_for_size_merges_and_replaces_in_sorted_code_order() {
+    let decls = css("background-color: red; border-top-left-radius: 50%; border-bottom-right-radius: 10px; box-shadow: 0 2px 4px black");
+    let lens = css_values::Lens::rf(RF);
+    let root = Inherited::root(RF);
+    let (before, _) = compute(NodeKind::Box, &decls, &root, &env(lens));
+    let merged = with_radii_for_size(&before, &decls, &root, &env(lens), (100.0, 40.0));
+    let (in_box, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &root,
+        &env(lens),
+        &Paint {
+            geom: geom(100.0, 40.0),
+            images: &[],
+        },
+    );
+    assert_eq!(merged, in_box);
+    assert!(merged.windows(2).all(|w| w[0].0.code() < w[1].0.code()));
+
+    // Replacing existing radii in `before` with a new box size keeps sorted order and no duplicates.
+    let resized = with_radii_for_size(&merged, &decls, &root, &env(lens), (20.0, 20.0));
+    let (in_small, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &root,
+        &env(lens),
+        &Paint {
+            geom: geom(20.0, 20.0),
+            images: &[],
+        },
+    );
+    assert_eq!(resized, in_small);
+    assert!(resized.windows(2).all(|w| w[0].0.code() < w[1].0.code()));
+}
 mod vectors;

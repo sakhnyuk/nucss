@@ -87,13 +87,24 @@ pub fn with_radii_for_size(
     env: &PaintEnv,
     size: (f32, f32),
 ) -> Vec<(StyleProp, StyleValue)> {
-    let radii = radii_for_size(decls, parent, env, size);
+    let mut radii = radii_for_size(decls, parent, env, size);
     let mut out: Vec<(StyleProp, StyleValue)> = Vec::with_capacity(before.len() + 4);
-    out.extend(before.iter().filter(|(p, _)| !p.is_radius()).cloned());
-    for (p, v) in radii {
-        if let Some(v) = v {
-            let at = out.partition_point(|(q, _)| q.code() < p.code());
-            out.insert(at, (p, v));
+    let mut ri = 0;
+    for (p, v) in before {
+        if p.is_radius() {
+            continue;
+        }
+        while ri < radii.len() && radii[ri].0.code() < p.code() {
+            if let Some(rv) = radii[ri].1.take() {
+                out.push((radii[ri].0, rv));
+            }
+            ri += 1;
+        }
+        out.push((*p, v.clone()));
+    }
+    for (p, rv) in &mut radii[ri..] {
+        if let Some(rv) = rv.take() {
+            out.push((*p, rv));
         }
     }
     out
