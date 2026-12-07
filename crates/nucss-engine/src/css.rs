@@ -1047,8 +1047,10 @@ unsafe fn apply_entry<'a>(
                 mark(n, true);
                 let parent = node::at(n).parent;
                 if !parent.is_null() {
-                    for s in node::at(parent).children.clone() {
+                    let mut i = 0;
+                    while let Some(&s) = node::at(parent).children.get(i) {
                         mark(s, true);
+                        i += 1;
                     }
                 }
             }
@@ -1065,17 +1067,32 @@ unsafe fn mark_below(n: *mut Node, r: &css_match::Req) {
     // SAFETY: the caller's contract.
     unsafe {
         if r.is_any() {
-            for c in node::at(n).children.clone() {
+            let mut i = 0;
+            while let Some(&c) = node::at(n).children.get(i) {
                 mark(c, true);
+                i += 1;
             }
             return;
         }
-        let mut stack: Vec<*mut Node> = node::at(n).children.clone();
-        while let Some(k) = stack.pop() {
+        mark_below_matching(n, r);
+    }
+}
+
+/// Recursive helper for [`mark_below`] when `r` filters descendants.
+///
+/// # Safety
+///
+/// As [`mark_below`].
+unsafe fn mark_below_matching(n: *mut Node, r: &css_match::Req) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let mut i = 0;
+        while let Some(&k) = node::at(n).children.get(i) {
             if fits(k, r) {
                 mark(k, false);
             }
-            stack.extend(node::at(k).children.iter().copied());
+            mark_below_matching(k, r);
+            i += 1;
         }
     }
 }
@@ -1098,11 +1115,13 @@ unsafe fn mark_has_anchors(n: *mut Node, children: bool) {
         while !node::at(at).parent.is_null() {
             let p = node::at(at).parent;
             if siblings {
-                for s in node::at(p).children.clone() {
+                let mut i = 0;
+                while let Some(&s) = node::at(p).children.get(i) {
                     if s == at {
                         break;
                     }
                     mark(s, false);
+                    i += 1;
                 }
             }
             if children {
@@ -1763,9 +1782,14 @@ unsafe fn walk(e: &mut Engine, n: *mut Node, parent: &Inherited, force: Force) {
     } else {
         Force::None
     };
-    for child in node.children.clone() {
+    let mut i = 0;
+    // The child list does not change during a restyle; read it at each step so no `&Node` lives
+    // across the recursive call.
+    // SAFETY: as above.
+    while let Some(&child) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
         unsafe { walk(e, child, &here, next) };
+        i += 1;
     }
 }
 
@@ -1832,24 +1856,37 @@ unsafe fn readers_changed(e: &mut Engine, n: *mut Node) -> bool {
 /// As [`restyle`].
 unsafe fn mark_inheritors(n: *mut Node) -> bool {
     let mut any = false;
+    let mut i = 0;
     // SAFETY: the caller's contract.
-    for c in unsafe { node::at(n) }.children.clone() {
+    while let Some(&c) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
-        let child = unsafe { node::at(c) };
-        if child.css.anonymous {
-            for cc in child.children.clone() {
+        if unsafe { node::at(c) }.css.anonymous {
+            let mut j = 0;
+            let mut marked = false;
+            // SAFETY: as above.
+            while let Some(&cc) = unsafe { node::at(c) }.children.get(j) {
                 // SAFETY: as above.
                 let grandchild = unsafe { node::at(cc) };
                 if grandchild.css.inherits_layout {
                     grandchild.css.restyle = true;
-                    child.css.below = true;
-                    any = true;
+                    marked = true;
                 }
+                j += 1;
             }
-        } else if child.css.inherits_layout {
-            child.css.restyle = true;
-            any = true;
+            if marked {
+                // SAFETY: as above.
+                unsafe { node::at(c) }.css.below = true;
+                any = true;
+            }
+        } else {
+            // SAFETY: as above.
+            let child = unsafe { node::at(c) };
+            if child.css.inherits_layout {
+                child.css.restyle = true;
+                any = true;
+            }
         }
+        i += 1;
     }
     any
 }
@@ -3891,8 +3928,9 @@ unsafe fn take_container(e: &mut Engine, n: *mut Node, cascaded: &Cascaded, cond
 /// As [`mark`], for `n` and its descendants.
 unsafe fn mark_container_readers(n: *mut Node) -> bool {
     let mut any = false;
+    let mut i = 0;
     // SAFETY: the caller's contract.
-    for c in unsafe { node::at(n) }.children.clone() {
+    while let Some(&c) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
         unsafe {
             if node::at(c).css.reads_containers {
@@ -3901,6 +3939,7 @@ unsafe fn mark_container_readers(n: *mut Node) -> bool {
             }
             any |= mark_container_readers(c);
         }
+        i += 1;
     }
     any
 }
