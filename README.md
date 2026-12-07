@@ -171,9 +171,9 @@ on Yoga and more than on Starlight, and a relayout of all cards takes more than 
 same work: the CSS classes column includes selector matching and the cascade, and the other three render NitroUI's
 components with the `layout` prop.
 
-**A theme switch:** a React render that adds the class `dark` to a dashboard screen takes 20 ms on a Galaxy A23 5G
-(Android 14) and 6 ms on the iOS simulator (iPhone 16 Pro Max, iOS 27.0, on an Apple M4 Pro), in release builds with
-the system in light appearance, from the render to the layout effect.
+**A theme switch:** a React render that adds the class `dark` to a dashboard screen takes 5 ms on the iOS simulator
+(iPhone 16 Pro Max, iOS 27.0, on an Apple M4 Pro), in a release build with the system in light appearance, from the
+render to the layout effect.
 
 ## Install
 
