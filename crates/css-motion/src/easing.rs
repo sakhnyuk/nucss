@@ -70,16 +70,21 @@ impl Spring {
     }
 
     /// When a spring over a unit distance, started with velocity `v0` (in distances per
-    /// second, towards the target), is at rest: within `epsilon` of its end and slower than
+    /// second, towards the target), stays at rest: within `epsilon` of its end and slower than
     /// `epsilon` × 2 per second.
     ///
     /// Computed in O(1) from the analytic envelope of each damping regime (underdamped,
-    /// critical, overdamped), then verified on the 1/240 s grid near the estimate with no
-    /// artificial duration cap.
+    /// critical, overdamped), then refined on the 1/240 s grid near the envelope bound.
     pub fn settle_time(self, v0: f64, epsilon: f64) -> f64 {
+        if !(epsilon > 0.0) || !epsilon.is_finite() {
+            return 0.0;
+        }
         let eps_x = epsilon.max(1e-12);
         let eps_v = (epsilon * 2.0).max(1e-12);
         let w = self.omega();
+        if !(w > 0.0) || !w.is_finite() || !v0.is_finite() {
+            return 0.0;
+        }
         let z = self.damping_ratio();
         let vel0 = -v0;
 
@@ -159,16 +164,27 @@ impl Spring {
                 .min(combined_x.max(combined_v))
         };
 
+        if !est.is_finite() || est < 0.0 {
+            return 0.0;
+        }
         let step = 1.0 / 240.0;
         let settled = |t: f64| {
             self.displacement(1.0, vel0, t).abs() < epsilon
                 && self.velocity(1.0, vel0, t).abs() < epsilon * 2.0
         };
         let mut t = (est / step).ceil() * step;
-        while !settled(t) {
-            t += step;
+        if !t.is_finite() {
+            return est;
         }
-        // Step back onto the earliest settled 1/240 s grid point near the envelope estimate.
+        let mut fwd = 0usize;
+        while !settled(t) {
+            if fwd >= 240 {
+                return est;
+            }
+            t += step;
+            fwd += 1;
+        }
+        // Step back onto the earliest settled 1/240 s grid point within the envelope's settled tail.
         let mut back = 0usize;
         while back < 240 && t >= step && settled(t - step) {
             t -= step;
@@ -287,6 +303,9 @@ pub fn linear_points(points: &[LinearPoint], t: f64) -> f64 {
         return t;
     };
     let t = t as f32;
+    if t.is_nan() {
+        return f64::from(points[points.len() - 1].output);
+    }
     if t <= first.input {
         return f64::from(first.output);
     }
@@ -614,7 +633,7 @@ mod tests {
     #[test]
     fn settle_time_exceeds_60s_and_holds_across_regimes() {
         let eps = 1e-3;
-        // Slow critically damped spring: previously hit the 60 s cap while still > 0.1 away.
+        // Slow critically damped spring settles well past 60 s.
         let slow = Spring::new(100.0, 0.0);
         let t = slow.settle_time(0.0, eps);
         assert!(t > 60.0, "expected real settle time > 60 s, got {t}");
@@ -642,5 +661,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn settle_time_handles_non_finite_and_non_positive_inputs() {
+        assert_eq!(Spring::new(f64::INFINITY, 0.0).settle_time(0.0, 1e-3), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(0.0, 0.0), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(0.0, -1.0), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(f64::NAN, 1e-3), 0.0);
+        let huge = Spring::new(1e12, 0.0).settle_time(0.0, 1e-3);
+        assert!(huge.is_finite() && huge > 0.0);
+    }
+
+    #[test]
+    fn linear_points_handles_nan_without_panicking() {
+        let pts = [
+            LinearPoint { input: 0.0, output: 0.0 },
+            LinearPoint { input: 1.0, output: 1.0 },
+        ];
+        assert_eq!(linear_points(&pts, f64::NAN), 1.0);
     }
 }
