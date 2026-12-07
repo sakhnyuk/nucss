@@ -2300,16 +2300,17 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         .fold(0u64, |m, b| m | (1u64 << b));
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
-    let computed = if applying.is_empty() && !css_box {
+    let (computed, facts) = if applying.is_empty() && !css_box {
         // Nothing of CSS reaches the node: its `layout` prop style stays as it is.
-        None
+        (None, css_values::facts(&scratch.plain))
     } else {
         let base = if css_box {
             css_values::css_initial()
         } else {
             nitro_default()
         };
-        let mut style = css_values::layout_style(base, &scratch.plain, &lens, &mut e.calcs);
+        let (mut style, facts) =
+            css_values::layout_facts(base, &scratch.plain, &lens, &mut e.calcs).into_parts();
         // The parent element: a scroll view's anonymous content is not one.
         let parent_element = node.layout_parent();
         if !parent_element.is_null() {
@@ -2336,12 +2337,12 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             node.css.inline_mask,
             important_fields,
         );
-        Some(style)
+        (Some(style), facts)
     };
     // A scroll view: the axes its `overflow` closes to the user, from the values as declared (the layout style has
     // `visible` beside a scrolling axis as `hidden`, which the user can scroll and `hidden` not).
     let locks = if node.css.element == Some(css_schema::catalog::component::SCROLL) {
-        let mut declared = css_values::declared_overflow(&scratch.plain);
+        let mut declared = facts.declared_overflow;
         if let Some(style) = &computed {
             // `inherit`: the parent's computed value, as the layout has it.
             for (p, k) in &scratch.wide {
@@ -2409,7 +2410,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         })
     });
     crate::trace::lap!(t => crate::trace::Phase::Values);
-    let mut order = css_values::order(&scratch.plain);
+    let mut order = facts.order;
     if scratch
         .wide
         .iter()
@@ -2424,7 +2425,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             unsafe { node::at(p) }.css.order
         };
     }
-    let mut z_index = css_values::z_index(&scratch.plain);
+    let mut z_index = facts.z_index;
     if scratch
         .wide
         .contains(&(css_schema::StyleProp::ZIndex, css_schema::CssWide::Inherit))
@@ -2618,8 +2619,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         paint_input,
         order,
         z_index,
-        contents: css_values::is_contents(&scratch.plain),
-        contains_oof: css_values::contains_out_of_flow(&scratch.plain),
+        contents: facts.contents,
+        contains_oof: facts.contains_oof,
         locks,
         motion,
         keyframes,

@@ -2,8 +2,9 @@
 //! style: the environment, `em`, the viewport and container units it reads, whether it hides the
 //! node, its `order`, whether it sticks.
 
-use css_schema::{self as schema, Style as Decl, StyleProp};
+use css_schema::{self as schema, Style as Decl};
 
+use crate::style::facts;
 use crate::units::ENV_VARS;
 
 /// The bits of the `env()` variables declarations read (bit `i` is [`schema::EnvVar`] code
@@ -151,28 +152,13 @@ pub fn uses_container(decls: &[Decl]) -> bool {
 
 /// Whether the node's last `display` is `none`: the node and its subtree are not laid out.
 pub fn is_hidden(decls: &[Decl]) -> bool {
-    decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::Display(v) => Some(*v == schema::Display::None),
-            _ => None,
-        })
-        .unwrap_or(false)
+    facts(decls).hidden
 }
 
 /// Whether the node's last `display` is `contents`: it has no box, its children are laid out as its parent's (the
 /// engine's tree mapping; Taffy has no such display).
 pub fn is_contents(decls: &[Decl]) -> bool {
-    decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::Display(v) => Some(*v == schema::Display::Contents),
-            Decl::Wide(StyleProp::Display, _) => Some(false),
-            _ => None,
-        })
-        .unwrap_or(false)
+    facts(decls).contents
 }
 
 /// Whether the node establishes the containing block of its out-of-flow descendants, `fixed` ones too, by something
@@ -181,58 +167,22 @@ pub fn is_contents(decls: &[Decl]) -> bool {
 /// declaration, `none` not counting). Not `container-type`: it is size and style containment, not layout containment
 /// (Chrome lays a `fixed` box inside an `inline-size` container out against the viewport).
 pub fn contains_out_of_flow(decls: &[Decl]) -> bool {
-    // transform, translate, rotate, scale, perspective, filter, backdrop-filter.
-    let mut set = [false; 7];
-    for d in decls {
-        match d {
-            Decl::Transform(list) => set[0] = !list.is_empty(),
-            Decl::Transforms(StyleProp::Transform, list) => set[0] = !list.is_empty(),
-            Decl::Transforms(StyleProp::Translate, list) => set[1] = !list.is_empty(),
-            Decl::Transforms(StyleProp::Rotate, list) => set[2] = !list.is_empty(),
-            Decl::Transforms(StyleProp::Scale, list) => set[3] = !list.is_empty(),
-            Decl::Perspective(p) => set[4] = p.is_some(),
-            Decl::Filters(StyleProp::Filter, list) => set[5] = !list.is_empty(),
-            Decl::Filters(StyleProp::BackdropFilter, list) => set[6] = !list.is_empty(),
-            _ => {}
-        }
-    }
-    set.iter().any(|s| *s)
+    facts(decls).contains_oof
 }
 
 /// Whether the node's last `position` is `sticky`.
 pub fn is_sticky(decls: &[Decl]) -> bool {
-    decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::Position(p) => Some(*p == schema::Position::Sticky),
-            _ => None,
-        })
-        .unwrap_or(false)
+    facts(decls).sticky
 }
 
 /// The node's last `z-index` (`None`: `auto`, or no declaration): the engine orders a parent's views by it
 /// where CSS applies it (a positioned box, a flex or grid item; `crates/nucss-engine/src/stacking.rs`).
 pub fn z_index(decls: &[Decl]) -> Option<i32> {
-    decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::ZIndex(z) => Some(*z),
-            _ => None,
-        })
-        .flatten()
+    facts(decls).z_index
 }
 
 /// The node's last `order` (0 when none): Taffy has none, so the engine gives Taffy a flex or
 /// grid container's children sorted by it, stably (order-modified document order).
 pub fn order(decls: &[Decl]) -> i32 {
-    decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::Order(o) => Some(*o),
-            _ => None,
-        })
-        .unwrap_or(0)
+    facts(decls).order
 }
