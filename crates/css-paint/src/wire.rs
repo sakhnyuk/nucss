@@ -351,11 +351,6 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
             }
         }
         StyleValue::Numbers(vs) => {
-            debug_assert!(
-                !(vs.len() > MAX_LIST && vs.get(3) == Some(&2.0)),
-                "text-indent expression exceeds MAX_LIST ({})",
-                vs.len()
-            );
             put_u8(out, style_tag::NUMBERS);
             let n = put_count(out, vs.len());
             for v in &vs[..n] {

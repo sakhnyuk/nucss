@@ -768,16 +768,10 @@ fn visual_value(d: &Decl, rf: Units) -> Option<(StyleProp, StyleValue)> {
             let flag = |b: bool| if b { 1.0 } else { 0.0 };
             let mut n = vec![0.0, flag(*hanging), flag(*each), 0.0];
             if c.has_percent() {
-                // Of the content box's width, after layout: the expression travels while it fits
-                // in a `Numbers` value (`MAX_LIST`); otherwise fall back to the resolved length.
+                // Of the content box's width, after layout: evaluated in Rust (`eval_encoded`)
+                // into a 3-number wire value `[v, hanging, each]`, so the prefix form stays local.
                 n[3] = 2.0;
                 encode_calc(c, rf, &mut n);
-                if n.len() > crate::value::MAX_LIST {
-                    n.truncate(4);
-                    let v = calc_at(c, rf, 0.0);
-                    n[0] = if v.is_finite() { v } else { 0.0 };
-                    n[3] = 0.0;
-                }
             } else {
                 let v = calc_at(c, rf, 0.0);
                 n[0] = if v.is_finite() { v } else { 0.0 };
@@ -1074,7 +1068,7 @@ impl Values {
         Some(v)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     fn retain(&mut self, mut keep: impl FnMut(&(StyleProp, StyleValue)) -> bool) {
         let mut write = 0;
         for read in 0..self.list.len() {
@@ -2115,24 +2109,39 @@ mod values_tests {
     }
 
     #[test]
-    fn oversized_text_indent_calc_falls_back_to_unit_zero() {
-        // ~200 terms exceed MAX_LIST - 4 numbers when encoded in prefix form.
+    fn oversized_text_indent_calc_evaluates_percent_against_box_width() {
+        // ~200 terms exceed MAX_LIST numbers in prefix form, which stays in Rust and resolves
+        // against the content box width into a 3-number wire value.
         let mut terms: Vec<schema::Calc> = (0..200)
             .map(|_| schema::Calc::Length(schema::Length::px(1.0)))
             .collect();
         terms.push(schema::Calc::Percent(10.0));
         let calc = schema::Calc::Sum(terms);
         let decl = Decl::TextIndentCalc(calc, true, false);
-        let units = css_values::Lens::rf(16.0);
-        let (_, val) = visual_value(&decl, units).expect("text-indent value");
+        let env = PaintEnv {
+            lens: css_values::Lens::rf(16.0),
+        };
+        let parent = Inherited::root(16.0);
+        let paint = crate::paint::Paint {
+            geom: crate::paint::Geom {
+                size: (500.0, 100.0),
+                border: [0.0; 4],
+                padding: [0.0; 4],
+                margin: [0.0; 4],
+                clips: false,
+                scale: 1.0,
+            },
+            images: &[],
+        };
+        let (styles, _) = compute_visual(NodeKind::Text, &[decl], &parent, &env, Some(&paint));
+        let val = styles
+            .iter()
+            .find(|(p, _)| *p == StyleProp::TextIndent)
+            .map(|(_, v)| v)
+            .expect("text-indent style");
         let StyleValue::Numbers(n) = val else {
             panic!("expected Numbers, got {val:?}");
         };
-        assert!(n.len() <= crate::value::MAX_LIST);
-        assert_eq!(n.len(), 4);
-        assert_eq!(n[0], 200.0);
-        assert_eq!(n[1], 1.0);
-        assert_eq!(n[2], 0.0);
-        assert_eq!(n[3], 0.0);
+        assert_eq!(&n[..], &[250.0, 1.0, 0.0]);
     }
 }
