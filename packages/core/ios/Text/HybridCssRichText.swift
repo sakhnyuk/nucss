@@ -19,19 +19,15 @@ internal import UIKit
 final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
   typealias AllowedChildrenType = HybridCssTextRun
 
-  let view = CssLabel()
-  let layoutNode = LayoutNode()
+  let view: CssLabel
+  let layoutNode: LayoutNode
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
   override init() throws {
-    try super.init()
-    // NitroUI's own labels make their node with a measure function (`LayoutNode(measure:)`, internal). A node made
-    // with the public `LayoutNode()` gets its measure function through the layout provider contract itself.
-    let context = Unmanaged.passUnretained(view).toOpaque()
-    NLSetMeasureCallback(layoutNode.ref, context) { context, width, widthMode, height, heightMode in
-      guard let context else { return NLSize(width: 0, height: 0) }
-      let label = Unmanaged<CssLabel>.fromOpaque(context).takeUnretainedValue()
+    let label = CssLabel()
+    view = label
+    layoutNode = LayoutNode(measure: { width, widthMode, height, heightMode in
       let availableWidth = widthMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(width)
       let availableHeight = heightMode == NLMeasureUndefined ? CGFloat.greatestFiniteMagnitude : CGFloat(height)
       let measured = label.sizeThatFits(CGSize(width: availableWidth, height: availableHeight))
@@ -48,16 +44,15 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
         measuredHeight = min(measuredHeight, height)
       }
       return NLSize(width: measuredWidth, height: measuredHeight)
-    }
+    })
+    try super.init()
     nuc_node_set_element(layoutNode.ref, 2)
     TextMinContent.track(view, node: layoutNode.ref)
   }
 
   func setFrame(frame: Frame) throws {
     // The label draws its text inside the node's padding and border.
-    let insets = NLGetInsets(layoutNode.ref)
-    view.contentInsets = UIEdgeInsets(
-      top: CGFloat(insets.top), left: CGFloat(insets.left), bottom: CGFloat(insets.bottom), right: CGFloat(insets.right))
+    view.contentInsets = layoutNode.contentInsets
     view.bounds.size = CGSize(width: frame.width, height: frame.height)
     view.center = CGPoint(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
   }
@@ -168,7 +163,7 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
     view.numberOfLines = lines
     view.lineBreakMode = paragraph.lineBreakMode
     view.attributedText = attributedText
-    NLMarkDirty(layoutNode.ref)
+    layoutNode.markDirty()
     needsTextUpdate = false
   }
 

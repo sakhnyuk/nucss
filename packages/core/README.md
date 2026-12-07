@@ -24,7 +24,7 @@ In `app.json`:
 }
 ```
 
-Then run `bun run nitro-ui prepare` and build the app. It is built for NitroUI `0.4`; apps run on iOS 16.0 and
+Then run `bun run nitro-ui prepare` and build the app. It is built for NitroUI `0.5`; apps run on iOS 16.0 and
 Android API 26 and up. `@nucss/layout` is the layout engine `app.json` names: NitroUI looks for it among the app's
 own packages, so the app installs it beside `@nucss/core`, at the same version.
 

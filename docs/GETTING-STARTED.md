@@ -4,7 +4,7 @@ Adding nucss to a NitroUI app. For a new app from nothing, see [Install in the R
 
 ## Install
 
-nucss is built for NitroUI `0.4`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
+nucss is built for NitroUI `0.5`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
 
 ```sh
 bun add @nucss/core @nucss/layout     # npm: npm install @nucss/core @nucss/layout

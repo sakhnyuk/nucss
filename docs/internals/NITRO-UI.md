@@ -113,7 +113,7 @@ NitroUI is MIT, Copyright (c) Margelo. Each copy names its source at the top of 
 | `text/CssTextView.kt` | `ParagraphTextView`, `textMeasure` and `TextLineHeightSpan.kt` |
 | `HybridCssRichText.kt` | the props of `HybridLabel.kt` |
 
-The copies match NitroUI's label files at `2d2f0b0d660b` (gap 36). NitroUI's `core-text` renderer, which draws one
+The copies match NitroUI's label files at `0d462c76e77f` (gap 36). NitroUI's `core-text` renderer, which draws one
 line with Core Text, is not copied: a `Text` with nested texts is always a `UILabel`. **At every pin move, compare
 those NitroUI files with the copies**: a rule NitroUI changes in its label must change here too.
 
@@ -122,7 +122,7 @@ those NitroUI files with the copies**: a rule NitroUI changes in its label must 
 `scripts/nitro-pin` holds the one NitroUI commit nucss is built and tested against, as a full sha. The scripts and CI
 read it.
 
-- Current pin: `2d2f0b0d660b`, the tag `v0.4.0`.
+- Current pin: `0d462c76e77f`, the tag `v0.5.0`.
 - `third_party/nitro-ui` (git-ignored) is NitroUI at the pin, unchanged. `scripts/nitro-checkout.sh` creates it or
   moves it to another ref, and is safe to run again.
 
@@ -130,11 +130,11 @@ read it.
 
 | Package | Depends on | Range | Why |
 |---|---|---|---|
-| `@nucss/core` | `nitro-ui-renderer` (peer) | `~0.4.0` | `registerView`, the hybrid views |
+| `@nucss/core` | `nitro-ui-renderer` (peer) | `~0.5.0` | `registerView`, the hybrid views |
 | `@nucss/core` | `nitro-core` (peer) | the exact nightly in NitroUI's catalog | the generated bindings match one `nitrogen`; NitroUI's CLI refuses a module that resolves another `nitro-core` |
-| `@nucss/core` | `nitro-ui-bundler` (optional peer) | `~0.4.0` | `bundler.plugins` |
+| `@nucss/core` | `nitro-ui-bundler` (optional peer) | `~0.5.0` | `bundler.plugins` |
 | `@nucss/core` | `@nucss/layout` | the same version, exact | the engine binary and the code that calls it are one build |
-| `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.4.0` | the provider contract |
+| `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.5.0` | the provider contract |
 | `@nucss/tailwind` | `@nucss/core` (peer) | the same version, exact | NitroUI finds native modules among the app's own dependencies |
 | `@nucss/tailwind` | `tailwindcss` (peer) | exactly `4.3.5` | Tailwind's packages work only as one version ([Tailwind](../TAILWIND.md)) |
 
@@ -228,7 +228,6 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 11 | The appearance is known only once the first window exists | both | following it starts lazily (`src/engine.ts`) | — |
 | 35 | `View` and `TextInput` have no `disabled`, `editable` / `readOnly` or accessibility props | both | nucss detaches gestures and blocks touches or edits itself (`src/attributes.ts`); `aria-*` only feed selectors | those props (accessibility: issue #838 and its pull requests; input props: draft #924) |
 | 36 | The label takes no children and no runs | both | label classes of nucss's own for a `Text` with nested texts | issue #1029; draft pull requests #1034 (`runs`), #634 (`RichText`) |
-| 37 | `LayoutNode(measure:)` is internal | iOS | the measure function is set through the contract's `NLSetMeasureCallback` | a public initializer |
 | 38 | Another package cannot turn a font asset into a font: `AssetFonts` is internal, and a font the dev server registered cannot be read back | both | nucss reads the packaged asset itself. On iOS a `Text` with nested texts shows a `font` the dev server sent only after an app build | a public `Fonts.descriptor(of:)` / `Fonts.typeface(of:)` |
 | 39 | A gesture recognizer gives no touch location | both | nucss watches touches itself to find the pressed nested text (`ios/TextHit.swift`, `TextHit.kt`) | the location in the event (pull request #1108) |
 | 40 | Recognizers choose no winner among nested views; on iOS the innermost wins | Android | none: a press on a nested text also fires a tap recognizer of a view around the `Text` | issue #813 (a root-level arbiter) |
@@ -243,7 +242,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 15 | The container drops its gradient layer when `backgroundColor` is set | iOS | the color is written only when it changes |
 | 16 | A label with a nil `backgroundColor` draws black on iOS 27 | iOS | nucss always sets one |
 | 17 | NitroUI owns its views' subview order, so nucss cannot add a view inside one | iOS; Android for `clip-path` | none: `backdrop-filter` and `preserve-3d` are not drawn, nor `clip-path` on Android; see below for `overflow` |
-| 18 | `style.boxShadow` lives in a separate shadow host view; NitroUI's transform props and CSS `transform` both write `layer.transform` | iOS | none: the two are not reconciled |
+| 18 | `style.boxShadow` lives in a separate shadow host view; NitroUI's transform props (`view.transform3D`) and CSS `transform` (`layer.transform`) both write the view's transform | iOS | none: the two are not reconciled |
 | 19 | The label has no string of its own: its `text` is its view's text, which `text-transform` changed, and its "same text" check compares with that | Android | none: a ref's `text` reads the transformed string |
 | 20 | UIKit animates implicitly inside `view.animate` | iOS | nucss turns implicit animations off in that block |
 | 21 | `clipsToBounds` does not clip a plain view's own drawing | Android | `View.clipBounds` (`clipOwnDrawing` in `PaintBridge.kt`) |

@@ -181,13 +181,13 @@ render to the layout effect.
 
 You need what a [NitroUI app](https://github.com/margelo/nitro-ui/blob/main/packages/create-nitro-ui/README.md)
 needs: Bun, Xcode for iOS, a JDK and the Android SDK with `adb` on `PATH` for Android. nucss is built for NitroUI
-`0.4`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain: the CSS compiler ships as WebAssembly and
+`0.5`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain: the CSS compiler ships as WebAssembly and
 the engine prebuilt.
 
 A new app:
 
 ```sh
-bunx create-nitro-ui@0.4.0 MyApp --no-install
+bunx create-nitro-ui@0.5.0 MyApp --no-install
 cd MyApp
 bun add @nucss/core @nucss/layout
 ```
@@ -228,7 +228,7 @@ bun run start               # then press i for an iOS simulator, a for Android
 
 Save `src/app.css` with another color: the running app changes without a reload.
 
-An app that is already on NitroUI `0.4` starts at `bun add`.
+An app that is already on NitroUI `0.5` starts at `bun add`.
 
 With Tailwind CSS 4, add its package and list `"@nucss/tailwind/bundler"` as the plugin in place of
 `"@nucss/core/bundler"` ([setup](packages/tailwind/README.md)):

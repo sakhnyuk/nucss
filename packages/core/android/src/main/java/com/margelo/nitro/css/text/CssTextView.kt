@@ -90,17 +90,15 @@ internal fun cssTextMeasure(label: TextView): LayoutNode.Measure =
     val measuredWidth = label.measuredWidth / density
     val measuredHeight = label.measuredHeight / density
     label.setPadding(left, top, right, bottom)
-    val widthBits = measuredWidth.toRawBits().toLong()
-    val heightBits = measuredHeight.toRawBits().toLong() and 0xffffffffL
-    (widthBits shl 32) or heightBits
+    LayoutNode.measuredSize(measuredWidth, measuredHeight)
   }
 
 private fun measureSpec(value: Float, mode: Int, density: Float): Int {
-  val pixels = if (mode == 0) 0 else ceil(value * density).toInt().coerceAtLeast(0)
+  val pixels = if (mode == LayoutNode.MEASURE_UNDEFINED) 0 else ceil(value * density).toInt().coerceAtLeast(0)
   val androidMode =
     when (mode) {
-      0 -> View.MeasureSpec.UNSPECIFIED
-      1 -> View.MeasureSpec.EXACTLY
+      LayoutNode.MEASURE_UNDEFINED -> View.MeasureSpec.UNSPECIFIED
+      LayoutNode.MEASURE_EXACTLY -> View.MeasureSpec.EXACTLY
       else -> View.MeasureSpec.AT_MOST
     }
   return View.MeasureSpec.makeMeasureSpec(pixels, androidMode)
