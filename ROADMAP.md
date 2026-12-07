@@ -61,6 +61,7 @@ Also planned: text selection. More in [nested text](docs/TEXT.md).
 | `min-content`, `max-content`, `fit-content` in `min-*` and `max-*` | Warn. They work in `width`, `height`, `flex-basis` |
 | `calc-size(auto)` on a stretched flex or grid item | Resolves against the content size, not the stretched size |
 | Exit animations | A removed node disappears at once |
+| iOS: a transition in flight in a `List` cell that is reused | The view shows the transition's end value at once. Keyframe animations keep running |
 | Scroll-driven timelines | Warn; the animation does not run |
 | `useCSSVariable` at the component's own element | It reads the document root |
 | Keeping CSS off the views of another package's component | Matching rules apply ([views of other packages](docs/THIRD-PARTY-VIEWS.md)) |
