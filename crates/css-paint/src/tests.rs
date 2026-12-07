@@ -1330,4 +1330,51 @@ fn wire_encoding_without_intermediates_matches_direct_forms() {
         )]
     );
 }
+
+#[test]
+fn wire_decoder_rejects_out_of_range_channel_and_unknown_color_model() {
+    let origin = HostColor::Role(ColorRole::Accent);
+
+    // Channel(4) is out of the 0..=3 range: rejected as Unknown (skip record), not Corrupt.
+    let bad_channel = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Rgb,
+        origin: origin.clone(),
+        channels: [
+            vec![ChannelOp::Channel(4)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_channel)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+
+    // ColorModel::Color(ColorSpace::Unknown(_)) is rejected as Unknown, not Corrupt.
+    let bad_space = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Color(ColorSpace::Unknown(99)),
+        origin: origin.clone(),
+        channels: [
+            vec![ChannelOp::Channel(0)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_space)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+
+    // ColorModel::Unknown(_) is also rejected as Unknown.
+    let bad_model = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Unknown(9),
+        origin,
+        channels: [
+            vec![ChannelOp::Channel(0)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_model)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+}
 mod vectors;

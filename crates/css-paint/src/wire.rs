@@ -858,13 +858,22 @@ fn read_color_after(
         }
         style_tag::FROM => {
             let model = ColorModel::from_code(c.u8(short)?);
+            if !model.is_known() {
+                return Err(ValueProblem::UnknownTag);
+            }
             let origin = read_color(c, short, depth + 1)?;
             let mut channels: [Vec<ChannelOp>; 4] = Default::default();
             for program in &mut channels {
                 let len = read_u8_count(c, short, 1)?;
                 for _ in 0..len {
                     program.push(match c.u8(short)? {
-                        0 => ChannelOp::Channel(c.u8(short)?),
+                        0 => {
+                            let i = c.u8(short)?;
+                            if i >= 4 {
+                                return Err(ValueProblem::UnknownTag);
+                            }
+                            ChannelOp::Channel(i)
+                        }
                         1 => ChannelOp::Number(css_schema::Num(c.f32(short)?)),
                         code => ChannelOp::Apply(
                             ChannelFn::from_code(code).ok_or(ValueProblem::UnknownTag)?,

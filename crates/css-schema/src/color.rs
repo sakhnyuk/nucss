@@ -93,7 +93,7 @@ impl ColorExpr {
                 origin,
                 channels,
             } => {
-                !matches!(model, ColorModel::Unknown(_))
+                model.is_known()
                     && channels.iter().all(|p| {
                         p.len() <= Self::MAX_OPS
                             && p.iter().all(|op| match op {
@@ -167,6 +167,15 @@ impl ColorModel {
                 ColorModel::Color(ColorSpace::from_code(c - Self::COLOR_BASE))
             }
             c => ColorModel::Unknown(c),
+        }
+    }
+
+    /// Whether this model (and its space, for `color(<space>)`) is known to this version.
+    pub const fn is_known(self) -> bool {
+        match self {
+            ColorModel::Color(s) => s.is_known(),
+            ColorModel::Unknown(_) => false,
+            _ => true,
         }
     }
 
@@ -321,5 +330,44 @@ impl ChannelFn {
             ChannelFn::Atan2 => "atan2",
             ChannelFn::Hypot => "hypot",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_model_is_known_rejects_unknown_model_and_unknown_space() {
+        assert!(ColorModel::Rgb.is_known());
+        assert!(ColorModel::Color(ColorSpace::DisplayP3).is_known());
+        assert!(!ColorModel::Unknown(9).is_known());
+        assert!(!ColorModel::Color(ColorSpace::Unknown(99)).is_known());
+        assert!(!ColorModel::from_code(9).is_known());
+        assert!(!ColorModel::from_code(ColorModel::COLOR_BASE + 99).is_known());
+
+        let from_unknown_space = ColorExpr::From {
+            model: ColorModel::Color(ColorSpace::Unknown(99)),
+            origin: Color::Current,
+            channels: [
+                vec![ChannelOp::Channel(0)],
+                vec![ChannelOp::Channel(1)],
+                vec![ChannelOp::Channel(2)],
+                vec![ChannelOp::Channel(3)],
+            ],
+        };
+        assert!(!from_unknown_space.is_known(1));
+
+        let from_known_space = ColorExpr::From {
+            model: ColorModel::Color(ColorSpace::DisplayP3),
+            origin: Color::Current,
+            channels: [
+                vec![ChannelOp::Channel(0)],
+                vec![ChannelOp::Channel(1)],
+                vec![ChannelOp::Channel(2)],
+                vec![ChannelOp::Channel(3)],
+            ],
+        };
+        assert!(from_known_space.is_known(1));
     }
 }
