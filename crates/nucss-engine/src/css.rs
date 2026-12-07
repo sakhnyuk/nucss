@@ -1965,26 +1965,6 @@ fn reuse_refs<'b, T>(mut v: Vec<&T>) -> Vec<&'b T> {
 ///
 /// As [`restyle`].
 unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
-    let mut scratch = std::mem::take(&mut e.cascade_scratch);
-    scratch.clear();
-    // SAFETY: the caller's contract.
-    let inherited = unsafe { style_one_with(e, n, parent, &mut scratch) };
-    scratch.clear();
-    e.cascade_scratch = scratch;
-    inherited
-}
-
-/// Body of [`style_one`], with scratch buffers borrowed from [`Engine::cascade_scratch`].
-///
-/// # Safety
-///
-/// As [`restyle`].
-unsafe fn style_one_with(
-    e: &mut Engine,
-    n: *mut Node,
-    parent: &Inherited,
-    scratch: &mut CascadeScratch,
-) -> bool {
     crate::trace::count!(crate::trace::Counter::Restyled);
     crate::trace::per_node!(crate::trace::PerNode::Restyle, n);
     // SAFETY: the caller's contract.
@@ -2008,7 +1988,13 @@ unsafe fn style_one_with(
     let mut reads_style = false;
     let (whole_id, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
         (
-            sheet.match_node_into(&mut e.cache, &tree, n, &e.bits, &mut scratch.applying),
+            sheet.match_node_into(
+                &mut e.cache,
+                &tree,
+                n,
+                &e.bits,
+                &mut e.cascade_scratch.applying,
+            ),
             false,
         )
     } else {
@@ -2023,11 +2009,14 @@ unsafe fn style_one_with(
                 // SAFETY: the caller's contract; the ancestors were styled before the node.
                 unsafe { container_condition_holds(sheet, c, n, env, sized) }
             },
-            &mut scratch.applying,
+            &mut e.cascade_scratch.applying,
         )
     };
-    let applying: &[u32] = &scratch.applying;
-    crate::trace::count!(crate::trace::Counter::RulesMatched, applying.len());
+    let applying_empty = e.cascade_scratch.applying.is_empty();
+    crate::trace::count!(
+        crate::trace::Counter::RulesMatched,
+        e.cascade_scratch.applying.len()
+    );
     crate::trace::lap!(t => crate::trace::Phase::Share);
     // SAFETY: the caller's contract.
     unsafe { node::at(n) }.css.reads_style_queries = reads_style;
@@ -2041,7 +2030,7 @@ unsafe fn style_one_with(
     // styles: a list of a thousand alike cards is styled once. So does a node CSS doesn't reach
     // (no rule, no class), whatever its props: its cascade is its parent's context alone (its
     // `layout` prop stays its style; its inline paint is left out in `take_style`).
-    let unreached = applying.is_empty() && !css_box;
+    let unreached = applying_empty && !css_box;
     // The declarations of the key frames that show now, which a style in flight can't hold
     // (`motion_layout`): such a node's cascade is its own.
     let overrides: Vec<Decl> = node
@@ -2078,13 +2067,20 @@ unsafe fn style_one_with(
         measured: node.measure.is_some(),
         rules: match whole_id {
             Some(id) => ShareRules::Whole(id),
-            None => ShareRules::Part(applying.to_vec()),
+            None => ShareRules::Part(std::mem::take(&mut e.cascade_scratch.applying)),
         },
     });
     if let Some(k) = &key
         && let Some((id, shared)) = e.share.get(k)
     {
         let (id, shared) = (*id, Rc::clone(shared));
+        if let Some(ShareKey {
+            rules: ShareRules::Part(v),
+            ..
+        }) = key
+        {
+            e.cascade_scratch.applying = v;
+        }
         crate::trace::count!(crate::trace::Counter::Shared);
         // A shared style never reads the parent's own values (see below).
         node.css.inherits_layout = false;
@@ -2095,6 +2091,14 @@ unsafe fn style_one_with(
         return inherited;
     }
     crate::trace::lap!(t => crate::trace::Phase::Cascade);
+    let mut scratch = std::mem::take(&mut e.cascade_scratch);
+    let applying: &[u32] = match &key {
+        Some(ShareKey {
+            rules: ShareRules::Part(v),
+            ..
+        }) => v.as_slice(),
+        _ => scratch.applying.as_slice(),
+    };
     let rules = &sheet.stylesheet().rules;
     // Normal declarations in cascade order, then `!important` ones: an important declaration
     // beats every normal one, and among important ones an earlier layer wins, the unlayered
@@ -2630,13 +2634,15 @@ unsafe fn style_one_with(
     e.next_style_id += 1;
     // A `calc()` handle belongs to one node; `inherit` reads the parent's own style; `cq*` units
     // read the node's own containers, which nodes of one parent context needn't share.
-    if let Some(k) = key
-        && calcs.is_empty()
-        && !inherits_from_parent
-        && !reads_units
-    {
-        e.share.insert(k, (id, Rc::clone(&cascaded)));
+    if let Some(k) = key {
+        if calcs.is_empty() && !inherits_from_parent && !reads_units {
+            e.share.insert(k, (id, Rc::clone(&cascaded)));
+        } else if let ShareRules::Part(v) = k.rules {
+            scratch.applying = v;
+        }
     }
+    scratch.clear();
+    e.cascade_scratch = scratch;
     // SAFETY: as above.
     let inherited = unsafe { take_style(e, n, &cascaded, calcs, id) };
     // SAFETY: as above.
