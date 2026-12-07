@@ -87,6 +87,7 @@ ios/Motion/MotionRecords.swift
 ios/Motion/MotionStats.swift
 ios/Motion/TextColor.swift
 ios/Motion/TransitionRunner.swift
+ios/Motion/WindowWatch.swift
 ios/MotionBridge.swift
 ios/Paint/Backgrounds.swift
 ios/Paint/BorderStyles.swift
