@@ -116,10 +116,10 @@ impl Running {
             .collect()
     }
 
-    /// The value it shows at `now`, where that is known for certain.
-    pub fn current(&self, now: f64) -> Option<StyleValue> {
+    /// The value it shows at `now`, given its easing output `p = self.progress(now)`.
+    pub fn current_at(&self, now: f64, p: f64) -> Option<StyleValue> {
         if self.discrete {
-            return if self.progress(now) < 0.5 {
+            return if p < 0.5 {
                 self.from.clone()
             } else {
                 Some(self.to.clone())
@@ -131,7 +131,7 @@ impl Running {
         // A layout property is the engine's own: where its easing puts it, a `calc()` between
         // a length and a percentage.
         if interp::is_layout(self.prop) {
-            return interp::layout_mix(self.from.as_ref()?, &self.to, self.progress(now));
+            return interp::layout_mix(self.from.as_ref()?, &self.to, p);
         }
         // A number-valued style: its components where the easing puts them.
         let from = interp::components(self.prop, self.from.as_ref()?)?;
@@ -139,9 +139,13 @@ impl Running {
         if from.len() != to.len() {
             return None;
         }
-        let p = self.progress(now);
         let at: Vec<f64> = from.iter().zip(&to).map(|(a, b)| a + (b - a) * p).collect();
         interp::from_components(self.prop, &at, &self.to)
+    }
+
+    /// The value it shows at `now`, where that is known for certain.
+    pub fn current(&self, now: f64) -> Option<StyleValue> {
+        self.current_at(now, self.progress(now))
     }
 
     /// Seconds after its delay at which a discrete transition flips: when its easing first

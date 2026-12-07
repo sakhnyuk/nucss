@@ -552,13 +552,14 @@ fn stepped(
 ) -> Step {
     let mut style = target.clone();
     for r in &state.transitions.running {
-        if interp::is_layout(r.prop)
-            && let Some(v) = r.current(now)
-        {
-            if r.progress(now) > 0.0 {
-                set_in_flight(&mut style, r.prop, &v, &r.to, scale, calcs);
-            } else {
-                set(&mut style, r.prop, &v, calcs);
+        if interp::is_layout(r.prop) {
+            let p = r.progress(now);
+            if let Some(v) = r.current_at(now, p) {
+                if p > 0.0 {
+                    set_in_flight(&mut style, r.prop, &v, &r.to, scale, calcs);
+                } else {
+                    set(&mut style, r.prop, &v, calcs);
+                }
             }
         }
     }

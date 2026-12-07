@@ -104,21 +104,74 @@ impl Spring {
 
 /// A cubic Bézier easing with control points `(x1, y1)`, `(x2, y2)` at progress `t`.
 pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    let bez = |a: f64, b: f64, u: f64| {
-        3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
-    };
-    // The `u` whose x is `t`, by bisection (x is monotone for x1, x2 in 0 … 1).
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    if x1 == y1 && x2 == y2 {
+        return t;
+    }
+    // Polynomial coefficients for B(u) = ((a*u + b)*u + c)*u.
+    let cx = 3.0 * x1;
+    let bx = 3.0 * (x2 - x1) - cx;
+    let ax = 1.0 - cx - bx;
+
+    let cy = 3.0 * y1;
+    let by = 3.0 * (y2 - y1) - cy;
+    let ay = 1.0 - cy - by;
+
+    let sample_x = |u: f64| ((ax * u + bx) * u + cx) * u;
+    let deriv_x = |u: f64| (3.0 * ax * u + 2.0 * bx) * u + cx;
+    let sample_y = |u: f64| ((ay * u + by) * u + cy) * u;
+
+    // Solve x(u) = t by Newton-Raphson with a bracketed bisection fallback (x is monotone for
+    // x1, x2 in 0 … 1).
     let (mut lo, mut hi) = (0.0, 1.0);
+    let mut u = t;
+    for _ in 0..8 {
+        let err = sample_x(u) - t;
+        if err == 0.0 {
+            return sample_y(u);
+        }
+        if err < 0.0 {
+            lo = u;
+        } else {
+            hi = u;
+        }
+        let dx = deriv_x(u);
+        if dx.abs() < 1e-12 {
+            break;
+        }
+        let du = err / dx;
+        if du.abs() < 1e-12 && err.abs() < 1e-12 {
+            return sample_y((u - du).clamp(lo, hi));
+        }
+        let next = u - du;
+        if next <= lo || next >= hi {
+            break;
+        }
+        u = next;
+    }
     for _ in 0..40 {
-        let mid = (lo + hi) / 2.0;
-        if bez(x1, x2, mid) < t {
+        let mid = 0.5 * (lo + hi);
+        if (hi - lo) <= 1e-12 {
+            u = mid;
+            break;
+        }
+        let err = sample_x(mid) - t;
+        if err == 0.0 {
+            return sample_y(mid);
+        }
+        if err < 0.0 {
             lo = mid;
         } else {
             hi = mid;
         }
+        u = mid;
     }
-    bez(y1, y2, (lo + hi) / 2.0)
+    sample_y(u)
 }
 
 /// `steps(n, position)` at progress `t` (CSS Easing 1 §3).
@@ -145,17 +198,16 @@ pub fn linear_points(points: &[LinearPoint], t: f64) -> f64 {
     if t <= first.input {
         return f64::from(first.output);
     }
-    for w in points.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if t <= b.input {
-            if b.input == a.input {
-                return f64::from(b.output);
-            }
-            let u = (t - a.input) / (b.input - a.input);
-            return f64::from(a.output + (b.output - a.output) * u);
-        }
+    let idx = points.partition_point(|p| p.input < t);
+    if idx >= points.len() {
+        return f64::from(points[points.len() - 1].output);
     }
-    f64::from(points[points.len() - 1].output)
+    let (a, b) = (points[idx - 1], points[idx]);
+    if b.input == a.input {
+        return f64::from(b.output);
+    }
+    let u = (t - a.input) / (b.input - a.input);
+    f64::from(a.output + (b.output - a.output) * u)
 }
 
 /// The control points of a cubic easing; `None` for `steps()`, `linear()` and a spring.
@@ -199,12 +251,20 @@ pub const SPRING_SAMPLES: usize = 48;
 /// spring math of its own.
 pub fn spring_points(bounce: f32) -> Vec<LinearPoint> {
     let s = Spring::new(1.0, f64::from(bounce));
+    let end = s.progress(1.0);
+    let norm = end.abs() >= 1e-9;
     (0..=SPRING_SAMPLES)
         .map(|i| {
             let t = i as f64 / SPRING_SAMPLES as f64;
+            let output = if i == 0 {
+                0.0
+            } else {
+                let at = s.progress(t);
+                if norm { at / end } else { at }
+            };
             LinearPoint {
                 input: t as f32,
-                output: s.ease(t) as f32,
+                output: output as f32,
             }
         })
         .collect()
@@ -327,6 +387,135 @@ mod tests {
             assert_eq!(p[0].output, 0.0);
             assert!((p[SPRING_SAMPLES].output - 1.0).abs() < 1e-5);
             assert!(p.windows(2).all(|w| w[0].input < w[1].input));
+        }
+    }
+
+    fn cubic_bezier_bisect(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        let bez = |a: f64, b: f64, u: f64| {
+            3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
+        };
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if bez(x1, x2, mid) < t {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        bez(y1, y2, (lo + hi) / 2.0)
+    }
+
+    fn linear_points_scan(points: &[LinearPoint], t: f64) -> f64 {
+        let Some(first) = points.first() else {
+            return t;
+        };
+        let t = t as f32;
+        if t <= first.input {
+            return f64::from(first.output);
+        }
+        for w in points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if t <= b.input {
+                if b.input == a.input {
+                    return f64::from(b.output);
+                }
+                let u = (t - a.input) / (b.input - a.input);
+                return f64::from(a.output + (b.output - a.output) * u);
+            }
+        }
+        f64::from(points[points.len() - 1].output)
+    }
+
+    #[test]
+    fn cubic_bezier_newton_matches_bisection_grid() {
+        let curves = [
+            [0.0, 0.0, 1.0, 1.0],
+            [0.25, 0.1, 0.25, 1.0],
+            [0.42, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 0.58, 1.0],
+            [0.42, 0.0, 0.58, 1.0],
+            [0.0, 1.0, 1.0, 0.0],
+            [0.3, -0.5, 0.7, 1.6],
+            [0.99, 0.0, 0.01, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+        ];
+        for [x1, y1, x2, y2] in curves {
+            assert_eq!(cubic_bezier(x1, y1, x2, y2, 0.0), 0.0);
+            assert_eq!(cubic_bezier(x1, y1, x2, y2, 1.0), 1.0);
+            for i in 1..200 {
+                let t = f64::from(i) / 200.0;
+                let got = cubic_bezier(x1, y1, x2, y2, t);
+                let want = cubic_bezier_bisect(x1, y1, x2, y2, t);
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "curve ({x1},{y1},{x2},{y2}) at t={t}: got={got}, want={want}, diff={}",
+                    (got - want).abs()
+                );
+            }
+        }
+        // `(1, 0, 0, 1)` has a triple root (`x'(0.5) = 0`) where 40-step `<` bisection drifts
+        // left by ~3e-6; verify exact midpoint, monotonicity, and agreement away from `t = 0.5`.
+        assert_eq!(cubic_bezier(1.0, 0.0, 0.0, 1.0, 0.5), 0.5);
+        let mut prev = 0.0;
+        for i in 0..=200 {
+            let t = f64::from(i) / 200.0;
+            let got = cubic_bezier(1.0, 0.0, 0.0, 1.0, t);
+            assert!(got >= prev - 1e-12, "non-monotone at t={t}: {got} < {prev}");
+            prev = got;
+            if (t - 0.5).abs() > 0.02 {
+                let want = cubic_bezier_bisect(1.0, 0.0, 0.0, 1.0, t);
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "(1,0,0,1) at t={t}: got={got}, want={want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linear_points_binary_search_matches_scan() {
+        let lp = |list: &[(f32, f32)]| -> Vec<LinearPoint> {
+            list.iter()
+                .map(|&(input, output)| LinearPoint { input, output })
+                .collect()
+        };
+        let sets = [
+            Vec::new(),
+            lp(&[(0.5, 0.4)]),
+            lp(&[(0.0, 0.0), (1.0, 1.0)]),
+            lp(&[(0.0, 0.0), (0.25, 0.75), (1.0, 1.0)]),
+            lp(&[(0.0, 0.0), (0.5, 0.2), (0.5, 0.8), (0.8, 1.2), (1.0, 1.0)]),
+            lp(&[(0.2, 0.1), (0.7, 0.9)]),
+            spring_points(0.3),
+        ];
+        let ts: Vec<f64> = (0..=40)
+            .map(|i| f64::from(i) / 40.0)
+            .chain([-0.25, 0.125 + 1e-9, 0.2499999, 0.5 - 1e-6, 0.5, 0.5 + 1e-6, 1.25])
+            .collect();
+        for pts in &sets {
+            for &t in &ts {
+                assert_eq!(linear_points(pts, t), linear_points_scan(pts, t), "t={t}");
+            }
+        }
+    }
+
+    #[test]
+    fn spring_points_matches_ease_formula() {
+        for bounce in [-0.8f32, -0.4, 0.0, 0.3, 0.7, 0.95] {
+            let s = Spring::new(1.0, f64::from(bounce));
+            let pts = spring_points(bounce);
+            for (i, p) in pts.iter().enumerate() {
+                let t = i as f64 / SPRING_SAMPLES as f64;
+                let want = s.ease(t) as f32;
+                assert!(
+                    (f64::from(p.output) - f64::from(want)).abs() < 1e-12,
+                    "bounce={bounce} i={i}: got={}, want={want}",
+                    p.output
+                );
+            }
         }
     }
 }
