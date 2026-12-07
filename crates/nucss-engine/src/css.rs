@@ -40,8 +40,8 @@ pub(crate) struct Engine {
     sheet: Option<Sheet>,
     cache: MatchCache,
     /// Where each node is among its siblings, per list, for structural selectors: built once per
-    /// list and dropped when the list changes (`children_changed`), so `:nth-child` on a long list
-    /// costs O(siblings), not O(siblings²).
+    /// list, extended when a child is appended, and dropped on other changes (`children_changed`),
+    /// so `:nth-child` on a long list costs O(siblings), not O(siblings²).
     siblings: Siblings<*mut Node>,
     /// Styles shared in this restyle pass, by what they come from (`ShareKey`).
     share: HashMap<ShareKey, (u64, Rc<Cascaded>), FxBuild>,
@@ -1953,8 +1953,8 @@ impl CascadeScratch {
     }
 }
 
-/// Reuses an empty `Vec<&'a T>`'s allocation for a different lifetime `'b`.
-fn reuse_refs<'a, 'b, T>(mut v: Vec<&'a T>) -> Vec<&'b T> {
+/// Reuses an empty `Vec<&T>`'s allocation for a different lifetime `'b`.
+fn reuse_refs<'b, T>(mut v: Vec<&T>) -> Vec<&'b T> {
     v.clear();
     v.into_iter().map(|_| unreachable!()).collect()
 }
