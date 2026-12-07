@@ -246,6 +246,9 @@ fn write_color_set(out: &mut Vec<u8>, set: &ColorSet) {
 }
 
 /// A `u8` count of a list, the list cut at [`MAX_LIST`].
+///
+/// `text-indent` expressions are bounded when computed; the cut remains so any other
+/// caller-built expression or list longer than `MAX_LIST` stays within the wire's `u8` count.
 fn put_count(out: &mut Vec<u8>, n: usize) -> usize {
     let n = n.min(MAX_LIST);
     put_u8(out, u8::try_from(n).unwrap_or(u8::MAX));
@@ -348,6 +351,11 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
             }
         }
         StyleValue::Numbers(vs) => {
+            debug_assert!(
+                !(vs.len() > MAX_LIST && vs.get(3) == Some(&2.0)),
+                "text-indent expression exceeds MAX_LIST ({})",
+                vs.len()
+            );
             put_u8(out, style_tag::NUMBERS);
             let n = put_count(out, vs.len());
             for v in &vs[..n] {
@@ -471,8 +479,9 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
         }
         StyleValue::Families(families) => {
             put_u8(out, style_tag::FAMILIES);
-            put_u8(out, u8::try_from(families.len()).unwrap_or(u8::MAX));
-            for f in families.iter() {
+            let n = families.len().min(css_schema::Limits::MAX_FAMILIES);
+            put_u8(out, u8::try_from(n).unwrap_or(u8::MAX));
+            for f in &families[..n] {
                 match f {
                     Family::Generic(g) => {
                         put_u8(out, Family::GENERIC);

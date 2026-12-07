@@ -1377,4 +1377,51 @@ fn wire_decoder_rejects_out_of_range_channel_and_unknown_color_model() {
     let bytes = encode(&[(StyleProp::Color, bad_model)]);
     assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
 }
+
+#[test]
+fn families_encode_caps_at_max_families_and_short_lists_round_trip() {
+    let nine: Vec<Family> = (0..9)
+        .map(|i| Family::Named(format!("Font{i}").into()))
+        .collect();
+    let bytes = encode(&[(StyleProp::FontFamily, StyleValue::Families(Arc::from(nine.clone())))]);
+    assert_eq!(
+        decode(&bytes).unwrap(),
+        vec![(
+            StyleProp::FontFamily,
+            StyleValue::Families(Arc::from(&nine[..css_schema::Limits::MAX_FAMILIES]))
+        )]
+    );
+
+    // Lists of <= MAX_FAMILIES round-trip unchanged.
+    for len in 0..=css_schema::Limits::MAX_FAMILIES {
+        let val = StyleValue::Families(Arc::from(&nine[..len]));
+        let bytes = encode(&[(StyleProp::FontFamily, val.clone())]);
+        assert_eq!(decode(&bytes).unwrap(), vec![(StyleProp::FontFamily, val)]);
+    }
+}
+
+#[test]
+fn huge_percentage_border_radius_on_huge_box_is_finite() {
+    let decls = css("border-radius: 1e38%");
+    let lens = css_values::Lens::rf(RF);
+    let (after, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &Inherited::root(RF),
+        &env(lens),
+        &Paint {
+            geom: geom(f32::MAX, 10.0),
+            images: &[],
+        },
+    );
+    for (p, v) in after {
+        if p.is_radius() {
+            match v {
+                StyleValue::Number(r) => assert!(r.is_finite(), "{p:?}: {r}"),
+                StyleValue::Pair(x, y) => assert!(x.is_finite() && y.is_finite(), "{p:?}: ({x}, {y})"),
+                other => panic!("{p:?}: unexpected {other:?}"),
+            }
+        }
+    }
+}
 mod vectors;

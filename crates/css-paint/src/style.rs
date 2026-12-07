@@ -765,14 +765,21 @@ fn visual_value(d: &Decl, rf: Units) -> Option<(StyleProp, StyleValue)> {
         }
         Decl::TextIndentCalc(c, hanging, each) => {
             let flag = |b: bool| if b { 1.0 } else { 0.0 };
-            let mut n = vec![0.0, flag(*hanging), flag(*each)];
+            let mut n = vec![0.0, flag(*hanging), flag(*each), 0.0];
             if c.has_percent() {
-                // Of the content box's width, after layout: the expression travels.
-                n.push(2.0);
+                // Of the content box's width, after layout: the expression travels while it fits
+                // in a `Numbers` value (`MAX_LIST`); otherwise fall back to the resolved length.
+                n[3] = 2.0;
                 encode_calc(c, rf, &mut n);
+                if n.len() > crate::value::MAX_LIST {
+                    n.truncate(4);
+                    let v = calc_at(c, rf, 0.0);
+                    n[0] = if v.is_finite() { v } else { 0.0 };
+                    n[3] = 0.0;
+                }
             } else {
-                n[0] = calc_at(c, rf, 0.0);
-                n.push(0.0);
+                let v = calc_at(c, rf, 0.0);
+                n[0] = if v.is_finite() { v } else { 0.0 };
             }
             StyleValue::Numbers(std::sync::Arc::from(n))
         }
@@ -952,8 +959,12 @@ fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Opti
             f = f.min(side / sum);
         }
     }
-    // Clean numbers: a scaled radius is not sent again for a difference in the last bits.
-    let clean = |v: f32| (v * f * 1024.0).round() / 1024.0;
+    // Clean numbers: a scaled radius is not sent again for a difference in the last bits;
+    // any non-finite intermediate (e.g. huge percentage on a huge box) becomes 0.
+    let clean = |v: f32| {
+        let r = (v * f * 1024.0).round() / 1024.0;
+        if r.is_finite() { r } else { 0.0 }
+    };
     let mut out = [None, None, None, None];
     for (i, s) in spec.iter().enumerate() {
         if s.is_some() {
@@ -2062,5 +2073,60 @@ mod values_tests {
             child_wrap.text_metric(StyleProp::LineHeight),
             StyleValue::Em(1.5)
         );
+    }
+
+    #[test]
+    fn used_radii_stays_finite_on_extreme_percentages_and_sizes() {
+        let huge_pct = schema::LengthPercentage::Percent(1e38);
+        let decls = vec![
+            Decl::Radius(StyleProp::BorderTopLeftRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderTopRightRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderBottomRightRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderBottomLeftRadius, huge_pct, huge_pct),
+        ];
+        let units = css_values::Lens::rf(16.0);
+        for (_, v) in radii_of(decls.iter(), units, (f32::MAX, 10.0)) {
+            match v.expect("declared corner") {
+                StyleValue::Number(r) => assert!(r.is_finite(), "non-finite radius {r}"),
+                StyleValue::Pair(x, y) => {
+                    assert!(x.is_finite() && y.is_finite(), "non-finite pair ({x}, {y})")
+                }
+                other => panic!("unexpected radius value {other:?}"),
+            }
+        }
+        // Single huge finite corner that overflows `* 1024.0` also stays finite.
+        let half = schema::LengthPercentage::Percent(50.0);
+        let one = vec![Decl::Radius(StyleProp::BorderTopLeftRadius, half, half)];
+        for (_, v) in radii_of(one.iter(), units, (f32::MAX, 10.0)) {
+            if let Some(v) = v {
+                match v {
+                    StyleValue::Number(r) => assert!(r.is_finite()),
+                    StyleValue::Pair(x, y) => assert!(x.is_finite() && y.is_finite()),
+                    other => panic!("unexpected radius value {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_text_indent_calc_falls_back_to_unit_zero() {
+        // ~200 terms exceed MAX_LIST - 4 numbers when encoded in prefix form.
+        let mut terms: Vec<schema::Calc> = (0..200)
+            .map(|_| schema::Calc::Length(schema::Length::px(1.0)))
+            .collect();
+        terms.push(schema::Calc::Percent(10.0));
+        let calc = schema::Calc::Sum(terms);
+        let decl = Decl::TextIndentCalc(calc, true, false);
+        let units = css_values::Lens::rf(16.0);
+        let (_, val) = visual_value(&decl, units).expect("text-indent value");
+        let StyleValue::Numbers(n) = val else {
+            panic!("expected Numbers, got {val:?}");
+        };
+        assert!(n.len() <= crate::value::MAX_LIST);
+        assert_eq!(n.len(), 4);
+        assert_eq!(n[0], 200.0);
+        assert_eq!(n[1], 1.0);
+        assert_eq!(n[2], 0.0);
+        assert_eq!(n[3], 0.0);
     }
 }
