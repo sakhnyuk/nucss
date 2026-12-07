@@ -387,17 +387,34 @@ fn substitute_inherit<'a>(decls: &'a [Decl], parent: &Inherited) -> std::borrow:
 /// The node's last declaration of each visual property that doesn't inherit, its `em`
 /// lengths in px of `em` (a computed value is absolute).
 fn own_for_children(decls: &[Decl], em: f32) -> Option<Arc<[Decl]>> {
+    let mut seen = [0u64; 4];
     let mut out: Vec<Decl> = Vec::new();
-    for d in decls.iter().rev() {
-        if kept_for_children(d) && !out.iter().any(|x| x.prop() == d.prop()) {
-            let mut d = d.clone();
-            d.lengths_mut(&mut |l| {
-                if l.unit == schema::LengthUnit::Em {
-                    *l = schema::Length::px(l.value * em);
-                }
-            });
-            out.push(d);
+    for (idx, d) in decls.iter().rev().enumerate() {
+        if !kept_for_children(d) {
+            continue;
         }
+        let p = d.prop();
+        let code = usize::from(p.code());
+        if code < 256 {
+            let word = &mut seen[code >> 6];
+            let mask = 1u64 << (code & 63);
+            if *word & mask != 0 {
+                continue;
+            }
+            *word |= mask;
+        } else if out.iter().any(|x| x.prop() == p) {
+            continue;
+        }
+        if out.is_empty() {
+            out.reserve((decls.len() - idx).min(VALUE_SLOTS));
+        }
+        let mut d = d.clone();
+        d.lengths_mut(&mut |l| {
+            if l.unit == schema::LengthUnit::Em {
+                *l = schema::Length::px(l.value * em);
+            }
+        });
+        out.push(d);
     }
     if out.is_empty() {
         return None;
@@ -1931,5 +1948,37 @@ mod values_tests {
             styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
             vec![StyleProp::Color, StyleProp::Visibility]
         );
+    }
+
+    #[test]
+    fn own_for_children_dedups_repeated_properties_in_cascade_last_order() {
+        let decls = vec![
+            Decl::BackgroundColor(schema::Color::rgb(1, 0, 0)),
+            Decl::BorderTopWidth(schema::Length {
+                value: 1.0,
+                unit: schema::LengthUnit::Em,
+            }),
+            Decl::Color(schema::Color::rgb(9, 9, 9)), // inherited: excluded
+            Decl::BackgroundColor(schema::Color::rgb(2, 0, 0)),
+            Decl::Opacity(0.5),
+            Decl::BorderTopWidth(schema::Length {
+                value: 2.0,
+                unit: schema::LengthUnit::Em,
+            }),
+            Decl::BorderLeftColor(schema::Color::rgb(0, 3, 0)),
+            Decl::Opacity(0.8),
+        ];
+        let own = own_for_children(&decls, 10.0).expect("kept declarations");
+        assert_eq!(
+            own.as_ref(),
+            &[
+                Decl::BackgroundColor(schema::Color::rgb(2, 0, 0)),
+                Decl::BorderTopWidth(schema::Length::px(20.0)),
+                Decl::BorderLeftColor(schema::Color::rgb(0, 3, 0)),
+                Decl::Opacity(0.8),
+            ]
+        );
+        // Layout-only declarations produce None.
+        assert!(own_for_children(&[Decl::Width(schema::Dimension::Auto)], 16.0).is_none());
     }
 }
