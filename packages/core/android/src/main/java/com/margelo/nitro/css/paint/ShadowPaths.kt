@@ -22,6 +22,27 @@ internal object ShadowPaths {
   fun reach(s: Shadow): Double = (abs(s.x) + abs(s.y) + 2 * max(s.blur, 0f) + abs(s.spread)).toDouble()
 
   /**
+   * An outer shadow's shape in pixels, for the nine-slice mask (ShadowSlices.kt): the same rectangle
+   * [spread] builds, at `scale` pixels a point, with its radii.
+   */
+  fun shape(g: BoxGeometry, s: Shadow, continuous: Boolean, scale: Double): ShadowShape {
+    val spread = s.spread.toDouble()
+    val w = max(g.width + 2 * spread, 0.0)
+    val h = max(g.height + 2 * spread, 0.0)
+    val radii = g.radii.map { if (it.isZero) CornerRadius.ZERO else CornerRadius(max(it.x + spread, 0.0), max(it.y + spread, 0.0)) }
+    val x = s.x.toDouble()
+    val y = s.y.toDouble()
+    return ShadowShape(
+      ((x - spread) * scale).toFloat(),
+      ((y - spread) * scale).toFloat(),
+      ((x - spread + w) * scale).toFloat(),
+      ((y - spread + h) * scale).toFloat(),
+      radii.map { CornerRadius(it.x * scale, it.y * scale) },
+      continuous,
+    )
+  }
+
+  /**
    * An inset shadow's path: a frame around the padding box, shrunk by the spread and moved by the
    * offset. Filled by the non-zero rule: the hole, clockwise inside a rectangle drawn the other way
    * round, is cut out.

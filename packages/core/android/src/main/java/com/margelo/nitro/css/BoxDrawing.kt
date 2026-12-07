@@ -6,13 +6,17 @@
 //
 // - A path is a `BoxPath` of the platform-independent painter (dp) replayed into an
 //   `android.graphics.Path` times the density.
-// - A shadow is its shape filled in its color and blurred: on Android 12 (API 31) and later in a
-//   `RenderNode` with a blur `RenderEffect` (decal edges), as NitroUI's own `BoxShadowRenderer` draws
-//   box shadows; before that with a `BlurMaskFilter` on the paint (hardware-accelerated since API 28).
-//   CSS's blur radius is twice the Gaussian's deviation; Android's blur radius is converted to a
-//   deviation as Skia does (`0.57735 r + 0.5`), so the radius passed is `(σ − 0.5) / 0.57735`, as
-//   NitroUI's `androidBlurRadius`. SHORTCUT: on a hardware canvas before API 28 the mask filter is
-//   ignored by the platform: the shadow is drawn sharp (reported once).
+// - A shadow is its shape and blur drawn in its color. An outer shadow is a nine-slice alpha mask
+//   (ShadowMasks.kt, paint/ShadowSlices.kt): the shape's corners and the margins of its straight
+//   edges, blurred once into a bitmap and kept in a byte-budgeted cache, so a box that moves or
+//   changes size does not blur again. An inset shadow, a continuous corner and a mask larger than the
+//   cache keep the path: on Android 12 (API 31) and later in a `RenderNode` with a blur `RenderEffect`
+//   (decal edges), as NitroUI's own `BoxShadowRenderer` draws box shadows; before that with a
+//   `BlurMaskFilter` on the paint (hardware-accelerated since API 28). CSS's blur radius is twice the
+//   Gaussian's deviation; Android's blur radius is converted to a deviation as Skia does (`0.57735 r
+//   + 0.5`), so the radius passed is `(σ − 0.5) / 0.57735`, as NitroUI's `androidBlurRadius`.
+//   SHORTCUT: on a hardware canvas before API 28 the mask filter is ignored by the platform: a shadow
+//   that keeps its path is drawn sharp (reported once).
 // - A gradient tile is a shader (`LinearGradient`, `RadialGradient` scaled to its ellipse,
 //   `SweepGradient` turned to CSS's start angle) over a rectangle, drawn once per tile instance
 //   (the Swift's replicator layers); at most `TileRun.TILE_LIMIT` instances per layer.
@@ -63,6 +67,9 @@ import com.margelo.nitro.css.paint.LayerImage
 import com.margelo.nitro.css.paint.TileRun
 import com.margelo.nitro.css.paint.PathSink
 import com.margelo.nitro.css.paint.PiecePaint
+import com.margelo.nitro.css.paint.SHADOW_MASK_BYTES
+import com.margelo.nitro.css.paint.ShadowShape
+import com.margelo.nitro.css.paint.ShadowSlices
 import kotlin.math.ceil
 import kotlin.math.hypot
 
@@ -145,24 +152,41 @@ internal class PieceDraw(piece: BorderPiece, scale: Float) {
 }
 
 /**
- * One `box-shadow`: its shape (pixels) filled in its color, blurred by `sigma` (pixels). `limit`
- * bounds what is ever shown of it (an inset shadow's padding box; the frame around its hole reaches
- * far outside), else the shape's own bounds.
+ * One `box-shadow`: its shape and blur, drawn in its color. An outer shadow is a nine-slice mask
+ * (ShadowMasks.kt) made once per shape and blur: the bitmap is the shape's corners and the margins
+ * of its straight edges, so a box that changes size reuses it. A continuous corner, an inset shadow
+ * and a mask larger than the cache's budget keep the path: on Android 12 (API 31) and later in a
+ * `RenderNode` with a blur `RenderEffect` (decal edges), before that with a `BlurMaskFilter` on the
+ * paint. `limit` bounds what is ever shown of it (an inset shadow's padding box; the frame around its
+ * hole reaches far outside), else the shape's own bounds.
  */
-internal class ShadowDraw(private val path: Path, color: Int, private val sigma: Float, limit: RectF?) {
+internal class ShadowDraw(
+  private val path: Path,
+  color: Int,
+  private val sigma: Float,
+  limit: RectF?,
+  /** The outer shape for the mask; `null` for an inset shadow. */
+  private val shape: ShadowShape? = null,
+) {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   /** The blurred shape's bounds: the shape (or the limit) grown by 4σ, as NitroUI's renderer. */
   private val effectBounds = RectF()
+  /** `effectBounds` rounded out: the mask's destination. */
+  private val pixels = Rect()
   /** A `RenderNode` (API 31), recorded at the first hardware draw. */
   private var node: Any? = null
   private var masked = false
+  private var mask: ShadowMask? = null
+  private var maskResolved = false
 
   init {
     paint.color = color
     paint.style = Paint.Style.FILL
+    paint.isFilterBitmap = true
     if (limit != null) effectBounds.set(limit) else path.computeBounds(effectBounds, true)
     val margin = ceil(4f * sigma)
     effectBounds.inset(-margin, -margin)
+    effectBounds.roundOut(pixels)
   }
 
   /** Android's blur radius for the deviation `sigma` (Skia: σ = 0.57735 r + 0.5). */
@@ -171,6 +195,11 @@ internal class ShadowDraw(private val path: Path, color: Int, private val sigma:
   fun draw(canvas: Canvas) {
     if (radius <= 0f) {
       canvas.drawPath(path, paint)
+      return
+    }
+    val m = resolveMask()
+    if (m != null) {
+      m.draw(canvas, pixels.left, pixels.top, paint)
       return
     }
     if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
@@ -185,6 +214,18 @@ internal class ShadowDraw(private val path: Path, color: Int, private val sigma:
       CssPaint.report("box-shadow blur needs Android 9 (API 28) on a hardware canvas: drawn sharp")
     }
     canvas.drawPath(path, paint)
+  }
+
+  /** The nine-slice mask, made once; `null` when this shadow keeps its path. */
+  private fun resolveMask(): ShadowMask? {
+    if (maskResolved) return mask
+    maskResolved = true
+    val s = shape ?: return null
+    val margin = ceil(4f * sigma).toInt() + 2
+    val slices = ShadowSlices.of(s, pixels.left, pixels.top, pixels.right, pixels.bottom, margin) ?: return null
+    if (slices.bytes > SHADOW_MASK_BYTES) return null
+    mask = ShadowMask(ShadowMaskCache.get(slices.key(radius), slices), slices)
+    return mask
   }
 
   @RequiresApi(31)
