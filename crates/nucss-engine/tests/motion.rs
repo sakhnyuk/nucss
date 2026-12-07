@@ -2760,3 +2760,103 @@ fn calc_size_in_a_parent_without_a_height() {
     assert_eq!(heights, [(50.0, 50.0), (100.0, 100.0), (100.0, 100.0)]);
 }
 
+#[test]
+fn a_delayed_width_transition_wakes_once_without_holding_frames() {
+    setup(
+        ".a { width: 50px; height: 20px; transition: width 300ms linear 10s; } \
+         .a.wide { width: 200px; } \
+         .z { width: 50px; height: 20px; transition: width 0s 10s; } \
+         .z.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    solve(root);
+    assert_eq!(size_of(1).0, 50.0);
+    scheduled();
+
+    at(200.0);
+    set_class(a, "a wide");
+    solve(root);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(2, 10.0)], "delay schedules one wake, not frames");
+
+    // An early tick during the delay does not start frames and keeps the remaining delay.
+    nuc_motion_tick(205.0);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(2, 5.0)]);
+
+    // At the exact end of the delay (`t == 0`), active frames start without looping wakes.
+    nuc_motion_tick(210.0);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    nuc_motion_tick(210.15);
+    assert!((size_of(1).0 - 125.0).abs() <= 1.0, "got {}", size_of(1).0);
+    assert!(scheduled().is_empty());
+
+    nuc_motion_tick(210.3);
+    assert_eq!(size_of(1).0, 200.0);
+    assert_eq!(scheduled(), [(0, 0.0)]);
+
+    // Zero duration with positive delay jumps at the single wake without ever asking for frames.
+    let z = node("z", 2);
+    add(root, &[z]);
+    solve(root);
+    assert_eq!(size_of(2).0, 50.0);
+    scheduled();
+
+    at(300.0);
+    set_class(z, "z wide");
+    solve(root);
+    assert_eq!(size_of(2).0, 50.0);
+    assert_eq!(scheduled(), [(2, 10.0)]);
+
+    nuc_motion_tick(310.0);
+    assert_eq!(size_of(2).0, 200.0);
+    assert!(
+        scheduled().is_empty(),
+        "one-shot wake fired and nothing else needs scheduling"
+    );
+}
+
+#[test]
+fn a_delayed_font_size_transition_wakes_once_without_holding_frames() {
+    setup(
+        ".t { font-size: 10px; transition: font-size 300ms linear 10s; } \
+         .t.big { font-size: 20px; }",
+    );
+    let root = NLCreate(1.0);
+    let t = label("t", 1);
+    add(root, &[t]);
+    solve(root);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(10.0)));
+    take();
+    scheduled();
+
+    at(200.0);
+    set_class(t, "t big");
+    solve(root);
+    assert!(matches!(
+        last_painted(1, StyleProp::FontSize),
+        None | Some(StyleValue::Number(10.0))
+    ));
+    assert_eq!(scheduled(), [(2, 10.0)], "delay schedules one wake, not frames");
+
+    // Halfway through the delay: still no frames.
+    nuc_motion_tick(205.0);
+    assert_eq!(scheduled(), [(2, 5.0)]);
+
+    // At the end of the delay: frames begin.
+    nuc_motion_tick(210.0);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    nuc_motion_tick(210.15);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(15.0)));
+
+    nuc_motion_tick(210.3);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(20.0)));
+    assert_eq!(scheduled(), [(0, 0.0)]);
+}
+
+

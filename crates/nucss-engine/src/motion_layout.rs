@@ -449,6 +449,7 @@ pub(crate) fn changed(
             }
         }
     }
+    state.transitions.prune(now);
     let running = state
         .transitions
         .running
@@ -459,7 +460,7 @@ pub(crate) fn changed(
         state.layout_important = important;
         let step = stepped(&new, state, now, scale, calcs, keywords);
         calcs.claim(&state.layout_calcs, n as usize);
-        list(motion, state, n, running || step.frames);
+        list(motion, state, n, step.frames);
         state.layout_wake = step.wake;
         // A key frame's keyword came or went: the cascade runs once more with it.
         state.overrides_due |= step.overrides_changed;
@@ -551,8 +552,20 @@ fn stepped(
     keywords: bool,
 ) -> Step {
     let mut style = target.clone();
+    let mut frames = false;
+    let mut wake: Option<f64> = None;
+    let mut wake_at = |at: f64| {
+        if at > now {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+    };
     for r in &state.transitions.running {
         if interp::is_layout(r.prop) {
+            if r.active_at(now) {
+                frames = true;
+            } else {
+                wake_at(r.starts_at());
+            }
             let p = r.progress(now);
             if let Some(v) = r.current_at(now, p) {
                 if p > 0.0 {
@@ -563,8 +576,6 @@ fn stepped(
             }
         }
     }
-    let mut frames = false;
-    let mut wake: Option<f64> = None;
     let mut overrides: Vec<Decl> = Vec::new();
     // An animation of a property shows over a transition of it (as a host's keyframe
     // animation does over its transition), a later animation over an earlier one.
@@ -588,11 +599,9 @@ fn stepped(
                 match at.phase {
                     Phase::Active => frames = true,
                     Phase::Before => {
-                        let at = sample::until_phase_change(item, elapsed).map(|dt| now + dt);
-                        wake = match (wake, at) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
+                        if let Some(dt) = sample::until_phase_change(item, elapsed) {
+                            wake_at(now + dt);
+                        }
                     }
                     Phase::After => {}
                 }
@@ -701,7 +710,7 @@ pub(crate) fn step(
     let out = if running || state.animates_layout() {
         let step = stepped(&target, state, now, scale, calcs, keywords);
         calcs.claim(&state.layout_calcs, n as usize);
-        list(motion, state, n, running || step.frames);
+        list(motion, state, n, step.frames);
         state.layout_wake = step.wake;
         (Rc::new(step.style), step.overrides_changed)
     } else {

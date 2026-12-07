@@ -84,9 +84,18 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
     };
     let mut frames = false;
     let mut wake: Option<f64> = None;
+    let mut wake_at = |at: f64| {
+        if at > now {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+    };
     for r in &state.transitions.running {
         if interp::is_metric(r.prop) {
-            frames = true;
+            if r.active_at(now) {
+                frames = true;
+            } else {
+                wake_at(r.starts_at());
+            }
             if let Some(v) = r.current(now) {
                 put(r.prop, &v);
             }
@@ -114,11 +123,9 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
                 match at.phase {
                     Phase::Active => frames = true,
                     Phase::Before => {
-                        let at = sample::until_phase_change(item, elapsed).map(|dt| now + dt);
-                        wake = match (wake, at) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
+                        if let Some(dt) = sample::until_phase_change(item, elapsed) {
+                            wake_at(now + dt);
+                        }
                     }
                     Phase::After => {}
                 }

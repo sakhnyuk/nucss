@@ -56,9 +56,19 @@ pub struct Running {
 }
 
 impl Running {
+    /// When its active time begins (after its delay).
+    pub fn starts_at(&self) -> f64 {
+        self.created + self.delay
+    }
+
     /// When it ends.
     pub fn end(&self) -> f64 {
         self.created + self.delay + self.duration
+    }
+
+    /// Whether it is in its active interval at `now` (`t == 0` counts as active).
+    pub fn active_at(&self, now: f64) -> bool {
+        now >= self.starts_at() && now < self.end()
     }
 
     /// Seconds into its active time at `now`; negative during its delay.
