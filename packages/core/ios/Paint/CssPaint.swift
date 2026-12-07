@@ -224,6 +224,8 @@ extension CssPaint {
                     animations = list
                     animationRuns = Dictionary(list.map { ($0.id, KeyframeRunner.run($0, now: now)) }, uniquingKeysWith: { a, _ in a })
                     animationsDirty = true
+                    lostAtOnce = 0
+                    if !list.isEmpty { watchWindow(view) }
                     RunLoop.main.perform(inModes: [.common]) { [weak self, weak view] in
                         guard let self, let view else { return }
                         MainActor.assumeIsolated { self.buildAnimations(view) }
@@ -239,11 +241,77 @@ extension CssPaint {
         /// A keyframe animation of the text's color runs on the color layer.
         var keyframeInk = false
 
-        /// Builds the keyframe animations if a record or a paint batch came since the last build.
+        /// Builds the keyframe animations if a record or a paint batch came since the last build,
+        /// or they were lost (Motion/WindowWatch.swift).
         private func buildAnimations(_ view: UIView) {
             guard animationsDirty else { return }
             animationsDirty = false
-            KeyframeRunner.build(view, paint: self, animations, runs: animationRuns)
+            builtAt = CACurrentMediaTime()
+            let stopped = AnimationsStopped(view)
+            stopDelegate = stopped
+            stoppedEarly = false
+            built = KeyframeRunner.build(view, paint: self, animations, runs: animationRuns, delegate: stopped)
+            if animations.isEmpty {
+                windowWatch?.detach()
+                windowWatch = nil
+                stopDelegate = nil
+            }
+        }
+
+        /// While the view has keyframe animations: tells when its layer comes into a window.
+        private var windowWatch: WindowWatch?
+        /// The delegate of the last build's animations.
+        private var stopDelegate: AnimationsStopped?
+        /// Core Animation said that an animation of the last build stopped before its end. It says
+        /// so once, and also when the layer leaves its window with the animation still on it: an
+        /// animation taken off after that is not reported.
+        private var stoppedEarly = false
+        /// The Core Animation animations of the last build.
+        private var built: [KeyframeRunner.Built] = []
+        private var builtAt: CFTimeInterval = 0
+        /// Builds in a row whose animations were gone within 50 ms. From eight on, something takes
+        /// them off as they are added: the next build is a second later, until one stays.
+        private var lostAtOnce = 0
+
+        private func watchWindow(_ view: UIView) {
+            guard windowWatch == nil else { return }
+            let watch = WindowWatch()
+            watch.turn = { [weak self, weak view] cameIn in
+                guard let self, let view else { return }
+                self.windowTurn(view, cameIn: cameIn)
+            }
+            windowWatch = watch
+            watch.attach(to: view)
+        }
+
+        /// A layout pass in a window, after the view came into it or the animations were lost.
+        private func windowTurn(_ view: UIView, cameIn: Bool) {
+            guard !animations.isEmpty else { return }
+            if cameIn {
+                lostAtOnce = 0
+                // Back in a window after it left one: Core Animation reported the animations
+                // stopped then, and will not report their removal. A new build is reported again.
+                if stoppedEarly || KeyframeRunner.missing(built) { animationsDirty = true }
+            }
+            buildAnimations(view)
+        }
+
+        /// One of the view's keyframe animations stopped before its end. When it is no longer on
+        /// its layer and the runner did not take it off, someone else did (UIKit, from the views
+        /// of a list cell it reuses): they are built again, each where the engine's clock says.
+        func animationsStopped(_ view: UIView, from delegate: AnimationsStopped) {
+            // An animation of an earlier build: the runner took it off.
+            guard delegate === stopDelegate else { return }
+            stoppedEarly = true
+            guard !animationsDirty, !animations.isEmpty, KeyframeRunner.missing(built) else { return }
+            animationsDirty = true
+            // Outside a window they are built when the view comes into one.
+            guard let watch = windowWatch, watch.inWindow else { return }
+            lostAtOnce = CACurrentMediaTime() - builtAt < 0.05 ? lostAtOnce + 1 : 0
+            guard lostAtOnce >= 8 else { return watch.ask() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                MainActor.assumeIsolated { self?.windowWatch?.ask() }
+            }
         }
 
         /// The layer of a running transition of a label's `color`.
@@ -343,7 +411,10 @@ extension CssPaint {
             let records = inline.isEmpty ? records : records.filter { inline[$0.id] == nil }
             // A paint batch may change a base value the animations' implicit frames show, or the
             // layers they run on: they are built again after it.
-            if !animations.isEmpty { animationsDirty = true }
+            if !animations.isEmpty {
+                animationsDirty = true
+                lostAtOnce = 0
+            }
             defer { buildAnimations(view) }
             guard !announced.isEmpty else { return applyNow(records, to: view) }
             let specs = announced

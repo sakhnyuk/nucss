@@ -656,6 +656,10 @@ interface NativeLayer {
   /** Whether the path fills each corner of its bounds (top-left, top-right, bottom-right, bottom-left). */
   pathCorners?: boolean[]
   layers?: NativeLayer[]
+  /** iOS: the keys of the animations Core Animation plays on the layer now (absent: none). */
+  animations?: string[]
+  /** iOS: the values on screen at this moment, when the layer has animations (the presentation layer's). */
+  shown?: { opacity: number; transform: number[] }
   /** iOS: the layer object's address (the same after a change: the layer was kept). */
   address?: string
 }

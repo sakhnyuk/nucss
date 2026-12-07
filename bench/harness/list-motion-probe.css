@@ -1,0 +1,21 @@
+/* What list-motion.harness.tsx renders: views with `@keyframes` animations as the cells of NitroUI's `List`. */
+.lm-wrap { width: 300px; background-color: rgb(255, 255, 255); }
+/* A navigation stack fills it. */
+.lm-screen { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.lm-row { box-sizing: border-box; height: 40px; padding: 10px; }
+.lm-dot { width: 20px; height: 20px; background-color: rgb(255, 0, 0); }
+/* Never at rest: the opacity differs at any two moments a few frames apart. */
+.lm-pulse { animation: lm-pulse 600ms linear infinite alternate; }
+@keyframes lm-pulse {
+  from { opacity: 0.2; }
+  to { opacity: 1; }
+}
+/* One long run, to read the animation's clock from: 0 when it starts, 1 after 20 s. */
+.lm-run { animation: lm-run 20s linear both; }
+@keyframes lm-run {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* A long transition: from 1 to 0 in 20 s once the row gets `lm-faded`. */
+.lm-fade { opacity: 1; transition: opacity 20s linear; }
+.lm-faded { opacity: 0; }

@@ -111,7 +111,7 @@ extension CssPaint.KeyframeRunner {
         g.isRemovedOnCompletion = false
         let top = Float(max(UIScreen.main.maximumFramesPerSecond, 60))
         g.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, top), maximum: top, preferred: top)
-        layer.add(g, forKey: layersKey)
+        CssPaint.KeyframeRunner.attach(g, to: layer, key: layersKey)
     }
 
     /// The group's children being built, their times relative to its `begin` (layer time).

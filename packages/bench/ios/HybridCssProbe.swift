@@ -286,6 +286,14 @@ private func describe(layer l: CALayer, deep: Bool) -> [String: Any] {
     "masksToBounds": l.masksToBounds,
   ]
   if let name = l.name { out["name"] = name }
+  // What Core Animation plays on the layer now: the keys of its animations, and the values on screen at this moment
+  // (the presentation layer's).
+  if let keys = l.animationKeys(), !keys.isEmpty {
+    out["animations"] = keys.sorted()
+    if let shown = l.presentation() {
+      out["shown"] = ["opacity": Double(shown.opacity), "transform": matrix(shown.transform)]
+    }
+  }
   // Which layer object it is: the same address after a change means the layer was kept, not made again.
   out["address"] = String(describing: Unmanaged.passUnretained(l).toOpaque())
   if let p = l.shadowPath { out["shadowPathBounds"] = rect(p.boundingBoxOfPath) }
