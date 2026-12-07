@@ -45,8 +45,8 @@ internal class ShadowSlices private constructor(
   /** The shape in the bitmap's pixels; its straight edges are two blur margins and one pixel. */
   val shape: ShadowShape,
 ) {
-  /** ALPHA_8: one byte a pixel. */
-  val bytes: Int get() = sourceWidth * sourceHeight
+  /** ALPHA_8: one byte a pixel. A Long: a very large blur can exceed an Int before the budget rejects it. */
+  val bytes: Long get() = sourceWidth.toLong() * sourceHeight.toLong()
 
   /**
    * The cache's key: the same bitmap serves every box with this shape's corners, blur and sub-pixel

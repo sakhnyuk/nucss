@@ -23,10 +23,11 @@ import com.margelo.nitro.css.paint.ShadowSlices
 
 /** A nine-slice mask: an ALPHA_8 bitmap of one shadow shape, drawn in a color. */
 internal class ShadowMask(private val bitmap: Bitmap, private val slices: ShadowSlices) {
+  private val src = Rect()
+  private val dst = Rect()
+
   /** Draws the mask at the effect bounds' top-left corner `(left, top)`, in `paint`'s color. */
   fun draw(canvas: Canvas, left: Int, top: Int, paint: Paint) {
-    val src = Rect()
-    val dst = Rect()
     val sx = slices.sourceX
     val sy = slices.sourceY
     val dx = slices.destX
