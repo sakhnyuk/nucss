@@ -125,8 +125,8 @@ internal fun readMotion(bytes: ByteBuffer): ReadMotion {
         MotionKind.TRANSITION -> out.add(MotionRecord.Transition(transition(c)))
         MotionKind.CANCEL -> out.add(MotionRecord.Cancel(c.u16()))
         MotionKind.ANIMATIONS -> {
-          val count = c.u8()
-          val list = ArrayList<AnimationSpec>(count)
+          val count = c.u16()
+          val list = ArrayList<AnimationSpec>(minOf(count, c.remaining))
           repeat(count) { list.add(animation(c)) }
           out.add(MotionRecord.Animations(list))
         }
@@ -186,12 +186,12 @@ private fun animation(c: ByteCursor): AnimationSpec {
   val paused = c.u8() != 0
   val elapsed = c.f32()
   val easing = curve(c)
-  val trackCount = c.u8()
-  val tracks = ArrayList<TrackSpec>(trackCount)
+  val trackCount = c.u16()
+  val tracks = ArrayList<TrackSpec>(minOf(trackCount, c.remaining))
   repeat(trackCount) {
     val style = c.u16()
-    val frameCount = c.u8()
-    val frames = ArrayList<KeyframeSpec>(frameCount)
+    val frameCount = c.u16()
+    val frames = ArrayList<KeyframeSpec>(minOf(frameCount, c.remaining))
     repeat(frameCount) {
       val offset = c.f32()
       val frameCurve = curve(c)

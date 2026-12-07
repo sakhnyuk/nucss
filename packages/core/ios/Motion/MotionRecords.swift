@@ -102,7 +102,7 @@ extension CssPaint {
                 case 2: out.append(.cancel(try c.u16()))
                 case 3:
                     var list: [AnimationSpec] = []
-                    for _ in 0..<Int(try c.u8()) { list.append(try animation(&c)) }
+                    for _ in 0..<Int(try c.u16()) { list.append(try animation(&c)) }
                     out.append(.animations(list))
                 default: break
                 }
@@ -152,10 +152,10 @@ extension CssPaint {
         let elapsed = try c.f32()
         let curve = try curve(&c)
         var tracks: [TrackSpec] = []
-        for _ in 0..<Int(try c.u8()) {
+        for _ in 0..<Int(try c.u16()) {
             let style = try c.u16()
             var frames: [KeyframeSpec] = []
-            for _ in 0..<Int(try c.u8()) {
+            for _ in 0..<Int(try c.u16()) {
                 let offset = try c.f32()
                 let curve = try self.curve(&c)
                 let value: StyleValue? = try c.u8() != 0 ? try StyleValueReader.styleValue(&c) : nil

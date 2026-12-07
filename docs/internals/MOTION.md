@@ -65,20 +65,21 @@ record    = kind:u8 length:u32 payload[length]
 
 1 Transition  style:u16 duration:f32 delay:f32 easing flags:u8 [from:StyleValue] [n:u8 velocity:f32 × n]
 2 Cancel      style:u16
-3 Animations  count:u8 animation × count
+3 Animations  count:u16 animation × count
 
 animation = id:u32 name:(len:u16 utf8) duration:f32 delay:f32 iterations:f32 direction:u8 fill:u8 paused:u8
-            elapsed:f32 easing tracks:u8 track × tracks
-track     = style:u16 frames:u8 frame × frames
+            elapsed:f32 easing tracks:u16 track × tracks
+track     = style:u16 frames:u16 frame × frames
 frame     = offset:f32 easing has_value:u8 [value:StyleValue]
 easing    = 0 x1:f32 y1:f32 x2:f32 y2:f32            cubic-bezier (the keywords too; linear is 0 0 1 1)
           | 1 count:u16 position:u8                  steps()
-          | 2 n:u8 (input:f32 output:f32) × n        linear()
+          | 2 n:u8 (input:f32 output:f32) × n        linear() (at most 64 points)
           | 3 stiffness:f32 damping:f32 settle:f32   a spring of mass 1, settle in ms
 ```
 
 Times are in ms and relative. `style` is a `css_schema::StyleProp` code, and a value is written by css-paint's
-`write_style_value`.
+`write_style_value`. `linear()` points (`n:u8`, at most 64) and transition start velocities (`n:u8`, at most 3
+components) fit in a byte; `animations`, `tracks`, and `frames` use `u16`.
 
 - **Transition.** The paint record of `style` in the batch that follows animates to its new value over `duration`
   after `delay`. A negative delay starts it that far in. It starts from the value on screen, or from `from` when

@@ -13,18 +13,21 @@
 //! |---|---|
 //! | 1 `Transition` | `style:u16 duration:f32 delay:f32 easing flags:u8 [from:StyleValue] [n:u8 velocity:f32 × n]` |
 //! | 2 `Cancel` | `style:u16` |
-//! | 3 `Animations` | `count:u8 animation × count` |
+//! | 3 `Animations` | `count:u16 animation × count` |
 //!
 //! ```text
 //! animation = id:u32 name:(len:u16 utf8) duration:f32 delay:f32 iterations:f32 direction:u8
-//!             fill:u8 paused:u8 elapsed:f32 easing tracks:u8 track × tracks
-//! track     = style:u16 frames:u8 frame × frames
+//!             fill:u8 paused:u8 elapsed:f32 easing tracks:u16 track × tracks
+//! track     = style:u16 frames:u16 frame × frames
 //! frame     = offset:f32 easing has_value:u8 [value:StyleValue]
 //! easing    = 0 x1:f32 y1:f32 x2:f32 y2:f32            cubic-bezier (the keywords too)
 //!           | 1 count:u16 position:u8                  steps()
-//!           | 2 n:u8 (input:f32 output:f32) × n        linear()
+//!           | 2 n:u8 (input:f32 output:f32) × n        linear() (at most 64 points)
 //!           | 3 stiffness:f32 damping:f32 settle:f32   a spring of mass 1; settle in ms
 //! ```
+//!
+//! `points` (`u8`, at most 64 from `linear()` or sampled springs) and `velocity` (`u8`, at most 3
+//! components) fit cleanly in one byte. `animations`, `tracks`, and `frames` use `u16`.
 //!
 //! Times are in ms and relative: nothing absolute crosses the boundary. `style` is a
 //! `css_schema::StyleProp` code; a value is css-paint's `write_style_value`.
@@ -233,11 +236,15 @@ fn write_payload(out: &mut Vec<u8>, r: &Record) -> u8 {
             kind::CANCEL
         }
         Record::Animations(list) => {
-            let n = list.len().min(usize::from(u8::MAX));
-            put_u8(out, n as u8);
+            let n = list.len().min(usize::from(u16::MAX));
+            put_u16(out, n as u16);
             for a in &list[..n] {
                 put_u32(out, a.id);
-                let name = &a.name.as_bytes()[..a.name.len().min(usize::from(u16::MAX))];
+                let mut name_len = a.name.len().min(usize::from(u16::MAX));
+                while !a.name.is_char_boundary(name_len) {
+                    name_len -= 1;
+                }
+                let name = &a.name.as_bytes()[..name_len];
                 put_u16(out, name.len() as u16);
                 out.extend_from_slice(name);
                 put_f32(out, a.duration);
@@ -248,12 +255,12 @@ fn write_payload(out: &mut Vec<u8>, r: &Record) -> u8 {
                 put_u8(out, u8::from(a.paused));
                 put_f32(out, a.elapsed);
                 write_curve(out, &a.curve);
-                let tracks = a.tracks.len().min(usize::from(u8::MAX));
-                put_u8(out, tracks as u8);
+                let tracks = a.tracks.len().min(usize::from(u16::MAX));
+                put_u16(out, tracks as u16);
                 for t in &a.tracks[..tracks] {
                     put_u16(out, t.style.code());
-                    let frames = t.frames.len().min(usize::from(u8::MAX));
-                    put_u8(out, frames as u8);
+                    let frames = t.frames.len().min(usize::from(u16::MAX));
+                    put_u16(out, frames as u16);
                     for f in &t.frames[..frames] {
                         put_f32(out, f.offset);
                         write_curve(out, &f.curve);
@@ -428,7 +435,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Record>, DecodeError> {
             kind::CANCEL => out.push(Record::Cancel(StyleProp::from_code(c.u16()?))),
             kind::ANIMATIONS => {
                 let mut list = Vec::new();
-                for _ in 0..c.u8()? {
+                for _ in 0..c.u16()? {
                     let id = c.u32()?;
                     let name_len = usize::from(c.u16()?);
                     let name = String::from_utf8_lossy(c.take(name_len)?).into_owned();
@@ -441,10 +448,10 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Record>, DecodeError> {
                     let elapsed = c.f32()?;
                     let curve = c.curve()?;
                     let mut tracks = Vec::new();
-                    for _ in 0..c.u8()? {
+                    for _ in 0..c.u16()? {
                         let style = StyleProp::from_code(c.u16()?);
                         let mut frames = Vec::new();
-                        for _ in 0..c.u8()? {
+                        for _ in 0..c.u16()? {
                             let offset = c.f32()?;
                             let curve = c.curve()?;
                             let value = if c.u8()? != 0 { Some(c.value()?) } else { None };
@@ -614,5 +621,86 @@ mod tests {
         short.extend_from_slice(&1u32.to_le_bytes());
         short.push(0);
         assert_eq!(decode(&short), Err(DecodeError::Truncated(5)));
+    }
+
+    #[test]
+    fn long_utf8_animation_name_truncates_on_char_boundary() {
+        let base_anim = |name: String| Animation {
+            id: 1,
+            name,
+            duration: 100.0,
+            delay: 0.0,
+            iterations: 1.0,
+            direction: AnimationDirection::Normal,
+            fill: FillMode::None,
+            paused: false,
+            elapsed: 0.0,
+            curve: Curve::EASE,
+            tracks: Vec::new(),
+        };
+        // 40,000 two-byte UTF-8 chars (80,000 bytes): `u16::MAX` (65,535) falls mid-character,
+        // so truncation must step back to 65,534 bytes (32,767 complete `'é'` chars).
+        let long_name = "é".repeat(40_000);
+        let bytes = encode(&[Record::Animations(vec![base_anim(long_name)])]);
+        // Inspect the raw name bytes in the wire payload directly to verify strict UTF-8.
+        let name_len = u16::from_le_bytes([bytes[11], bytes[12]]) as usize;
+        assert_eq!(name_len, 65_534);
+        assert!(std::str::from_utf8(&bytes[13..13 + name_len]).is_ok());
+
+        let decoded = decode(&bytes).unwrap();
+        let Record::Animations(list) = &decoded[0] else {
+            panic!("expected animations");
+        };
+        assert!(!list[0].name.contains('\u{FFFD}'));
+        assert!(list[0].name.len() <= usize::from(u16::MAX));
+        assert_eq!(list[0].name, "é".repeat(32_767));
+
+        // Short UTF-8 names round-trip unchanged.
+        let short = "поворот-é".to_owned();
+        let bytes = encode(&[Record::Animations(vec![base_anim(short.clone())])]);
+        let Record::Animations(list) = &decode(&bytes).unwrap()[0] else {
+            panic!("expected animations");
+        };
+        assert_eq!(list[0].name, short);
+    }
+
+    #[test]
+    fn u16_counters_round_trip_beyond_255() {
+        let frames: Vec<Frame> = (0..300)
+            .map(|i| Frame {
+                offset: i as f32 / 299.0,
+                curve: Curve::EASE,
+                value: Some(StyleValue::Number(i as f32 / 300.0)),
+            })
+            .collect();
+        let tracks: Vec<Track> = (0..270)
+            .map(|i| Track {
+                style: StyleProp::Opacity,
+                frames: if i == 0 {
+                    frames.clone()
+                } else {
+                    vec![frames[0].clone()]
+                },
+            })
+            .collect();
+        let animations: Vec<Animation> = (0..260)
+            .map(|i| Animation {
+                id: i + 1,
+                name: format!("a{i}"),
+                duration: 100.0,
+                delay: 0.0,
+                iterations: 1.0,
+                direction: AnimationDirection::Normal,
+                fill: FillMode::None,
+                paused: false,
+                elapsed: 0.0,
+                curve: Curve::EASE,
+                tracks: if i == 0 { tracks.clone() } else { Vec::new() },
+            })
+            .collect();
+        let records = vec![Record::Animations(animations)];
+        let bytes = encode(&records);
+        let decoded = decode(&bytes).unwrap();
+        assert_eq!(decoded, records);
     }
 }
