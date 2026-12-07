@@ -309,7 +309,7 @@ internal class BoxStyle {
     }
     val d = view.resources.displayMetrics.density
     val g = Geometry(view.width / d.toDouble(), view.height / d.toDouble(), widths.toList(), shownRadii.toList())
-    group.childClip = AndroidPathSink.path(BoxPaths.inner(g, squircle), d)
+    group.childClip = AndroidPathSink.path(BoxPaths.innerShape(g, squircle), d)
     clipping = group
   }
 

@@ -358,6 +358,20 @@ it('repeating gradients of many thin periods draw each one, as Chrome: 120 ticks
   expect(results).toEqual(cases.map(([name, , , chrome]) => [name, chrome.map(() => true)]))
 })
 
+it('a repeating conic gradient that interpolates in Oklab draws every thin band in its own color, as Chrome: 120 ticks of 1deg around, colors in oklch() (pixels)', async () => {
+  let ticks: unknown
+  await render(<View className="np-rep-ticks-oklab" ref={(r: unknown) => { ticks = r }} />)
+  await waitFor(() => expect(ticks).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158, the same CSS (conformance/css/paint-chrome.ts gradients/repeating-many-ticks-oklab): the points of
+  // the sRGB ticks above, inside a tick (red) and between two (white).
+  const points: [number, number][] = [[181.5, 10.5], [185.5, 10.5], [242.5, 21.5], [246.5, 23.5], [323.5, 88.5], [325.5, 92.5], [349.5, 190.5], [349.5, 194.5], [305.5, 294.5], [302.5, 298.5], [196.5, 349.5], [191.5, 349.5], [86.5, 321.5], [82.5, 319.5], [13.5, 213.5], [12.5, 209.5], [29.5, 101.5], [31.5, 97.5], [120.5, 20.5], [124.5, 19.5], [172.5, 10.5], [177.5, 10.5]]
+  const chrome = [0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff, 0xffff0000, 0xffffffff]
+  const got = points.map(([x, y]) => probe.sample(ticks as never, x, y) >>> 0)
+  console.log(`many periods ticks-oklab ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+  expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+})
+
 it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
   let one: unknown
   let sides: unknown

@@ -40,6 +40,23 @@ internal sealed class PathOp {
   data object Close : PathOp()
 }
 
+/**
+ * An edge of a box as the painter hands it to the platform: a rounded rectangle, which the platform knows the shape
+ * of, or an outline it can only take as a path.
+ */
+internal sealed class BoxShape {
+  /** A rectangle with elliptical corners; `radii`: top-left, top-right, bottom-right, bottom-left. */
+  data class RoundRect(val rect: Rect, val radii: List<CornerRadius>) : BoxShape()
+
+  class Outline(val path: BoxPath) : BoxShape()
+
+  val isEmpty: Boolean
+    get() = when (this) {
+      is RoundRect -> !(rect.width > 0 && rect.height > 0)
+      is Outline -> path.isEmpty
+    }
+}
+
 /** What draws a [BoxPath]: an `android.graphics.Path` on Android, a recorder in the tests. */
 internal interface PathSink {
   fun moveTo(x: Double, y: Double)
@@ -360,8 +377,24 @@ internal object BoxPaths {
     return p
   }
 
+  /**
+   * The rectangle of [rect] as the shape the platform takes: a rounded rectangle when its corners are CSS's quarter
+   * ellipses (square ones too), an outline for continuous corners (`squircle`) and for an empty rectangle.
+   */
+  fun shape(x: Double, y: Double, w: Double, h: Double, r: List<CornerRadius>, continuous: Boolean): BoxShape =
+    if (continuous || !(w > 0 && h > 0)) BoxShape.Outline(rect(x, y, w, h, r, continuous)) else BoxShape.RoundRect(Rect(x, y, w, h), r)
+
   /** The outer edge of a box. */
   fun outer(g: BoxGeometry, continuous: Boolean): BoxPath = rect(0.0, 0.0, g.width, g.height, g.radii, continuous)
+
+  /** The outer edge as a shape. */
+  fun outerShape(g: BoxGeometry, continuous: Boolean): BoxShape = shape(0.0, 0.0, g.width, g.height, g.radii, continuous)
+
+  /** The inner edge of the border (the padding edge) as a shape. */
+  fun innerShape(g: BoxGeometry, continuous: Boolean): BoxShape {
+    val i = g.inner
+    return shape(i.x, i.y, i.width, i.height, g.innerRadii, continuous)
+  }
 
   /** The inner edge of its border (the padding edge). */
   fun inner(g: BoxGeometry, continuous: Boolean): BoxPath {

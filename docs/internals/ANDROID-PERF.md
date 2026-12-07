@@ -1,10 +1,13 @@
-# Android: what a mount costs
+# Android: what a mount and a frame cost
 
 How long the cards bench takes on Android devices with nucss's classes and with NitroUI's `layout` prop, where the
-time of a mount goes, and what keeps the two paths close. For contributors who work on the Android host.
+time of a mount goes, what a moving shadow costs, and what keeps the two paths close. For contributors who work on
+the Android host.
 
 In short: mounting 1000 cards takes about the same time both ways, 1.3 s on a low-end phone. Most of it is
-NitroUI's view creation. nucss's own share is the painter, and the engine is 1–2 % of the samples.
+NitroUI's view creation. nucss's own share is the painter, and the engine is 1–2 % of the samples. An outer
+`box-shadow` is blurred once and cached, so a scrolling Dashboard takes 12 ms a frame instead of 65; a
+`drop-shadow()` over an animating subtree still blurs it at every frame.
 
 ## How to measure
 
@@ -66,6 +69,41 @@ profile is of a build at NitroUI `15814d51d052`, whose untraced mounts were 1235
   prop four times ([TAFFY-PERF.md](TAFFY-PERF.md)).
 - **The engine's trace sections look long** (`solve`, `frame delivery`) only because they include the host's
   callbacks: NitroUI's text measure and its frame application.
+
+## A moving shadow
+
+An outer `box-shadow` is blurred once into a mask and cached ([Android.md](ANDROID.md)); a `filter: drop-shadow()` is
+a render effect on the view and is blurred again whenever the view changes.
+
+Measured on the phone (Galaxy A23 5G, Android 14), NitroUI `2d2f0b0d660b`, before and after the cache at nucss
+`df785c76`:
+
+| Scenario | Before | After |
+|---|---|---|
+| Dashboard, a scroll | 568 frames, 65 ms | 1,539 frames, 12 ms, 7 janky |
+| Wallet, card transitions | 147 frames | 259 frames, 7 % janky |
+| Boarding pass, at rest | 41 frames a second | 110 frames a second, 2 janky |
+
+The Wallet's scroll is smooth, and its card transitions are 7 % janky after the materials below. The pass was the
+worst: its `filter: drop-shadow()` and `mask-image` sat over a subtree
+whose arm never stops, and Android ran the blur and the mask at every frame. The showcase's pass now draws a
+`box-shadow` (which is cached) and leaves out the ticket's notches, which were the mask: 41 → 110 frames a second,
+a pass switch 422 → 969 frames, opening a pass 321 → 737. Chrome 158 on the same phone draws the old CSS at 53.1
+frames a second (56.5 without one 718 ms stall), so the CSS and the phone were not the limit.
+
+On the tablet (Lenovo TB321FU, Android 16) the cache draws 1,330 frames for the Dashboard's scroll, 10 ms at the
+median, and 159 for the Wallet's transitions.
+
+A screen that keeps a `drop-shadow()` over an animation still pays for it at every frame, and so does a
+`mask-image` around one. The engine's fix is after 0.1.0 ([roadmap](../../ROADMAP.md)).
+
+## The Wallet's materials
+
+The cards' repeating textures — the titanium's fan (720 bands of a `repeating-conic-gradient`), the weave's two
+hatchings and the guilloche's two rings, blended with `soft-light` — are drawn again at every frame. The showcase
+now draws one gradient a material: the Wallet's scroll went from 861 frames (43 % over 16 ms) to 1,312 (2.0 %), and
+its card transitions from 171 (47 %) to 259 (7.3 %). A repeating gradient drawn once is
+[on the roadmap](../../ROADMAP.md).
 
 ## Reading a trace
 

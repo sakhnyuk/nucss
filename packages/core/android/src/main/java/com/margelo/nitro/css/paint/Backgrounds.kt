@@ -243,7 +243,54 @@ internal sealed class GradientPlan {
    * no tile mode): the ramp over one turn (positions 0…1), every period of it. The painter fills a wedge per run of
    * one color, and a color change in steps of half a degree at most (the Swift's `DrawnGradient`).
    */
-  class Wedges(val cx: Double, val cy: Double, val fromDegrees: Double, val ramp: GradientRamp.Ramp) : GradientPlan()
+  class Wedges(val cx: Double, val cy: Double, val fromDegrees: Double, val ramp: GradientRamp.Ramp) : GradientPlan() {
+    /** One color over `from…to` of the turn (shares of it, 0…1). */
+    data class Run(val from: Double, val to: Double, val color: Int)
+
+    /**
+     * The runs the painter fills, in order around the turn: one run per stretch of one color, and a color change in
+     * steps of half a degree at most (the colors between as the shader interpolates them: straight sRGB). Ramp
+     * segments and steps that come out the same color side by side are one run: a ramp densified for a color space
+     * has `GradientRamp.SEGMENTS` segments where its two stops are one color.
+     */
+    fun runs(): List<Run> {
+      val r = ramp
+      val out = ArrayList<Run>()
+      fun add(from: Double, to: Double, color: Int) {
+        val last = out.lastOrNull()
+        if (last != null && last.color == color) out[out.size - 1] = Run(last.from, to, color) else out.add(Run(from, to, color))
+      }
+      if (r.size == 1) add(0.0, 1.0, r.colors[0])
+      for (k in 1 until r.size) {
+        val a = r.positions[k - 1]
+        val span = r.positions[k] - a
+        if (!(span > 1e-12)) continue
+        val ca = r.colors[k - 1]
+        val cz = r.colors[k]
+        if (ca == cz) {
+          add(a, a + span, ca)
+          continue
+        }
+        val steps = max(ceil(span * 720).toInt(), 1)
+        for (i in 0 until steps) {
+          val t = (i + 0.5) / steps
+          add(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t))
+        }
+      }
+      return out
+    }
+
+    /** The color a share `t` of the way from `a` to `b`, by channel of straight ARGB. */
+    private fun mixArgb(a: Int, b: Int, t: Double): Int {
+      var out = 0
+      for (shift in intArrayOf(24, 16, 8, 0)) {
+        val ca = (a ushr shift) and 0xFF
+        val cb = (b ushr shift) and 0xFF
+        out = out or ((ca + (cb - ca) * t).roundToInt().coerceIn(0, 255) shl shift)
+      }
+      return out
+    }
+  }
 
   companion object {
     /** The plan of `layer`'s gradient for a tile `w` × `h`, its stops resolved (`stops`). */
@@ -362,6 +409,12 @@ internal class LayerBoxes(
   fun path(clip: Int): BoxPath {
     val (r, radii) = box(clip)
     return BoxPaths.rect(r.x, r.y, r.width, r.height, radii, continuous)
+  }
+
+  /** The box of a `CssLayerClip` code as the shape a layer is clipped to. */
+  fun shape(clip: Int): BoxShape {
+    val (r, radii) = box(clip)
+    return BoxPaths.shape(r.x, r.y, r.width, r.height, radii, continuous)
   }
 }
 

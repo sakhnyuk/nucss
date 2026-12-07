@@ -6,13 +6,17 @@
 //
 // - A path is a `BoxPath` of the platform-independent painter (dp) replayed into an
 //   `android.graphics.Path` times the density.
-// - A shadow is its shape filled in its color and blurred: on Android 12 (API 31) and later in a
-//   `RenderNode` with a blur `RenderEffect` (decal edges), as NitroUI's own `BoxShadowRenderer` draws
-//   box shadows; before that with a `BlurMaskFilter` on the paint (hardware-accelerated since API 28).
-//   CSS's blur radius is twice the Gaussian's deviation; Android's blur radius is converted to a
-//   deviation as Skia does (`0.57735 r + 0.5`), so the radius passed is `(σ − 0.5) / 0.57735`, as
-//   NitroUI's `androidBlurRadius`. SHORTCUT: on a hardware canvas before API 28 the mask filter is
-//   ignored by the platform: the shadow is drawn sharp (reported once).
+// - A shadow is its shape and blur drawn in its color. An outer shadow is a nine-slice alpha mask
+//   (ShadowMasks.kt, paint/ShadowSlices.kt): the shape's corners and the margins of its straight
+//   edges, blurred once into a bitmap and kept in a byte-budgeted cache, so a box that moves or
+//   changes size does not blur again. An inset shadow, a continuous corner and a mask larger than the
+//   cache keep the path: on Android 12 (API 31) and later in a `RenderNode` with a blur `RenderEffect`
+//   (decal edges), as NitroUI's own `BoxShadowRenderer` draws box shadows; before that with a
+//   `BlurMaskFilter` on the paint (hardware-accelerated since API 28). CSS's blur radius is twice the
+//   Gaussian's deviation; Android's blur radius is converted to a deviation as Skia does (`0.57735 r
+//   + 0.5`), so the radius passed is `(σ − 0.5) / 0.57735`, as NitroUI's `androidBlurRadius`.
+//   SHORTCUT: on a hardware canvas before API 28 the mask filter is ignored by the platform: a shadow
+//   that keeps its path is drawn sharp (reported once).
 // - A gradient tile is a shader (`LinearGradient`, `RadialGradient` scaled to its ellipse,
 //   `SweepGradient` turned to CSS's start angle) over a rectangle, drawn once per tile instance
 //   (the Swift's replicator layers); at most `TileRun.TILE_LIMIT` instances per layer.
@@ -49,6 +53,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import com.margelo.nitro.css.paint.BorderPiece
 import com.margelo.nitro.css.paint.BoxPath
+import com.margelo.nitro.css.paint.BoxShape
 import com.margelo.nitro.css.paint.GradientPlan
 import com.margelo.nitro.css.paint.GradientRamp
 import com.margelo.nitro.css.paint.CssBlendMode
@@ -62,10 +67,11 @@ import com.margelo.nitro.css.paint.LayerImage
 import com.margelo.nitro.css.paint.TileRun
 import com.margelo.nitro.css.paint.PathSink
 import com.margelo.nitro.css.paint.PiecePaint
+import com.margelo.nitro.css.paint.SHADOW_MASK_BYTES
+import com.margelo.nitro.css.paint.ShadowShape
+import com.margelo.nitro.css.paint.ShadowSlices
 import kotlin.math.ceil
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /** Replays [BoxPath]s into an Android path, times a scale (dp to pixels). */
 internal class AndroidPathSink(private val path: Path) : PathSink {
@@ -88,6 +94,33 @@ internal class AndroidPathSink(private val path: Path) : PathSink {
     }
 
     fun path(p: BoxPath, scale: Float, fillType: Path.FillType = Path.FillType.WINDING): Path = fill(Path(), p, scale, fillType)
+
+    /**
+     * `shape` in pixels into `into` (rewound first). A rounded rectangle is added as the platform's own
+     * (`addRoundRect`): Skia then knows the path is one, and clips to it and fills it as a rounded rectangle. A
+     * clip to any other path is a mask it rasterizes and uploads for every draw under the clip, at every frame.
+     */
+    fun fill(into: Path, shape: BoxShape, scale: Float): Path =
+      when (shape) {
+        is BoxShape.Outline -> fill(into, shape.path, scale)
+        is BoxShape.RoundRect -> {
+          into.rewind()
+          into.fillType = Path.FillType.WINDING
+          val r = shape.rect
+          val radii = FloatArray(8)
+          for (corner in 0 until 4) {
+            radii[2 * corner] = (shape.radii[corner].x * scale).toFloat()
+            radii[2 * corner + 1] = (shape.radii[corner].y * scale).toFloat()
+          }
+          into.addRoundRect(
+            (r.x * scale).toFloat(), (r.y * scale).toFloat(), ((r.x + r.width) * scale).toFloat(), ((r.y + r.height) * scale).toFloat(),
+            radii, Path.Direction.CW,
+          )
+          into
+        }
+      }
+
+    fun path(shape: BoxShape, scale: Float): Path = fill(Path(), shape, scale)
   }
 }
 
@@ -119,24 +152,41 @@ internal class PieceDraw(piece: BorderPiece, scale: Float) {
 }
 
 /**
- * One `box-shadow`: its shape (pixels) filled in its color, blurred by `sigma` (pixels). `limit`
- * bounds what is ever shown of it (an inset shadow's padding box; the frame around its hole reaches
- * far outside), else the shape's own bounds.
+ * One `box-shadow`: its shape and blur, drawn in its color. An outer shadow is a nine-slice mask
+ * (ShadowMasks.kt) made once per shape and blur: the bitmap is the shape's corners and the margins
+ * of its straight edges, so a box that changes size reuses it. A continuous corner, an inset shadow
+ * and a mask larger than the cache's budget keep the path: on Android 12 (API 31) and later in a
+ * `RenderNode` with a blur `RenderEffect` (decal edges), before that with a `BlurMaskFilter` on the
+ * paint. `limit` bounds what is ever shown of it (an inset shadow's padding box; the frame around its
+ * hole reaches far outside), else the shape's own bounds.
  */
-internal class ShadowDraw(private val path: Path, color: Int, private val sigma: Float, limit: RectF?) {
+internal class ShadowDraw(
+  private val path: Path,
+  color: Int,
+  private val sigma: Float,
+  limit: RectF?,
+  /** The outer shape for the mask; `null` for an inset shadow. */
+  private val shape: ShadowShape? = null,
+) {
   private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
   /** The blurred shape's bounds: the shape (or the limit) grown by 4σ, as NitroUI's renderer. */
   private val effectBounds = RectF()
+  /** `effectBounds` rounded out: the mask's destination. */
+  private val pixels = Rect()
   /** A `RenderNode` (API 31), recorded at the first hardware draw. */
   private var node: Any? = null
   private var masked = false
+  private var mask: ShadowMask? = null
+  private var maskResolved = false
 
   init {
     paint.color = color
     paint.style = Paint.Style.FILL
+    paint.isFilterBitmap = true
     if (limit != null) effectBounds.set(limit) else path.computeBounds(effectBounds, true)
     val margin = ceil(4f * sigma)
     effectBounds.inset(-margin, -margin)
+    effectBounds.roundOut(pixels)
   }
 
   /** Android's blur radius for the deviation `sigma` (Skia: σ = 0.57735 r + 0.5). */
@@ -145,6 +195,11 @@ internal class ShadowDraw(private val path: Path, color: Int, private val sigma:
   fun draw(canvas: Canvas) {
     if (radius <= 0f) {
       canvas.drawPath(path, paint)
+      return
+    }
+    val m = resolveMask()
+    if (m != null) {
+      m.draw(canvas, pixels.left, pixels.top, paint)
       return
     }
     if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
@@ -159,6 +214,18 @@ internal class ShadowDraw(private val path: Path, color: Int, private val sigma:
       CssPaint.report("box-shadow blur needs Android 9 (API 28) on a hardware canvas: drawn sharp")
     }
     canvas.drawPath(path, paint)
+  }
+
+  /** The nine-slice mask, made once; `null` when this shadow keeps its path. */
+  private fun resolveMask(): ShadowMask? {
+    if (maskResolved) return mask
+    maskResolved = true
+    val s = shape ?: return null
+    val margin = ceil(4f * sigma).toInt() + 2
+    val slices = ShadowSlices.of(s, pixels.left, pixels.top, pixels.right, pixels.bottom, margin) ?: return null
+    if (slices.bytes > SHADOW_MASK_BYTES) return null
+    mask = ShadowMask(ShadowMaskCache.get(slices.key(radius), slices), slices)
+    return mask
   }
 
   @RequiresApi(31)
@@ -345,7 +412,7 @@ internal class LayerDraw(
           }
         }
         val (area, radii) = boxes.box(layer.clip)
-        val clipPath = if (radii.all { it.isZero }) null else AndroidPathSink.path(boxes.path(layer.clip), d)
+        val clipPath = if (radii.all { it.isZero }) null else AndroidPathSink.path(boxes.shape(layer.clip), d)
         val clipRect = RectF((area.x * d).toFloat(), (area.y * d).toFloat(), ((area.x + area.width) * d).toFloat(), ((area.y + area.height) * d).toFloat())
         val stops = if (luminance) layerStops[i].map { GradientRamp.luminance(it) } else layerStops[i]
         val plan = GradientPlan.make(layer, stops, t.width.toDouble(), t.height.toDouble())
@@ -389,35 +456,15 @@ internal class LayerDraw(
 
     /**
      * The wedges of a repeating conic gradient over a tile of `w` × `h` pixels at `s` pixels per dp: a wedge per run
-     * of one color, a color change in steps of half a degree at most (the colors between as the shader interpolates
-     * them: straight sRGB). A wedge reaches past the corners, and over the start of the next one when that one is
-     * opaque, so no seam shows between them.
+     * of the plan (`GradientPlan.Wedges.runs`). A wedge reaches past the corners, and over the start of the next one
+     * when that one is opaque, so no seam shows between them.
      */
     fun wedgesOf(plan: GradientPlan.Wedges, s: Float, w: Float, h: Float): List<Pair<Path, Int>> {
       val cx = (plan.cx * s).toFloat()
       val cy = (plan.cy * s).toFloat()
       val reach = listOf(0f to 0f, w to 0f, w to h, 0f to h).maxOf { hypot(it.first - cx, it.second - cy) } + 1f
       val oval = RectF(cx - reach, cy - reach, cx + reach, cy + reach)
-      val r = plan.ramp
-      // The runs, as [from, to) shares of a turn with a color.
-      val runs = ArrayList<Triple<Double, Double, Int>>()
-      if (r.size == 1) runs.add(Triple(0.0, 1.0, r.colors[0]))
-      for (k in 1 until r.size) {
-        val a = r.positions[k - 1]
-        val span = r.positions[k] - a
-        if (!(span > 1e-12)) continue
-        val ca = r.colors[k - 1]
-        val cz = r.colors[k]
-        if (ca == cz) {
-          runs.add(Triple(a, a + span, ca))
-          continue
-        }
-        val steps = max(ceil(span * 720).toInt(), 1)
-        for (i in 0 until steps) {
-          val t = (i + 0.5) / steps
-          runs.add(Triple(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t)))
-        }
-      }
+      val runs = plan.runs()
       // Up, clockwise: Android's arcs start at 3 o'clock and turn clockwise on the screen.
       fun angle(p: Double) = (plan.fromDegrees - 90 + 360 * p).toFloat()
       val overlap = 0.1 / 360
@@ -425,7 +472,7 @@ internal class LayerDraw(
       for ((k, run) in runs.withIndex()) {
         val (p0, p1, color) = run
         val next = runs.getOrNull(k + 1)
-        val end = if (next != null && (next.third ushr 24) == 0xFF) p1 + overlap else p1
+        val end = if (next != null && (next.color ushr 24) == 0xFF) p1 + overlap else p1
         val path = Path()
         path.moveTo(cx, cy)
         // An arc of a whole turn or more is taken modulo 360 degrees: in halves.
@@ -434,17 +481,6 @@ internal class LayerDraw(
         path.arcTo(oval, angle(mid), angle(end) - angle(mid), false)
         path.close()
         out.add(path to color)
-      }
-      return out
-    }
-
-    /** The color a share `t` of the way from `a` to `b`, by channel of straight ARGB. */
-    private fun mixArgb(a: Int, b: Int, t: Double): Int {
-      var out = 0
-      for (shift in intArrayOf(24, 16, 8, 0)) {
-        val ca = (a ushr shift) and 0xFF
-        val cb = (b ushr shift) and 0xFF
-        out = out or ((ca + (cb - ca) * t).roundToInt().coerceIn(0, 255) shl shift)
       }
       return out
     }

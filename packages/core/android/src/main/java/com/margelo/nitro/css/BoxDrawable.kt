@@ -187,8 +187,8 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
     val c = s.continuous
     hasBox = w > 0 && h > 0
     hasRadii = g.radii.any { !it.isZero }
-    AndroidPathSink.fill(outerPath, BoxPaths.outer(g, c), d)
-    val inner = BoxPaths.inner(g, c)
+    AndroidPathSink.fill(outerPath, BoxPaths.outerShape(g, c), d)
+    val inner = BoxPaths.innerShape(g, c)
     AndroidPathSink.fill(innerPath, inner, d)
     hasInner = !inner.isEmpty
     innerPath.computeBounds(innerBounds, true)
@@ -202,7 +202,13 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
       if (path.isEmpty) continue
       // CSS's blur radius is twice the deviation.
       val sigma = max(shadow.blur, 0f) * d / 2
-      val draw = ShadowDraw(path, s.shadowColors[i], sigma, if (shadow.inset) innerBounds else null)
+      val draw = ShadowDraw(
+        path,
+        s.shadowColors[i],
+        sigma,
+        if (shadow.inset) innerBounds else null,
+        if (shadow.inset) null else ShadowPaths.shape(g, shadow, c, d.toDouble()),
+      )
       if (shadow.inset) innerShadows.add(draw) else outerShadows.add(draw)
     }
 

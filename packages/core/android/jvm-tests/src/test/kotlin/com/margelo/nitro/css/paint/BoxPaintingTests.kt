@@ -72,6 +72,26 @@ private fun filled(p: BoxPath): (Int, Int) -> Boolean = { x, y -> winding(p, x +
 
 private fun contains(p: BoxPath, x: Double, y: Double) = winding(p, x, y) != 0
 
+/** Whether a point is inside a rounded rectangle: inside the rectangle and not outside a corner's quarter ellipse. */
+private fun inRoundRect(s: BoxShape.RoundRect, x: Double, y: Double): Boolean {
+  val r = s.rect
+  if (x < r.x || y < r.y || x > r.x + r.width || y > r.y + r.height) return false
+  // Each corner's center, by its radii: top-left, top-right, bottom-right, bottom-left.
+  val centers = listOf(
+    Triple(r.x + s.radii[0].x, r.y + s.radii[0].y, -1 to -1), Triple(r.x + r.width - s.radii[1].x, r.y + s.radii[1].y, 1 to -1),
+    Triple(r.x + r.width - s.radii[2].x, r.y + r.height - s.radii[2].y, 1 to 1), Triple(r.x + s.radii[3].x, r.y + r.height - s.radii[3].y, -1 to 1),
+  )
+  for ((i, c) in centers.withIndex()) {
+    val (cx, cy, side) = c
+    val radius = s.radii[i]
+    if (radius.isZero) continue
+    val dx = (x - cx) * side.first
+    val dy = (y - cy) * side.second
+    if (dx > 0 && dy > 0 && (dx / radius.x) * (dx / radius.x) + (dy / radius.y) * (dy / radius.y) > 1) return false
+  }
+  return true
+}
+
 private fun srgb(r: Int, g: Int, b: Int, a: Int = 255) = ColorInSpace(ColorSpaceCode.SRGB, ColorMath.srgb8(r, g, b, a))
 
 class BoxPathsTests {
@@ -123,6 +143,53 @@ class BoxPathsTests {
     that(!contains(p, 1.0, 1.0)) { "the corner is cut" }
     that(contains(p, 50.0, 1.0) && contains(p, 1.0, 30.0))
     that(BoxPaths.rect(0.0, 0.0, 0.0, 10.0, List(4) { CornerRadius.ZERO }, false).isEmpty)
+  }
+
+  @Test
+  fun aBoxWithCssCornersIsARoundedRectToThePlatform() = expecting {
+    // Radii that differ per corner and per axis, a border of four widths: still a rectangle with elliptical corners.
+    val radii = listOf(CornerRadius(20.0, 10.0), CornerRadius(8.0), CornerRadius.ZERO, CornerRadius(30.0, 12.0))
+    val g = BoxGeometry(200.0, 100.0, listOf(2.0, 4.0, 6.0, 8.0), radii)
+    val outer = BoxPaths.outerShape(g, continuous = false) as? BoxShape.RoundRect
+    that(outer != null && outer.rect == Rect(0.0, 0.0, 200.0, 100.0) && outer.radii == g.radii) { "outer: ${BoxPaths.outerShape(g, false)}" }
+    val inner = BoxPaths.innerShape(g, continuous = false) as? BoxShape.RoundRect
+    that(inner != null && inner.rect == g.inner && inner.radii == g.innerRadii) { "inner: ${BoxPaths.innerShape(g, false)}" }
+    // A layer's clip, for each box it may clip to.
+    val boxes = LayerBoxes(g, List(4) { 0.0 }, continuous = false)
+    for (clip in listOf(CssLayerClip.BORDER_BOX, CssLayerClip.PADDING_BOX, CssLayerClip.CONTENT_BOX)) {
+      val (rect, r) = boxes.box(clip.code)
+      val shape = boxes.shape(clip.code) as? BoxShape.RoundRect
+      that(shape != null && shape.rect == rect && shape.radii == r) { "$clip: ${boxes.shape(clip.code)}" }
+    }
+    // A box without radii too: its corners are square ones of the same shape.
+    that(BoxPaths.outerShape(BoxGeometry(50.0, 50.0), continuous = false) is BoxShape.RoundRect)
+  }
+
+  @Test
+  fun aSquircleAndAnEmptyBoxStayOutlines() = expecting {
+    val g = BoxGeometry(200.0, 100.0, radii = List(4) { CornerRadius(20.0) })
+    val squircle = BoxPaths.outerShape(g, continuous = true) as? BoxShape.Outline
+    that(squircle != null && !squircle.isEmpty) { "a squircle is not a rounded rectangle" }
+    // The border covers the box: no padding box, nothing to clip to or fill.
+    val covered = BoxGeometry(10.0, 10.0, listOf(5.0, 5.0, 5.0, 5.0))
+    that(BoxPaths.innerShape(covered, continuous = false).isEmpty)
+    that(!BoxPaths.outerShape(covered, continuous = false).isEmpty)
+  }
+
+  @Test
+  fun theRoundedRectIsTheRegionOfThePath() = expecting {
+    // The shape handed to the platform and the path the painter drew before cover the same pixels: the rounded
+    // rectangle's corners are quarter ellipses, the path's one cubic each (within a hundredth of a radius).
+    val radii = listOf(CornerRadius(40.0, 20.0), CornerRadius(16.0), CornerRadius.ZERO, CornerRadius(30.0, 30.0))
+    val g = BoxGeometry(120.0, 80.0, radii = radii)
+    val shape = BoxPaths.outerShape(g, continuous = false) as? BoxShape.RoundRect
+    val path = BoxPaths.outer(g, continuous = false)
+    that(shape != null)
+    if (shape != null) {
+      var differ = 0
+      for (y in 0 until 80) for (x in 0 until 120) if (inRoundRect(shape, x + 0.5, y + 0.5) != contains(path, x + 0.5, y + 0.5)) differ++
+      that(differ == 0) { "$differ of 9600 points are inside one and outside the other" }
+    }
   }
 
   @Test
@@ -307,6 +374,57 @@ class BackgroundsTests {
     that(plan != null && plan.ramp.positions.first() == 0.0 && abs(plan.ramp.positions.last() - 1.0) < 1e-9)
     val reds = plan?.ramp?.let { r -> (1 until r.size).count { r.colors[it - 1] == GradientRamp.argb(red) && r.colors[it] == GradientRamp.argb(red) } }
     that(reds == 120) { "$reds red runs" }
+  }
+
+  /** A repeating conic gradient of `bands` pairs of red and blue bands, interpolated in `space`. */
+  private fun bands(bands: Int, space: ColorSpaceCode): GradientPlan.Wedges? {
+    val p = 1.0 / bands
+    val stops = listOf(GradientRamp.Stop(0.0, red), GradientRamp.Stop(p / 2, red), GradientRamp.Stop(p / 2, blue), GradientRamp.Stop(p, blue))
+    val tile = Frame(0f, 0f, 200f, 200f)
+    return GradientPlan.make(Layer(LayerImage.Conic(100f, 100f, 0f), repeating = true, tile = tile, space = space.code), stops, 200.0, 200.0)
+      as? GradientPlan.Wedges
+  }
+
+  @Test
+  fun aBandOfOneColorIsOneWedgeInAnyColorSpace() = expecting {
+    // 360 red and 360 blue bands. In sRGB the ramp has a segment per band; in Oklab every segment is cut in
+    // `GradientRamp.SEGMENTS` pieces of the same color, which are still one band to fill.
+    for (space in listOf(ColorSpaceCode.SRGB, ColorSpaceCode.OKLAB, ColorSpaceCode.OKLCH)) {
+      val runs = bands(360, space)?.runs()
+      that(runs != null && runs.size == 720) { "$space: ${runs?.size} runs for 720 bands" }
+      that(runs != null && runs.zipWithNext().all { (a, b) -> a.color != b.color }) { "$space: two runs of one color side by side" }
+    }
+  }
+
+  @Test
+  fun theRunsOfWedgesCoverTheTurnInOrder() = expecting {
+    for (space in listOf(ColorSpaceCode.SRGB, ColorSpaceCode.OKLAB)) {
+      val runs = bands(90, space)?.runs() ?: emptyList()
+      that(runs.isNotEmpty() && abs(runs.first().from) < 1e-9 && abs(runs.last().to - 1.0) < 1e-9) { "$space: ${runs.firstOrNull()} … ${runs.lastOrNull()}" }
+      that(runs.zipWithNext().all { (a, b) -> abs(a.to - b.from) < 1e-9 }) { "$space: a gap or an overlap between two runs" }
+      that(runs.all { it.to > it.from }) { "$space: an empty run" }
+      // The bands are where the stops put them: red over the first half of each period.
+      val period = 1.0 / 90
+      that(runs.all { run -> ((run.from + run.to) / 2 % period < period / 2) == (run.color == GradientRamp.argb(red)) }) { "$space: a band of the wrong color" }
+    }
+  }
+
+  @Test
+  fun aColorChangeIsStepsOfHalfADegreeAndOneWedgePerColor() = expecting {
+    val tile = Frame(0f, 0f, 200f, 200f)
+    fun runs(a: ColorInSpace, b: ColorInSpace) =
+      (GradientPlan.make(
+        Layer(LayerImage.Conic(100f, 100f, 0f), repeating = true, tile = tile),
+        listOf(GradientRamp.Stop(0.0, a), GradientRamp.Stop(0.25, b)), 200.0, 200.0,
+      ) as? GradientPlan.Wedges)?.runs()
+    // Red to blue over a quarter turn, four times: 180 steps of half a degree a period, every one another color.
+    val far = runs(red, blue)
+    that(far != null && far.size == 720) { "${far?.size} runs" }
+    that(far != null && far.take(180).map { it.color }.distinct().size == 180)
+    // Two levels of one channel over a quarter turn: three colors a period (the steps' middles round to 100, 101, 102).
+    val near = runs(srgb(100, 100, 100), srgb(102, 100, 100))
+    that(near != null && near.size == 12) { "${near?.size} runs for 3 colors in each of 4 periods" }
+    that(near != null && near.take(3).map { (it.color shr 16) and 0xFF } == listOf(100, 101, 102)) { "${near?.take(3)}" }
   }
 
   @Test

@@ -509,6 +509,7 @@ shown(style) = the last keyframe animation in the list that has an effect on it 
 |---|---|---|
 | A busy UI thread | Motion stops: a commit of 50 ms drops three frames of every animation, which then goes on at the right place. | Compositor animations keep running. |
 | A running animation out of sight | Costs the UI thread at each frame. | Core Animation skips it. |
+| A `drop-shadow()` over a subtree that animates | Blurred again at every frame. | The layer's shadow follows the animation. |
 | Color interpolation | Premultiplied, as CSS says. | By component: differs between two translucent colors. |
 | A paint record under a running transition | Moves the transition's end. | The old end stays until the animation finishes. |
 | `transform` lists that do not match | Interpolated through their matrices. | Switch at the middle. |

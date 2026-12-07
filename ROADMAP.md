@@ -12,6 +12,8 @@ For one property, selector or function, see [CSS support](docs/CSS-SUPPORT.md). 
 |---|---|
 | **Right-to-left layout**, with Tailwind's `rtl:` and presses on nested text | Layout is left to right. `direction` warns. Logical properties (`margin-inline-start`, …) mean left and right |
 | **Accessibility**: `aria-*` props and a `role` reported to VoiceOver and TalkBack | `aria-*` match selectors only. There is no `role` prop |
+| **A `drop-shadow()` over a subtree that animates, at one blur, not one per frame** | Android blurs the view again whenever its content changes, so an animation inside the subtree costs every frame; a `mask-image` around one too. The showcase's Boarding pass leaves out its notches and draws a `box-shadow` instead ([Android performance](docs/internals/ANDROID-PERF.md)) |
+| **A repeating gradient drawn once, not at every frame** | Each repeating layer is drawn again at every frame. The showcase's Wallet leaves out the titanium's fan and the weave's and guilloche's textures until then ([Android performance](docs/internals/ANDROID-PERF.md)) |
 
 ## Scrolling
 
