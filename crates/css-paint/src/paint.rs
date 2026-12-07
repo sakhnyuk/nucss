@@ -246,23 +246,30 @@ fn point(at: schema::BgPosition, w: f32, h: f32, units: Units) -> (f32, f32) {
 /// what it doesn't have).
 fn file(image: &Image, paint: &Paint<'_>) -> Option<(u32, f32, f32, f32)> {
     let find = |path: &str, scale: f32| {
-        paint
-            .images
-            .iter()
-            .position(|i| i.path == path && i.scale == scale)
-            .or_else(|| {
-                // A reactive value names the file as the stylesheet wrote it.
-                let tail = format!("/{path}");
-                let mut hits = paint
-                    .images
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, i)| i.scale == scale && i.path.ends_with(&tail));
-                match (hits.next(), hits.next()) {
-                    (Some((k, _)), None) => Some(k),
-                    _ => None,
+        // Exact match wins; otherwise a unique `/<path>` suffix match (a reactive value names the
+        // file as the stylesheet wrote it) without allocating.
+        let mut suffix_hit: Option<usize> = None;
+        let mut ambiguous = false;
+        for (k, i) in paint.images.iter().enumerate() {
+            if i.scale != scale {
+                continue;
+            }
+            if i.path == path {
+                return Some(k);
+            }
+            if !ambiguous
+                && i.path.len() > path.len()
+                && i.path.as_bytes()[i.path.len() - path.len() - 1] == b'/'
+                && i.path.ends_with(path)
+            {
+                if suffix_hit.is_some() {
+                    ambiguous = true;
+                } else {
+                    suffix_hit = Some(k);
                 }
-            })
+            }
+        }
+        (!ambiguous).then_some(suffix_hit).flatten()
     };
     let (path, scale) = match image {
         Image::Url(p) => (p.as_str(), 1.0),
@@ -298,7 +305,7 @@ pub(crate) fn layers(
 ) -> Option<Vec<Layer>> {
     let g = &paint.geom;
     let n = bg.count();
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity((n + 1).min(crate::value::MAX_LIST));
     for i in 0..n {
         let Some(image) = bg.image.and_then(|v| v.get(i)) else {
             continue;
@@ -655,21 +662,25 @@ pub(crate) fn color_value(v: StyleValue) -> ColorValue {
 
 /// `b` mixed into `a` by `share`, entry by entry for colors per appearance.
 fn mix_values(g: &Gradient, a: &ColorValue, b: &ColorValue, share: f32) -> ColorValue {
-    let at = |v: &ColorValue, i: usize| match v {
-        ColorValue::Color(c) => c.clone(),
-        ColorValue::Set(s) => s.0[i].clone(),
-    };
+    fn at(v: &ColorValue, i: usize) -> &HostColor {
+        match v {
+            ColorValue::Color(c) => c,
+            ColorValue::Set(s) => &s.0[i],
+        }
+    }
     match (a, b) {
         (ColorValue::Color(x), ColorValue::Color(y)) => {
             ColorValue::Color(crate::colors::mix(g.space, g.hue, x, y, share))
         }
         _ => {
-            let set = ColorSet::new(std::array::from_fn(|i| {
-                crate::colors::mix(g.space, g.hue, &at(a, i), &at(b, i), share)
-            }));
-            match set.uniform() {
-                Some(c) => ColorValue::Color(c),
-                None => ColorValue::Set(set),
+            let colors: [HostColor; crate::value::APPEARANCES] = std::array::from_fn(|i| {
+                crate::colors::mix(g.space, g.hue, at(a, i), at(b, i), share)
+            });
+            if colors[1..].iter().all(|c| *c == colors[0]) {
+                let [first, ..] = colors;
+                ColorValue::Color(first)
+            } else {
+                ColorValue::Set(ColorSet::new(colors))
             }
         }
     }
@@ -687,106 +698,103 @@ fn stops(g: &Gradient, line: f32, units: Units, current: &StyleValue) -> Vec<Sto
         StopPos::Length(_) => 0.0,
         StopPos::Angle(a) => a / 360.0,
     };
-    enum Item {
-        Color(ColorValue, Option<f32>),
-        Hint(f32),
-    }
-    let mut items: Vec<Item> = g
+    let last_color = g
         .stops
         .iter()
-        .map(|s| match s {
-            StopItem::Color { color, at } => Item::Color(
-                color_value(crate::colors::resolve(color, current)),
-                at.map(frac),
-            ),
-            StopItem::Hint(p) => Item::Hint(frac(*p)),
-        })
-        .collect();
-    // 1. The first and the last color stops are at 0 and 1 when they don't say.
-    if let Some(Item::Color(_, at @ None)) = items.iter_mut().find(|i| matches!(i, Item::Color(..)))
-    {
-        *at = Some(0.0);
-    }
-    if let Some(Item::Color(_, at @ None)) = items
-        .iter_mut()
-        .rev()
-        .find(|i| matches!(i, Item::Color(..)))
-    {
-        *at = Some(1.0);
-    }
-    // 2. No position before a larger one.
+        .rposition(|s| matches!(s, StopItem::Color { .. }));
+    let mut out: Vec<Stop> = Vec::with_capacity(g.stops.len());
+    // Deferred hints `(left_color_index_in_out, clamped_position)`: empty (no allocation) for the
+    // common case of gradients without hints.
+    let mut hints: Vec<(usize, f32)> = Vec::new();
     let mut max = f32::NEG_INFINITY;
-    for i in &mut items {
-        let p = match i {
-            Item::Color(_, Some(p)) | Item::Hint(p) => p,
-            Item::Color(_, None) => continue,
-        };
-        if *p < max {
-            *p = max;
-        }
-        max = max.max(*p);
-    }
-    // 3. A run of color stops without positions spreads evenly between its neighbors.
-    let colors: Vec<usize> = (0..items.len())
-        .filter(|&i| matches!(items[i], Item::Color(..)))
-        .collect();
-    let pos = |items: &[Item], i: usize| match items[i] {
-        Item::Color(_, p) => p,
-        Item::Hint(p) => Some(p),
-    };
-    let mut k = 0;
-    while k < colors.len() {
-        if pos(&items, colors[k]).is_some() {
-            k += 1;
-            continue;
-        }
-        let start = k - 1;
-        let mut end = k;
-        while pos(&items, colors[end]).is_none() {
-            end += 1;
-        }
-        let (a, b) = (
-            pos(&items, colors[start]).unwrap_or(0.0),
-            pos(&items, colors[end]).unwrap_or(1.0),
-        );
-        let steps = (end - start) as f32;
-        for (j, &ci) in colors.iter().enumerate().take(end).skip(start + 1) {
-            if let Item::Color(_, at) = &mut items[ci] {
-                *at = Some(a + (b - a) * (j - start) as f32 / steps);
+    let mut seen_color = false;
+    let mut run_start: Option<usize> = None;
+
+    for (idx, item) in g.stops.iter().enumerate() {
+        match item {
+            StopItem::Color { color, at } => {
+                // 1. The first and the last color stops are at 0 and 1 when they don't say.
+                let pos = at.map(frac).or_else(|| {
+                    if !seen_color {
+                        Some(0.0)
+                    } else if Some(idx) == last_color {
+                        Some(1.0)
+                    } else {
+                        None
+                    }
+                });
+                seen_color = true;
+                let color = color_value(crate::colors::resolve(color, current));
+                if let Some(mut p) = pos {
+                    // 2. No position before a larger one.
+                    if p < max {
+                        p = max;
+                    }
+                    max = max.max(p);
+                    let end = out.len();
+                    out.push(Stop { position: p, color });
+                    // 3. A run of color stops without positions spreads evenly between its neighbors.
+                    if let Some(start) = run_start.take() {
+                        let a = out[start].position;
+                        let steps = (end - start) as f32;
+                        for (j, stop) in out.iter_mut().enumerate().take(end).skip(start + 1) {
+                            stop.position = a + (p - a) * (j - start) as f32 / steps;
+                        }
+                    }
+                } else {
+                    if run_start.is_none() {
+                        run_start = out.len().checked_sub(1);
+                    }
+                    out.push(Stop {
+                        position: 0.0,
+                        color,
+                    });
+                }
+            }
+            StopItem::Hint(pos) => {
+                let mut h = frac(*pos);
+                if h < max {
+                    h = max;
+                }
+                max = max.max(h);
+                if idx > 0
+                    && matches!(g.stops[idx - 1], StopItem::Color { .. })
+                    && matches!(g.stops.get(idx + 1), Some(StopItem::Color { .. }))
+                {
+                    hints.push((out.len() - 1, h));
+                }
             }
         }
-        k = end + 1;
     }
+
     // 4. Hints: the colors around one are half-way at it — a curve, drawn in pieces.
-    let mut out: Vec<Stop> = Vec::with_capacity(items.len());
-    for i in 0..items.len() {
-        match &items[i] {
-            Item::Color(c, at) => out.push(Stop {
-                position: at.unwrap_or(0.0),
-                color: c.clone(),
-            }),
-            Item::Hint(h) => {
-                let (Some(Item::Color(ca, Some(pa))), Some(Item::Color(cb, Some(pb)))) =
-                    (items.get(i.wrapping_sub(1)), items.get(i + 1))
-                else {
+    if !hints.is_empty() {
+        let mut expanded = Vec::with_capacity(out.len() + hints.len() * (HINT_STEPS - 1));
+        let mut hi = 0;
+        for i in 0..out.len() {
+            expanded.push(out[i].clone());
+            while hi < hints.len() && hints[hi].0 == i {
+                let h = hints[hi].1;
+                hi += 1;
+                let Some(next) = out.get(i + 1) else {
                     continue;
                 };
-                let (pa, pb) = (*pa, *pb);
+                let (pa, pb) = (out[i].position, next.position);
                 if pb <= pa {
                     continue;
                 }
                 let t = ((h - pa) / (pb - pa)).clamp(0.0, 1.0);
                 if t <= 0.0 {
-                    out.push(Stop {
+                    expanded.push(Stop {
                         position: pa,
-                        color: cb.clone(),
+                        color: next.color.clone(),
                     });
                     continue;
                 }
                 if t >= 1.0 {
-                    out.push(Stop {
+                    expanded.push(Stop {
                         position: pb,
-                        color: ca.clone(),
+                        color: out[i].color.clone(),
                     });
                     continue;
                 }
@@ -796,14 +804,16 @@ fn stops(g: &Gradient, line: f32, units: Units, current: &StyleValue) -> Vec<Sto
                 let exp = 0.5f32.ln() / t.ln();
                 for s in 1..HINT_STEPS {
                     let x = s as f32 / HINT_STEPS as f32;
-                    out.push(Stop {
+                    expanded.push(Stop {
                         position: pa + (pb - pa) * x,
-                        color: mix_values(g, ca, cb, x.powf(exp)),
+                        color: mix_values(g, &out[i].color, &next.color, x.powf(exp)),
                     });
                 }
             }
         }
+        out = expanded;
     }
+
     // Clean fractions: a position is not sent again for a difference in the last bits.
     for s in &mut out {
         s.position = if s.position.is_finite() {
@@ -1310,4 +1320,117 @@ fn resolve_fns(l: &[schema::TransformFn], units: Units, r: Rect) -> Option<Style
         })
         .collect();
     Some(StyleValue::Transform3(Arc::from(fns)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(path: &str, scale: f32) -> ImageInfo {
+        ImageInfo {
+            path: path.into(),
+            scale,
+            width: 10.0,
+            height: 10.0,
+            ratio: 0.0,
+        }
+    }
+
+    #[test]
+    fn file_prefers_exact_match_and_resolves_unique_slash_suffix() {
+        let images = [
+            info("dir/a/icon.png", 1.0),
+            info("xicon.png", 1.0),
+            info("icon.png", 1.0),
+            info("assets/unique.png", 1.0),
+            info("a/dup.png", 1.0),
+            info("b/dup.png", 1.0),
+            info("c/scaled.png", 2.0),
+        ];
+        let paint = Paint {
+            geom: Geom {
+                size: (100.0, 100.0),
+                border: [0.0; 4],
+                padding: [0.0; 4],
+                margin: [0.0; 4],
+                clips: false,
+                scale: 1.0,
+            },
+            images: &images,
+        };
+        // Exact match at index 2 beats earlier suffix match at index 0.
+        assert_eq!(file(&Image::Url("icon.png".into()), &paint).unwrap().0, 2);
+        // Unique `/<path>` suffix match resolves without allocation.
+        assert_eq!(file(&Image::Url("unique.png".into()), &paint).unwrap().0, 3);
+        // Ambiguous suffix returns None.
+        assert!(file(&Image::Url("dup.png".into()), &paint).is_none());
+        // Non-slash suffix does not match.
+        assert!(file(&Image::Url("con.png".into()), &paint).is_none());
+        // Scale mismatch does not match.
+        assert!(file(&Image::Url("scaled.png".into()), &paint).is_none());
+    }
+
+    #[test]
+    fn stops_handles_unpositioned_runs_clamping_and_hints() {
+        let red = schema::Color::rgb(255, 0, 0);
+        let green = schema::Color::rgb(0, 255, 0);
+        let blue = schema::Color::rgb(0, 0, 255);
+        let grad = Gradient {
+            kind: GradientKind::Linear(LinearDir::Angle(180.0)),
+            repeating: false,
+            space: schema::ColorSpace::Srgb,
+            hue: schema::HueMethod::Shorter,
+            stops: vec![
+                StopItem::Color { color: red, at: None },
+                StopItem::Hint(StopPos::Percent(20.0)),
+                StopItem::Color { color: green, at: None },
+                StopItem::Color { color: blue, at: None },
+            ],
+        };
+        let s = stops(&grad, 100.0, css_values::Lens::rf(16.0), &StyleValue::Null);
+        // 3 color stops + (HINT_STEPS - 1) expanded hint stops = 12 stops.
+        assert_eq!(s.len(), 3 + HINT_STEPS - 1);
+        assert_eq!(s[0].position, 0.0);
+        // Green sits halfway between 0 and 1, right after the 9 hint stops.
+        assert_eq!(s[HINT_STEPS].position, 0.5);
+        assert_eq!(s[HINT_STEPS + 1].position, 1.0);
+    }
+
+    #[test]
+    fn mix_values_collapses_uniform_set_to_single_color() {
+        let grad = Gradient {
+            kind: GradientKind::Linear(LinearDir::Angle(180.0)),
+            repeating: false,
+            space: schema::ColorSpace::Srgb,
+            hue: schema::HueMethod::Shorter,
+            stops: vec![],
+        };
+        let red = HostColor::Rgba { r: 255, g: 0, b: 0, a: 255 };
+        let blue = HostColor::Rgba { r: 0, g: 0, b: 255, a: 255 };
+        let set_same = ColorValue::Set(ColorSet::new([
+            red.clone(),
+            red.clone(),
+            red.clone(),
+            red.clone(),
+            red.clone(),
+            red.clone(),
+        ]));
+        // Mixing a uniform set with a single color yields a single Color, not a Set.
+        assert!(matches!(
+            mix_values(&grad, &set_same, &ColorValue::Color(blue.clone()), 0.5),
+            ColorValue::Color(_)
+        ));
+        let set_diff = ColorValue::Set(ColorSet::new([
+            red.clone(),
+            red.clone(),
+            red.clone(),
+            blue.clone(),
+            blue.clone(),
+            blue.clone(),
+        ]));
+        assert!(matches!(
+            mix_values(&grad, &set_diff, &ColorValue::Color(red), 0.5),
+            ColorValue::Set(_)
+        ));
+    }
 }
