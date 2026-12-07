@@ -37,7 +37,7 @@ while [[ $# -gt 0 ]]; do
     *) echo "showcase-setup: unknown option $1" >&2; exit 2 ;;
   esac
 done
-[[ -d .tools/venv/bin ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 M="$APP/node_modules"
 
 if [[ -n "$OURS" ]]; then

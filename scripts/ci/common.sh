@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 ROOT="$PWD"
-[[ -d "$ROOT/.tools/venv/bin" ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
+source "$ROOT/scripts/tools-dir.sh"
 export NUC_BENCH_LOCK="${NUC_BENCH_LOCK:-${NUC_WAIT_FILE:-}}"
 quiet() {
   [[ -n "${NUC_WAIT_FILE:-}" ]] || return 0

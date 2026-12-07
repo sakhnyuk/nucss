@@ -108,7 +108,8 @@ status_of() { local r; for r in "${ROWS[@]}"; do [[ "${r%% *}" == "$1" ]] && { e
 echo "nitro-canary: NitroUI $REF = $SHA, pin $PIN, nucss HEAD $(git rev-parse --short HEAD), work in $WORK"
 HEAD_SHA="$(git rev-parse --short HEAD)"
 git worktree add --quiet --detach "$COPY" "$HEAD_SHA"
-[[ -e "$ROOT/.tools" ]] && ln -s "$(cd "$ROOT/.tools" && pwd -P)" "$COPY/.tools"
+source scripts/tools-dir.sh
+[[ -e "$NUC_TOOLS" ]] && ln -s "$(cd "$NUC_TOOLS" && pwd -P)" "$COPY/.tools"
 # The copy's own target/: build-engine.sh and conformance/build-providers.sh read <repo>/target, not
 # $CARGO_TARGET_DIR, and this keeps the canary's build apart from this checkout's.
 export CARGO_TARGET_DIR="$COPY/target"

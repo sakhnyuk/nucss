@@ -30,7 +30,7 @@ TARGETS=" $* "
 PROVIDERS=(${PROVIDERS:-css yoga starlight})
 APP=bench
 REPORT="$OUT/sizes.txt"
-export PATH="$ROOT/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 
 wait_slot() { [[ -n "${NUC_SLOT_LOCK:-}" ]] || return 0; while [[ -f "$NUC_SLOT_LOCK" ]]; do sleep 30; done; }
 has() { [[ "$TARGETS" == *" $1 "* ]]; }

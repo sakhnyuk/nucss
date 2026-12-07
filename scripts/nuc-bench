@@ -71,7 +71,7 @@ case "${1:-quick}" in
     ;;
   export)
     wait_lock
-    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    source scripts/tools-dir.sh
     conformance/build-providers.sh >/dev/null
     cargo build -q -p nuc-css -p nuc-paint-dump
     scripts/build-compiler-wasm.sh >/dev/null
@@ -92,7 +92,7 @@ case "${1:-quick}" in
         *) echo "nuc-bench app-ios: unknown option $1" >&2; exit 2 ;;
       esac
     done
-    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    source scripts/tools-dir.sh
     wait_lock
     [[ $build == 1 ]] && scripts/build-engine.sh >/dev/null
     scripts/bench-setup.sh >/dev/null
@@ -146,7 +146,7 @@ case "${1:-quick}" in
     done
     APP="$ROOT/bench"
     PKG=com.sakhnyuk.nucss.bench
-    export PATH="$ROOT/.tools/venv/bin:$PATH"
+    source scripts/tools-dir.sh
     source scripts/android-env.sh >/dev/null
     a() { adb -s "$serial" "$@"; }
     # The probe writes into the app's external files directory: `adb` reads it also from a Release (not debuggable) app.
