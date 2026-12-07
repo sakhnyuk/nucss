@@ -377,9 +377,12 @@ internal object BoxPaths {
     return p
   }
 
-  /** The rectangle of [rect] as the shape the platform takes. */
+  /**
+   * The rectangle of [rect] as the shape the platform takes: a rounded rectangle when its corners are CSS's quarter
+   * ellipses (square ones too), an outline for continuous corners (`squircle`) and for an empty rectangle.
+   */
   fun shape(x: Double, y: Double, w: Double, h: Double, r: List<CornerRadius>, continuous: Boolean): BoxShape =
-    BoxShape.Outline(rect(x, y, w, h, r, continuous))
+    if (continuous || !(w > 0 && h > 0)) BoxShape.Outline(rect(x, y, w, h, r, continuous)) else BoxShape.RoundRect(Rect(x, y, w, h), r)
 
   /** The outer edge of a box. */
   fun outer(g: BoxGeometry, continuous: Boolean): BoxPath = rect(0.0, 0.0, g.width, g.height, g.radii, continuous)
