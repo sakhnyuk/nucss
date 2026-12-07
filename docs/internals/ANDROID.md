@@ -94,6 +94,15 @@ Details that are easy to get wrong:
 - **Drawing order of the box**, bottom to top: outer shadows, the view's own background drawable (NitroUI keeps
   changing it from its props), the CSS background color and layers, the border, inset shadows. NitroUI's
   containers set `clipChildren = false`, so an outer shadow is not cut by the parent.
+- **An outer `box-shadow` is a nine-slice mask** (`ShadowMasks.kt`, `paint/ShadowSlices.kt`): the shape's corners
+  and the first pixels of its straight edges, stretched between them, blurred once into an ALPHA_8 bitmap and kept
+  in a 2 MB LRU keyed by the corners, the blur and the sub-pixel position. A box that moves or changes size draws
+  the same bitmap in its color, so a moving shadow is not blurred again. An inset shadow, a
+  `corner-shape: squircle` corner and a mask over the budget keep the path: a `RenderNode` with a blur
+  `RenderEffect` on API 31 and later, a `BlurMaskFilter` before.
+- **A `drop-shadow()` is a render effect on the view** (API 31 and later): Android blurs the view's content again
+  whenever it changes, so an animation inside the subtree costs a blur at every frame. The showcase's Boarding
+  pass is that case ([Android performance](ANDROID-PERF.md)).
 - **Radius and clipping go through NitroUI's props** because NitroUI applies its own again after every prop
   change. Radii that differ, are elliptical or round only some corners are drawn by the box drawable, and
   `cornerRadius` stays 0.
@@ -148,7 +157,7 @@ resized per frame.
 
 ## Speed and profiling
 
-- What a mount costs on devices and where the time goes: [ANDROID-PERF.md](ANDROID-PERF.md).
+- What a mount and a moving shadow cost on devices and where the time goes: [ANDROID-PERF.md](ANDROID-PERF.md).
 - Timings in a Release APK and profiles with Perfetto or simpleperf: [BENCH.md](BENCH.md), "Layer 2 on Android".
 
 ## Screenshots

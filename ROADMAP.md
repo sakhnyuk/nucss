@@ -12,6 +12,7 @@ For one property, selector or function, see [CSS support](docs/CSS-SUPPORT.md). 
 |---|---|
 | **Right-to-left layout**, with Tailwind's `rtl:` and presses on nested text | Layout is left to right. `direction` warns. Logical properties (`margin-inline-start`, …) mean left and right |
 | **Accessibility**: `aria-*` props and a `role` reported to VoiceOver and TalkBack | `aria-*` match selectors only. There is no `role` prop |
+| **A `drop-shadow()` over a subtree that animates, at one blur, not one per frame** | Android blurs the view again whenever its content changes, so an animation inside the subtree costs every frame: the showcase's Boarding pass runs at about 40 frames a second on a low-end phone. An outer `box-shadow` is blurred once and cached ([Android performance](docs/internals/ANDROID-PERF.md)) |
 
 ## Scrolling
 
