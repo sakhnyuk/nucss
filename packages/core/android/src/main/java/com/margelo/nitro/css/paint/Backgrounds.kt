@@ -248,13 +248,19 @@ internal sealed class GradientPlan {
     data class Run(val from: Double, val to: Double, val color: Int)
 
     /**
-     * The runs the painter fills, in order around the turn: a run per ramp segment of one color, and a color change
-     * in steps of half a degree at most (the colors between as the shader interpolates them: straight sRGB).
+     * The runs the painter fills, in order around the turn: one run per stretch of one color, and a color change in
+     * steps of half a degree at most (the colors between as the shader interpolates them: straight sRGB). Ramp
+     * segments and steps that come out the same color side by side are one run: a ramp densified for a color space
+     * has `GradientRamp.SEGMENTS` segments where its two stops are one color.
      */
     fun runs(): List<Run> {
       val r = ramp
       val out = ArrayList<Run>()
-      if (r.size == 1) out.add(Run(0.0, 1.0, r.colors[0]))
+      fun add(from: Double, to: Double, color: Int) {
+        val last = out.lastOrNull()
+        if (last != null && last.color == color) out[out.size - 1] = Run(last.from, to, color) else out.add(Run(from, to, color))
+      }
+      if (r.size == 1) add(0.0, 1.0, r.colors[0])
       for (k in 1 until r.size) {
         val a = r.positions[k - 1]
         val span = r.positions[k] - a
@@ -262,13 +268,13 @@ internal sealed class GradientPlan {
         val ca = r.colors[k - 1]
         val cz = r.colors[k]
         if (ca == cz) {
-          out.add(Run(a, a + span, ca))
+          add(a, a + span, ca)
           continue
         }
         val steps = max(ceil(span * 720).toInt(), 1)
         for (i in 0 until steps) {
           val t = (i + 0.5) / steps
-          out.add(Run(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t)))
+          add(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t))
         }
       }
       return out
