@@ -179,13 +179,19 @@ impl Inherited {
             _ => self
                 .text
                 .as_ref()
-                .and_then(|t| t.0.iter().find(|(p, _)| *p == prop))
-                .map_or(StyleValue::Null, |(_, v)| v.clone()),
+                .and_then(|t| {
+                    let code = prop.code();
+                    t.0.binary_search_by_key(&code, |(p, _)| p.code())
+                        .ok()
+                        .map(|i| t.0[i].1.clone())
+                })
+                .unwrap_or(StyleValue::Null),
         }
     }
 }
 
-/// The inherited text styles beyond the first five, in the order of [`TextInherited`]'s values.
+/// The inherited text styles beyond the first five, in ascending [`StyleProp::code`] order (the
+/// order of [`TextInherited`]'s values).
 pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::LineHeight,
     StyleProp::LetterSpacing,
@@ -198,15 +204,13 @@ pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::WordBreak,
     StyleProp::Hyphens,
     StyleProp::TextTransform,
-    StyleProp::WhiteSpaceCollapse,
     StyleProp::TextWrapMode,
+    StyleProp::WhiteSpaceCollapse,
     StyleProp::TextWrapStyle,
     StyleProp::TextIndent,
     StyleProp::TextUnderlineOffset,
-    StyleProp::TextUnderlinePosition,
-    StyleProp::TabSize,
-    StyleProp::WordSpacing,
     StyleProp::TextDecorationThickness,
+    StyleProp::TextUnderlinePosition,
     // Fonts.
     StyleProp::FontVariantNumeric,
     StyleProp::FontVariantCaps,
@@ -217,17 +221,14 @@ pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::FontWidth,
     StyleProp::FontOpticalSizing,
     StyleProp::FontKerning,
+    StyleProp::TabSize,
+    StyleProp::WordSpacing,
 ];
 
 /// The computed values of [`TEXT_PROPS`] that aren't their initial value (`Null`), in the order
 /// of their codes: most texts set few of them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextInherited(pub Vec<(StyleProp, StyleValue)>);
-
-/// Whether a property is one of [`TEXT_PROPS`].
-fn is_text_prop(p: StyleProp) -> bool {
-    TEXT_PROPS.contains(&p)
-}
 
 impl Inherited {
     /// What the root node inherits: nothing declared — every inherited property at the
@@ -240,9 +241,11 @@ impl Inherited {
 
     /// Whether the node's computed `text-wrap-mode` is `nowrap` (`white-space: nowrap`): its text is one line.
     pub fn nowrap(&self) -> bool {
-        self.text
-            .as_ref()
-            .is_some_and(|t| t.0.iter().any(|(p, v)| *p == StyleProp::TextWrapMode && *v != StyleValue::Null))
+        self.text.as_ref().is_some_and(|t| {
+            let code = StyleProp::TextWrapMode.code();
+            t.0.binary_search_by_key(&code, |(p, _)| p.code())
+                .is_ok_and(|i| t.0[i].1 != StyleValue::Null)
+        })
     }
 
     /// Whether the node's computed `pointer-events` is `none`.
@@ -994,10 +997,6 @@ impl Values {
         self.list.len()
     }
 
-    fn as_slice(&self) -> &[(StyleProp, StyleValue)] {
-        &self.list
-    }
-
     #[inline]
     fn get(&self, p: StyleProp) -> Option<&StyleValue> {
         let code = usize::from(p.code());
@@ -1724,16 +1723,33 @@ pub(crate) fn compute_visual(
         }
     }
     let text = if text_set {
-        let mut values: Vec<(StyleProp, StyleValue)> = computed
-            .as_slice()
-            .iter()
-            .filter(|(p, v)| *v != StyleValue::Null && is_text_prop(*p))
-            .cloned()
-            .collect();
-        values.sort_by_key(|(p, _)| p.code());
-        if parent.text.as_ref().is_some_and(|t| t.0 == values) {
+        let unchanged = {
+            let expected = parent.text.as_deref().map_or(&[][..], |t| t.0.as_slice());
+            let mut iter = expected.iter();
+            let mut same = true;
+            for &p in &TEXT_PROPS {
+                if let Some(v) = computed.get(p)
+                    && *v != StyleValue::Null
+                {
+                    if iter.next().is_none_or(|(ep, ev)| *ep != p || ev != v) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            same && iter.next().is_none()
+        };
+        if unchanged {
             parent.text.clone()
         } else {
+            let mut values: Vec<(StyleProp, StyleValue)> = Vec::new();
+            for &p in &TEXT_PROPS {
+                if let Some(v) = computed.get(p)
+                    && *v != StyleValue::Null
+                {
+                    values.push((p, v.clone()));
+                }
+            }
             (!values.is_empty()).then(|| Arc::new(TextInherited(values)))
         }
     } else {
@@ -1980,5 +1996,71 @@ mod values_tests {
         );
         // Layout-only declarations produce None.
         assert!(own_for_children(&[Decl::Width(schema::Dimension::Auto)], 16.0).is_none());
+    }
+
+    #[test]
+    fn text_props_are_sorted_by_code() {
+        assert!(
+            TEXT_PROPS.windows(2).all(|w| w[0].code() < w[1].code()),
+            "TEXT_PROPS must be strictly sorted by property code"
+        );
+    }
+
+    #[test]
+    fn inherited_text_reuses_parent_arc_and_supports_binary_search() {
+        let env = PaintEnv {
+            lens: css_values::Lens::rf(16.0),
+        };
+        let parent_decls = vec![
+            Decl::LineHeight(schema::LineHeight::Number(1.5)),
+            Decl::LetterSpacing(Some(schema::Length::px(2.0))),
+            Decl::TextWrapMode(schema::TextWrapMode::Nowrap),
+            Decl::TabSize(schema::TabSize::Spaces(4.0)),
+            Decl::WordSpacing(Some(schema::Length::px(3.0))),
+        ];
+        let (_, parent_inh) =
+            compute_visual(NodeKind::Box, &parent_decls, &Inherited::root(16.0), &env, None);
+        assert!(parent_inh.nowrap());
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::LineHeight),
+            StyleValue::Em(1.5)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::LetterSpacing),
+            StyleValue::Number(2.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::WordSpacing),
+            StyleValue::Number(3.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::FontSize),
+            StyleValue::Number(16.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::Hyphens),
+            StyleValue::Null
+        );
+
+        // Child re-declaring identical text property reuses parent's Arc and equals parent Inherited.
+        let same_child_decls = vec![Decl::LineHeight(schema::LineHeight::Number(1.5))];
+        let (_, child_same) =
+            compute_visual(NodeKind::Box, &same_child_decls, &parent_inh, &env, None);
+        assert_eq!(child_same, parent_inh);
+        assert!(Arc::ptr_eq(
+            parent_inh.text.as_ref().unwrap(),
+            child_same.text.as_ref().unwrap()
+        ));
+
+        // Child resetting text-wrap-mode to wrap clears nowrap and produces distinct Inherited.
+        let wrap_decls = vec![Decl::TextWrapMode(schema::TextWrapMode::Wrap)];
+        let (_, child_wrap) =
+            compute_visual(NodeKind::Box, &wrap_decls, &parent_inh, &env, None);
+        assert!(!child_wrap.nowrap());
+        assert_ne!(child_wrap, parent_inh);
+        assert_eq!(
+            child_wrap.text_metric(StyleProp::LineHeight),
+            StyleValue::Em(1.5)
+        );
     }
 }
