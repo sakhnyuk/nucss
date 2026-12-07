@@ -796,3 +796,88 @@ fn compute_clones_map_at_most_once() {
     assert_eq!(take_map_clones(), 0);
     assert!(unchanged.ptr_eq(&root));
 }
+
+#[test]
+fn resolve_matches_naive_retain_on_large_alternating_input() {
+    // Reference implementation matching the original `retain`-based algorithm.
+    fn naive_resolve(decls: &[Style], vars: &Vars, dark: bool) -> (Vec<Style>, Vec<StyleProp>) {
+        let mut out: Vec<Style> = Vec::new();
+        let mut invalid: Vec<StyleProp> = Vec::new();
+        for d in decls {
+            let p = d.prop();
+            invalid.retain(|x| *x != p);
+            match d {
+                Style::Pending { prop, .. } => {
+                    out.retain(|o| o.prop() != *prop);
+                    let single = resolve(std::slice::from_ref(d), vars, dark);
+                    out.extend(single.decls.iter().cloned());
+                    invalid.extend(single.invalid);
+                }
+                Style::Wide(p, k) => {
+                    out.retain(|o| o.prop() != *p);
+                    if matches!(
+                        (k, p.inherits()),
+                        (CssWide::Initial, true) | (CssWide::Inherit, false)
+                    ) {
+                        out.push(d.clone());
+                    }
+                }
+                other => out.push(other.clone()),
+            }
+        }
+        (out, invalid)
+    }
+
+    let vars = compute(
+        None,
+        &[
+            decl("--w", vec![px(12.0)]),
+            decl("--bad", vec![ident("not-a-length")]),
+            decl("--c", vec![hash("112233")]),
+        ],
+        &[],
+        false,
+    );
+    let mut decls = Vec::with_capacity(3000);
+    for i in 0..500u32 {
+        decls.push(width(i as f32));
+        decls.push(Style::Opacity((i % 10) as f32 / 10.0));
+        decls.push(Style::Color(rgba((i % 256) as u8, 0, 0)));
+        match i % 6 {
+            0 => {
+                decls.push(pending(StyleProp::Width, "width", vec![var("--w", None)]));
+                decls.push(pending(StyleProp::Height, "height", vec![var("--bad", None)]));
+            }
+            1 => {
+                decls.push(Style::Wide(StyleProp::Width, CssWide::Inherit));
+                decls.push(Style::Wide(StyleProp::Color, CssWide::Initial));
+                decls.push(Style::Wide(StyleProp::Opacity, CssWide::Unset));
+            }
+            2 => {
+                decls.push(pending(StyleProp::Width, "width", vec![var("--bad", None)]));
+                decls.push(pending(StyleProp::Color, "color", vec![var("--c", None)]));
+            }
+            3 => {
+                decls.push(Style::Height(Dimension::Length(Length::px(i as f32))));
+                decls.push(pending(StyleProp::Opacity, "opacity", vec![var("--bad", None)]));
+            }
+            4 => {
+                decls.push(Style::Wide(StyleProp::Height, CssWide::Initial));
+                decls.push(Style::Wide(StyleProp::Color, CssWide::Inherit));
+                decls.push(pending(StyleProp::PaddingTop, "padding", vec![var("--w", None)]));
+                decls.push(pending(StyleProp::PaddingLeft, "padding", vec![var("--w", None)]));
+            }
+            _ => {
+                decls.push(Style::Wide(StyleProp::Unknown(900), CssWide::Inherit));
+                decls.push(pending(StyleProp::Opacity, "opacity", vec![var("--bad", None)]));
+                decls.push(pending(StyleProp::Height, "height", vec![var("--bad", None)]));
+            }
+        }
+    }
+
+    let got = resolve(&decls, &vars, false);
+    let (expected_decls, expected_invalid) = naive_resolve(&decls, &vars, false);
+    assert_eq!(got.decls.as_ref(), expected_decls.as_slice());
+    assert_eq!(got.invalid, expected_invalid);
+    assert!(!got.invalid.is_empty());
+}
