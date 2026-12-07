@@ -1758,3 +1758,48 @@ fn interpolate_size_and_calc_size() {
     assert!(errors("app.css", ".x { -nuc-placeholder: red; }").contains("is what the engine tells a painter"));
     assert!(errors("app.css", ".x { interpolate-size: maybe; }").contains("`numeric-only` or `allow-keywords`"));
 }
+
+/// `!important` with comments around or after it (CSS Cascade 5 §6.4), and `!important` inside a
+/// string or comment left alone.
+#[test]
+fn important_with_comments() {
+    let css = r#"
+.plain { color: red !important; }
+.after { color: red !important /* note */; }
+.before { color: red /* note */ !important; }
+.between { color: red ! /* note */ important; }
+.multiple { color: red ! /* a */ IMPORTANT /* b */; }
+.commented { color: red /* !important */; }
+.str { --s: "hello !important"; color: red; }
+"#;
+    let c = compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    for cls in ["plain", "after", "before", "between", "multiple"] {
+        let rule = c
+            .sheet
+            .rules
+            .iter()
+            .find(|r| r.selector.subject.classes == [cls])
+            .unwrap_or_else(|| panic!("missing rule for .{cls}"));
+        assert!(rule.important, ".{cls} should be !important");
+        assert_eq!(rule.decls.len(), 1);
+    }
+    let commented = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["commented"])
+        .unwrap();
+    assert!(!commented.important, ".commented should not be !important");
+    let str_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["str"] && !r.custom.is_empty())
+        .unwrap();
+    assert!(!str_rule.important, "string containing !important is not !important");
+    assert_eq!(
+        str_rule.custom[0].value,
+        vec![css_schema::Component::Str("hello !important".into())]
+    );
+}

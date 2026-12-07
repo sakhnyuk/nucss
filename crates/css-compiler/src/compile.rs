@@ -55,16 +55,82 @@ pub(crate) struct RawDecl {
     pub important: bool,
 }
 
-/// A declaration's value text and whether it ends with `!important` (CSS Cascade 5 §6.4:
-/// `!` and `important`, any case, white space allowed between them).
-fn split_important(value: &str) -> (String, bool) {
-    let trimmed = value.trim();
-    if let Some(bang) = trimmed.rfind('!')
-        && trimmed[bang + 1..].trim().eq_ignore_ascii_case("important")
-    {
-        return (trimmed[..bang].trim_end().to_owned(), true);
+/// Skips leading whitespace and CSS comments (`/* … */`, including an unclosed comment at EOF).
+fn skip_ws_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(end) => s = &rest[end + 2..],
+                None => return "",
+            }
+        } else {
+            return s;
+        }
     }
-    (trimmed.to_owned(), false)
+}
+
+/// A declaration's value text and whether it ends with `!important` (CSS Cascade 5 §6.4:
+/// `!` and `important`, any case, white space and comments allowed between or after them,
+/// outside strings and comments).
+fn split_important(value: &str) -> (&str, bool) {
+    let trimmed = value.trim();
+    if !trimmed.as_bytes().contains(&b'!') {
+        return (trimmed, false);
+    }
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    let mut bang = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                match trimmed[i..].find("*/") {
+                    Some(end) => i += end + 2,
+                    None => i = bytes.len(),
+                }
+            }
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'!' => {
+                bang = Some(i);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if let Some(bang) = bang {
+        let after = skip_ws_and_comments(&trimmed[bang + 1..]);
+        if after.len() >= 9
+            && after.is_char_boundary(9)
+            && after[..9].eq_ignore_ascii_case("important")
+            && skip_ws_and_comments(&after[9..]).is_empty()
+        {
+            return (trimmed[..bang].trim_end(), true);
+        }
+    }
+    (trimmed, false)
 }
 
 /// A style rule as read, with the `@media` and `@starting-style` blocks around it.
@@ -474,7 +540,7 @@ impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
         self.r.rules[self.rule].decls.push(RawDecl {
             name: name.to_string(),
             name_at: start.position().byte_index(),
-            value,
+            value: value.to_owned(),
             value_at: v.at + lead,
             important,
         });
@@ -1104,7 +1170,7 @@ impl<'i> DeclarationParser<'i> for Body {
         self.decls.push(RawDecl {
             name: name.to_string(),
             name_at: start.position().byte_index(),
-            value,
+            value: value.to_owned(),
             value_at: v.at + lead,
             important,
         });
