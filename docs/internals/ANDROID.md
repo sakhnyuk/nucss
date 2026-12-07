@@ -101,8 +101,9 @@ Details that are easy to get wrong:
   `corner-shape: squircle` corner and a mask over the budget keep the path: a `RenderNode` with a blur
   `RenderEffect` on API 31 and later, a `BlurMaskFilter` before.
 - **A `drop-shadow()` is a render effect on the view** (API 31 and later): Android blurs the view's content again
-  whenever it changes, so an animation inside the subtree costs a blur at every frame. The showcase's Boarding
-  pass is that case ([Android performance](ANDROID-PERF.md)).
+  whenever it changes, so an animation inside the subtree costs a blur at every frame, and a `mask-image` around
+  one is drawn again too. The showcase's Boarding pass draws a `box-shadow` and leaves out its notches instead
+  ([Android performance](ANDROID-PERF.md)).
 - **Radius and clipping go through NitroUI's props** because NitroUI applies its own again after every prop
   change. Radii that differ, are elliptical or round only some corners are drawn by the box drawable, and
   `cornerRadius` stays 0.

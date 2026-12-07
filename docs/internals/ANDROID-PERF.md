@@ -75,23 +75,27 @@ profile is of a build at NitroUI `15814d51d052`, whose untraced mounts were 1235
 An outer `box-shadow` is blurred once into a mask and cached ([Android.md](ANDROID.md)); a `filter: drop-shadow()` is
 a render effect on the view and is blurred again whenever the view changes.
 
-Measured on the phone (Galaxy A23 5G, Android 14), NitroUI `2d2f0b0d660b`, the same screens with the shadow drawn as
-a render effect at every frame and with the mask at nucss `022e276c`:
+Measured on the phone (Galaxy A23 5G, Android 14), NitroUI `2d2f0b0d660b`, before and after the cache at nucss
+`df785c76`:
 
-| Scenario | A blur at every frame | The mask |
+| Scenario | Before | After |
 |---|---|---|
 | Dashboard, a scroll | 568 frames, 65 ms | 1,539 frames, 12 ms, 7 janky |
 | Wallet, card transitions | 147 frames | 178 frames, 42 % janky |
-| Boarding pass, at rest | 41 frames a second | 41 frames a second |
+| Boarding pass, at rest | 41 frames a second | 110 frames a second, 2 janky |
 
-The pass does not change: its cost is its `filter: drop-shadow()` and `mask-image` over a subtree whose arm never
-stops, which Android runs at every frame. Chrome 158 on the same phone draws the same CSS at 53.1 frames a second
-(56.5 without one 718 ms stall), and the app's pass without its `drop-shadow()` runs at 105: the CSS and the phone
-are not the limit. The Wallet's transitions stay janky for the work the mask does not remove (the cards' materials
-and gradients).
+The Wallet's scroll is smooth; its card transitions stay janky for the work the cache does not remove (the cards'
+materials and gradients). The pass was the worst: its `filter: drop-shadow()` and `mask-image` sat over a subtree
+whose arm never stops, and Android ran the blur and the mask at every frame. The showcase's pass now draws a
+`box-shadow` (which is cached) and leaves out the ticket's notches, which were the mask: 41 → 110 frames a second,
+a pass switch 422 → 969 frames, opening a pass 321 → 737. Chrome 158 on the same phone draws the old CSS at 53.1
+frames a second (56.5 without one 718 ms stall), so the CSS and the phone were not the limit.
 
-On the tablet (Lenovo TB321FU, Android 16) the same build draws 1,330 frames for the Dashboard's scroll, 10 ms at
-the median, and 159 for the Wallet's transitions.
+On the tablet (Lenovo TB321FU, Android 16) the cache draws 1,330 frames for the Dashboard's scroll, 10 ms at the
+median, and 159 for the Wallet's transitions.
+
+A screen that keeps a `drop-shadow()` over an animation still pays for it at every frame, and so does a
+`mask-image` around one. The engine's fix is after 0.1.0 ([roadmap](../../ROADMAP.md)).
 
 ## Reading a trace
 
