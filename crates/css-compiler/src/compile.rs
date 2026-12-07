@@ -6,7 +6,8 @@
 //! typed declarations under typed conditions only.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
@@ -1332,9 +1333,10 @@ fn keyframes(
     ctx: &mut Ctx<'_>,
     raw: &[RawKeyframes<'_>],
     defs: &HashMap<String, Vec<Def>>,
-    declared: &std::collections::HashSet<String>,
+    declared: &HashSet<String>,
     ranks: &HashMap<String, u16>,
     media: &mut Vec<MediaQuery>,
+    media_index: &mut MediaIndex,
 ) -> Vec<css_schema::KeyframesRule> {
     let mut out = Vec::new();
     for k in raw {
@@ -1420,7 +1422,7 @@ fn keyframes(
                     match and(cond) {
                         None => decls.extend(styles),
                         Some(q) => {
-                            let i = index_of(media, q);
+                            let i = media_index.index_of(media, q);
                             match conditional.iter_mut().find(|(c, _)| *c == i) {
                                 Some((_, v)) => v.extend(styles),
                                 None => conditional.push((i, styles)),
@@ -1437,7 +1439,7 @@ fn keyframes(
         }
         out.push(css_schema::KeyframesRule {
             name: k.name.to_owned(),
-            media: and(k.media.clone()).map(|q| index_of(media, q)),
+            media: and(k.media.clone()).map(|q| media_index.index_of(media, q)),
             layer: k.layer.as_ref().and_then(|l| ranks.get(l)).copied(),
             frames,
         });
@@ -1460,27 +1462,31 @@ fn layer_name_ok(n: &str) -> bool {
 /// The ranks of the layers, a later one above an earlier (CSS Cascade 5 §6.4): in the order
 /// they were first named, a layer's sublayers below its own rules.
 fn layer_ranks(names: &[String]) -> HashMap<String, u16> {
-    fn visit(at: &str, names: &[String], out: &mut HashMap<String, u16>) {
-        // The direct sublayers of `at`, in order.
-        let prefix = if at.is_empty() {
-            String::new()
-        } else {
-            format!("{at}.")
-        };
-        for n in names {
-            if let Some(rest) = n.strip_prefix(&prefix)
-                && !rest.contains('.')
-                && !rest.is_empty()
-                && !out.contains_key(n)
-            {
-                visit(n, names, out);
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
+    for n in names {
+        let n = n.as_str();
+        if n.is_empty() || !seen.insert(n) {
+            continue;
+        }
+        let parent = n.rsplit_once('.').map_or("", |(p, _)| p);
+        children.entry(parent).or_default().push(n);
+    }
+    fn visit(
+        at: &str,
+        children: &HashMap<&str, Vec<&str>>,
+        out: &mut HashMap<String, u16>,
+    ) {
+        if let Some(kids) = children.get(at) {
+            for &k in kids {
+                visit(k, children, out);
                 let rank = u16::try_from(out.len()).unwrap_or(u16::MAX);
-                out.insert(n.clone(), rank);
+                out.insert(k.to_owned(), rank);
             }
         }
     }
-    let mut out = HashMap::new();
-    visit("", names, &mut out);
+    let mut out = HashMap::with_capacity(seen.len());
+    visit("", &children, &mut out);
     out
 }
 
@@ -1935,6 +1941,13 @@ pub(crate) struct Ctx<'a> {
     warnings: Vec<CssWarning>,
     /// The image files the values name, in the order they are first named.
     images: Vec<ImageDecl>,
+    /// `(path, normalized scale bits)` already present in `images`.
+    image_seen: HashSet<(String, u32)>,
+}
+
+#[inline]
+fn f32_bits(v: f32) -> u32 {
+    if v == 0.0 { 0 } else { v.to_bits() }
 }
 
 /// One image file a `url()` or `image-set()` of the stylesheet names: resolved against
@@ -2018,7 +2031,7 @@ impl Ctx<'_> {
         image_files(ts, base, &mut found);
         for (written, scale, at, len) in found {
             if let Some(key) = crate::images::data_key(&written) {
-                if !self.images.iter().any(|i| i.path == key && i.scale == scale) {
+                if self.image_seen.insert((key.clone(), f32_bits(scale))) {
                     self.images.push(ImageDecl {
                         path: key,
                         data: Some(written.clone()),
@@ -2062,11 +2075,7 @@ impl Ctx<'_> {
                 );
                 continue;
             };
-            if !self
-                .images
-                .iter()
-                .any(|i| i.path == path && i.scale == scale)
-            {
+            if self.image_seen.insert((path.clone(), f32_bits(scale))) {
                 self.images.push(ImageDecl {
                     path,
                     data: None,
@@ -2438,12 +2447,92 @@ fn reads_light_dark(ts: &[value::T]) -> bool {
     })
 }
 
-fn index_of(media: &mut Vec<MediaQuery>, q: MediaQuery) -> u16 {
-    if let Some(i) = media.iter().position(|m| *m == q) {
-        return u16::try_from(i).unwrap_or(u16::MAX);
+/// Hash index beside `StyleSheet::media` preserving insertion order and `PartialEq` semantics.
+struct MediaIndex {
+    buckets: HashMap<u64, Vec<usize>>,
+}
+
+impl MediaIndex {
+    fn new() -> Self {
+        Self {
+            buckets: HashMap::new(),
+        }
     }
-    media.push(q);
-    u16::try_from(media.len() - 1).unwrap_or(u16::MAX)
+
+    fn index_of(&mut self, media: &mut Vec<MediaQuery>, q: MediaQuery) -> u16 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        hash_media_query(&q, &mut h);
+        let bucket = self.buckets.entry(h.finish()).or_default();
+        for &idx in bucket.iter() {
+            if media[idx] == q {
+                return u16::try_from(idx).unwrap_or(u16::MAX);
+            }
+        }
+        let idx = media.len();
+        media.push(q);
+        bucket.push(idx);
+        u16::try_from(idx).unwrap_or(u16::MAX)
+    }
+}
+
+fn hash_media_query(q: &MediaQuery, h: &mut impl Hasher) {
+    match q {
+        MediaQuery::All(qs) => {
+            0u8.hash(h);
+            qs.len().hash(h);
+            for inner in qs {
+                hash_media_query(inner, h);
+            }
+        }
+        MediaQuery::Any(qs) => {
+            1u8.hash(h);
+            qs.len().hash(h);
+            for inner in qs {
+                hash_media_query(inner, h);
+            }
+        }
+        MediaQuery::Not(inner) => {
+            2u8.hash(h);
+            hash_media_query(inner, h);
+        }
+        MediaQuery::Feature(ext) => {
+            3u8.hash(h);
+            if let Some(f) = ext.known() {
+                match f {
+                    MediaFeature::ColorScheme(v) => (0u8, v).hash(h),
+                    MediaFeature::Contrast(v) => (1u8, v).hash(h),
+                    MediaFeature::ReducedMotion(v) => (2u8, *v).hash(h),
+                    MediaFeature::MinWidth(l) => (3u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MaxWidth(l) => (4u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::Platform(v) => (5u8, v).hash(h),
+                    MediaFeature::MinHeight(l) => (6u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MaxHeight(l) => (7u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MinAspectRatio(v) => (8u8, f32_bits(*v)).hash(h),
+                    MediaFeature::MaxAspectRatio(v) => (9u8, f32_bits(*v)).hash(h),
+                    MediaFeature::Orientation(v) => (10u8, v).hash(h),
+                    MediaFeature::Hover(v) => (11u8, v).hash(h),
+                    MediaFeature::AnyHover(v) => (12u8, v).hash(h),
+                    MediaFeature::Pointer(v) => (13u8, v).hash(h),
+                    MediaFeature::AnyPointer(v) => (14u8, v).hash(h),
+                    MediaFeature::ReducedTransparency(v) => (15u8, *v).hash(h),
+                }
+            }
+        }
+        MediaQuery::Supports(decls) => {
+            4u8.hash(h);
+            decls.len().hash(h);
+            for d in decls {
+                if let Some(st) = d.known() {
+                    st.prop().hash(h);
+                }
+            }
+        }
+        MediaQuery::Style { name, value } => {
+            5u8.hash(h);
+            name.hash(h);
+            value.as_ref().map(Vec::len).hash(h);
+        }
+    }
 }
 
 /// Compiles `.css` files, `(name, text)` in cascade order. Every mistake of every
@@ -2508,6 +2597,7 @@ pub fn stylesheet_images(
         errors,
         warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     for r in &raw {
         for d in &r.decls {
@@ -2550,6 +2640,7 @@ pub fn stylesheet_fonts(
         errors,
         warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     crate::fonts::faces(&raw_faces, &mut ctx)
 }
@@ -2572,6 +2663,7 @@ pub fn compile_locating(
     let mut raw_props = Vec::new();
     let mut read_warnings = Vec::new();
     let mut layer_names: Vec<String> = Vec::new();
+    let mut layer_seen: HashSet<String> = HashSet::new();
     for (i, src) in sources.iter().enumerate() {
         let (rules, faces, props, layers, keyframes) = read(
             i,
@@ -2585,7 +2677,7 @@ pub fn compile_locating(
         raw_faces.extend(faces);
         raw_props.extend(props);
         for l in layers {
-            if !layer_names.contains(&l) {
+            if layer_seen.insert(l.clone()) {
                 layer_names.push(l);
             }
         }
@@ -2597,6 +2689,7 @@ pub fn compile_locating(
         errors,
         warnings: read_warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
 
     // Selectors of every rule.
@@ -2769,6 +2862,7 @@ pub fn compile_locating(
         properties: registered.clone(),
         ..StyleSheet::default()
     };
+    let mut media_index = MediaIndex::new();
     let ranks = layer_ranks(&layer_names);
     let mut first = 0;
     for (k, ((r, s), p)) in raw.iter().zip(sels).zip(&parsed).enumerate() {
@@ -2829,7 +2923,14 @@ pub fn compile_locating(
                     );
                 }
                 let taken = p.only(|st| part.takes(st));
-                emit(&mut sheet, sel.selector, r, &taken, &customs[k]);
+                emit(
+                    &mut sheet,
+                    &mut media_index,
+                    sel.selector,
+                    r,
+                    &taken,
+                    &customs[k],
+                );
                 let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
                 for rule in &mut sheet.rules[first..] {
                     rule.layer = rank;
@@ -2837,7 +2938,7 @@ pub fn compile_locating(
                 first = sheet.rules.len();
                 continue;
             }
-            emit(&mut sheet, sel.selector, r, p, &customs[k]);
+            emit(&mut sheet, &mut media_index, sel.selector, r, p, &customs[k]);
             // The rules just emitted are in the source rule's layer.
             let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
             for rule in &mut sheet.rules[first..] {
@@ -2874,6 +2975,7 @@ pub fn compile_locating(
         &declared,
         &ranks,
         &mut sheet.media,
+        &mut media_index,
     );
     let defined: Vec<&str> = raw_kf.iter().map(|k| k.name).collect();
     for (r, p) in raw.iter().zip(&parsed) {
@@ -2914,16 +3016,23 @@ pub fn compile_locating(
         })
         .collect();
     let images = std::mem::take(&mut ctx.images);
+    let file_index = || {
+        let mut m: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+        for (i, &n) in names.iter().enumerate() {
+            m.entry(n).or_insert(i);
+        }
+        m
+    };
     if !ctx.errors.is_empty() {
         let mut errors = ctx.errors;
-        let file_of = |e: &CssError| names.iter().position(|n| *n == e.file).unwrap_or(0);
-        errors.sort_by_key(|e| (file_of(e), e.offset));
+        let idx = file_index();
+        errors.sort_by_key(|e| (idx.get(e.file.as_str()).copied().unwrap_or(0), e.offset));
         return Err(errors);
     }
     let custom = custom_names(&sheet);
     let mut warnings = ctx.warnings;
-    let file_of = |w: &CssWarning| names.iter().position(|n| *n == w.file).unwrap_or(0);
-    warnings.sort_by_key(|w| (file_of(w), w.offset));
+    let idx = file_index();
+    warnings.sort_by_key(|w| (idx.get(w.file.as_str()).copied().unwrap_or(0), w.offset));
     let warnings = dedupe_warnings(warnings);
     Ok(Compiled {
         sheet,
@@ -3155,6 +3264,7 @@ fn custom_names(sheet: &StyleSheet) -> Vec<String> {
 /// its `!important` ones.
 fn emit(
     sheet: &mut StyleSheet,
+    media_index: &mut MediaIndex,
     selector: Selector,
     r: &RawRule<'_>,
     p: &Decls,
@@ -3179,17 +3289,55 @@ fn emit(
         !custom[0].is_empty() || p.items.iter().any(|(i, _)| !r.decls[*i].important);
     match (has_normal, has_important) {
         (true, true) => {
-            emit_pass(sheet, selector.clone(), container, r, p, &custom[0], false);
-            emit_pass(sheet, selector, container, r, p, &custom[1], true);
+            emit_pass(
+                sheet,
+                media_index,
+                selector.clone(),
+                container,
+                r,
+                p,
+                &custom[0],
+                false,
+            );
+            emit_pass(
+                sheet,
+                media_index,
+                selector,
+                container,
+                r,
+                p,
+                &custom[1],
+                true,
+            );
         }
-        (true, false) => emit_pass(sheet, selector, container, r, p, &custom[0], false),
-        (false, true) => emit_pass(sheet, selector, container, r, p, &custom[1], true),
+        (true, false) => emit_pass(
+            sheet,
+            media_index,
+            selector,
+            container,
+            r,
+            p,
+            &custom[0],
+            false,
+        ),
+        (false, true) => emit_pass(
+            sheet,
+            media_index,
+            selector,
+            container,
+            r,
+            p,
+            &custom[1],
+            true,
+        ),
         (false, false) => {}
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_pass(
     sheet: &mut StyleSheet,
+    media_index: &mut MediaIndex,
     selector: Selector,
     container: Option<u16>,
     r: &RawRule<'_>,
@@ -3200,7 +3348,7 @@ fn emit_pass(
     let has_decls = p.items.iter().any(|(i, _)| r.decls[*i].important == important);
     // The rule's custom properties, at its place in the cascade.
     if !custom.is_empty() {
-        let media = and(r.media.clone()).map(|q| index_of(&mut sheet.media, q));
+        let media = and(r.media.clone()).map(|q| media_index.index_of(&mut sheet.media, q));
         if !has_decls {
             sheet.rules.push(StyleRule {
                 selector,
@@ -3231,16 +3379,16 @@ fn emit_pass(
         return;
     }
     let mut chunk: Vec<Style> = Vec::new();
-    let flush = |sheet: &mut StyleSheet,
-                 sel: Selector,
-                 chunk: &mut Vec<Style>,
-                 extra: Vec<MediaQuery>| {
+    let mut flush = |sheet: &mut StyleSheet,
+                     sel: Selector,
+                     chunk: &mut Vec<Style>,
+                     extra: Vec<MediaQuery>| {
         if chunk.is_empty() && extra.is_empty() {
             return;
         }
         let mut parts = r.media.clone();
         parts.extend(extra);
-        let media = and(parts).map(|q| index_of(&mut sheet.media, q));
+        let media = and(parts).map(|q| media_index.index_of(&mut sheet.media, q));
         sheet.rules.push(StyleRule {
             selector: sel,
             media,
@@ -3340,6 +3488,7 @@ pub fn parse_inline_all(
         errors,
         warnings: Vec::new(),
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     let defs = HashMap::new();
     let mut out = Vec::new();
@@ -3546,5 +3695,42 @@ mod tests {
             Some(css_schema::CssWide::RevertLayer)
         );
         assert_eq!(css_wide("not-a-css-wide-keyword-at-all"), None);
+    }
+
+    #[test]
+    fn layer_ranks_preserves_nested_post_order() {
+        let names: Vec<String> = ["a", "a.b", "a.c", "d", "a.b.x"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let ranks = layer_ranks(&names);
+        assert_eq!(ranks.get("a.b.x"), Some(&0));
+        assert_eq!(ranks.get("a.b"), Some(&1));
+        assert_eq!(ranks.get("a.c"), Some(&2));
+        assert_eq!(ranks.get("a"), Some(&3));
+        assert_eq!(ranks.get("d"), Some(&4));
+    }
+
+    #[test]
+    fn media_and_image_tables_preserve_first_seen_order() {
+        let css = r#"
+@media (prefers-color-scheme: dark) { .a { background-image: url("b.png"), url("a.png"); } }
+@media (min-width: 600px) { .b { background-image: url("a.png"), url("c.png"); } }
+@media (prefers-color-scheme: dark) { .c { color: red; } }
+"#;
+        let c = compile(&[("app.css", css)]).unwrap();
+        assert_eq!(c.sheet.media.len(), 2);
+        assert_eq!(
+            c.sheet.media[0],
+            MediaQuery::Feature(Ext::Known(MediaFeature::ColorScheme(ColorScheme::Dark)))
+        );
+        assert_eq!(
+            c.sheet.media[1],
+            MediaQuery::Feature(Ext::Known(MediaFeature::MinWidth(
+                css_schema::Length::px(600.0)
+            )))
+        );
+        let paths: Vec<&str> = c.sheet.images.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, ["b.png", "a.png", "c.png"]);
     }
 }

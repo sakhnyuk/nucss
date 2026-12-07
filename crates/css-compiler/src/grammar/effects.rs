@@ -272,7 +272,7 @@ fn composite(t: &T) -> Result<MaskComposite, Problem> {
 pub(crate) fn longhand(p: StyleProp, ts: &[T]) -> Result<Style, Problem> {
     use StyleProp as P;
     let name = p.name().unwrap_or("?");
-    let each = |f: &dyn Fn(&[T]) -> Result<(), Problem>| -> Result<Vec<Vec<T>>, Problem> {
+    let each = |f: &dyn Fn(&[T]) -> Result<(), Problem>| -> Result<Vec<&[T]>, Problem> {
         let parts = layers(ts, name)?;
         for x in &parts {
             f(x)?;
@@ -365,8 +365,8 @@ pub(crate) fn mask(ts: &[T]) -> Result<Vec<Style>, Problem> {
             v
         });
     }
-    let parts = if ts.is_empty() {
-        vec![Vec::new()]
+    let parts: Vec<&[T]> = if ts.is_empty() {
+        vec![&[]]
     } else {
         layers(ts, "mask")?
     };
