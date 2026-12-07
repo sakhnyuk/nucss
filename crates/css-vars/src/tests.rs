@@ -915,3 +915,50 @@ fn build_cache_shares_rc_and_caches_invalid_without_rebuilding() {
     assert_eq!(take_build_misses(), 0);
     assert_eq!(out.invalid, [StyleProp::Width]);
 }
+
+#[test]
+fn registered_properties_compute_on_the_declaring_element() {
+    use crate::{compute_with, style_query_holds};
+
+    let regs = [
+        reg("--gap", SyntaxType::Length, true, vec![px(0.0)]),
+        reg("--turn", SyntaxType::Angle, true, vec![Component::Dimension(0.0, "deg".into())]),
+        reg("--dur", SyntaxType::Time, true, vec![Component::Dimension(0.0, "ms".into())]),
+        reg("--tint", SyntaxType::Color, true, vec![ident("red")]),
+    ];
+    let em_at = |em: f32| {
+        move |l: Length| match l.unit {
+            css_schema::LengthUnit::Em => l.value * em,
+            _ => l.value,
+        }
+    };
+    let parent_len = em_at(10.0);
+    let child_len = em_at(20.0);
+
+    let parent = compute_with(
+        None,
+        &[
+            decl("--gap", vec![Component::Dimension(2.0, "em".into())]),
+            decl("--raw", vec![Component::Dimension(2.0, "em".into())]),
+            decl("--turn", vec![Component::Dimension(0.5, "turn".into())]),
+            decl("--dur", vec![Component::Dimension(1.0, "s".into())]),
+            decl("--tint", vec![ident("red")]),
+        ],
+        &regs,
+        false,
+        Some(&parent_len),
+    );
+    // Registered properties are canonicalized on the declaring element; unregistered stay raw.
+    assert_eq!(get(&parent, "--gap"), Some(vec![px(20.0)]));
+    assert_eq!(get(&parent, "--raw"), Some(vec![Component::Dimension(2.0, "em".into())]));
+    assert_eq!(get(&parent, "--turn"), Some(vec![Component::Dimension(180.0, "deg".into())]));
+    assert_eq!(get(&parent, "--dur"), Some(vec![Component::Dimension(1000.0, "ms".into())]));
+    assert_eq!(get(&parent, "--tint"), Some(vec![hash("ff0000ff")]));
+    // Canonicalized `--tint: red` (`#ff0000ff`) is still recognized as holding its initial value.
+    assert!(!style_query_holds(&parent, "--tint", None, &regs, false, &parent_len));
+
+    // A child with a different `em` inherits `--gap` as `20px` (not `2em` → `40px`).
+    let child = compute_with::<CustomDecl>(Some(&parent), &[], &regs, false, Some(&child_len));
+    assert!(child.ptr_eq(&parent));
+    assert_eq!(get(&child, "--gap"), Some(vec![px(20.0)]));
+}

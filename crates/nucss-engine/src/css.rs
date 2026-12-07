@@ -2250,7 +2250,6 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         None => parent_dark,
     };
     let vars = css_vars::compute(Some(&parent.vars), customs_slice, registered, dark);
-    scratch.customs = reuse_refs(customs);
     let resolved = css_vars::resolve(&rolled, &vars, dark);
     crate::trace::lap!(t => crate::trace::Phase::Values);
     // `css-vars` leaves two CSS-wide keywords to the caller: `inherit` on a property that
@@ -2285,6 +2284,43 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     };
     let mut lens = Lens::new(rf, &e.units).with_em(em);
     lens.viewport.container = cq;
+    // Registered custom properties with a syntax compute on the declaring element (CSS Properties
+    // and Values API 1 §2.4): once `lens` (the node's own `em` and container units) is known,
+    // canonicalize registered declarations only when the sheet has typed `@property` rules and
+    // this node declares one.
+    // Shortcut: `font-size` is not recomputed in this second pass, so an `em` in `font-size`
+    // reading a registered property stays relative to the parent's font size.
+    let mut vars = vars;
+    let mut resolved = resolved;
+    if !customs_slice.is_empty()
+        && !registered.is_empty()
+        && customs_slice.iter().any(|c| {
+            registered
+                .iter()
+                .any(|r| !r.syntax.is_empty() && r.name == c.name)
+        })
+    {
+        let computed_vars = css_vars::compute_with(
+            Some(&parent.vars),
+            customs_slice,
+            registered,
+            dark,
+            Some(&|l| css_values::len(l, &lens)),
+        );
+        if computed_vars != vars {
+            vars = computed_vars;
+            resolved = css_vars::resolve(&rolled, &vars, dark);
+            scratch.wide.clear();
+            scratch.plain.clear();
+            for d in resolved.decls.iter() {
+                match d {
+                    Decl::Wide(p, k) => scratch.wide.push((*p, *k)),
+                    _ => scratch.plain.push(d.clone()),
+                }
+            }
+        }
+    }
+    scratch.customs = reuse_refs(customs);
     // `inherit` takes the parent's own computed value: such a style is the node's own.
     let inherits_from_parent = scratch
         .wide

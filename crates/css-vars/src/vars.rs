@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use css_schema::{Component, CssWide, CustomDecl, PropertyRule};
+use css_schema::{Component, CssWide, CustomDecl, Length, PropertyRule};
 
 use crate::subst::{MAX_DEPTH, Subst, reads_light_dark};
 
@@ -69,6 +69,20 @@ impl Vars {
 
 /// The custom properties of a node from its parent's and what it declares.
 ///
+/// Same as [`compute_with`] without a length resolver (`len = None`): registered properties are
+/// validated against their `syntax` and `light-dark()` is picked, while relative lengths stay
+/// uncanonicalized.
+pub fn compute<D: Borrow<CustomDecl>>(
+    parent: Option<&Vars>,
+    declared: &[D],
+    registered: &[PropertyRule],
+    dark: bool,
+) -> Vars {
+    compute_with(parent, declared, registered, dark, None)
+}
+
+/// The custom properties of a node from its parent's and what it declares.
+///
 /// - `parent`: the parent's `Vars`; `None` at the root.
 /// - `declared`: the node's custom property declarations in cascade order (a later one of a name
 ///   wins). The caller has already applied origin, `!important`, layers and specificity.
@@ -79,14 +93,19 @@ impl Vars {
 /// - `dark`: the node's used color scheme. It picks `light-dark()` in the values of registered
 ///   properties with a syntax (their computed value is the picked color); unregistered values
 ///   keep `light-dark()` as tokens, picked where they are used ([`crate::resolve`]).
+/// - `len`: when `Some`, registered properties with a non-universal `syntax` are canonicalized
+///   on the declaring element via `css_compiler::grammar::computed` (lengths → `px`, angles →
+///   `deg`, times → `ms`, colors → RGBA; CSS Properties and Values API 1 §2.4), so children
+///   inherit the computed value rather than raw tokens.
 ///
 /// Values that read other custom properties are resolved here, as CSS computes them on the
 /// element: a name the node declares resolves on the node, another one is the parent's.
-pub fn compute<D: Borrow<CustomDecl>>(
+pub fn compute_with<D: Borrow<CustomDecl>>(
     parent: Option<&Vars>,
     declared: &[D],
     registered: &[PropertyRule],
     dark: bool,
+    len: Option<&dyn Fn(Length) -> f32>,
 ) -> Vars {
     let trivial =
         registered.is_empty() || (parent.is_some() && registered.iter().all(|p| p.inherits));
@@ -131,6 +150,7 @@ pub fn compute<D: Borrow<CustomDecl>>(
             base: &base,
             registered,
             dark,
+            len,
             done: BTreeMap::new(),
             stack: Vec::new(),
         };
@@ -186,11 +206,36 @@ pub(crate) fn take_map_clones() -> usize {
 /// Whether `vars` has a registered property at its initial value (absent when it has none).
 pub(crate) fn holds_initial(vars: &Vars, p: &PropertyRule, dark: bool) -> bool {
     let have = vars.get(&p.name);
-    match p.initial.as_deref() {
-        None => have.is_none(),
-        Some(v) if !reads_light_dark(v) => have == Some(v),
-        Some(_) => have == initial_of(p, dark).as_deref(),
+    let Some(init) = p.initial.as_deref() else {
+        return have.is_none();
+    };
+    let init_rc;
+    let init = if reads_light_dark(init) {
+        init_rc = initial_of(p, dark);
+        match init_rc.as_deref() {
+            Some(v) => v,
+            None => return have.is_none(),
+        }
+    } else {
+        init
+    };
+    if have == Some(init) {
+        return true;
     }
+    if !p.syntax.is_empty()
+        && let Some(have) = have
+    {
+        // Registered `initial-value` is computationally independent (no relative units); compare
+        // canonicalized computed forms when `have` was canonicalized on its declaring element.
+        let px = |l: Length| l.value;
+        if let (Some(a), Some(b)) = (
+            css_compiler::grammar::computed(&p.syntax, have, &px),
+            css_compiler::grammar::computed(&p.syntax, init, &px),
+        ) {
+            return a == b;
+        }
+    }
+    false
 }
 
 /// A registered property's initial value, its `light-dark()` picked.
@@ -213,6 +258,7 @@ struct Resolver<'d, 'v> {
     base: &'v Vars,
     registered: &'v [PropertyRule],
     dark: bool,
+    len: Option<&'v dyn Fn(Length) -> f32>,
     /// Names resolved so far; `None` is the guaranteed-invalid value.
     done: BTreeMap<&'d str, Option<Rc<[Component]>>>,
     /// The names being resolved, outermost first.
@@ -308,11 +354,18 @@ impl<'d> Resolver<'d, '_> {
             return v.clone();
         }
         let mut v = out.map(Rc::from);
-        if let Some(r) = &reg
-            && v.as_ref()
+        if let Some(r) = &reg {
+            if v.as_ref()
                 .is_none_or(|v| !css_compiler::grammar::fits(&r.syntax, v))
-        {
-            v = self.invalid(name);
+            {
+                v = self.invalid(name);
+            } else if !r.syntax.is_empty()
+                && let Some(len) = self.len
+                && let Some(raw) = v.as_deref()
+                && let Some(computed) = css_compiler::grammar::computed(&r.syntax, raw, len)
+            {
+                v = Some(Rc::from(computed));
+            }
         }
         self.done.insert(name, v.clone());
         v
