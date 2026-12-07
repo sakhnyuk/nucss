@@ -742,8 +742,12 @@ impl<'t> Parser<'t> {
                 Ok(())
             }
             // A shadow host: there is no shadow DOM here, so it selects nothing
-            // (Tailwind's theme is on `:root, :host`).
+            // (Tailwind's theme is on `:root, :host`). Both `:host` and `:host(<selector>)`
+            // are valid CSS.
             "host" => {
+                if args && !self.skip_balanced() {
+                    return Err(Problem::new(self.offset(), 1, "`)` is missing"));
+                }
                 self.notes.push(Note {
                     problem: Problem::new(
                         at,
@@ -752,7 +756,8 @@ impl<'t> Parser<'t> {
                     ),
                     web_only: true,
                 });
-                plain(self, never(), sel)
+                sel.pseudo.push(Ext::Known(never()));
+                Ok(())
             }
             "pressed" => {
                 sel.states |= State::PRESSED;
@@ -919,8 +924,9 @@ impl<'t> Parser<'t> {
                 sel.pseudo.push(Ext::Known(never()));
                 Ok(())
             }
-            // `:dir()`: layout is left to right, so `:dir(ltr)` is every element and
-            // `:dir(rtl)` none.
+            // `:dir()`: layout is left to right, so `:dir(ltr)` matches every element with the
+            // specificity of one pseudo-class (`Pseudo::Dir(true)`), and `:dir(rtl)` selects
+            // nothing.
             "dir" if args => {
                 let start = self.pos;
                 if !self.skip_balanced() {
@@ -928,6 +934,7 @@ impl<'t> Parser<'t> {
                 }
                 let direction = &self.text[start + 1..self.pos - 1];
                 if direction.trim().eq_ignore_ascii_case("ltr") {
+                    sel.pseudo.push(Ext::Known(Pseudo::Dir(true)));
                     return Ok(());
                 }
                 self.nothing(
@@ -1310,9 +1317,11 @@ mod tests {
         assert!(nothing(".a:dir(rtl)").contains("left to right"));
         assert!(nothing(".a::details-content").contains("no such part"));
         assert!(nothing(".a::part(label)").contains("no such part"));
-        // `:dir(ltr)` is every element: nothing is noted and nothing added.
+        // `:dir(ltr)` matches every element with the specificity of one pseudo-class.
         let ltr = selectors(".a:dir(ltr)").unwrap();
-        assert!(ltr[0].notes.is_empty() && ltr[0].selector.subject.pseudo.is_empty());
+        assert!(ltr[0].notes.is_empty());
+        assert_eq!(ltr[0].selector.subject.pseudo, [Ext::Known(Pseudo::Dir(true))]);
+        assert_eq!(ltr[0].selector.specificity(), (2, 0));
         // Inside `:not()` it is the opposite: the selector can match.
         let not = selectors(".a:not([hidden]), .b:not(:visited)").unwrap();
         assert!(not.iter().all(|s| !never_matches(&s.selector) && s.notes.len() == 1));

@@ -1985,3 +1985,90 @@ fn container_style_imports_image_limit_and_descriptor_nesting() {
         "expected error for nested rule in @font-face, got:\n{face_err}"
     );
 }
+
+/// `:dir(ltr)` carries pseudo-class specificity `(2, 0)` on `.a:dir(ltr)` via `Pseudo::Dir(true)`;
+/// `:host(.x)` compiles with a warning rather than an error; deeply nested values, rules, and
+/// `@import` chains hit the 128 depth limit cleanly with a positioned error instead of overflowing
+/// the stack.
+#[test]
+fn dir_specificity_host_args_and_depth_limits() {
+    // 1. `.a:dir(ltr)` has specificity (2, 0), while `.a:dir(rtl)` still warns and matches nothing.
+    let c = compile(&[("app.css", ".a:dir(ltr) { color: red; }\n.a { color: blue; }\n")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    assert_eq!(c.sheet.rules[0].selector.specificity(), (2, 0));
+    assert_eq!(c.sheet.rules[1].selector.specificity(), (1, 0));
+
+    let rtl = compile(&[("app.css", ".a:dir(rtl) { color: red; }")]).unwrap();
+    assert_eq!(rtl.warnings.len(), 1);
+    assert!(rtl.warnings[0].message.contains("`:dir(rtl)`"));
+
+    // 2. `:host(.x)` is valid CSS and produces a warning, not an error.
+    let host = compile(&[("app.css", ":host(.x) { color: red; }")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(host.warnings.len(), 1, "{:?}", host.warnings);
+    assert!(
+        host.warnings[0].message.contains("`:host` selects nothing here"),
+        "{:?}",
+        host.warnings
+    );
+    let host_list = compile(&[("app.css", ":root, :host(.x) { color: red; }")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(host_list.warnings.is_empty(), "{:?}", host_list.warnings);
+
+    // 3. 10,000 nested `calc(` returns Err with a positioned error, not a stack overflow.
+    let n = 10_000usize;
+    let deep_calc = format!(".a {{ width: {}1px{}; }}", "calc(".repeat(n), ")".repeat(n));
+    let errs = compile(&[("app.css", &deep_calc)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("depth") || e.message.contains("limit of 128")),
+        "expected depth error for nested calc(), got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 4. 10,000 nested rules returns Err with a positioned error, not a stack overflow.
+    let deep_rules = format!("{}color: red;{}", ".a { ".repeat(n), " }".repeat(n));
+    let errs = compile(&[("app.css", &deep_rules)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("limit of 128")),
+        "expected depth error for nested rules, got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 5. 10,000 nested `@media` blocks returns Err with a positioned error, not a stack overflow.
+    let deep_media = format!(
+        "{}.a {{ color: red; }}{}",
+        "@media (width > 1px) { ".repeat(n),
+        " }".repeat(n)
+    );
+    let errs = compile(&[("app.css", &deep_media)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("limit of 128")),
+        "expected depth error for nested @media, got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 6. 10,000 chained `@import` files returns Err with a positioned error, not a stack overflow.
+    let mut load = |_root: usize, path: &str| -> Result<String, String> {
+        let num: usize = path
+            .trim_start_matches('f')
+            .trim_end_matches(".css")
+            .parse()
+            .unwrap_or(0);
+        if num < n {
+            Ok(format!("@import \"f{}.css\";\n.c{num} {{ color: red; }}\n", num + 1))
+        } else {
+            Ok(".end { color: blue; }\n".into())
+        }
+    };
+    let errs = css_compiler::compile_with(
+        &[("f0.css", "@import \"f1.css\";\n.c0 { color: red; }\n")],
+        &mut load,
+    )
+    .unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("`@import` nesting exceeds the limit of 128")),
+        "expected depth error for @import chain, got: {errs:?}"
+    );
+    assert_eq!(errs[0].line, 1);
+}

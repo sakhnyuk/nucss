@@ -707,7 +707,7 @@ fn shape_of(sel: &Selector, depth: u32) -> SelShape {
                     structural = true;
                 }
                 // The node's own part: it matches as the node does. An attribute is the node's own.
-                Pseudo::Part(_) | Pseudo::Attr(_) => {}
+                Pseudo::Part(_) | Pseudo::Attr(_) | Pseudo::Dir(_) => {}
             }
         }
         out.structural |= structural;

@@ -222,6 +222,7 @@ impl<'a, T: MatchTree> Matcher<'a, T> {
                 let at = t.position(n);
                 holds(nth, at.type_count + 1 - at.type_index)
             }
+            Pseudo::Dir(ltr) => *ltr,
         }
     }
 

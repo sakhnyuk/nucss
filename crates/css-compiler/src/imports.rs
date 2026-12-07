@@ -377,6 +377,14 @@ fn take<'a>(
                 ));
                 continue;
             }
+            const MAX_DEPTH: usize = css_schema::depth::MAX_DEPTH as usize;
+            if stack.len() > MAX_DEPTH {
+                errors.push(err(
+                    format!("`@import` nesting exceeds the limit of {MAX_DEPTH}"),
+                    None,
+                ));
+                continue;
+            }
             let mut cond = media.clone();
             if let Some((s, at, bare)) = &i.supports {
                 match crate::compile::supports(s) {

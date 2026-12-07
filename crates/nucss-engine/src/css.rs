@@ -1396,7 +1396,7 @@ impl Reads {
                         self.selector(&rel.selector, false);
                     }
                 }
-                Pseudo::Part(_) | Pseudo::Attr(_) => {}
+                Pseudo::Part(_) | Pseudo::Attr(_) | Pseudo::Dir(_) => {}
             }
         }
     }

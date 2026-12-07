@@ -1248,3 +1248,14 @@ fn unannounced_append_still_triggers_stale_debug_assert() {
     t.nodes[r].children.push(b);
     let _ = t.position(b);
 }
+
+#[test]
+fn dir_ltr_matches_with_pseudo_specificity_and_beats_plain_class() {
+    let s = css("
+        .a:dir(ltr) { opacity: 0.01 }
+        .a { opacity: 0.02 }
+    ");
+    let (t, r) = Tree::root("a");
+    // `.a` has specificity (1, 0), `.a:dir(ltr)` has (2, 0), so `.a:dir(ltr)` wins in cascade order.
+    assert_eq!(applied(&s, &t, r), [2, 1]);
+}

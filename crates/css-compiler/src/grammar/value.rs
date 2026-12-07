@@ -53,13 +53,30 @@ impl T {
     }
 }
 
+/// Maximum nesting depth of value blocks/functions, matching the decoder's limit.
+#[cfg(feature = "compiler")]
+const MAX_DEPTH: usize = css_schema::depth::MAX_DEPTH as usize;
+
+#[cfg(feature = "compiler")]
+enum CollectErr {
+    Syntax(usize),
+    TooDeep(usize),
+}
+
 /// The token tree of `text` (white space and comments dropped).
 #[cfg(feature = "compiler")]
 pub(crate) fn tokens(text: &str) -> Result<Vec<T>, Problem> {
     let mut p = Parser::new(text);
+    p.set_nested_block_limit((MAX_DEPTH + 1) as u8);
     let mut out = Vec::new();
-    collect(&mut p, &mut out, false)
-        .map_err(|at| Problem::new(at, 1, "this value can't be read"))?;
+    collect(&mut p, &mut out, 0).map_err(|e| match e {
+        CollectErr::Syntax(at) => Problem::new(at, 1, "this value can't be read"),
+        CollectErr::TooDeep(at) => Problem::new(
+            at,
+            1,
+            format!("value nesting exceeds the limit of {MAX_DEPTH}"),
+        ),
+    })?;
     finite(&out)?;
     Ok(out)
 }
@@ -81,7 +98,7 @@ pub(crate) fn finite(ts: &[T]) -> Result<(), Problem> {
 #[cfg(feature = "compiler")]
 /// Collects components until the end of `p`; inside a function, commas split arguments by
 /// the caller.
-fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, _nested: bool) -> Result<(), usize> {
+fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, depth: usize) -> Result<(), CollectErr> {
     loop {
         p.skip_whitespace();
         let start = p.position().byte_index();
@@ -113,6 +130,9 @@ fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, _nested: bool) -> Result<(), us
             Token::Delim('/') => Tok::Slash,
             Token::Delim(c) => Tok::Delim(c),
             Token::Function(_) | Token::ParenthesisBlock => {
+                if depth >= MAX_DEPTH {
+                    return Err(CollectErr::TooDeep(start));
+                }
                 let name = match &tok {
                     Token::Function(n) => n.to_ascii_lowercase(),
                     _ => String::new(),
@@ -120,18 +140,20 @@ fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, _nested: bool) -> Result<(), us
                 let args = p
                     .parse_nested_block(|p| {
                         let mut all = Vec::new();
-                        let mut err = None;
-                        if let Err(at) = collect(p, &mut all, true) {
-                            err = Some(at);
-                        }
-                        Ok::<_, cssparser::ParseError<()>>((all, err))
+                        collect(p, &mut all, depth + 1).map_err(|e| cssparser::ParseError {
+                            kind: cssparser::ParseErrorKind::Custom(e),
+                        })?;
+                        Ok::<_, cssparser::ParseError<CollectErr>>(all)
                     })
-                    .map_err(|_| start)?;
-                if let Some(at) = args.1 {
-                    return Err(at);
-                }
+                    .map_err(|e| match e.kind {
+                        cssparser::ParseErrorKind::Custom(err) => err,
+                        cssparser::ParseErrorKind::Basic(
+                            cssparser::BasicParseErrorKind::TooManyNestedBlocks,
+                        ) => CollectErr::TooDeep(start),
+                        _ => CollectErr::Syntax(start),
+                    })?;
                 let mut split: Vec<Vec<T>> = vec![Vec::new()];
-                for t in args.0 {
+                for t in args {
                     if t.tok == Tok::Comma {
                         split.push(Vec::new());
                     } else if let Some(last) = split.last_mut() {
@@ -145,34 +167,50 @@ fn collect(p: &mut Parser<'_>, out: &mut Vec<T>, _nested: bool) -> Result<(), us
             }
             // A bracketed block (grid line names) is the function `[` of its items.
             Token::SquareBracketBlock => {
+                if depth >= MAX_DEPTH {
+                    return Err(CollectErr::TooDeep(start));
+                }
                 let items = p
                     .parse_nested_block(|p| {
                         let mut all = Vec::new();
-                        let err = collect(p, &mut all, true).err();
-                        Ok::<_, cssparser::ParseError<()>>((all, err))
+                        collect(p, &mut all, depth + 1).map_err(|e| cssparser::ParseError {
+                            kind: cssparser::ParseErrorKind::Custom(e),
+                        })?;
+                        Ok::<_, cssparser::ParseError<CollectErr>>(all)
                     })
-                    .map_err(|_| start)?;
-                if let Some(at) = items.1 {
-                    return Err(at);
-                }
-                Tok::Func("[".into(), vec![items.0])
+                    .map_err(|e| match e.kind {
+                        cssparser::ParseErrorKind::Custom(err) => err,
+                        cssparser::ParseErrorKind::Basic(
+                            cssparser::BasicParseErrorKind::TooManyNestedBlocks,
+                        ) => CollectErr::TooDeep(start),
+                        _ => CollectErr::Syntax(start),
+                    })?;
+                Tok::Func("[".into(), vec![items])
             }
             // A curly block (e.g. in a custom property) is the function `{` of its items.
             Token::CurlyBracketBlock => {
+                if depth >= MAX_DEPTH {
+                    return Err(CollectErr::TooDeep(start));
+                }
                 let items = p
                     .parse_nested_block(|p| {
                         let mut all = Vec::new();
-                        let err = collect(p, &mut all, true).err();
-                        Ok::<_, cssparser::ParseError<()>>((all, err))
+                        collect(p, &mut all, depth + 1).map_err(|e| cssparser::ParseError {
+                            kind: cssparser::ParseErrorKind::Custom(e),
+                        })?;
+                        Ok::<_, cssparser::ParseError<CollectErr>>(all)
                     })
-                    .map_err(|_| start)?;
-                if let Some(at) = items.1 {
-                    return Err(at);
-                }
-                Tok::Func("{".into(), vec![items.0])
+                    .map_err(|e| match e.kind {
+                        cssparser::ParseErrorKind::Custom(err) => err,
+                        cssparser::ParseErrorKind::Basic(
+                            cssparser::BasicParseErrorKind::TooManyNestedBlocks,
+                        ) => CollectErr::TooDeep(start),
+                        _ => CollectErr::Syntax(start),
+                    })?;
+                Tok::Func("{".into(), vec![items])
             }
             Token::Semicolon => Tok::Delim(';'),
-            Token::BadString(_) | Token::BadUrl(_) => return Err(start),
+            Token::BadString(_) | Token::BadUrl(_) => return Err(CollectErr::Syntax(start)),
             other => Tok::Other(format!("{other:?}")),
         };
         let end = p.position().byte_index();

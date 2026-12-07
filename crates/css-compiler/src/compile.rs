@@ -29,6 +29,9 @@ use crate::value::{self, role_names};
 /// The most rules one source rule may expand into through `var()` and `light-dark()`.
 const MAX_VARIANTS: usize = 64;
 
+/// Maximum nesting depth of rules and conditional blocks, matching the decoder's limit.
+const MAX_DEPTH: usize = css_schema::depth::MAX_DEPTH as usize;
+
 /// A compiled stylesheet and what the build may want to know of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Compiled {
@@ -255,6 +258,7 @@ struct Reader<'t> {
     anonymous: u32,
     starting: bool,
     exit: bool,
+    depth: usize,
     keyframes: Vec<RawKeyframes<'t>>,
 }
 
@@ -434,6 +438,17 @@ impl<'t> Reader<'t> {
         exact: Option<usize>,
         input: &mut Parser<'t>,
     ) {
+        if self.depth >= MAX_DEPTH {
+            self.error(
+                at,
+                exact.unwrap_or_else(|| selector.len()).max(1),
+                format!("rule nesting exceeds the limit of {MAX_DEPTH}"),
+                None,
+            );
+            while input.next().is_ok() {}
+            return;
+        }
+        self.depth += 1;
         let index = self.rules.len();
         self.rules.push(RawRule {
             file: self.file,
@@ -461,6 +476,7 @@ impl<'t> Reader<'t> {
                 items.push((slice, loc));
             }
         }
+        self.depth -= 1;
         for (slice, loc) in items {
             let trimmed = slice.trim();
             if !trimmed.is_empty() {
@@ -997,6 +1013,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
             });
             return Ok(());
         }
+        let block_at = _start.position().byte_index();
         let (pushed, was_starting) = match prelude {
             // `@supports` is a condition among the `@media` ones.
             AtKind::Supports(p) => match supports(&p.text) {
@@ -1023,7 +1040,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 let exit = matches!(prelude, AtKind::Exit);
                 if (exit && self.starting) || (!exit && self.exit) {
                     self.error(
-                        _start.position().byte_index(),
+                        block_at,
                         1,
                         "`@starting-style` and `@-nuc-exit-style` don't nest in each other".into(),
                         None,
@@ -1036,7 +1053,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 } else {
                     self.starting = true;
                 }
-                let r = self.nested_rules(input);
+                let r = self.nested_rules(block_at, input);
                 (self.starting, self.exit) = was;
                 return r;
             }
@@ -1053,14 +1070,14 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 }
                 let full = self.name_layer((!name.is_empty()).then_some(name));
                 let outer = self.layer.replace(full);
-                let r = self.nested_rules(input);
+                let r = self.nested_rules(block_at, input);
                 self.layer = outer;
                 return r;
             }
             AtKind::Container(p) => match media::parse_container(&p.text) {
                 Ok(q) => {
                     self.containers.push(q);
-                    let r = self.nested_rules(input);
+                    let r = self.nested_rules(block_at, input);
                     self.containers.pop();
                     return r;
                 }
@@ -1073,34 +1090,33 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 return Ok(());
             }
         };
-        let mut failed = Vec::new();
-        for item in StyleSheetParser::new(input, self) {
-            if let Err((e, slice, loc)) = item
-                && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
-            {
-                failed.push((slice, loc));
-            }
-        }
-        for (slice, loc) in failed {
-            let at = self.utf16_offset(loc.line, loc.column);
-            self.error(
-                at,
-                slice.trim().len().clamp(1, 40),
-                format!("`{}` can't be read", short(slice.trim())),
-                None,
-            );
-        }
+        let r = self.nested_rules(block_at, input);
         if pushed {
             self.media.pop();
         }
         self.starting = was_starting;
-        Ok(())
+        r
     }
 }
 
 impl<'t> Reader<'t> {
     /// The rules of a block, read with the conditions around it.
-    fn nested_rules(&mut self, input: &mut Parser<'t>) -> Result<(), ParseError<Reported>> {
+    fn nested_rules(
+        &mut self,
+        at: usize,
+        input: &mut Parser<'t>,
+    ) -> Result<(), ParseError<Reported>> {
+        if self.depth >= MAX_DEPTH {
+            self.error(
+                at,
+                1,
+                format!("rule nesting exceeds the limit of {MAX_DEPTH}"),
+                None,
+            );
+            while input.next().is_ok() {}
+            return Ok(());
+        }
+        self.depth += 1;
         let mut failed = Vec::new();
         for item in StyleSheetParser::new(input, self) {
             if let Err((e, slice, loc)) = item
@@ -1109,6 +1125,7 @@ impl<'t> Reader<'t> {
                 failed.push((slice, loc));
             }
         }
+        self.depth -= 1;
         for (slice, loc) in failed {
             let at = self.utf16_offset(loc.line, loc.column);
             self.error(
@@ -1394,6 +1411,7 @@ fn read<'t>(
         anonymous: 0,
         starting: false,
         exit: false,
+        depth: 0,
         keyframes: Vec::new(),
     };
     // The layers of the `@import`s that brought the file in: its rules are in them.
@@ -1402,6 +1420,7 @@ fn read<'t>(
         reader.layer = Some(full);
     }
     let mut input = Parser::new(text);
+    input.set_nested_block_limit((MAX_DEPTH + 1) as u8);
     let mut failed = Vec::new();
     for item in StyleSheetParser::new(&mut input, &mut reader) {
         if let Err((e, slice, loc)) = item
