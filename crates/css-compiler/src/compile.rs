@@ -2771,8 +2771,7 @@ pub fn compile_locating(
     };
     let ranks = layer_ranks(&layer_names);
     let mut first = 0;
-    for (k, ((r, s), p)) in raw.iter().zip(&sels).zip(&parsed).enumerate() {
-        let styles: Vec<StyleProp> = p.styles().map(Style::prop).collect();
+    for (k, ((r, s), p)) in raw.iter().zip(sels).zip(&parsed).enumerate() {
         for sel in s {
             // A part: a text field's, with its text styles; the element itself takes
             // none of them.
@@ -2793,13 +2792,13 @@ pub fn compile_locating(
                 if sel.selector.subject.component.is_some_and(|c| !part.of(c)) {
                     ctx.err(
                         r.file,
-                        r.span(sel).0,
+                        r.span(&sel).0,
                         sel.len,
                         format!("`::{name}` is a part of {owners}"),
                         Some(format!("write {write}")),
                     );
                 }
-                if let Some(st) = styles.iter().find(|st| !part.takes(**st)) {
+                if let Some(st) = p.styles().map(Style::prop).find(|st| !part.takes(*st)) {
                     let (what, help) = match part {
                         P::Selection => ("`::selection` takes", "`color` and `background-color`"),
                         P::Placeholder => (
@@ -2823,14 +2822,14 @@ pub fn compile_locating(
                     // left out of the rule, with a warning.
                     ctx.warn(
                         r.file,
-                        r.span(sel).0,
+                        r.span(&sel).0,
                         sel.len,
                         format!("{what}: `{}` has no effect on it", st.name().unwrap_or("?")),
                         Some(help.into()),
                     );
                 }
                 let taken = p.only(|st| part.takes(st));
-                emit(&mut sheet, &sel.selector, r, &taken, &customs[k]);
+                emit(&mut sheet, sel.selector, r, &taken, &customs[k]);
                 let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
                 for rule in &mut sheet.rules[first..] {
                     rule.layer = rank;
@@ -2838,7 +2837,7 @@ pub fn compile_locating(
                 first = sheet.rules.len();
                 continue;
             }
-            emit(&mut sheet, &sel.selector, r, p, &customs[k]);
+            emit(&mut sheet, sel.selector, r, p, &customs[k]);
             // The rules just emitted are in the source rule's layer.
             let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
             for rule in &mut sheet.rules[first..] {
@@ -3156,22 +3155,10 @@ fn custom_names(sheet: &StyleSheet) -> Vec<String> {
 /// its `!important` ones.
 fn emit(
     sheet: &mut StyleSheet,
-    selector: &Selector,
+    selector: Selector,
     r: &RawRule<'_>,
     p: &Decls,
     custom: &[Vec<css_schema::CustomDecl>; 2],
-) {
-    emit_pass(sheet, selector, r, p, &custom[0], false);
-    emit_pass(sheet, selector, r, p, &custom[1], true);
-}
-
-fn emit_pass(
-    sheet: &mut StyleSheet,
-    selector: &Selector,
-    r: &RawRule<'_>,
-    p: &Decls,
-    custom: &[css_schema::CustomDecl],
-    important: bool,
 ) {
     // Its `@container` queries, one condition of the sheet's table.
     let container = (!r.containers.is_empty()).then(|| {
@@ -3186,9 +3173,48 @@ fn emit_pass(
             }
         }
     });
+    let has_important =
+        !custom[1].is_empty() || p.items.iter().any(|(i, _)| r.decls[*i].important);
+    let has_normal =
+        !custom[0].is_empty() || p.items.iter().any(|(i, _)| !r.decls[*i].important);
+    match (has_normal, has_important) {
+        (true, true) => {
+            emit_pass(sheet, selector.clone(), container, r, p, &custom[0], false);
+            emit_pass(sheet, selector, container, r, p, &custom[1], true);
+        }
+        (true, false) => emit_pass(sheet, selector, container, r, p, &custom[0], false),
+        (false, true) => emit_pass(sheet, selector, container, r, p, &custom[1], true),
+        (false, false) => {}
+    }
+}
+
+fn emit_pass(
+    sheet: &mut StyleSheet,
+    selector: Selector,
+    container: Option<u16>,
+    r: &RawRule<'_>,
+    p: &Decls,
+    custom: &[css_schema::CustomDecl],
+    important: bool,
+) {
+    let has_decls = p.items.iter().any(|(i, _)| r.decls[*i].important == important);
     // The rule's custom properties, at its place in the cascade.
     if !custom.is_empty() {
         let media = and(r.media.clone()).map(|q| index_of(&mut sheet.media, q));
+        if !has_decls {
+            sheet.rules.push(StyleRule {
+                selector,
+                media,
+                container,
+                layer: None,
+                starting: r.starting,
+                exit: r.exit,
+                important,
+                decls: Vec::new(),
+                custom: custom.to_vec(),
+            });
+            return;
+        }
         sheet.rules.push(StyleRule {
             selector: selector.clone(),
             media,
@@ -3201,8 +3227,14 @@ fn emit_pass(
             custom: custom.to_vec(),
         });
     }
+    if !has_decls {
+        return;
+    }
     let mut chunk: Vec<Style> = Vec::new();
-    let flush = |sheet: &mut StyleSheet, chunk: &mut Vec<Style>, extra: Vec<MediaQuery>| {
+    let flush = |sheet: &mut StyleSheet,
+                 sel: Selector,
+                 chunk: &mut Vec<Style>,
+                 extra: Vec<MediaQuery>| {
         if chunk.is_empty() && extra.is_empty() {
             return;
         }
@@ -3210,7 +3242,7 @@ fn emit_pass(
         parts.extend(extra);
         let media = and(parts).map(|q| index_of(&mut sheet.media, q));
         sheet.rules.push(StyleRule {
-            selector: selector.clone(),
+            selector: sel,
             media,
             container,
             layer: None,
@@ -3229,18 +3261,22 @@ fn emit_pass(
         match item.as_slice() {
             [(cond, styles)] if cond.is_empty() => chunk.extend(styles.iter().cloned()),
             variants => {
-                flush(sheet, &mut chunk, Vec::new());
+                if !chunk.is_empty() {
+                    flush(sheet, selector.clone(), &mut chunk, Vec::new());
+                }
                 for (cond, styles) in variants {
                     let mut c = styles.clone();
                     if c.is_empty() {
                         continue;
                     }
-                    flush(sheet, &mut c, cond.clone());
+                    flush(sheet, selector.clone(), &mut c, cond.clone());
                 }
             }
         }
     }
-    flush(sheet, &mut chunk, Vec::new());
+    if !chunk.is_empty() {
+        flush(sheet, selector, &mut chunk, Vec::new());
+    }
 }
 
 /// Reads `style="…"` of an element of `component`: its longhands, in order.
