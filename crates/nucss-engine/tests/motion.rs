@@ -2859,4 +2859,72 @@ fn a_delayed_font_size_transition_wakes_once_without_holding_frames() {
     assert_eq!(scheduled(), [(0, 0.0)]);
 }
 
+#[test]
+fn holding_and_animating_lists_survive_churn_retarget_hide_and_destroy() {
+    setup(
+        ".a { width: 40px; height: 20px; mix-blend-mode: normal; \
+              transition: width 1s linear, mix-blend-mode 1s linear allow-discrete, display 1s allow-discrete; } \
+         .a.on { width: 140px; mix-blend-mode: multiply; } \
+         .a.gone { display: none; }",
+    );
+    let root = NLCreate(1.0);
+    let mut nodes: Vec<*mut Node> = (0..12).map(|i| node("a", i + 1)).collect();
+    add(root, &nodes);
+    solve(root);
+
+    // Put all 12 nodes on both `holding` (discrete flip) and `animating` (width).
+    at(100.0);
+    for &n in &nodes {
+        set_class(n, "a on");
+    }
+    solve(root);
+
+    // Retarget even nodes, hide a few, destroy some mid-flight, and tick across flips.
+    at(100.2);
+    for (i, &n) in nodes.iter().enumerate() {
+        match i % 4 {
+            0 => set_class(n, "a"),
+            1 => set_class(n, "a gone"),
+            _ => {}
+        }
+    }
+    solve(root);
+    nuc_motion_tick(100.25);
+
+    // Destroy nodes from the front, middle, and end while listed.
+    for idx in [11, 5, 0] {
+        let n = nodes.remove(idx);
+        unsafe {
+            NLRemoveChild(root, n);
+            NLDestroy(n);
+        }
+    }
+    solve(root);
+
+    // Re-enter hidden nodes and churn transitions again across several ticks.
+    at(100.4);
+    for &n in &nodes {
+        set_class(n, "a on");
+    }
+    solve(root);
+    nuc_motion_tick(100.6);
+    nuc_motion_tick(101.0);
+    nuc_motion_tick(102.0);
+    nuc_motion_tick(103.0);
+
+    // Every remaining node has settled at its target width (140px).
+    for (i, &n) in nodes.iter().enumerate() {
+        let _ = (i, n);
+    }
+    // Check that surviving owners settled at 140px.
+    for owner in [2usize, 3, 4, 5, 7, 8, 9, 10, 11] {
+        assert_eq!(size_of(owner).0, 140.0, "owner {owner}");
+    }
+    for n in nodes {
+        unsafe { NLDestroy(n) };
+    }
+    unsafe { NLDestroy(root) };
+}
+
+
 

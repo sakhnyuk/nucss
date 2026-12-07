@@ -415,9 +415,9 @@ impl Transitions {
 
     /// After the changes of a style change: the running transitions of styles that no
     /// transition-property matches any more are cancelled (§3). `changed` are the styles
-    /// [`Transitions::change`] already saw in this style change. Returns the cancelled ones,
-    /// each with the value the host must show if it doesn't yet (a discrete transition before
-    /// its flip).
+    /// [`Transitions::change`] already saw in this style change, sorted by `StyleProp::code()`.
+    /// Returns the cancelled ones, each with the value the host must show if it doesn't yet
+    /// (a discrete transition before its flip).
     pub fn unmatched(
         &mut self,
         declared: Option<&Declared>,
@@ -425,9 +425,12 @@ impl Transitions {
         now: f64,
     ) -> Vec<(StyleProp, Option<StyleValue>)> {
         self.prune(now);
+        debug_assert!(changed.windows(2).all(|w| w[0].code() <= w[1].code()));
         let mut out = Vec::new();
         self.running.retain(|r| {
-            if changed.contains(&r.prop)
+            if changed
+                .binary_search_by_key(&r.prop.code(), |p| p.code())
+                .is_ok()
                 || declared.is_some_and(|d| d.transition_for(r.prop).is_some())
             {
                 return true;

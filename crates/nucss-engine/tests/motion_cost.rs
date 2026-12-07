@@ -152,6 +152,38 @@ fn report_engine_tick_allocations() {
 }
 
 #[test]
+fn tick_over_200_held_transitions_allocates_no_list_buffer() {
+    let (allocs, bytes) = std::thread::spawn(|| {
+        let css = "
+            .root { width: 400px; }
+            .item { width: 20px; height: 20px; mix-blend-mode: normal;
+                    transition: mix-blend-mode 2s linear allow-discrete; }
+            .item.on { mix-blend-mode: multiply; }
+        ";
+        let (root, nodes) = setup_scene(200, css);
+        for &n in &nodes {
+            unsafe { nuc_node_set_class_name(n, b"item on".as_ptr().cast(), 7) };
+        }
+        unsafe {
+            NLSolve(root, 400.0, 8000.0);
+            NLApplyLayout(root);
+        }
+        // Tick before the 1s flip: all 200 nodes are on `Motion::holding`, none due yet.
+        let (_, allocs, bytes) = measure_allocs(|| {
+            NOW.with(|t| t.set(100.5));
+            nuc_motion_tick(100.5);
+        });
+        destroy_scene(root, nodes);
+        (allocs, bytes)
+    })
+    .join()
+    .unwrap();
+
+    println!("  nuc_motion_tick(200 held, none due):      {allocs} / {bytes}");
+    assert_eq!(allocs, 0, "walking 200 held nodes must allocate no list buffer");
+}
+
+#[test]
 #[ignore]
 fn bench_ticks_release() {
     let median = std::thread::spawn(|| {
