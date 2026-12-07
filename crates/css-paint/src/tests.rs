@@ -1460,4 +1460,25 @@ fn with_radii_for_size_merges_and_replaces_in_sorted_code_order() {
     assert_eq!(resized, in_small);
     assert!(resized.windows(2).all(|w| w[0].0.code() < w[1].0.code()));
 }
+
+#[test]
+fn mask_clip_no_clip_emits_border_box_clip_code() {
+    let decls = css("mask-image: linear-gradient(black, transparent); mask-clip: no-clip");
+    let lens = css_values::Lens::rf(RF);
+    let (after, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &Inherited::root(RF),
+        &env(lens),
+        &Paint {
+            geom: geom(100.0, 50.0),
+            images: &[],
+        },
+    );
+    let StyleValue::Layers(layers) = get(&after, StyleProp::MaskImage) else {
+        panic!("expected MaskImage layers, got {after:?}");
+    };
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].clip, Layer::CLIP_BORDER);
+}
 mod vectors;

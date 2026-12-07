@@ -34,7 +34,8 @@ Rust (the engine), and two painters, one in Swift and one in Kotlin.
 4. **Style and layout.** Before every layout the engine restyles the nodes marked for it: it finds the matching
    rules, resolves custom properties and applies the cascade. Taffy then lays the tree out.
 5. **Output.** NitroUI sets the frames on the views. Everything visual (colors, borders, shadows, transforms,
-   transitions) reaches the painter as a buffer of records per view.
+   transitions) reaches the painter as a buffer of records per view. Because a native view's drawing area is its border
+   box, `crates/css-paint` sends `mask-clip: no-clip` with the border-box clip code (`Layer::CLIP_BORDER`).
 
 A view that has no `className` and that no rule matches is laid out as NitroUI's `layout` prop says: the engine
 changes nothing CSS does not declare.

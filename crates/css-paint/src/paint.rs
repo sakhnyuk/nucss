@@ -483,6 +483,9 @@ fn clip_code(b: BgBox) -> u8 {
         BgBox::PaddingBox => Layer::CLIP_PADDING,
         BgBox::ContentBox => Layer::CLIP_CONTENT,
         BgBox::Text => Layer::CLIP_TEXT,
+        // A native view's drawing area is its border box, so `mask-clip: no-clip` maps to
+        // `CLIP_BORDER`.
+        BgBox::NoClip => Layer::CLIP_BORDER,
         _ => Layer::CLIP_BORDER,
     }
 }
@@ -1432,5 +1435,14 @@ mod tests {
             mix_values(&grad, &set_diff, &ColorValue::Color(red), 0.5),
             ColorValue::Set(_)
         ));
+    }
+
+    #[test]
+    fn mask_clip_no_clip_maps_to_border_box_clip_code() {
+        assert_eq!(clip_code(BgBox::NoClip), Layer::CLIP_BORDER);
+        assert_eq!(clip_code(BgBox::BorderBox), Layer::CLIP_BORDER);
+        assert_eq!(clip_code(BgBox::PaddingBox), Layer::CLIP_PADDING);
+        assert_eq!(clip_code(BgBox::ContentBox), Layer::CLIP_CONTENT);
+        assert_eq!(clip_code(BgBox::Text), Layer::CLIP_TEXT);
     }
 }
