@@ -64,6 +64,9 @@
 /* Many thin periods: a 1deg tick every 3deg (120 periods), and 1px on, 1px off over 300px (150 periods). */
 .np-rep-ticks { width: 360px; height: 360px; background-color: rgb(255, 255, 255); background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, transparent 1deg 3deg); }
 .np-rep-comb { width: 300px; height: 20px; background-image: repeating-linear-gradient(90deg, rgb(255, 0, 0) 0 1px, rgb(0, 0, 255) 1px 2px); }
+/* The ticks again with colors that are not legacy sRGB ones, so the gradient interpolates in Oklab (CSS Color 4
+   §12.1): red and white written in oklch(). Every band is still one color. */
+.np-rep-ticks-oklab { width: 360px; height: 360px; background-image: repeating-conic-gradient(oklch(0.627955 0.257683 29.2339) 0 1deg, oklch(1 0 0) 1deg 3deg); }
 /* Overlapping siblings, one turned in 3D. Without transform-style: preserve-3d an element is flattened into its
    parent's plane (CSS Transforms 2, 3D rendering contexts), so siblings never cut through each other: the later one
    covers. A box tilted by its own perspective() under the next box, a tilted box over the one before it, a box
