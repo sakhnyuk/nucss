@@ -924,6 +924,14 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
             for item in RuleBodyParser::new(input, &mut body) {
                 let _ = item;
             }
+            for nested_at in body.nested {
+                self.error(
+                    nested_at,
+                    1,
+                    "`@property` takes descriptors, not rules".into(),
+                    Some("`@property` takes `syntax`, `inherits` and `initial-value`".into()),
+                );
+            }
             let lead = p.text.len() - p.text.trim_start().len();
             self.properties.push(RawProperty {
                 file: self.file,
@@ -970,6 +978,17 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
             for item in RuleBodyParser::new(input, &mut body) {
                 // What isn't a declaration is reported as its descriptor is missed.
                 let _ = item;
+            }
+            for nested_at in body.nested {
+                self.error(
+                    nested_at,
+                    1,
+                    "`@font-face` takes descriptors, not rules".into(),
+                    Some(
+                        "write descriptors like `font-family` and `src` directly in `@font-face`"
+                            .into(),
+                    ),
+                );
             }
             self.faces.push(RawFace {
                 file: self.file,
@@ -2636,7 +2655,12 @@ pub fn compile_with(
     roots: &[(&str, &str)],
     load: crate::imports::Loader<'_>,
 ) -> Result<Compiled, Vec<CssError>> {
-    compile_locating(roots, &mut |sheet, url| crate::imports::resolve(sheet, url), load)
+    let root = roots.first().map_or("", |(n, _)| *n);
+    compile_locating(
+        roots,
+        &mut |sheet, url| crate::imports::resolve_from(root, sheet, url),
+        load,
+    )
 }
 
 /// The files of a stylesheet in cascade order, as [`compile_locating`] reads them, without
@@ -3043,15 +3067,6 @@ pub fn compile_locating(
         );
     }
     let fonts = crate::fonts::faces(&raw_faces, &mut ctx);
-    if ctx.images.len() > StyleSheet::MAX_IMAGES {
-        ctx.err(
-            0,
-            0,
-            1,
-            format!("more than {} image files", StyleSheet::MAX_IMAGES),
-            None,
-        );
-    }
     // `@keyframes` and the names `animation-name` gives.
     sheet.keyframes = keyframes(
         &mut ctx,
@@ -3062,6 +3077,15 @@ pub fn compile_locating(
         &mut sheet.media,
         &mut media_index,
     );
+    if ctx.images.len() > StyleSheet::MAX_IMAGES {
+        ctx.err(
+            0,
+            0,
+            1,
+            format!("more than {} image files", StyleSheet::MAX_IMAGES),
+            None,
+        );
+    }
     let defined: Vec<&str> = raw_kf.iter().map(|k| k.name).collect();
     for (r, p) in raw.iter().zip(&parsed) {
         for (i, variants) in &p.items {

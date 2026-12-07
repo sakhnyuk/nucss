@@ -1911,3 +1911,77 @@ fn nesting_escapes_and_curly_custom_properties() {
         )]
     );
 }
+
+/// `@container style(--layout: inline-size)` preserves its value without logical-feature
+/// rewriting; `@import "/x.css"` resolves from the project root (first stylesheet's directory)
+/// and strips `?query`/`#fragment`; `MAX_IMAGES` includes images from `@keyframes`; nested rules
+/// in `@property` / `@font-face` are errors.
+#[test]
+fn container_style_imports_image_limit_and_descriptor_nesting() {
+    // 1. `@container style(--layout: inline-size)` keeps `inline-size` as its value.
+    let c = compile(&[(
+        "app.css",
+        "@container style(--layout: inline-size) and (inline-size >= 300px) { .a { color: red; } }",
+    )])
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let cond = &c.sheet.containers[0].queries[0].condition;
+    let rendered_cond = format!("{cond:?}");
+    assert!(
+        rendered_cond.contains(r#"Style { name: "--layout", value: Some([Ident("inline-size")]) }"#),
+        "style() value was rewritten: {rendered_cond}"
+    );
+    assert!(
+        rendered_cond.contains("MinWidth("),
+        "size feature inline-size should still map to MinWidth: {rendered_cond}"
+    );
+
+    // 2. `@import "/x.css"` from a nested stylesheet resolves from the first stylesheet's
+    // directory (project root), and `?query` / `#fragment` are stripped.
+    let mut loaded: Vec<String> = Vec::new();
+    let mut load = |_root: usize, path: &str| -> Result<String, String> {
+        loaded.push(path.to_owned());
+        match path {
+            "src/sub/b.css" => Ok("@import \"/x.css\";\n@import \"a.css?v=2#frag\";\n.b { color: blue; }\n".into()),
+            "src/x.css" => Ok(".x { color: green; }\n".into()),
+            "src/sub/a.css" => Ok(".a { color: red; }\n".into()),
+            other => Err(format!("missing {other}")),
+        }
+    };
+    let c = css_compiler::compile_with(
+        &[("src/app.css", "@import \"sub/b.css?cache=1\";\n.app { color: black; }\n")],
+        &mut load,
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(loaded, ["src/sub/b.css", "src/x.css", "src/sub/a.css"]);
+    assert_eq!(c.sheet.rules.len(), 4);
+
+    // 3. 4096 images in rules plus 1 more in `@keyframes` exceeds `MAX_IMAGES`.
+    let mut big = String::new();
+    for i in 0..css_schema::StyleSheet::MAX_IMAGES {
+        big.push_str(&format!(".i{i} {{ background-image: url(\"img{i}.png\"); }}\n"));
+    }
+    big.push_str("@keyframes kf { to { background-image: url(\"extra.png\"); } }\n");
+    let errs = compile(&[("app.css", &big)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("more than 4096 image files")),
+        "expected MAX_IMAGES error, got: {errs:?}"
+    );
+
+    // 4. Nested rules in `@property` and `@font-face` report errors.
+    let prop_err = errors(
+        "app.css",
+        "@property --x { syntax: '<color>'; inherits: true; initial-value: red; .a { color: red; } }",
+    );
+    assert!(
+        prop_err.contains("takes descriptors, not rules"),
+        "expected error for nested rule in @property, got:\n{prop_err}"
+    );
+    let face_err = errors(
+        "app.css",
+        "@font-face { font-family: \"A\"; src: url(\"a.ttf\"); .a { color: red; } }",
+    );
+    assert!(
+        face_err.contains("takes descriptors, not rules"),
+        "expected error for nested rule in @font-face, got:\n{face_err}"
+    );
+}

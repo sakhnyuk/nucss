@@ -278,15 +278,29 @@ fn scan(name: &str, text: &str) -> (Vec<Import>, Vec<CssError>) {
     (s.imports, s.errors)
 }
 
+/// Strips `?query` and `#fragment` from an `@import` URL.
+fn strip_query_fragment(url: &str) -> &str {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    &url[..end]
+}
+
 /// `dir/of/sheet.css` and `other.css` → `dir/of/other.css`, with `.` and `..` folded; `None`
-/// past the crate's root.
-pub(crate) fn resolve(sheet: &str, url: &str) -> Option<String> {
-    let mut parts: Vec<&str> = sheet.split('/').collect();
+/// past the crate's root. A leading `/` resolves from `root`'s directory (the project root), and
+/// any `?query` or `#fragment` is stripped.
+pub(crate) fn resolve_from(root: &str, sheet: &str, url: &str) -> Option<String> {
+    let url = strip_query_fragment(url);
+    let absolute = url.starts_with('/');
+    let base = if absolute { root } else { sheet };
+    let mut parts: Vec<&str> = base.split('/').collect();
     parts.pop();
+    let min_len = if absolute { parts.len() } else { 0 };
     for p in url.split('/') {
         match p {
             "" | "." => {}
             ".." => {
+                if parts.len() <= min_len {
+                    return None;
+                }
                 parts.pop()?;
             }
             p => parts.push(p),
@@ -435,5 +449,22 @@ mod tests {
         assert!(contains_at_import("@IMPORT \"a.css\";"));
         assert!(contains_at_import(".a {} @ImPoRt \"b.css\";"));
         assert!(contains_at_import("@\\69mport \"c.css\";"));
+    }
+
+    #[test]
+    fn resolve_from_handles_absolute_and_query_fragment() {
+        assert_eq!(
+            resolve_from("src/app.css", "src/sub/b.css", "/x.css").as_deref(),
+            Some("src/x.css")
+        );
+        assert_eq!(
+            resolve_from("app.css", "sub/b.css", "/x.css?v=2#top").as_deref(),
+            Some("x.css")
+        );
+        assert_eq!(
+            resolve_from("src/app.css", "src/sub/b.css", "a.css?v=2").as_deref(),
+            Some("src/sub/a.css")
+        );
+        assert_eq!(resolve_from("src/app.css", "src/sub/b.css", "/../up.css"), None);
     }
 }
