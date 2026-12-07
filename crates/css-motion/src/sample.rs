@@ -35,6 +35,12 @@ pub struct At {
     pub progress: Option<f64>,
 }
 
+/// Relative tolerance for phase boundaries and integer iteration counts, so decimal durations
+/// like `100ms * 3` do not miss `0.3s` by one ULP.
+fn time_tol(v: f64) -> f64 {
+    1e-9 * v.abs().max(1.0)
+}
+
 /// Where the animation of `item` is `elapsed` seconds after it started (its delay included;
 /// frozen while it is paused, which is the caller's to keep).
 pub fn at(item: &AnimationItem, elapsed: f64) -> At {
@@ -52,9 +58,10 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     } else {
         duration * iterations
     };
-    let phase = if elapsed < delay {
+    let end = delay + active;
+    let phase = if elapsed < delay - time_tol(delay) {
         Phase::Before
-    } else if elapsed >= delay + active {
+    } else if end.is_finite() && elapsed >= end - time_tol(end) {
         Phase::After
     } else {
         Phase::Active
@@ -68,7 +75,7 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     // The active time: how long it has been in its iterations, held at an end by a fill.
     let time = match phase {
         Phase::Before => fills(true).then_some(0.0),
-        Phase::Active => Some(elapsed - delay),
+        Phase::Active => Some((elapsed - delay).max(0.0)),
         Phase::After => fills(false).then_some(active),
     };
     let Some(time) = time else {
@@ -90,12 +97,16 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     };
     // At the end of the last iteration it is at that iteration's end, not at the start of one
     // more.
-    let whole = overall.is_finite() && overall.fract() == 0.0;
+    let rounded = overall.round();
+    let whole =
+        overall.is_finite() && (overall - rounded).abs() <= 1e-9 * rounded.abs().max(1.0);
     let (iteration, simple) = if !overall.is_finite() {
         // An infinite count of iterations of no length: Web Animations takes the first.
         (0.0, 1.0)
-    } else if whole && overall > 0.0 && phase == Phase::After {
-        (overall - 1.0, 1.0)
+    } else if whole && rounded > 0.0 && phase == Phase::After {
+        (rounded - 1.0, 1.0)
+    } else if whole {
+        (rounded, 0.0)
     } else {
         (overall.floor(), overall - overall.floor())
     };
@@ -119,11 +130,11 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
 /// one.
 pub fn until_phase_change(item: &AnimationItem, elapsed: f64) -> Option<f64> {
     let delay = f64::from(item.delay) / 1000.0;
-    if elapsed < delay {
+    if elapsed < delay - time_tol(delay) {
         return Some(delay - elapsed);
     }
     let end = crate::animations::active_end(item)?;
-    (elapsed < end).then_some(end - elapsed)
+    (elapsed < end - time_tol(end)).then_some(end - elapsed)
 }
 
 /// The output of a segment's easing at `t` (0 … 1) of the segment.
@@ -304,6 +315,22 @@ mod tests {
         let forever = item(1000.0, 500.0, -1.0);
         assert_eq!(until_phase_change(&forever, 0.0), Some(0.5));
         assert_eq!(until_phase_change(&forever, 7.0), None);
+    }
+
+    #[test]
+    fn decimal_duration_boundary_reaches_after() {
+        // `0.1 * 3.0 == 0.30000000000000004 > 0.3` in IEEE-754 f64.
+        let mut i = item(100.0, 0.0, 3.0);
+        assert_eq!(at(&i, 0.3).phase, Phase::After);
+        assert_eq!(at(&i, 0.3).progress, None);
+        assert_eq!(until_phase_change(&i, 0.3), None);
+        // With forwards fill, ends at iteration 2, progress 1.0 (not iteration 3, progress 0).
+        i.fill = FillMode::Forwards;
+        i.direction = AnimationDirection::Alternate;
+        let end = at(&i, 0.3);
+        assert_eq!(end.phase, Phase::After);
+        assert_eq!(end.iteration, 2.0);
+        assert_eq!(end.progress, Some(1.0));
     }
 
     const LINEAR: Curve = Curve::Cubic([0.0, 0.0, 1.0, 1.0]);

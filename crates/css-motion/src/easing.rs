@@ -71,16 +71,108 @@ impl Spring {
 
     /// When a spring over a unit distance, started with velocity `v0` (in distances per
     /// second, towards the target), is at rest: within `epsilon` of its end and slower than
-    /// `epsilon` × 2 per second. At most 60 s.
+    /// `epsilon` × 2 per second.
+    ///
+    /// Computed in O(1) from the analytic envelope of each damping regime (underdamped,
+    /// critical, overdamped), then verified on the 1/240 s grid near the estimate with no
+    /// artificial duration cap.
     pub fn settle_time(self, v0: f64, epsilon: f64) -> f64 {
-        let mut t = 0.0;
-        while t < 60.0 {
-            if self.displacement(1.0, -v0, t).abs() < epsilon
-                && self.velocity(1.0, -v0, t).abs() < epsilon * 2.0
-            {
-                return t;
+        let eps_x = epsilon.max(1e-12);
+        let eps_v = (epsilon * 2.0).max(1e-12);
+        let w = self.omega();
+        let z = self.damping_ratio();
+        let vel0 = -v0;
+
+        // Solve `(a + b * t) * exp(-w * t) <= eps` for `t >= 0` (critically damped envelope).
+        let solve_crit = |a: f64, b: f64, eps: f64| -> f64 {
+            if a <= eps && b == 0.0 {
+                return 0.0;
             }
-            t += 1.0 / 240.0;
+            if b <= 0.0 {
+                return (a / eps).ln().max(0.0) / w;
+            }
+            let peak = ((b - w * a) / (w * b)).max(0.0);
+            if (a + b * peak) * (-w * peak).exp() <= eps {
+                return 0.0;
+            }
+            let ln_eps = eps.ln();
+            let mut t = peak + 1.0 / w;
+            for _ in 0..16 {
+                let lin = a + b * t;
+                let g = lin.ln() - w * t - ln_eps;
+                let dg = b / lin - w;
+                if dg >= 0.0 {
+                    t += 1.0 / w;
+                    continue;
+                }
+                let dt = g / dg;
+                t = (t - dt).max(peak);
+                if dt.abs() <= 1e-12 * t.max(1.0) {
+                    break;
+                }
+            }
+            t
+        };
+
+        let est = if (z - 1.0).abs() < 1e-6 {
+            let c0 = 1.0f64;
+            let c1 = vel0 + w * c0;
+            solve_crit(c0.abs(), c1.abs(), eps_x).max(solve_crit(vel0.abs(), (w * c1).abs(), eps_v))
+        } else if z < 1.0 {
+            let wd = w * (1.0 - z * z).sqrt();
+            let b = (vel0 + z * w) / wd;
+            let amp = 1.0_f64.hypot(b);
+            let ratio = (amp / eps_x).max((w * amp) / eps_v);
+            ratio.ln().max(0.0) / (z * w)
+        } else {
+            let s = (z * z - 1.0).sqrt();
+            let (r1, r2) = (-w * (z - s), -w * (z + s));
+            let b = (vel0 - r1) / (r2 - r1);
+            let a = 1.0 - b;
+            let slow_x = if a.abs() > 0.0 {
+                (a.abs() / eps_x).ln().max(0.0) / -r1
+            } else {
+                0.0
+            };
+            let slow_v = if (a * r1).abs() > 0.0 {
+                ((a * r1).abs() / eps_v).ln().max(0.0) / -r1
+            } else {
+                0.0
+            };
+            let fast_x = if b.abs() > 0.0 {
+                (b.abs() / eps_x).ln().max(0.0) / -r2
+            } else {
+                0.0
+            };
+            let fast_v = if (b * r2).abs() > 0.0 {
+                ((b * r2).abs() / eps_v).ln().max(0.0) / -r2
+            } else {
+                0.0
+            };
+            // Account for the sum of both exponentials when both contribute near the estimate.
+            let combined_x = ((a.abs() + b.abs()) / eps_x).ln().max(0.0) / -r1;
+            let combined_v = (((a * r1).abs() + (b * r2).abs()) / eps_v).ln().max(0.0) / -r1;
+            slow_x
+                .max(slow_v)
+                .max(fast_x)
+                .max(fast_v)
+                .min(combined_x.max(combined_v))
+        };
+
+        let step = 1.0 / 240.0;
+        let settled = |t: f64| {
+            self.displacement(1.0, vel0, t).abs() < epsilon
+                && self.velocity(1.0, vel0, t).abs() < epsilon * 2.0
+        };
+        let mut t = (est / step).ceil() * step;
+        while !settled(t) {
+            t += step;
+        }
+        // Step back onto the earliest settled 1/240 s grid point near the envelope estimate.
+        let mut back = 0usize;
+        while back < 240 && t >= step && settled(t - step) {
+            t -= step;
+            back += 1;
         }
         t
     }
@@ -515,6 +607,39 @@ mod tests {
                     "bounce={bounce} i={i}: got={}, want={want}",
                     p.output
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn settle_time_exceeds_60s_and_holds_across_regimes() {
+        let eps = 1e-3;
+        // Slow critically damped spring: previously hit the 60 s cap while still > 0.1 away.
+        let slow = Spring::new(100.0, 0.0);
+        let t = slow.settle_time(0.0, eps);
+        assert!(t > 60.0, "expected real settle time > 60 s, got {t}");
+        assert!(slow.displacement(1.0, 0.0, t).abs() < eps);
+        assert!(slow.velocity(1.0, 0.0, t).abs() < eps * 2.0);
+        assert!(
+            slow.displacement(1.0, 0.0, t - 1.0 / 240.0).abs() >= eps
+                || slow.velocity(1.0, 0.0, t - 1.0 / 240.0).abs() >= eps * 2.0
+        );
+
+        // Grid across all three damping regimes (overdamped, critical, underdamped) and
+        // positive/zero/negative start velocities.
+        for duration in [0.1, 0.3, 0.5, 1.0, 5.0, 100.0] {
+            for bounce in [-0.8, -0.4, 0.0, 0.3, 0.6, 0.9] {
+                let s = Spring::new(duration, bounce);
+                for v0 in [-5.0, 0.0, 2.5, 10.0] {
+                    let t = s.settle_time(v0, eps);
+                    assert!(t.is_finite() && t > 0.0, "d={duration} b={bounce} v0={v0}: t={t}");
+                    let disp = s.displacement(1.0, -v0, t).abs();
+                    let vel = s.velocity(1.0, -v0, t).abs();
+                    assert!(
+                        disp < eps && vel < eps * 2.0,
+                        "d={duration} b={bounce} v0={v0} at t={t}: disp={disp}, vel={vel}"
+                    );
+                }
             }
         }
     }
