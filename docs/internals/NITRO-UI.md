@@ -264,7 +264,7 @@ What would remove two of them: for gap 41, a `placeholderStyle` prop (color, fon
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
 | 24 | The Release bundler compiles a fixed list of packages to native code (`packages/bundler/src/staticFramework.ts`) | both | none: nucss's JavaScript runs as Hermes bytecode, about 3 % of a mount | a way to name packages |
-| 25 | A package reaches the app's build only through `node_modules`, `app.json` and the CLI's file conventions | both | nucss follows them (`packages/core/Package.swift`, `android/nitro-ui.cmake`) | — |
+| 25 | A package reaches the app's build only through `node_modules`, `app.json` and the CLI's file conventions | both | nucss follows them (`packages/core/Package.swift`, `android/nitro-ui.cmake`). The same two files stop a build whose layout provider is not nucss's, by what the CLI linked: the Swift package depends on the CLI's wrapper `layout-provider` (`ios/LayoutEngine.swift` tests for nucss's module in it), and the CMake file tests for nucss's provider target | — |
 | 43 | `nitro-ui test` cannot launch the app on Android 9: it uses a `resolve-activity` option API 28 lacks, though the minimum SDK is 26 | Android | an `adb` wrapper that drops `--query-flags 0` | a lookup that works on API 26–28 |
 
 ### Bundler plugins
