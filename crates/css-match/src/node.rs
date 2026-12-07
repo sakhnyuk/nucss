@@ -18,6 +18,8 @@ use crate::{MatchTree, Matcher};
 /// `(Arc::as_ptr(match), condition bits of conds, states & match.states, root)`.
 #[derive(Debug, Default, PartialEq)]
 pub struct NodeMatch {
+    /// Stable identifier within the [`MatchCache`] that created this match (`0` when empty).
+    pub id: u32,
     /// Rule indices in cascade order ([`Sheet::cascade_key`]), each once.
     pub rules: Vec<u32>,
     /// The conditions those rules read: `@media` ones by their index into the stylesheet's
@@ -77,6 +79,10 @@ pub struct MatchCache {
     /// [`MatchCache::kinds`] by the host's kind numbers ([`crate::MatchTree::kind_id`]).
     by_kind_id: Vec<Option<Arc<NodeMatch>>>,
     interned: FxHashMap<Vec<u32>, Arc<NodeMatch>>,
+    /// The empty [`NodeMatch`] (`id == 0`), shared by kinds matching no simple rule.
+    empty: Option<Arc<NodeMatch>>,
+    /// Next non-zero identifier for a newly interned non-empty [`NodeMatch`].
+    next_id: u32,
     pub stats: MatchStats,
     /// What matching reported (a node over [`MAX_NODE_RULES`]); the caller drains it.
     pub diagnostics: Vec<Diagnostic>,
@@ -85,6 +91,14 @@ pub struct MatchCache {
 impl MatchCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn next_id(&mut self) -> u32 {
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .expect("NodeMatch id overflow");
+        self.next_id
     }
 }
 
@@ -116,7 +130,7 @@ impl Sheet {
             return Some(m.clone()).filter(|m| !m.is_empty());
         }
         cache.stats.kind_matchings += 1;
-        let m = Arc::new(self.match_kind(cache, component, &key.1));
+        let m = self.match_kind(cache, component, &key.1);
         cache.kinds.insert(key, m.clone());
         Some(m).filter(|m| !m.is_empty())
     }
@@ -152,7 +166,7 @@ impl Sheet {
         cache: &mut MatchCache,
         component: ComponentId,
         classes: &[String],
-    ) -> NodeMatch {
+    ) -> Arc<NodeMatch> {
         let mut seen = FxHashSet::default();
         let mut rules: Vec<u32> = Vec::new();
         let rules_of = &self.stylesheet().rules;
@@ -172,7 +186,27 @@ impl Sheet {
         consider(self.by_component.get(&component), &mut visits);
         consider(Some(&self.other), &mut visits);
         cache.stats.rule_visits += visits;
-        self.node_match_of(rules, &mut cache.diagnostics)
+        self.intern_match(cache, rules)
+    }
+
+    /// Interns a rule set in `cache` (sorted in cascade order, deduplicated), returning a shared
+    /// [`NodeMatch`] with a stable `id` within `cache` (`0` for empty).
+    fn intern_match(&self, cache: &mut MatchCache, mut rules: Vec<u32>) -> Arc<NodeMatch> {
+        rules.sort_by_key(|&i| self.cascade_key(i));
+        rules.dedup();
+        if rules.is_empty() {
+            return cache
+                .empty
+                .get_or_insert_with(|| Arc::new(NodeMatch::default()))
+                .clone();
+        }
+        if let Some(found) = cache.interned.get(&rules) {
+            return found.clone();
+        }
+        let id = cache.next_id();
+        let made = Arc::new(self.node_match_of(id, rules.clone(), &mut cache.diagnostics));
+        cache.interned.insert(rules, made.clone());
+        made
     }
 
     /// The match of node `n`: the simple rules of its kind and the complex rules that fit it.
@@ -204,20 +238,45 @@ impl Sheet {
         }
         let mut rules = base.map(|b| b.rules.clone()).unwrap_or_default();
         rules.extend(complex);
-        rules.sort_by_key(|&i| self.cascade_key(i));
-        rules.dedup();
-        if let Some(found) = cache.interned.get(&rules) {
-            return NodeMatchOutcome {
-                matched: Some(found.clone()),
-                later,
-            };
-        }
-        let made = Arc::new(self.node_match_of(rules.clone(), &mut cache.diagnostics));
-        cache.interned.insert(rules, made.clone());
+        let made = self.intern_match(cache, rules);
         NodeMatchOutcome {
             matched: Some(made),
             later,
         }
+    }
+
+    /// Writes the rules of a match that apply now into `out`, in cascade order, clearing `out`
+    /// first. Returns whether every rule in `m` applied (`out.len() == m.rules.len()`).
+    pub fn applying_into(
+        &self,
+        m: &NodeMatch,
+        bits: &[bool],
+        states: u16,
+        root: bool,
+        out: &mut Vec<u32>,
+    ) -> bool {
+        out.clear();
+        if m.states == 0 && !m.root && m.conds.is_empty() {
+            out.extend_from_slice(&m.rules);
+            return true;
+        }
+        let all = &self.stylesheet().rules;
+        let media = self.stylesheet().media.len();
+        let bit = |i: usize| bits.get(i).copied().unwrap_or(false);
+        for &i in &m.rules {
+            let Some(r) = all.get(i as usize) else {
+                continue;
+            };
+            let s = &r.selector.subject;
+            if !(s.root && !root)
+                && s.states & !states == 0
+                && r.media.is_none_or(|q| bit(usize::from(q)))
+                && r.container.is_none_or(|c| bit(media + usize::from(c)))
+            {
+                out.push(i);
+            }
+        }
+        out.len() == m.rules.len()
     }
 
     /// The rules of a match that apply now, in cascade order: those whose subject's states are
@@ -225,22 +284,35 @@ impl Sheet {
     /// `@media` and `@container` conditions hold in `bits` (indexed as [`NodeMatch::conds`];
     /// see [`Sheet::node_bits`]). A bit past the end of `bits` is false.
     pub fn applying(&self, m: &NodeMatch, bits: &[bool], states: u16, root: bool) -> Vec<u32> {
-        let media = self.stylesheet().media.len();
-        let bit = |i: usize| bits.get(i).copied().unwrap_or(false);
-        m.rules
-            .iter()
-            .copied()
-            .filter(|&i| {
-                let Some(r) = self.stylesheet().rules.get(i as usize) else {
-                    return false;
-                };
-                let s = &r.selector.subject;
-                !(s.root && !root)
-                    && s.states & !states == 0
-                    && r.media.is_none_or(|q| bit(usize::from(q)))
-                    && r.container.is_none_or(|c| bit(media + usize::from(c)))
-            })
-            .collect()
+        let mut out = Vec::new();
+        self.applying_into(m, bits, states, root, &mut out);
+        out
+    }
+
+    /// Like [`Sheet::match_node`], writing the applying rules into `out` (cleared first).
+    /// Returns `Some(id)` when `out` equals a whole cached [`NodeMatch`] (`0` when `out` is
+    /// empty), or `None` when only a proper non-empty subset of the node's [`NodeMatch`] applied.
+    pub fn match_node_into<T: MatchTree>(
+        &self,
+        cache: &mut MatchCache,
+        tree: &T,
+        n: T::Key,
+        bits: &[bool],
+        out: &mut Vec<u32>,
+    ) -> Option<u32> {
+        out.clear();
+        let mut m = Matcher::new(tree);
+        let Some(nm) = self.node_match(cache, &mut m, n, true).matched else {
+            return Some(0);
+        };
+        let whole = self.applying_into(&nm, bits, tree.states(n), tree.parent(n).is_none(), out);
+        if out.is_empty() {
+            Some(0)
+        } else if whole {
+            Some(nm.id)
+        } else {
+            None
+        }
     }
 
     /// The rules that apply to node `n` of a complete tree now, in cascade order: its match
@@ -253,11 +325,51 @@ impl Sheet {
         n: T::Key,
         bits: &[bool],
     ) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.match_node_into(cache, tree, n, bits, &mut out);
+        out
+    }
+
+    /// Like [`Sheet::match_node_in`], writing the applying rules into `out` (cleared first).
+    /// Returns `(whole_id, reads_containers)` where `whole_id` is as in [`Sheet::match_node_into`].
+    pub fn match_node_in_into<T: MatchTree>(
+        &self,
+        cache: &mut MatchCache,
+        tree: &T,
+        n: T::Key,
+        bits: &[bool],
+        mut holds: impl FnMut(u16) -> bool,
+        out: &mut Vec<u32>,
+    ) -> (Option<u32>, bool) {
+        out.clear();
         let mut m = Matcher::new(tree);
-        match self.node_match(cache, &mut m, n, true).matched {
-            Some(nm) => self.applying(&nm, bits, tree.states(n), tree.parent(n).is_none()),
-            None => Vec::new(),
+        let Some(nm) = self.node_match(cache, &mut m, n, true).matched else {
+            return (Some(0), false);
+        };
+        let media = self.stylesheet().media.len();
+        let mut reads_containers = false;
+        let mut held: Vec<u16> = Vec::new();
+        for &c in &nm.conds {
+            if let Some(c) = usize::from(c)
+                .checked_sub(media)
+                .and_then(|c| u16::try_from(c).ok())
+            {
+                reads_containers = true;
+                if holds(c) {
+                    held.push(c);
+                }
+            }
         }
+        let bits = self.node_bits(bits, &held);
+        let whole = self.applying_into(&nm, &bits, tree.states(n), tree.parent(n).is_none(), out);
+        let id = if out.is_empty() {
+            Some(0)
+        } else if whole {
+            Some(nm.id)
+        } else {
+            None
+        };
+        (id, reads_containers)
     }
 
     /// [`Sheet::match_node`] with the node's `@container` conditions evaluated: `holds(c)` says
@@ -270,23 +382,11 @@ impl Sheet {
         tree: &T,
         n: T::Key,
         bits: &[bool],
-        mut holds: impl FnMut(u16) -> bool,
+        holds: impl FnMut(u16) -> bool,
     ) -> (Vec<u32>, bool) {
-        let mut m = Matcher::new(tree);
-        let Some(nm) = self.node_match(cache, &mut m, n, true).matched else {
-            return (Vec::new(), false);
-        };
-        let media = self.stylesheet().media.len();
-        let containers: Vec<u16> = nm
-            .conds
-            .iter()
-            .filter_map(|&c| usize::from(c).checked_sub(media))
-            .filter_map(|c| u16::try_from(c).ok())
-            .collect();
-        let held: Vec<u16> = containers.iter().copied().filter(|&c| holds(c)).collect();
-        let bits = self.node_bits(bits, &held);
-        let applying = self.applying(&nm, &bits, tree.states(n), tree.parent(n).is_none());
-        (applying, !containers.is_empty())
+        let mut out = Vec::new();
+        let (_, reads_containers) = self.match_node_in_into(cache, tree, n, bits, holds, &mut out);
+        (out, reads_containers)
     }
 
     /// The condition bits of one node: the `@media` bits of the environment
@@ -307,10 +407,9 @@ impl Sheet {
         Cow::Owned(v)
     }
 
-    /// The match of a set of rules, in cascade order: the conditions and states they read.
-    fn node_match_of(&self, mut rules: Vec<u32>, diag: &mut Vec<Diagnostic>) -> NodeMatch {
-        rules.sort_by_key(|&i| self.cascade_key(i));
-        rules.dedup();
+    /// The match of a set of rules (already sorted in cascade order and deduplicated): the
+    /// conditions and states they read.
+    fn node_match_of(&self, id: u32, mut rules: Vec<u32>, diag: &mut Vec<Diagnostic>) -> NodeMatch {
         if rules.len() > MAX_NODE_RULES {
             diag.push(Diagnostic::new(
                 DiagKind::StylesheetInvalid,
@@ -342,6 +441,7 @@ impl Sheet {
             .iter()
             .fold(0, |s, &i| s | all[i as usize].selector.subject.states);
         NodeMatch {
+            id,
             conds,
             states,
             root: any(&|r| r.selector.subject.root),

@@ -1057,3 +1057,44 @@ fn a_state_beside_is_or_where_needs_the_classes_inside() {
     assert_eq!(s.states_of(BOX, &classes(&["b", "c"])), pressed);
     assert_eq!(s.states_of(BOX, &classes(&["a", "b"])), 0);
 }
+
+#[test]
+fn match_node_into_reports_whole_match_id_or_subset() {
+    let s = css("
+        .card { opacity: 0.01 }
+        .card:hover { opacity: 0.02 }
+        .plain { opacity: 0.03 }
+    ");
+    let (mut t, r) = Tree::root("");
+    let c1 = t.view(r, "card");
+    let c2 = t.view(r, "card");
+    t.set(c2, State::HOVER);
+    let p1 = t.view(r, "plain");
+    let p2 = t.view(r, "plain unused");
+    let empty = t.view(r, "nope");
+
+    let mut cache = MatchCache::new();
+    let mut buf = Vec::new();
+
+    // Unmatched node: empty output, whole id 0.
+    assert_eq!(s.match_node_into(&mut cache, &t, empty, &[], &mut buf), Some(0));
+    assert!(buf.is_empty());
+
+    // `.plain` and `.plain.unused` match the same rule set and share one non-zero id.
+    let id_p1 = s.match_node_into(&mut cache, &t, p1, &[], &mut buf);
+    assert!(id_p1.is_some_and(|id| id > 0));
+    assert_eq!(buf.len(), 1);
+    let id_p2 = s.match_node_into(&mut cache, &t, p2, &[], &mut buf);
+    assert_eq!(id_p1, id_p2);
+    assert_eq!(buf.len(), 1);
+
+    // `.card` without :hover gets a proper subset -> None.
+    assert_eq!(s.match_node_into(&mut cache, &t, c1, &[], &mut buf), None);
+    assert_eq!(buf.len(), 1);
+
+    // `.card` with :hover keeps every rule -> Some(id) distinct from `.plain`.
+    let id_c2 = s.match_node_into(&mut cache, &t, c2, &[], &mut buf);
+    assert!(id_c2.is_some_and(|id| id > 0));
+    assert_ne!(id_c2, id_p1);
+    assert_eq!(buf.len(), 2);
+}

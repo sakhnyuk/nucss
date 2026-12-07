@@ -1908,6 +1908,7 @@ enum Force {
 /// per-node heap allocations.
 #[derive(Default)]
 struct CascadeScratch {
+    applying: Vec<u32>,
     normal: Vec<u32>,
     important: Vec<u32>,
     customs: Vec<&'static CustomDecl>,
@@ -1920,6 +1921,7 @@ struct CascadeScratch {
 
 impl CascadeScratch {
     fn clear(&mut self) {
+        self.applying.clear();
         self.normal.clear();
         self.important.clear();
         self.customs.clear();
@@ -1984,16 +1986,27 @@ unsafe fn style_one_with(
     // `@container` conditions against the node's containers' boxes of the last layout and
     // their custom properties of this pass.
     let mut reads_style = false;
-    let (mut applying, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
-        (sheet.match_node(&mut e.cache, &tree, n, &e.bits), false)
+    let (whole_id, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
+        (
+            sheet.match_node_into(&mut e.cache, &tree, n, &e.bits, &mut scratch.applying),
+            false,
+        )
     } else {
         let (styled, sized) = (&e.style_conditions, !e.containers.is_empty());
-        sheet.match_node_in(&mut e.cache, &tree, n, &e.bits, |c| {
-            reads_style |= styled.get(usize::from(c)) == Some(&true);
-            // SAFETY: the caller's contract; the ancestors were styled before the node.
-            unsafe { container_condition_holds(sheet, c, n, env, sized) }
-        })
+        sheet.match_node_in_into(
+            &mut e.cache,
+            &tree,
+            n,
+            &e.bits,
+            |c| {
+                reads_style |= styled.get(usize::from(c)) == Some(&true);
+                // SAFETY: the caller's contract; the ancestors were styled before the node.
+                unsafe { container_condition_holds(sheet, c, n, env, sized) }
+            },
+            &mut scratch.applying,
+        )
     };
+    let applying: &[u32] = &scratch.applying;
     crate::trace::count!(crate::trace::Counter::RulesMatched, applying.len());
     crate::trace::lap!(t => crate::trace::Phase::Share);
     // SAFETY: the caller's contract.
@@ -2043,9 +2056,11 @@ unsafe fn style_one_with(
         element: node.css.element,
         css_box,
         measured: node.measure.is_some(),
-        rules: std::mem::take(&mut applying),
+        rules: match whole_id {
+            Some(id) => ShareRules::Whole(id),
+            None => ShareRules::Part(applying.to_vec()),
+        },
     });
-    let applying: &[u32] = key.as_ref().map_or(&applying, |k| &k.rules);
     if let Some(k) = &key
         && let Some((id, shared)) = e.share.get(k)
     {
@@ -2662,6 +2677,15 @@ pub(crate) struct Starting {
     input: PaintInput,
 }
 
+/// The rule list part of a [`ShareKey`]: a fixed-size [`css_match::NodeMatch`] id when every
+/// rule in the cached match applied (`0` when no rule applied), or the filtered rule indices when
+/// states or conditions dropped some rules.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ShareRules {
+    Whole(u32),
+    Part(Vec<u32>),
+}
+
 /// What a shared style comes from: the parent's context (`Inherited::id`), the node's matched
 /// rules (in cascade order, with its states and position already decided by matching), its
 /// element, whether it is a CSS box (CSS initial or NitroUI's defaults) and whether it is
@@ -2672,7 +2696,7 @@ struct ShareKey {
     element: Option<css_schema::ComponentId>,
     css_box: bool,
     measured: bool,
-    rules: Vec<u32>,
+    rules: ShareRules,
 }
 
 /// Gives a node a cascaded style: its layout style, its paint changes, its order, what it hands
