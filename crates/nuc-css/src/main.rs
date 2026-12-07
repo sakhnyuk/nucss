@@ -42,9 +42,22 @@ fn tidy(path: &Path) -> PathBuf {
 /// above it. Any `?query` or `#fragment` is stripped.
 fn locate(root_dir: &Path, importer: &str, url: &str) -> Option<String> {
     let url = url.split(['?', '#']).next().unwrap_or(url);
-    if let Some(rel) = url.strip_prefix('/') {
-        let resolved = tidy(&root_dir.join(rel));
-        return Some(resolved.to_string_lossy().into_owned());
+    if url.starts_with('/') {
+        let mut parts = Vec::new();
+        for p in url.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                p => parts.push(p),
+            }
+        }
+        let mut resolved = root_dir.to_path_buf();
+        for p in parts {
+            resolved.push(p);
+        }
+        return Some(tidy(&resolved).to_string_lossy().into_owned());
     }
     let dir = Path::new(importer).parent().unwrap_or(Path::new(""));
     let beside = tidy(&dir.join(url));
@@ -188,5 +201,10 @@ mod tests {
             locate(root, "src/sub/b.css", "./a.css?v=1").as_deref(),
             Some("src/sub/a.css")
         );
+        assert_eq!(
+            locate(root, "src/sub/b.css", "///x.css").as_deref(),
+            Some("src/x.css")
+        );
+        assert_eq!(locate(root, "src/sub/b.css", "/../up.css"), None);
     }
 }

@@ -253,7 +253,9 @@ pub(crate) fn value_is_css(name: &str, css: &Property, ts: &[T]) -> Result<(), (
             Tok::Dim(_, unit) if !listed(UNITS, unit) => {
                 return Err((t.at, t.len, format!("`{unit}` is not a unit of CSS")));
             }
-            Tok::Func(function_name, _) if !function(function_name) => {
+            Tok::Func(function_name, _)
+                if !matches!(function_name.as_str(), "" | "[" | "{") && !function(function_name) =>
+            {
                 return Err((
                     t.at,
                     t.len,

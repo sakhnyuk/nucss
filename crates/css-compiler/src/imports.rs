@@ -244,7 +244,8 @@ impl<'i> AtRuleParser<'i> for Scan<'_> {
 }
 
 /// Whether `text` could contain an `@import` at-rule (ASCII case-insensitive, without allocating
-/// a lowercased copy). Also returns `true` for `@\` in case the rule name uses CSS escapes.
+/// a lowercased copy). Also returns `true` when a backslash appears within the first six bytes
+/// after `@` in case the rule name uses CSS escapes (e.g. `@\69mport` or `@i\6dport`).
 fn contains_at_import(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -253,7 +254,8 @@ fn contains_at_import(text: &str) -> bool {
             return false;
         };
         let pos = i + rel;
-        if bytes.get(pos + 1) == Some(&b'\\')
+        let end = (pos + 7).min(bytes.len());
+        if bytes[pos + 1..end].contains(&b'\\')
             || (pos + 7 <= bytes.len() && bytes[pos + 1..pos + 7].eq_ignore_ascii_case(b"import"))
         {
             return true;
@@ -457,6 +459,7 @@ mod tests {
         assert!(contains_at_import("@IMPORT \"a.css\";"));
         assert!(contains_at_import(".a {} @ImPoRt \"b.css\";"));
         assert!(contains_at_import("@\\69mport \"c.css\";"));
+        assert!(contains_at_import("@i\\6dport \"d.css\";"));
     }
 
     #[test]
