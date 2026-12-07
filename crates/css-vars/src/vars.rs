@@ -37,7 +37,8 @@ impl Vars {
     /// The computed value of `name`; `None` when it has the guaranteed-invalid value. An
     /// unregistered property's value is its tokens with every `var()` substituted (a platform
     /// role, `var(--label)`, stays) and `light-dark()` as written; a registered one with a
-    /// syntax has `light-dark()` picked too.
+    /// syntax has `light-dark()` picked and (when computed with a length resolver, except for
+    /// values containing `env()`) canonicalized to computed units.
     pub fn get(&self, name: &str) -> Option<&[Component]> {
         self.0.get(name).map(|v| &**v)
     }
@@ -55,9 +56,9 @@ impl Vars {
         self.0.is_empty()
     }
 
-    /// Whether both are the same shared map: a node that declares nothing (and has no
-    /// `inherits: false` registration to reset) shares its parent's. For memoizing work that
-    /// depends on the values only.
+    /// Whether both are the same shared map: a node whose declarations and `inherits: false`
+    /// resets leave the map unchanged shares its parent's. For memoizing work that depends on the
+    /// values only.
     pub fn ptr_eq(&self, other: &Vars) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -226,8 +227,12 @@ pub(crate) fn holds_initial(vars: &Vars, p: &PropertyRule, dark: bool) -> bool {
         && let Some(have) = have
     {
         // Registered `initial-value` is computationally independent (no relative units); compare
-        // canonicalized computed forms when `have` was canonicalized on its declaring element.
-        let px = |l: Length| l.value;
+        // canonicalized computed forms when `have` is already in absolute units. Relative units
+        // map to NaN so an uncanonicalized `2em` never falsely equals `2px`.
+        let px = |l: Length| match l.unit {
+            css_schema::LengthUnit::Px => l.value,
+            _ => f32::NAN,
+        };
         if let (Some(a), Some(b)) = (
             css_compiler::grammar::computed(&p.syntax, have, &px),
             css_compiler::grammar::computed(&p.syntax, init, &px),
@@ -236,6 +241,16 @@ pub(crate) fn holds_initial(vars: &Vars, p: &PropertyRule, dark: bool) -> bool {
         }
     }
     false
+}
+
+/// Whether `cs` contains a CSS `env(...)` call (at top level or nested inside a function).
+fn reads_env(cs: &[Component]) -> bool {
+    cs.iter().any(|c| match c {
+        Component::Function(name, args) => {
+            name.eq_ignore_ascii_case("env") || args.iter().any(|a| reads_env(a))
+        }
+        _ => false,
+    })
 }
 
 /// A registered property's initial value, its `light-dark()` picked.
@@ -362,6 +377,7 @@ impl<'d> Resolver<'d, '_> {
             } else if !r.syntax.is_empty()
                 && let Some(len) = self.len
                 && let Some(raw) = v.as_deref()
+                && !reads_env(raw)
                 && let Some(computed) = css_compiler::grammar::computed(&r.syntax, raw, len)
             {
                 v = Some(Rc::from(computed));

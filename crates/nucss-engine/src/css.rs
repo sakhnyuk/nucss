@@ -2308,8 +2308,27 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             Some(&|l| css_values::len(l, &lens)),
         );
         if computed_vars != vars {
+            // Keep pass-1 `font-size` declarations in `resolved.decls` so painted text size and
+            // `motion_metrics` match `em` / `lens` / children when `font-size` itself referenced a
+            // registered property with `em`.
+            let pass1_font: Vec<Decl> = resolved
+                .decls
+                .iter()
+                .filter(|d| d.prop() == css_schema::StyleProp::FontSize)
+                .cloned()
+                .collect();
             vars = computed_vars;
             resolved = css_vars::resolve(&rolled, &vars, dark);
+            if !pass1_font.is_empty()
+                || resolved
+                    .decls
+                    .iter()
+                    .any(|d| d.prop() == css_schema::StyleProp::FontSize)
+            {
+                let decls = resolved.decls.to_mut();
+                decls.retain(|d| d.prop() != css_schema::StyleProp::FontSize);
+                decls.extend(pass1_font);
+            }
             scratch.wide.clear();
             scratch.plain.clear();
             for d in resolved.decls.iter() {

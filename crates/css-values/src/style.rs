@@ -825,6 +825,9 @@ fn apply_one(
 pub fn facts(decls: &[Decl]) -> Facts {
     let mut acc = LayoutAcc::new();
     for d in decls {
+        if !d.is_known() {
+            continue;
+        }
         match d {
             Decl::Display(v) if v.is_known() => {
                 acc.contents = *v == schema::Display::Contents;

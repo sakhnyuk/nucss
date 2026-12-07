@@ -759,7 +759,7 @@ fn compute_clones_map_at_most_once() {
     );
 
     // Non-trivial reset (`--gap` differs from initial on `mid`) + own declarations:
-    // previously cloned twice (once for reset `base`, once for own declarations); now once.
+    // at most one map clone is needed across the reset and own declarations.
     let _ = take_map_clones();
     let child = compute(
         Some(&mid),
@@ -961,4 +961,41 @@ fn registered_properties_compute_on_the_declaring_element() {
     let child = compute_with::<CustomDecl>(Some(&parent), &[], &regs, false, Some(&child_len));
     assert!(child.ptr_eq(&parent));
     assert_eq!(get(&child, "--gap"), Some(vec![px(20.0)]));
+}
+
+#[test]
+fn registered_length_with_env_is_not_folded_to_zero() {
+    use crate::compute_with;
+
+    let regs = [reg("--top", SyntaxType::Length, true, vec![px(0.0)])];
+    let env_call = Component::Function(
+        "env".into(),
+        vec![vec![ident("safe-area-inset-top")]],
+    );
+    let len = |l: Length| l.value;
+    let computed = compute_with(
+        None,
+        &[decl("--top", vec![env_call.clone()])],
+        &regs,
+        false,
+        Some(&len),
+    );
+    assert_eq!(get(&computed, "--top"), Some(vec![env_call]));
+}
+
+#[test]
+fn raw_relative_length_is_not_confused_with_px_initial() {
+    let regs = [reg("--gap", SyntaxType::Length, false, vec![px(2.0)])];
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    // Without a length resolver (`compute`), `--gap: 2em` stays raw and must NOT be treated as
+    // equal to `2px`, so an `inherits: false` child resets it to `2px`.
+    let parent = compute(
+        Some(&root),
+        &[decl("--gap", vec![Component::Dimension(2.0, "em".into())])],
+        &regs,
+        false,
+    );
+    let child = compute::<CustomDecl>(Some(&parent), &[], &regs, false);
+    assert!(!child.ptr_eq(&parent));
+    assert_eq!(get(&child, "--gap"), Some(vec![px(2.0)]));
 }

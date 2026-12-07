@@ -149,7 +149,7 @@ impl Calcs {
     }
 
     /// Stores an expression and returns the handle a style refers to it by. The handle is
-    /// pending until [`Calcs::take_pending`].
+    /// pending until [`Calcs::take_pending`]. The table holds at most `2^20` (1,048,576) slots.
     pub fn add(&mut self, expr: CalcExpr) -> CalcHandle {
         let sized = expr.size_basis().is_some();
         let id = match self.free.pop() {

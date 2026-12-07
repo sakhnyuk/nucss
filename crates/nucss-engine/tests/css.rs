@@ -1825,7 +1825,7 @@ fn registered_custom_property_computes_on_declaring_element() {
     add(root, &[parent]);
     add(parent, &[child, redecl]);
     solve(root, 300.0, 300.0);
-    // Registered `--gap` inherited from `.parent`: 2 * 10px = 20px (before Stage 8: 40px).
+    // Registered `--gap` inherited from `.parent`: 2 * 10px = 20px.
     // Unregistered `--unreg` substituted on `.child`: 2 * 20px = 40px.
     assert_eq!(frame(child)[2..], [20.0, 40.0]);
     // Redeclared on `.redecl`: 1.5 * 20px = 30px.
