@@ -121,7 +121,7 @@ impl Running {
             return Vec::new();
         }
         from.iter()
-            .zip(&to)
+            .zip(to.iter())
             .map(|(a, b)| ((b - a) * rate) as f32)
             .collect()
     }
@@ -149,8 +149,11 @@ impl Running {
         if from.len() != to.len() {
             return None;
         }
-        let at: Vec<f64> = from.iter().zip(&to).map(|(a, b)| a + (b - a) * p).collect();
-        interp::from_components(self.prop, &at, &self.to)
+        let mut at = [0.0; 4];
+        for (i, (a, b)) in from.iter().zip(to.iter()).enumerate() {
+            at[i] = a + (b - a) * p;
+        }
+        interp::from_components(self.prop, &at[..from.len()], &self.to)
     }
 
     /// The value it shows at `now`, where that is known for certain.
@@ -382,7 +385,7 @@ impl Transitions {
                     .zip(interp::components(prop, after))
                     .map(|(a, b)| {
                         a.iter()
-                            .zip(&b)
+                            .zip(b.iter())
                             .zip(&velocity)
                             .filter(|((a, b), _)| (*b - *a).abs() > 1e-9)
                             .map(|((a, b), v)| f64::from(*v) / (b - a))

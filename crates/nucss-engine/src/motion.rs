@@ -194,6 +194,12 @@ pub(crate) struct NodeMotion {
     /// The layout style its CSS says, while layout properties of it transition: it is laid out
     /// with a copy in flight (`motion_layout`).
     pub(crate) layout_target: Option<Rc<taffy::Style>>,
+    /// Bitmask of the 27 `LAYOUT` properties written into the reusable in-flight `taffy::Style`
+    /// on the previous frame (`motion_layout`).
+    pub(crate) layout_written: u32,
+    /// Whether `CssNode::computed` is an in-flight copy derived directly from `layout_target`
+    /// (differs only in `layout_written` fields) and can be mutated in place on the next tick.
+    pub(crate) layout_reusable: bool,
     /// The `calc()`s of its style in flight, in the engine's table: values between a length
     /// and a percentage. Its own, beside those of its cascaded style (`CssNode::calcs`).
     pub(crate) layout_calcs: Vec<u32>,

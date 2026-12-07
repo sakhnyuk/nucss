@@ -67,8 +67,14 @@ fn decl(prop: StyleProp, v: &StyleValue) -> Option<Decl> {
 /// A share `p` of the way between two values of a metric that interpolate.
 fn mix(prop: StyleProp, a: &StyleValue, b: &StyleValue, p: f64) -> Option<StyleValue> {
     let (x, y) = (interp::components(prop, a)?, interp::components(prop, b)?);
-    let at: Vec<f64> = x.iter().zip(&y).map(|(x, y)| x + (y - x) * p).collect();
-    interp::from_components(prop, &at, b)
+    if x.len() != y.len() {
+        return None;
+    }
+    let mut at = [0.0; 4];
+    for (i, (x, y)) in x.iter().zip(y.iter()).enumerate() {
+        at[i] = x + (y - x) * p;
+    }
+    interp::from_components(prop, &at[..x.len()], b)
 }
 
 /// The node's metrics in motion at `now`, as declarations for its cascade; whether one of them

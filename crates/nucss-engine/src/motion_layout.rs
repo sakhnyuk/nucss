@@ -201,37 +201,115 @@ fn signed(prop: StyleProp) -> bool {
     )
 }
 
+/// Sets a numeric layout property (`flex-grow`, `flex-shrink`), clamped to ≥ 0.
+fn set_number(s: &mut Style, prop: StyleProp, n: f32) {
+    use StyleProp as P;
+    match prop {
+        P::FlexGrow => s.flex_grow = n.max(0.0),
+        P::FlexShrink => s.flex_shrink = n.max(0.0),
+        _ => {}
+    }
+}
+
+/// Writes a linear layout length `pt + fraction × basis` directly into `s` without allocating a
+/// `StyleValue`/`Arc`.
+fn set_linear(s: &mut Style, prop: StyleProp, pt: f32, fraction: f32, calcs: &mut Calcs) {
+    let floor = |n: f32| if signed(prop) { n } else { n.max(0.0) };
+    let raw = if fraction == 0.0 {
+        CompactLength::length(floor(pt))
+    } else if pt == 0.0 {
+        CompactLength::percent(floor(fraction))
+    } else {
+        let expr = CalcExpr::Linear(pt, fraction);
+        let expr = if signed(prop) {
+            expr
+        } else {
+            CalcExpr::Max(vec![expr, CalcExpr::Linear(0.0, 0.0)])
+        };
+        CompactLength::calc(calcs.add(expr))
+    };
+    assign(s, prop, raw);
+}
+
+/// Writes a linear value `(pt, fraction)` in flight toward `(end_pt, end_fraction)` directly,
+/// keeping the exact grid-step semantics of [`set_in_flight`] and [`Calcs::add_stepped`].
+fn set_linear_in_flight(
+    s: &mut Style,
+    prop: StyleProp,
+    (pt, fraction): (f32, f32),
+    (end_pt, end_fraction): (f32, f32),
+    scale: f32,
+    calcs: &mut Calcs,
+) {
+    if scale <= 0.0 {
+        set_linear(s, prop, pt, fraction, calcs);
+        return;
+    }
+    if fraction == end_fraction {
+        let (pt, end_pt, k) = (f64::from(pt), f64::from(end_pt), f64::from(scale));
+        let stepped = end_pt + ((pt - end_pt) * k).round() / k;
+        set_linear(s, prop, stepped as f32, fraction, calcs);
+        return;
+    }
+    let (expr, end, min) = if signed(prop) {
+        (
+            CalcExpr::Linear(pt, fraction),
+            CalcExpr::Linear(end_pt, end_fraction),
+            f32::NEG_INFINITY,
+        )
+    } else {
+        let zero = || CalcExpr::Linear(0.0, 0.0);
+        (
+            CalcExpr::Max(vec![CalcExpr::Linear(pt, fraction), zero()]),
+            CalcExpr::Max(vec![CalcExpr::Linear(end_pt, end_fraction), zero()]),
+            0.0,
+        )
+    };
+    assign(
+        s,
+        prop,
+        CompactLength::calc(calcs.add_stepped(expr, end, scale, min)),
+    );
+}
+
+/// A linear layout length directly from `s` without constructing a `StyleValue`.
+fn raw_linear(s: &Style, prop: StyleProp, calcs: &Calcs) -> Option<(f32, f32)> {
+    let Raw::Length(raw) = raw(s, prop) else {
+        return None;
+    };
+    match raw.tag() {
+        CompactLength::LENGTH_TAG => Some((raw.value(), 0.0)),
+        CompactLength::PERCENT_TAG => Some((0.0, raw.value())),
+        _ if raw.is_plain_calc() => match calcs.expr(raw.calc_value()) {
+            Some(CalcExpr::Linear(pt, fraction)) => Some((*pt, *fraction)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Sets a layout property of a style to an interpolated value (never `Null`). A value with a
 /// length and a percentage, or with another expression, becomes a `calc()` in `calcs`: its
 /// handle is pending there until the caller takes it for the node.
 fn set(s: &mut Style, prop: StyleProp, v: &StyleValue, calcs: &mut Calcs) {
-    use StyleProp as P;
     if let StyleValue::Number(n) = v {
-        match prop {
-            P::FlexGrow => s.flex_grow = n.max(0.0),
-            P::FlexShrink => s.flex_shrink = n.max(0.0),
-            _ => {}
-        }
+        set_number(s, prop, *n);
         return;
     }
-    let floor = |n: f32| if signed(prop) { n } else { n.max(0.0) };
-    let raw = match interp::linear(v) {
-        Some((pt, 0.0)) => CompactLength::length(floor(pt)),
-        Some((0.0, fraction)) => CompactLength::percent(floor(fraction)),
-        _ => {
-            let Some(expr) = expression(v) else {
-                return;
-            };
-            // The used value of a property that takes no negative value is 0 at least.
-            let expr = if signed(prop) {
-                expr
-            } else {
-                CalcExpr::Max(vec![expr, CalcExpr::Linear(0.0, 0.0)])
-            };
-            CompactLength::calc(calcs.add(expr))
-        }
+    if let Some((pt, fraction)) = interp::linear(v) {
+        set_linear(s, prop, pt, fraction, calcs);
+        return;
+    }
+    let Some(expr) = expression(v) else {
+        return;
     };
-    assign(s, prop, raw);
+    // The used value of a property that takes no negative value is 0 at least.
+    let expr = if signed(prop) {
+        expr
+    } else {
+        CalcExpr::Max(vec![expr, CalcExpr::Linear(0.0, 0.0)])
+    };
+    assign(s, prop, CompactLength::calc(calcs.add(expr)));
 }
 
 /// A length, a percentage or a `calc()` in the forms of `css_motion::interp` as an expression.
@@ -263,18 +341,8 @@ fn set_in_flight(
         set(s, prop, v, calcs);
         return;
     }
-    if let (Some((pt, fraction)), Some((end_pt, end_fraction))) =
-        (interp::linear(v), interp::linear(end))
-        && fraction == end_fraction
-    {
-        let (pt, end_pt, k) = (f64::from(pt), f64::from(end_pt), f64::from(scale));
-        let stepped = end_pt + ((pt - end_pt) * k).round() / k;
-        set(
-            s,
-            prop,
-            &interp::from_linear(stepped as f32, fraction),
-            calcs,
-        );
+    if let (Some(cur), Some(end_lin)) = (interp::linear(v), interp::linear(end)) {
+        set_linear_in_flight(s, prop, cur, end_lin, scale, calcs);
         return;
     }
     let (Some(expr), Some(end)) = (expression(v), expression(end)) else {
@@ -300,6 +368,82 @@ fn set_in_flight(
         prop,
         CompactLength::calc(calcs.add_stepped(expr, end, scale, min)),
     );
+}
+
+/// Bit for each of the 27 `LAYOUT` properties, tracking which fields of a reused `Style` were
+/// written on the previous frame.
+fn layout_bit(prop: StyleProp) -> u32 {
+    use StyleProp as P;
+    let shift = match prop {
+        P::FlexGrow => 0,
+        P::FlexShrink => 1,
+        P::FlexBasis => 2,
+        P::RowGap => 3,
+        P::ColumnGap => 4,
+        P::Width => 5,
+        P::Height => 6,
+        P::MinWidth => 7,
+        P::MinHeight => 8,
+        P::MaxWidth => 9,
+        P::MaxHeight => 10,
+        P::PaddingTop => 11,
+        P::PaddingRight => 12,
+        P::PaddingBottom => 13,
+        P::PaddingLeft => 14,
+        P::MarginTop => 15,
+        P::MarginRight => 16,
+        P::MarginBottom => 17,
+        P::MarginLeft => 18,
+        P::Top => 19,
+        P::Right => 20,
+        P::Bottom => 21,
+        P::Left => 22,
+        P::BorderTopWidth => 23,
+        P::BorderRightWidth => 24,
+        P::BorderBottomWidth => 25,
+        P::BorderLeftWidth => 26,
+        _ => return 0,
+    };
+    1u32 << shift
+}
+
+/// Restores only the fields in `mask` of `dst` from `src` (`target`), avoiding a full
+/// `taffy::Style` clone (and its grid `Vec`s) between frames.
+fn restore_fields(dst: &mut Style, src: &Style, mut mask: u32) {
+    while mask != 0 {
+        let bit = mask.trailing_zeros();
+        mask &= mask - 1;
+        match bit {
+            0 => dst.flex_grow = src.flex_grow,
+            1 => dst.flex_shrink = src.flex_shrink,
+            2 => dst.flex_basis = src.flex_basis,
+            3 => dst.gap.height = src.gap.height,
+            4 => dst.gap.width = src.gap.width,
+            5 => dst.size.width = src.size.width,
+            6 => dst.size.height = src.size.height,
+            7 => dst.min_size.width = src.min_size.width,
+            8 => dst.min_size.height = src.min_size.height,
+            9 => dst.max_size.width = src.max_size.width,
+            10 => dst.max_size.height = src.max_size.height,
+            11 => dst.padding.top = src.padding.top,
+            12 => dst.padding.right = src.padding.right,
+            13 => dst.padding.bottom = src.padding.bottom,
+            14 => dst.padding.left = src.padding.left,
+            15 => dst.margin.top = src.margin.top,
+            16 => dst.margin.right = src.margin.right,
+            17 => dst.margin.bottom = src.margin.bottom,
+            18 => dst.margin.left = src.margin.left,
+            19 => dst.inset.top = src.inset.top,
+            20 => dst.inset.right = src.inset.right,
+            21 => dst.inset.bottom = src.inset.bottom,
+            22 => dst.inset.left = src.inset.left,
+            23 => dst.border.top = src.border.top,
+            24 => dst.border.right = src.border.right,
+            25 => dst.border.bottom = src.border.bottom,
+            26 => dst.border.left = src.border.left,
+            _ => unreachable!(),
+        }
+    }
 }
 
 /// Writes a length, a percentage or a `calc()` into the field of a layout property.
@@ -458,16 +602,19 @@ pub(crate) fn changed(
     let out = if running || animates {
         state.layout_target = Some(Rc::clone(&new));
         state.layout_important = important;
-        let step = stepped(&new, state, now, scale, calcs, keywords);
+        let mut style = (*new).clone();
+        let step = stepped_into(&mut style, &new, state, now, scale, calcs, keywords);
+        state.layout_written = step.written;
+        state.layout_reusable = false;
         calcs.claim(&state.layout_calcs, n as usize);
         list(motion, state, n, step.frames);
         state.layout_wake = step.wake;
         // A key frame's keyword came or went: the cascade runs once more with it.
         state.overrides_due |= step.overrides_changed;
-        Some(if step.style == *new {
+        Some(if style == *new {
             new
         } else {
-            Rc::new(step.style)
+            Rc::new(style)
         })
     } else {
         rest(motion, calcs, state, n);
@@ -487,6 +634,8 @@ fn rest(
     n: *mut Node,
 ) {
     state.layout_target = None;
+    state.layout_written = 0;
+    state.layout_reusable = false;
     state.layout_important = 0;
     state.layout_wake = None;
     list(motion, state, n, false);
@@ -503,13 +652,14 @@ fn list(motion: &mut Motion, state: &mut crate::motion::NodeMotion, n: *mut Node
     crate::motion::list_frames(motion, state, n);
 }
 
-/// A node's layout style at a moment.
+/// Metadata from stepping a node's layout style at a moment into an existing `Style`.
 struct Step {
-    style: Style,
-    /// A keyframe animation of a layout property is in its iterations: the node needs a
-    /// frame at every display frame.
+    /// Bitmask of the 27 `LAYOUT` properties written into `style`.
+    written: u32,
+    /// A layout transition or keyframe animation is active: the node needs a frame at every
+    /// display frame.
     frames: bool,
-    /// When one of them leaves its delay (clock seconds), if one waits.
+    /// When a delayed transition or keyframe animation leaves its delay (clock seconds).
     wake: Option<f64>,
     /// The key frames' keywords in its cascade (`NodeMotion::overrides`) are others now.
     overrides_changed: bool,
@@ -543,7 +693,8 @@ enum Side<'a> {
 /// A value between a length and a percentage is a `calc()` of the node's own, kept with its
 /// motion state: those of the style it had until now are released here, after the new ones
 /// were made (so that no handle of the old style is one of the new).
-fn stepped(
+fn stepped_into(
+    style: &mut Style,
     target: &Style,
     state: &mut crate::motion::NodeMotion,
     now: f64,
@@ -551,7 +702,7 @@ fn stepped(
     calcs: &mut Calcs,
     keywords: bool,
 ) -> Step {
-    let mut style = target.clone();
+    let mut written = 0u32;
     let mut frames = false;
     let mut wake: Option<f64> = None;
     let mut wake_at = |at: f64| {
@@ -567,12 +718,40 @@ fn stepped(
                 wake_at(r.starts_at());
             }
             let p = r.progress(now);
+            let before_start = now <= r.starts_at();
+            if let Some(from) = r.from.as_ref() {
+                if let (StyleValue::Number(a), StyleValue::Number(b)) = (from, &r.to) {
+                    let v = if before_start {
+                        *a
+                    } else {
+                        (f64::from(*a) + (f64::from(*b) - f64::from(*a)) * p) as f32
+                    };
+                    set_number(style, r.prop, v);
+                    written |= layout_bit(r.prop);
+                    continue;
+                }
+                if let (Some(la), Some(lb)) = (interp::linear(from), interp::linear(&r.to)) {
+                    let cur = if before_start {
+                        la
+                    } else {
+                        interp::linear_mix(la, lb, p)
+                    };
+                    if p > 0.0 {
+                        set_linear_in_flight(style, r.prop, cur, lb, scale, calcs);
+                    } else {
+                        set_linear(style, r.prop, cur.0, cur.1, calcs);
+                    }
+                    written |= layout_bit(r.prop);
+                    continue;
+                }
+            }
             if let Some(v) = r.current_at(now, p) {
                 if p > 0.0 {
-                    set_in_flight(&mut style, r.prop, &v, &r.to, scale, calcs);
+                    set_in_flight(style, r.prop, &v, &r.to, scale, calcs);
                 } else {
-                    set(&mut style, r.prop, &v, calcs);
+                    set(style, r.prop, &v, calcs);
                 }
+                written |= layout_bit(r.prop);
             }
         }
     }
@@ -609,6 +788,7 @@ fn stepped(
             let Some(progress) = at.progress else {
                 continue;
             };
+            let replace = item.composition == css_schema::motion::Composition::Replace;
             for track in tracks {
                 // An `!important` declaration beats an animation (CSS Cascade 5 §6.1).
                 if crate::style::important_bit(track.style)
@@ -626,9 +806,38 @@ fn stepped(
                         .map_or(Side::Base, |d| Side::Decls(d)),
                     Some(v) => Side::Value(v),
                 };
+                let (from, to) = (side(a), side(b));
+                let between = a != b && share != 0.0 && share != 1.0;
+                if between && replace {
+                    let side_num = |s: &Side<'_>| match s {
+                        Side::Value(StyleValue::Number(n)) => Some(*n),
+                        Side::Base => match raw(target, track.style) {
+                            Raw::Number(n) => Some(n),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let (Some(x), Some(y)) = (side_num(&from), side_num(&to)) {
+                        let v = (f64::from(x) + (f64::from(y) - f64::from(x)) * share) as f32;
+                        set_number(style, track.style, v);
+                        written |= layout_bit(track.style);
+                        continue;
+                    }
+                    let side_lin = |s: &Side<'_>| match s {
+                        Side::Value(v) => interp::linear(v),
+                        Side::Base => raw_linear(target, track.style, calcs),
+                        Side::Decls(_) => None,
+                    };
+                    if let (Some(la), Some(lb)) = (side_lin(&from), side_lin(&to)) {
+                        let cur = interp::linear_mix(la, lb, share);
+                        set_linear_in_flight(style, track.style, cur, lb, scale, calcs);
+                        written |= layout_bit(track.style);
+                        continue;
+                    }
+                }
                 // A key frame's value over the node's own (`animation-composition`).
                 let composed = |v: &StyleValue| {
-                    if item.composition == css_schema::motion::Composition::Replace {
+                    if replace {
                         v.clone()
                     } else {
                         let base = get(target, track.style, calcs, keywords);
@@ -643,16 +852,17 @@ fn stepped(
                     }
                     Side::Decls(_) => None,
                 };
-                let (from, to) = (side(a), side(b));
-                let between = a != b && share != 0.0 && share != 1.0;
-                let mixed = match (value(&from), value(&to)) {
-                    (Some(x), Some(y)) if between => {
-                        interp::layout_mix(&x, &y, share).map(|v| (v, y))
+                let mixed = if between {
+                    match (value(&from), value(&to)) {
+                        (Some(x), Some(y)) => interp::layout_mix(&x, &y, share).map(|v| (v, y)),
+                        _ => None,
                     }
-                    _ => None,
+                } else {
+                    None
                 };
                 if let Some((v, end)) = mixed {
-                    set_in_flight(&mut style, track.style, &v, &end, scale, calcs);
+                    set_in_flight(style, track.style, &v, &end, scale, calcs);
+                    written |= layout_bit(track.style);
                     continue;
                 }
                 // At a key frame, or between values that don't interpolate: one of the two,
@@ -660,8 +870,13 @@ fn stepped(
                 let shown = if a == b || share >= 0.5 { to } else { from };
                 match shown {
                     Side::Value(v) => {
-                        let v = composed(v);
-                        set(&mut style, track.style, &v, calcs);
+                        if replace {
+                            set(style, track.style, v, calcs);
+                        } else {
+                            let v = composed(v);
+                            set(style, track.style, &v, calcs);
+                        }
+                        written |= layout_bit(track.style);
                     }
                     Side::Decls(d) => overrides.extend(d.iter().cloned()),
                     Side::Base => {}
@@ -676,7 +891,7 @@ fn stepped(
         state.overrides = overrides;
     }
     Step {
-        style,
+        written,
         frames,
         wake,
         overrides_changed,
@@ -708,11 +923,32 @@ pub(crate) fn step(
         .iter()
         .any(|r| interp::is_layout(r.prop));
     let out = if running || state.animates_layout() {
-        let step = stepped(&target, state, now, scale, calcs, keywords);
+        // Reuse the previous frame's unique `Rc<Style>` in place when it was built directly
+        // from the current `target`, restoring only the fields written on the last frame.
+        let mut reused = if state.layout_reusable {
+            css.computed.take()
+        } else {
+            None
+        };
+        let (frame_rc, step) = if let Some(rc) = reused.as_mut()
+            && !Rc::ptr_eq(rc, &target)
+            && let Some(style) = Rc::get_mut(rc)
+        {
+            restore_fields(style, &target, state.layout_written);
+            let step = stepped_into(style, &target, state, now, scale, calcs, keywords);
+            (reused.unwrap(), step)
+        } else {
+            drop(reused);
+            let mut style = (*target).clone();
+            let step = stepped_into(&mut style, &target, state, now, scale, calcs, keywords);
+            (Rc::new(style), step)
+        };
+        state.layout_written = step.written;
+        state.layout_reusable = true;
         calcs.claim(&state.layout_calcs, n as usize);
         list(motion, state, n, step.frames);
         state.layout_wake = step.wake;
-        (Rc::new(step.style), step.overrides_changed)
+        (frame_rc, step.overrides_changed)
     } else {
         let restyle = !state.overrides.is_empty();
         rest(motion, calcs, state, n);
@@ -798,6 +1034,113 @@ mod tests {
             &mut calcs,
         );
         assert_eq!(s.flex_grow, 0.25);
+    }
+
+    #[test]
+    fn reused_style_matches_fresh_clone_across_all_27_layout_properties() {
+        use css_motion::transitions::Running;
+        use css_schema::Easing;
+        use taffy::prelude::FromLength;
+
+        // Every LAYOUT property maps to a distinct bit in 0..27.
+        let mut all_bits = 0u32;
+        for prop in LAYOUT {
+            let bit = layout_bit(prop);
+            assert_ne!(bit, 0, "{prop:?} missing from layout_bit");
+            assert_eq!(all_bits & bit, 0, "{prop:?} collides in layout_bit");
+            all_bits |= bit;
+        }
+        assert_eq!(all_bits, (1u32 << 27) - 1);
+
+        // Build a target with non-default values on every LAYOUT field and a non-empty grid track
+        // list (which `restore_fields` must preserve intact).
+        let mut target = Style::default();
+        target.grid_template_columns = vec![taffy::GridTemplateComponent::Single(
+            taffy::MinMax::from_length(50.0),
+        )];
+        for (i, prop) in LAYOUT.into_iter().enumerate() {
+            let v = if matches!(prop, StyleProp::FlexGrow | StyleProp::FlexShrink) {
+                StyleValue::Number(2.0 + i as f32)
+            } else {
+                pt(100.0 + i as f32 * 4.0)
+            };
+            set(&mut target, prop, &v, &mut Calcs::default());
+        }
+
+        // Start transitions for all 27 properties with staggered durations so they finish across
+        // frames and `restore_fields` must restore finished fields back to `target`.
+        let mut state = crate::motion::NodeMotion::default();
+        for (i, prop) in LAYOUT.into_iter().enumerate() {
+            let (from, to) = if matches!(prop, StyleProp::FlexGrow | StyleProp::FlexShrink) {
+                (
+                    StyleValue::Number(0.5),
+                    StyleValue::Number(2.0 + i as f32),
+                )
+            } else {
+                (pt(10.0), pt(100.0 + i as f32 * 4.0))
+            };
+            state.transitions.running.push(Running {
+                prop,
+                created: 0.0,
+                delay: 0.0,
+                duration: 0.2 + (i % 5) as f64 * 0.2,
+                eased_over: 0.2 + (i % 5) as f64 * 0.2,
+                easing: Easing::Linear,
+                from: Some(from),
+                to,
+                reversing_from: None,
+                factor: 1.0,
+                discrete: false,
+                v0: 0.0,
+            });
+        }
+
+        let mut calcs_reuse = Calcs::default();
+        let mut calcs_fresh = Calcs::default();
+        let mut reused_style = target.clone();
+        let mut prev_written = 0u32;
+
+        for step_idx in 0..=10 {
+            let now = f64::from(step_idx) * 0.12;
+            state.transitions.prune(now);
+
+            restore_fields(&mut reused_style, &target, prev_written);
+            let mut state_fresh = state.clone();
+            let info = stepped_into(
+                &mut reused_style,
+                &target,
+                &mut state,
+                now,
+                2.0,
+                &mut calcs_reuse,
+                false,
+            );
+            prev_written = info.written;
+
+            let mut fresh_style = target.clone();
+            let info_fresh = stepped_into(
+                &mut fresh_style,
+                &target,
+                &mut state_fresh,
+                now,
+                2.0,
+                &mut calcs_fresh,
+                false,
+            );
+            assert_eq!(info.written, info_fresh.written);
+            assert_eq!(reused_style, fresh_style, "mismatch at step {step_idx} (now={now})");
+
+            // Every field outside `info.written` equals `target`.
+            for prop in LAYOUT {
+                if info.written & layout_bit(prop) == 0 {
+                    assert_eq!(
+                        raw(&reused_style, prop) == raw(&target, prop),
+                        true,
+                        "{prop:?} not restored to target at step {step_idx}"
+                    );
+                }
+            }
+        }
     }
 }
 

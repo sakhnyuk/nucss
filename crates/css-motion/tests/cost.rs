@@ -132,6 +132,7 @@ fn report_css_motion_allocations() {
         v0: 0.0,
     };
     let (_, cur_op_a, cur_op_b) = measure_allocs(|| black_box(running_opacity.current(0.4)));
+    assert_eq!(cur_op_a, 0, "Running::current(opacity) must not allocate");
 
     let running_width = Running {
         prop: StyleProp::Width,
@@ -148,13 +149,17 @@ fn report_css_motion_allocations() {
         v0: 0.0,
     };
     let (_, cur_w_a, cur_w_b) = measure_allocs(|| black_box(running_width.current(0.4)));
+    assert!(cur_w_a <= 1, "Running::current(width) allocates only the resulting Arc: {cur_w_a}");
 
     let (a_pt, b_pt) = (pt(50.0), pt(150.0));
     let (a_pc, b_min) = (pc(0.5), min_expr());
     let (_, mix_pt_a, mix_pt_b) = measure_allocs(|| black_box(interp::layout_mix(&a_pt, &b_pt, 0.4)));
+    assert!(mix_pt_a <= 1, "layout_mix(pt, pt) allocates only the resulting Arc: {mix_pt_a}");
     let (_, mix_pc_a, mix_pc_b) = measure_allocs(|| black_box(interp::layout_mix(&a_pt, &a_pc, 0.4)));
+    assert!(mix_pc_a <= 1, "layout_mix(pt, pc) allocates only the resulting Arc: {mix_pc_a}");
     let (_, mix_end_a, mix_end_b) =
         measure_allocs(|| black_box(interp::layout_mix(&b_min, &a_pt, 0.0)));
+    assert_eq!(mix_end_a, 0, "layout_mix at p=0 must not allocate");
     let (_, mix_expr_a, mix_expr_b) =
         measure_allocs(|| black_box(interp::layout_mix(&b_min, &a_pt, 0.4)));
 

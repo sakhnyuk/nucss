@@ -149,6 +149,12 @@ fn report_engine_tick_allocations() {
 
     println!("nucss-engine allocs (count / bytes):");
     println!("  nuc_motion_tick(100 nodes, width+spring): {tick_a} / {tick_b}");
+    // Steady-state tick over 100 linear-animating nodes allocates no per-node motion buffers
+    // (only Taffy's own layout scratch).
+    assert!(
+        tick_a <= 16,
+        "expected steady-state tick to do no per-node motion allocations, got {tick_a}"
+    );
 }
 
 #[test]
