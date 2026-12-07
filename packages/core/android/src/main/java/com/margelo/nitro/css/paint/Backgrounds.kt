@@ -410,6 +410,12 @@ internal class LayerBoxes(
     val (r, radii) = box(clip)
     return BoxPaths.rect(r.x, r.y, r.width, r.height, radii, continuous)
   }
+
+  /** The box of a `CssLayerClip` code as the shape a layer is clipped to. */
+  fun shape(clip: Int): BoxShape {
+    val (r, radii) = box(clip)
+    return BoxPaths.shape(r.x, r.y, r.width, r.height, radii, continuous)
+  }
 }
 
 /** Where a layer's tiles go along one axis: the first instance's index and how many. */

@@ -187,8 +187,8 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
     val c = s.continuous
     hasBox = w > 0 && h > 0
     hasRadii = g.radii.any { !it.isZero }
-    AndroidPathSink.fill(outerPath, BoxPaths.outer(g, c), d)
-    val inner = BoxPaths.inner(g, c)
+    AndroidPathSink.fill(outerPath, BoxPaths.outerShape(g, c), d)
+    val inner = BoxPaths.innerShape(g, c)
     AndroidPathSink.fill(innerPath, inner, d)
     hasInner = !inner.isEmpty
     innerPath.computeBounds(innerBounds, true)

@@ -49,6 +49,7 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import com.margelo.nitro.css.paint.BorderPiece
 import com.margelo.nitro.css.paint.BoxPath
+import com.margelo.nitro.css.paint.BoxShape
 import com.margelo.nitro.css.paint.GradientPlan
 import com.margelo.nitro.css.paint.GradientRamp
 import com.margelo.nitro.css.paint.CssBlendMode
@@ -86,6 +87,33 @@ internal class AndroidPathSink(private val path: Path) : PathSink {
     }
 
     fun path(p: BoxPath, scale: Float, fillType: Path.FillType = Path.FillType.WINDING): Path = fill(Path(), p, scale, fillType)
+
+    /**
+     * `shape` in pixels into `into` (rewound first). A rounded rectangle is added as the platform's own
+     * (`addRoundRect`): Skia then knows the path is one, and clips to it and fills it as a rounded rectangle. A
+     * clip to any other path is a mask it rasterizes and uploads for every draw under the clip, at every frame.
+     */
+    fun fill(into: Path, shape: BoxShape, scale: Float): Path =
+      when (shape) {
+        is BoxShape.Outline -> fill(into, shape.path, scale)
+        is BoxShape.RoundRect -> {
+          into.rewind()
+          into.fillType = Path.FillType.WINDING
+          val r = shape.rect
+          val radii = FloatArray(8)
+          for (corner in 0 until 4) {
+            radii[2 * corner] = (shape.radii[corner].x * scale).toFloat()
+            radii[2 * corner + 1] = (shape.radii[corner].y * scale).toFloat()
+          }
+          into.addRoundRect(
+            (r.x * scale).toFloat(), (r.y * scale).toFloat(), ((r.x + r.width) * scale).toFloat(), ((r.y + r.height) * scale).toFloat(),
+            radii, Path.Direction.CW,
+          )
+          into
+        }
+      }
+
+    fun path(shape: BoxShape, scale: Float): Path = fill(Path(), shape, scale)
   }
 }
 
@@ -343,7 +371,7 @@ internal class LayerDraw(
           }
         }
         val (area, radii) = boxes.box(layer.clip)
-        val clipPath = if (radii.all { it.isZero }) null else AndroidPathSink.path(boxes.path(layer.clip), d)
+        val clipPath = if (radii.all { it.isZero }) null else AndroidPathSink.path(boxes.shape(layer.clip), d)
         val clipRect = RectF((area.x * d).toFloat(), (area.y * d).toFloat(), ((area.x + area.width) * d).toFloat(), ((area.y + area.height) * d).toFloat())
         val stops = if (luminance) layerStops[i].map { GradientRamp.luminance(it) } else layerStops[i]
         val plan = GradientPlan.make(layer, stops, t.width.toDouble(), t.height.toDouble())
