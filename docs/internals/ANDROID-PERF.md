@@ -81,11 +81,11 @@ Measured on the phone (Galaxy A23 5G, Android 14), NitroUI `2d2f0b0d660b`, befor
 | Scenario | Before | After |
 |---|---|---|
 | Dashboard, a scroll | 568 frames, 65 ms | 1,539 frames, 12 ms, 7 janky |
-| Wallet, card transitions | 147 frames | 178 frames, 42 % janky |
+| Wallet, card transitions | 147 frames | 259 frames, 7 % janky |
 | Boarding pass, at rest | 41 frames a second | 110 frames a second, 2 janky |
 
-The Wallet's scroll is smooth; its card transitions stay janky for the work the cache does not remove (the cards'
-materials and gradients). The pass was the worst: its `filter: drop-shadow()` and `mask-image` sat over a subtree
+The Wallet's scroll is smooth, and its card transitions are 7 % janky after the materials below. The pass was the
+worst: its `filter: drop-shadow()` and `mask-image` sat over a subtree
 whose arm never stops, and Android ran the blur and the mask at every frame. The showcase's pass now draws a
 `box-shadow` (which is cached) and leaves out the ticket's notches, which were the mask: 41 → 110 frames a second,
 a pass switch 422 → 969 frames, opening a pass 321 → 737. Chrome 158 on the same phone draws the old CSS at 53.1
@@ -96,6 +96,14 @@ median, and 159 for the Wallet's transitions.
 
 A screen that keeps a `drop-shadow()` over an animation still pays for it at every frame, and so does a
 `mask-image` around one. The engine's fix is after 0.1.0 ([roadmap](../../ROADMAP.md)).
+
+## The Wallet's materials
+
+The cards' repeating textures — the titanium's fan (720 bands of a `repeating-conic-gradient`), the weave's two
+hatchings and the guilloche's two rings, blended with `soft-light` — are drawn again at every frame. The showcase
+now draws one gradient a material: the Wallet's scroll went from 861 frames (43 % over 16 ms) to 1,312 (2.0 %), and
+its card transitions from 171 (47 %) to 259 (7.3 %). A repeating gradient drawn once is
+[on the roadmap](../../ROADMAP.md).
 
 ## Reading a trace
 
