@@ -628,6 +628,33 @@ pub(crate) fn changed(
     out
 }
 
+/// The host's animator was removed while the node had layout motion: clears its in-flight
+/// target and releases its `calc()` handles before the node's own old `calc()`s are released.
+pub(crate) fn dropped(
+    motion: &mut Motion,
+    calcs: &mut Calcs,
+    css: &mut node::CssNode,
+    n: *mut Node,
+) {
+    let Some(state) = css.motion.as_mut() else {
+        return;
+    };
+    if state.layout_target.is_none()
+        && state.layout_calcs.is_empty()
+        && state.layout_wake.is_none()
+        && !state.layout_frames
+        && state.overrides.is_empty()
+    {
+        return;
+    }
+    for p in LAYOUT {
+        state.transitions.forget(p);
+    }
+    rest(motion, calcs, state, n);
+    crate::motion::settle(css);
+    crate::motion::track_holding(motion, css, n);
+}
+
 /// The node's layout is its target's again: nothing in flight, no frames, no key frame's
 /// keyword in its cascade (it is cascaded once more without them if it had any).
 fn rest(
@@ -1356,5 +1383,93 @@ mod handle_tests {
             NLDestroy(a);
         }
         assert_eq!(live(), 0);
+    }
+
+    #[test]
+    fn removing_and_restoring_animator_releases_layout_calcs_and_target() {
+        use std::cell::RefCell;
+
+        thread_local! {
+            static LAST_WIDTH: RefCell<f32> = const { RefCell::new(0.0) };
+        }
+        unsafe extern "C" fn capture_frame(_: *mut c_void, _: f32, _: f32, w: f32, _: f32) {
+            LAST_WIDTH.with(|lw| *lw.borrow_mut() = w);
+        }
+
+        nuc_set_animator(Some(now), Some(motion), Some(schedule), None);
+        nuc_set_painter(Some(paint), Some(resized), Some(text_changed));
+        let css = ".a { height: 20px; transition: width 1s linear; } \
+                   .w1 { width: calc(50% + 10px); } \
+                   .w2 { width: calc(50% + 50px); } \
+                   .w3 { width: calc(100% - 20px); } \
+                   .w4 { width: 100px; }";
+        let compiled = css_compiler::compile(&[("app.css", css)]).unwrap();
+        let bytes = postcard::to_allocvec(&compiled.sheet).unwrap();
+        assert_eq!(
+            unsafe { nuc_set_stylesheet(bytes.as_ptr(), bytes.len()) },
+            0
+        );
+        let root = NLCreate(1.0);
+        let a = NLCreate(1.0);
+        unsafe {
+            nuc_node_set_element(a, 1);
+            NLSetFrameCallback(a, 1 as *mut c_void, Some(capture_frame));
+            NLAppendChild(root, a);
+        }
+        let solve = || unsafe {
+            NLSolve(root, 300.0, 400.0);
+            NLApplyLayout(root);
+        };
+
+        // Start a calc transition (`160px -> 200px` in a 300px parent).
+        NOW.with(|t| t.set(100.0));
+        class(a, "a w1");
+        solve();
+        class(a, "a w2");
+        solve();
+        nuc_motion_tick(100.25);
+        assert!(live() >= 2, "target calc + in-flight layout calc");
+
+        // Unregister the animator, restyle to another calc (`calc(100% - 20px)` = 280px), and
+        // restore the animator across multiple cycles: `live()` must stay bounded and the next
+        // transition must interpolate from `280px`, not from a stale `layout_target`.
+        for i in 0..5 {
+            nuc_set_animator(None, None, None, None);
+            class(a, "a w3");
+            solve();
+            assert_eq!(LAST_WIDTH.with(|lw| *lw.borrow()), 280.0);
+            assert_eq!(
+                live(),
+                1,
+                "old layout_calcs must be released when animator is dropped (iter {i})"
+            );
+
+            nuc_set_animator(Some(now), Some(motion), Some(schedule), None);
+            let base = 200.0 + f64::from(i) * 10.0;
+            NOW.with(|t| t.set(base));
+            class(a, "a w4");
+            solve();
+            nuc_motion_tick(base + 0.5);
+            let mid = LAST_WIDTH.with(|lw| *lw.borrow());
+            assert!(
+                (mid - 190.0).abs() <= 1.0,
+                "expected interpolation from 280px to 100px (~190px), got {mid} (iter {i})"
+            );
+
+            NOW.with(|t| t.set(base + 2.0));
+            class(a, "a w2");
+            solve();
+            nuc_motion_tick(base + 2.25);
+        }
+
+        nuc_set_animator(None, None, None, None);
+        class(a, "a w4");
+        solve();
+        assert_eq!(live(), 0, "no calc handles leaked after unregistering animator");
+        unsafe {
+            NLRemoveChild(root, a);
+            NLDestroy(a);
+            NLDestroy(root);
+        }
     }
 }

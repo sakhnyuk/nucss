@@ -437,7 +437,13 @@ pub(crate) fn sheet_declares(sheet: &css_schema::StyleSheet) -> bool {
 
 /// Registers (or with `None` removes) the host's animator.
 pub(crate) fn set_animator(animator: Option<Animator>) {
-    crate::css::ENGINE.with(|e| e.borrow_mut().motion.animator = animator);
+    crate::css::ENGINE.with(|e| {
+        let motion = &mut e.borrow_mut().motion;
+        if motion.animator.is_some() != animator.is_some() {
+            motion.scheduled = Scheduled::Off;
+        }
+        motion.animator = animator;
+    });
 }
 
 pub(crate) fn animator() -> Option<Animator> {

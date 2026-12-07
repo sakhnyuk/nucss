@@ -3012,6 +3012,9 @@ unsafe fn take_style(
             cascaded.important,
         )
     } else {
+        if node.css.motion.is_some() {
+            crate::motion_layout::dropped(&mut e.motion, &mut e.calcs, &mut node.css, n);
+        }
         target
     };
     e.calcs.release(old_calcs);

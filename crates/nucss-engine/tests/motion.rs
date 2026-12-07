@@ -3085,6 +3085,40 @@ fn a_discrete_hold_interrupting_a_continuous_transition_cancels_first() {
     );
 }
 
+#[test]
+fn unregistering_and_reregistering_animator_resets_schedule_and_asks_for_frames_again() {
+    setup(
+        ".a { width: 50px; height: 20px; transition: width 1s linear; } \
+         .a.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    scheduled();
+
+    // Start a layout transition: asks for `Frames` (mode 1).
+    at(100.0);
+    set_class(a, "a wide");
+    solve(root);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    // Unregister, then re-register the animator, and trigger a new layout decision:
+    // `scheduled` was reset to `Off`, so `schedule(Frames)` must be emitted again.
+    nuc_set_animator(None, None, None, None);
+    nuc_set_animator(Some(now), Some(motion), Some(schedule), Some(event));
+    at(100.2);
+    set_class(a, "a");
+    solve(root);
+    assert_eq!(
+        scheduled(),
+        [(1, 0.0)],
+        "re-registered animator must receive schedule(Frames) again"
+    );
+}
+
+
 
 
 
