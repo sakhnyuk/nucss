@@ -105,7 +105,7 @@ pub fn compute<D: Borrow<CustomDecl>>(
         // The resets change nothing (the parent was reset the same way): its map is shared.
         p.clone()
     } else {
-        let mut map = parent.map(|p| (*p.0).clone()).unwrap_or_default();
+        let mut map = parent.map(|p| clone_map(&p.0)).unwrap_or_default();
         for p in registered {
             if parent.is_none() || !p.inherits {
                 match initial_of(p, dark) {
@@ -124,24 +124,63 @@ pub fn compute<D: Borrow<CustomDecl>>(
         let d = d.borrow();
         own.insert(d.name.as_str(), d);
     }
-    let mut r = Resolver {
-        own: &own,
-        parent,
-        base: &base,
-        registered,
-        dark,
-        done: BTreeMap::new(),
-        stack: Vec::new(),
-    };
-    let names: Vec<&str> = own.keys().copied().collect();
-    let mut map = (*base.0).clone();
-    for name in names {
-        match r.value(name) {
-            Some(v) => map.insert(name.to_owned(), v),
-            None => map.remove(name),
+    let delta: Vec<(&str, Option<Rc<[Component]>>)> = {
+        let mut r = Resolver {
+            own: &own,
+            parent,
+            base: &base,
+            registered,
+            dark,
+            done: BTreeMap::new(),
+            stack: Vec::new(),
         };
+        for &name in own.keys() {
+            r.value(name);
+        }
+        r.done
+            .into_iter()
+            .filter(|(name, val)| match (base.0.get(*name), val) {
+                (None, None) => false,
+                (Some(a), Some(b)) => !(Rc::ptr_eq(a, b) || a == b),
+                _ => true,
+            })
+            .collect()
+    };
+    if delta.is_empty() {
+        return base;
+    }
+    let mut map = Rc::try_unwrap(base.0).unwrap_or_else(|rc| clone_map(&rc));
+    for (name, val) in delta {
+        match val {
+            Some(v) => {
+                if let Some(slot) = map.get_mut(name) {
+                    *slot = v;
+                } else {
+                    map.insert(name.to_owned(), v);
+                }
+            }
+            None => {
+                map.remove(name);
+            }
+        }
     }
     Vars(Rc::new(map))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static MAP_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn clone_map(map: &BTreeMap<String, Rc<[Component]>>) -> BTreeMap<String, Rc<[Component]>> {
+    #[cfg(test)]
+    MAP_CLONES.with(|c| c.set(c.get() + 1));
+    map.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn take_map_clones() -> usize {
+    MAP_CLONES.with(|c| c.replace(0))
 }
 
 /// Whether `vars` has a registered property at its initial value (absent when it has none).

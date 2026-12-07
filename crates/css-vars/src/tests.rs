@@ -737,3 +737,62 @@ fn style_queries() {
     // A property without a value matches no value.
     assert!(!q("--none", Some(vec![ident("dense")])));
 }
+
+#[test]
+fn compute_clones_map_at_most_once() {
+    use crate::vars::take_map_clones;
+
+    let regs = [
+        reg("--gap", SyntaxType::Length, false, vec![px(4.0)]),
+        reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")]),
+    ];
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    let mid = compute(
+        Some(&root),
+        &[
+            decl("--gap", vec![px(10.0)]),
+            decl("--tint", vec![hash("00ff00")]),
+            decl("--keep", vec![px(1.0)]),
+        ],
+        &regs,
+        false,
+    );
+
+    // Non-trivial reset (`--gap` differs from initial on `mid`) + own declarations:
+    // previously cloned twice (once for reset `base`, once for own declarations); now once.
+    let _ = take_map_clones();
+    let child = compute(
+        Some(&mid),
+        &[
+            decl("--gap", vec![px(20.0)]),
+            decl("--extra", vec![px(2.0)]),
+            decl("--keep", vec![ident("initial")]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(take_map_clones(), 1);
+    assert_eq!(get(&child, "--gap"), Some(vec![px(20.0)]));
+    assert_eq!(get(&child, "--tint"), Some(vec![hash("00ff00")]));
+    assert_eq!(get(&child, "--extra"), Some(vec![px(2.0)]));
+    assert_eq!(get(&child, "--keep"), None);
+    // Parent map is unchanged.
+    assert_eq!(get(&mid, "--gap"), Some(vec![px(10.0)]));
+    assert_eq!(get(&mid, "--extra"), None);
+    assert_eq!(get(&mid, "--keep"), Some(vec![px(1.0)]));
+
+    // Own declarations that produce no net change over a shared `base`: 0 clones, shared `Rc`.
+    let _ = take_map_clones();
+    let unchanged = compute(
+        Some(&root),
+        &[
+            decl("--tint", vec![hash("ff0000")]),
+            decl("--gap", vec![ident("red")]), // invalid -> falls back to initial 4px
+            decl("--absent", vec![ident("initial")]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(take_map_clones(), 0);
+    assert!(unchanged.ptr_eq(&root));
+}
