@@ -18,9 +18,9 @@ export interface PageEntry {
   options?: ScreenOptions
 }
 
-/** A page's options as its stack screen takes them: its title, then its own options. */
-export function screenOptions(page: PageEntry): ScreenOptions {
+/** A page's options as its stack screen takes them: its title, the app's header options, then its own options. */
+export function screenOptions(page: PageEntry, header: StackNavigationOptions = {}): ScreenOptions {
   const { title, options } = page
-  if (typeof options === 'function') return (props) => ({ title, ...options(props) })
-  return { title, ...options }
+  if (typeof options === 'function') return (props) => ({ title, ...header, ...options(props) })
+  return { title, ...header, ...options }
 }

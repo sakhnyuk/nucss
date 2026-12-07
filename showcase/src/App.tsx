@@ -2,8 +2,8 @@
 // built from it (Blocks), and the app's theme (Theme). Native tabs, a native stack in each (nitro-ui-navigation).
 import { LaunchArgs } from 'app-launchargs'
 import { Platform } from 'nitro-ui-core'
-import { createBottomTabNavigator, createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { View } from '@nucss/core'
+import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type StackNavigationOptions } from 'nitro-ui-navigation'
+import { useCSSVariable, View } from '@nucss/core'
 import type { ComponentType } from 'react'
 import './app.css'
 import blocksIcon from './assets/icons/blocks.svg'
@@ -40,6 +40,17 @@ function withThemeButton(Page: ComponentType): ComponentType {
   }
 }
 
+/**
+ * The navigation bar's options every screen shares. Android: the title and the back arrow in the theme's text color
+ * (`--foreground`, src/theme.css), read in JS as a bar takes no class. Without it NitroUI leaves the title the
+ * platform toolbar's own color, which on Samsung's One UI does not follow a scheme the app sets itself (the Theme
+ * tab, the button over a page). iOS takes none: its title follows the scheme, and a tint gives the bar a background.
+ */
+function useHeaderOptions(): StackNavigationOptions {
+  const foreground = useCSSVariable('--foreground')
+  return Platform.OS === 'android' && typeof foreground === 'string' ? { headerTintColor: foreground } : {}
+}
+
 /** A tab: the list of its pages, then each page on the same native stack. */
 function stackOf(title: string, lead: string, pages: PageEntry[]): ComponentType {
   const initial = pages.some((p) => p.name === launchPage) ? launchPage : 'List'
@@ -48,11 +59,12 @@ function stackOf(title: string, lead: string, pages: PageEntry[]): ComponentType
   // A screen another page opens (the native sheet) is a few views: no button there.
   const screens = pages.map((p) => ({ ...p, Screen: p.hidden === true ? p.Page : withThemeButton(p.Page) }))
   return function TabStack() {
+    const header = useHeaderOptions()
     return (
       <Stack.Navigator initialRouteName={initial}>
-        <Stack.Screen name="List" component={List} options={{ title }} />
+        <Stack.Screen name="List" component={List} options={{ title, ...header }} />
         {screens.map((p) => (
-          <Stack.Screen key={p.name} name={p.name} component={p.Screen} options={screenOptions(p)} />
+          <Stack.Screen key={p.name} name={p.name} component={p.Screen} options={screenOptions(p, header)} />
         ))}
       </Stack.Navigator>
     )
@@ -65,9 +77,10 @@ const BlocksTab = stackOf('Blocks', 'Whole screens made of the kit.', blockPages
 
 function ThemeTab() {
   const Stack = themeStack
+  const header = useHeaderOptions()
   return (
     <Stack.Navigator>
-      <Stack.Screen name="ThemeHome" component={ThemeHome} options={{ title: 'Theme' }} />
+      <Stack.Screen name="ThemeHome" component={ThemeHome} options={{ title: 'Theme', ...header }} />
     </Stack.Navigator>
   )
 }
