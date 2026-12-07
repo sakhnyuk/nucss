@@ -634,7 +634,7 @@ pub enum Color {
         a: u16,
     },
     /// `color-mix()` or a relative color of a role or `currentcolor`.
-    Expr(crate::color::ExprRef),
+    Expr(#[serde(deserialize_with = "guarded")] crate::color::ExprRef),
 }
 
 impl Color {
@@ -3375,6 +3375,30 @@ mod tests {
         crate::depth::reset();
         assert!(postcard::from_bytes::<Calc>(&bytes).is_err());
         assert!(crate::depth::overflowed());
+    }
+
+    #[test]
+    fn color_expr_decoding_is_depth_guarded() {
+        // `Color::Expr` (4) -> `ColorExpr::Mix` (0), `Srgb` (0), `Shorter` (0), repeated 10,000
+        // times around `Color::Current` (2), `pa: None` (0), `b: Current` (2), `pb: None` (0).
+        let mut bytes = [4u8, 0, 0, 0].repeat(10_000);
+        bytes.extend([2, 0, 2, 0]);
+        crate::depth::reset();
+        assert!(postcard::from_bytes::<Color>(&bytes).is_err());
+        assert!(crate::depth::overflowed());
+        // The depth counter unwinds: a normal color expression decodes cleanly afterwards.
+        crate::depth::reset();
+        let normal = Color::Expr(Box::new(crate::ColorExpr::Mix {
+            space: crate::ColorSpace::Srgb,
+            hue: crate::HueMethod::Shorter,
+            a: Color::Current,
+            pa: None,
+            b: Color::rgb(255, 0, 0),
+            pb: None,
+        }));
+        let encoded = postcard::to_allocvec(&normal).unwrap();
+        assert_eq!(postcard::from_bytes::<Color>(&encoded).unwrap(), normal);
+        assert!(!crate::depth::overflowed());
     }
 
     #[test]
