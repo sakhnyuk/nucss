@@ -1,13 +1,13 @@
 import { withAttributes, type AttributeProps } from './attributes'
 import { processColor, registerView, viewPropsSetters, type ImageProps as NitroImageProps, type ViewDefinitionMap } from 'nitro-ui-renderer'
 import { ImageView as ImageViewHybrid } from 'nitro-ui-renderer/hybrids'
-import { createElement } from 'react'
+import { createElement, type RefAttributes } from 'react'
 import { className, layout, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
 import { paintMask } from './paintMask'
 
-/** An image with a `className`. */
-export type ImageProps = WithCssLayout<NitroImageProps> & { className?: string } & AttributeProps
+/** An image with a `className`. Its `ref` is NitroUI's native image view. */
+export type ImageProps = WithCssLayout<NitroImageProps> & { className?: string } & AttributeProps & RefAttributes<ImageView>
 
 /** The host props of {@link Image}: the inline paint it computes from its props. */
 type CssImageProps = ImageProps & { inlinePaint?: string }
@@ -31,7 +31,7 @@ function imageStyle(view: ImageView, next: ImageStyle | undefined, previous: Ima
   if (next?.tintColor !== previous?.tintColor) {
     view.setTintColor(next?.tintColor === undefined ? undefined : processColor(next.tintColor))
   }
-  if (next?.filter !== previous?.filter) {
+  if (!sameFilter(next?.filter, previous?.filter)) {
     view.setDropShadows(
       (next?.filter ?? []).map(({ dropShadow }) => ({
         offsetX: dropShadow.offsetX,
@@ -41,6 +41,19 @@ function imageStyle(view: ImageView, next: ImageStyle | undefined, previous: Ima
       })),
     )
   }
+}
+
+/** Whether two `filter` lists hold the same shadows: a list written inline is a new array at every render. */
+function sameFilter(a: ImageStyle['filter'], b: ImageStyle['filter']): boolean {
+  if (a === b) return true
+  if (a === undefined || b === undefined || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const s = a[i]!.dropShadow
+    const t = b[i]!.dropShadow
+    if (s === t) continue
+    if (s.color !== t.color || s.offsetX !== t.offsetX || s.offsetY !== t.offsetY || s.standardDeviation !== t.standardDeviation) return false
+  }
+  return true
 }
 
 const CssImage = registerView(
@@ -67,6 +80,9 @@ const CssImage = registerView(
     },
     decodeSize(view, value) {
       view.decodeSize = value
+    },
+    androidEnableHardwareBitmap(view, value) {
+      view.androidEnableHardwareBitmap = value
     },
     resizeMode(view, value) {
       view.resizeMode = value

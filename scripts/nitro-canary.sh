@@ -17,7 +17,8 @@
 #             scripts/showcase-setup.sh: links, `nitro-ui prepare`)
 #   contract  the layout provider contract (packages/nitro-ui-layout/include) is the pin's, byte for byte
 #   types     packages/core, its bundler plugin, the bench app and the showcase app type-check against the ref's
-#             NitroUI
+#             NitroUI; so does the list of NitroUI's props by name (packages/core/test/props.ts), which a prop NitroUI
+#             added or removed fails
 #   rust      cargo test --workspace (does not depend on NitroUI: a sanity row)
 #   m1        the M1 harness (conformance/compare.ts) against the ref's Yoga and Starlight; with a baseline from the
 #             pin (this checkout's conformance/build/results, made on the pin) every provider's frames must equal it
@@ -146,6 +147,7 @@ quiet
 if ok apps; then
   TSC="$NITRO/node_modules/.bin/tsc"
   if "$TSC" -p "$COPY/packages/core" --noEmit > "$LOGS/types.log" 2>&1 &&
+     "$TSC" -p "$COPY/packages/core/test" --noEmit >> "$LOGS/types.log" 2>&1 &&
      "$TSC" -p "$COPY/packages/core/bundler" --noEmit >> "$LOGS/types.log" 2>&1 &&
      (cd "$COPY/bench" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1 &&
      (cd "$COPY/showcase" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1; then

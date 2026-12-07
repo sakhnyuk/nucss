@@ -5,7 +5,11 @@ import { createElement, type ReactNode } from 'react'
 import { className, layout, style, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
 
-/** A scroll view with a `className`; its children are what scrolls. */
+/**
+ * A scroll view with a `className`; its children are what scrolls. The props of NitroUI's `ScrollView` are its own:
+ * `onScroll`, the indicators, `contentInsetAdjustmentBehavior`, `isNestedScrollingEnabled`, and a `ref` to NitroUI's
+ * native scroll view.
+ */
 export type ScrollViewProps = WithCssLayout<NitroScrollViewProps> & { className?: string; children?: ReactNode } & AttributeProps
 
 declare module 'nitro-ui-renderer' {
@@ -43,6 +47,10 @@ const CssScrollView = registerView(
     },
     isNestedScrollingEnabled(view, value) {
       view.isNestedScrollingEnabled = value
+    },
+    // NitroUI's component hands the handler to its view from a layout effect; a setter does the same in the commit.
+    onScroll(view, handler) {
+      view.setOnScroll(handler)
     },
   }, engine),
 )

@@ -6,9 +6,10 @@ import {
   type StyleProps,
   type TextProps as NitroTextProps,
 } from 'nitro-ui-renderer'
-import { Label } from 'nitro-ui-renderer/hybrids'
+import { Label, type View as NativeView } from 'nitro-ui-renderer/hybrids'
 import { CssView } from './CssView.nitro'
-import { createElement, useContext, type ReactNode } from 'react'
+import { createElement, useContext, type ReactNode, type RefAttributes } from 'react'
+import { warnOnce } from './dev'
 import { Element, engine, followEnvironment } from './engine'
 import { layoutMask } from './layoutMask'
 import { motionEventSetters, type MotionEventProps } from './motionEvents'
@@ -39,10 +40,16 @@ export type CssLayoutProps = NonNullable<SharedViewProps['layout']> & { display?
 export type WithCssLayout<P> = Omit<P, 'layout'> & { layout?: CssLayoutProps }
 
 /**
+ * The `style` prop of nucss's `View`: NitroUI's, without `androidBoxShadowRenderer`. That one picks between the two
+ * shadow renderers of NitroUI's own container view; this view draws its shadows itself, one way.
+ */
+export type ViewStyleProps = Omit<StyleProps, 'androidBoxShadowRenderer'>
+
+/**
  * A view, a CSS box (`display: block` unless its CSS or `layout` say otherwise), its classes matched by the app's
  * stylesheet. Its `layout` and `style` props are its inline style: they beat CSS for what they set.
  */
-export type ViewProps = WithCssLayout<Omit<SharedViewProps, 'style'>> & { style?: StyleProps } & { className?: string } &
+export type ViewProps = WithCssLayout<Omit<SharedViewProps, 'style'>> & { style?: ViewStyleProps } & { className?: string } &
   MotionEventProps &
   AttributeProps &
   DisabledProps
@@ -50,23 +57,35 @@ export type ViewProps = WithCssLayout<Omit<SharedViewProps, 'style'>> & { style?
 /**
  * A text with a `className`. Its children are text (strings and numbers) and nested texts: a `Text` inside a `Text`,
  * written directly or rendered by any component, is a run of the same paragraph, styled by CSS as an inline element.
+ *
+ * NitroUI's `iosRenderer` is not among its props: the Core Text renderer draws one line from the label's own props,
+ * so no CSS text style reaches it. NitroUI's own `Text` has it.
+ *
+ * Its `ref` is a native view: NitroUI's label, or nucss's own label when the text has nested texts, or a run when it
+ * is nested itself. What all three share is typed; a label's own members (`lineCount`, …) need a cast.
  */
-export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children'> & {
+export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children' | 'iosRenderer' | 'numberOfLines'> & {
   className?: string
   children?: ReactNode
+  /** Maximum number of lines; zero allows any number. It overrides CSS's `line-clamp`. */
+  numberOfLines?: number
   /**
    * Called when the text is pressed: a nested text's characters, or for a text that is not nested its whole box
    * but its nested texts that have a handler of their own.
    */
   onPress?: () => void
 } & MotionEventProps &
-  AttributeProps
+  AttributeProps &
+  RefAttributes<NativeView>
+
+/** A text host's props: the text's, without what React keeps for itself. */
+type TextHostProps = Omit<TextProps, 'children' | 'ref' | 'key'>
 
 /** The host props of {@link Text}: the inline paint it computes from its props, and its text. */
-type CssTextProps = Omit<TextProps, 'children'> & { inlinePaint?: string; text?: string }
+type CssTextProps = TextHostProps & { inlinePaint?: string; text?: string }
 
 /** The host props of a text with nested texts: its strings as `content`, its nested texts as children. */
-type CssRichTextProps = Omit<TextProps, 'children' | 'text'> & {
+type CssRichTextProps = Omit<TextHostProps, 'text'> & {
   inlinePaint?: string
   content?: string[]
   children?: ReactNode
@@ -268,10 +287,20 @@ const CssRichTextHost = registerView(
  *   `fontSize` and `fontWeight` as its inline style; a paragraph's or a view's props (`layout`, `style`,
  *   `textAlign`, `lineHeight`, `numberOfLines`, …) are the outer text's and do nothing on it.
  */
-export function Text({ children, ...props }: TextProps) {
+export function Text({ children, ...given }: TextProps) {
   const slot = useContext(TextSlot)
+  if ('iosRenderer' in given) {
+    // A prop of NitroUI's `Text` that a JavaScript caller, or a cast, can still pass.
+    delete (given as { iosRenderer?: unknown }).iosRenderer
+    warnOnce(
+      "nucss: <Text iosRenderer> does nothing. CSS text styles are drawn by NitroUI's label renderer; its Core Text " +
+        "renderer takes none of them. For a one-line label drawn by Core Text, use NitroUI's own Text and its props.",
+    )
+  }
+  // The `ref` goes on to whichever host this text is: each has a native class of its own.
+  const props = given as TextHostProps
   if (slot !== undefined) {
-    const { color, fontSize, fontWeight, text, ...run } = props as TextProps & { text?: string }
+    const { color, fontSize, fontWeight, text, ...run } = props
     const { content, elements } = split(children ?? text)
     return createElement(TextRunHost, { ...run, content, slot, inline: runInline(color, fontSize, fontWeight) }, ...elements)
   }
@@ -279,7 +308,7 @@ export function Text({ children, ...props }: TextProps) {
   const own = { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode }
   const inlinePaint = paintMask(props.style, own)
   if (!hasElement(children)) {
-    return createElement(CssText, { ...props, text: joined(children) ?? (props as { text?: string }).text, inlinePaint })
+    return createElement(CssText, { ...props, text: joined(children) ?? props.text, inlinePaint })
   }
   const { content, elements } = split(children)
   return createElement(CssRichTextHost, { ...props, content, inlinePaint }, ...elements)

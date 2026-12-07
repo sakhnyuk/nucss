@@ -1,8 +1,9 @@
 // `import './app.css'`: with the package's types comes the declaration that lets TypeScript accept it.
 /// <reference path="../css.d.ts" />
-export { View, Text, type ViewProps, type TextProps, type CssLayoutProps } from './components'
+export { View, Text, type ViewProps, type ViewStyleProps, type TextProps, type CssLayoutProps } from './components'
 export { TextInput, type TextInputProps } from './TextInput'
 export { ScrollView, type ScrollViewProps } from './ScrollView'
+export type { ScrollEvent } from 'nitro-ui-renderer'
 export { Image, type ImageProps } from './Image'
 export { registerStyles, Element } from './engine'
 export { useCSSVariable, getCSSVariable, useColorScheme, subscribeCSSValues, type CSSVariableValue } from './values'

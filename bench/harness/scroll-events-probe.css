@@ -1,0 +1,9 @@
+/* What scroll-events.harness.tsx renders: a scroll view of 200 x 100 below the status bar, in a white wrapper of its
+   size; four children of 100 x 100 in its left half, or one child wider than it. */
+.se-wrap { width: 200px; margin-top: 120px; background-color: rgb(255, 255, 255); }
+.se-s { box-sizing: border-box; width: 200px; height: 100px; }
+.se-c { width: 100px; height: 100px; background-color: rgb(0, 0, 255); }
+.se-wide { width: 500px; height: 30px; background-color: rgb(0, 0, 255); }
+.se-pad { padding: 7px; border: 10px solid rgb(255, 0, 0); }
+/* Painted by nucss with layers of its own: a gradient and a border on one side. */
+.se-painted { background-image: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)); border-bottom: 10px solid rgb(255, 0, 0); }

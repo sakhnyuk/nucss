@@ -49,13 +49,16 @@ Two of these have no compile-time check:
 | moves a behavior from the view protocol's extensions into its container class | nucss's `View` loses that behavior | `bench/harness/base.harness.tsx`, the gallery screenshots |
 | reads touches on Android another way than `observeTouch` / `onTouchEvent` | hit modes let a view's own gestures through | `bench/harness/base.harness.tsx` |
 | calls a `View` method on a child other than `appendChild` / `insertBefore` / `removeChild` | the placeholder view of a nested text takes the call | none |
+| adds a prop to `View`, `Text`, `ScrollView` or `Image` | nucss's component accepts it by type (the types are derived) and nothing applies it | `packages/core/test/props.ts` (a type check), `props.test.ts` |
 | changes a rule in its label | a `Text` with nested texts and one without drift apart | `bench/harness/text-runs.harness.tsx` |
 | makes the label's height differ between "exactly W wide" and "at most W wide" | texts get the wrong height | `bench/harness/measure.harness.tsx` |
 | changes how the asset plugin handles an import from a virtual module, or stops keeping an SVG as vectors | CSS images are missing, or an icon blurs when scaled up | `bench/harness/paint.harness.tsx` |
 | moves or renames the font asset on a platform | a face falls back to the next family | `bench/harness/fonts.harness.tsx`, Release and Debug |
 
 Why the setter lookup matters: the setters object's prototype answers for the attribute names it does not list
-(`withAttributes` in `src/attributes.ts`). Why the label's height matters: the layout answers "content size at most W
+(`withAttributes` in `src/attributes.ts`). Why an added prop matters: `packages/core/test/props.ts` lists NitroUI's
+props by name with what nucss does with each, and [Components](../COMPONENTS.md) says the same to an app's author;
+a new prop gets a setter or a "left out" row with its reason, never neither. Why the label's height matters: the layout answers "content size at most W
 wide" from the measurement at exactly W wide ([Taffy performance](TAFFY-PERF.md)).
 
 ### Own view classes
@@ -100,7 +103,7 @@ NitroUI is MIT, Copyright (c) Margelo. Each copy names its source at the top of 
 
 | Copy | From NitroUI |
 |---|---|
-| the prop setters in `src/components.ts`, `src/ScrollView.ts`, `src/Image.ts` | the setters of `Text`, `ScrollView` and `Image` (gap 34) |
+| the prop setters in `src/components.ts`, `src/ScrollView.ts`, `src/Image.ts` | the setters of `Text`, `ScrollView` and `Image` (gap 34), and the value comparison of an image's `filter` |
 | `Package.swift` | the layout of the manifest of `nitro-ui-glass` |
 | `ios/Text/CssLabel.swift` | `LabelView.swift`, without the line of its `core-text` renderer |
 | `ios/Text/HybridCssRichText.swift` | the prop rules of the `label` renderer, the measure function, `lineCount` and `setFrame` of `HybridLabel.swift` |
@@ -195,7 +198,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
-| 1 | Layout runs on a 1-point grid: every node is `NLCreate(1)` and nothing calls `NLSetScale` | iOS | none: frames are whole points (a third of 320 is 107 or 106, not 106.67); what is painted in a box is resolved for its frame | NitroUI passing the screen scale, as on Android |
+| 1 | Layout runs on a 1-point grid: every node is `NLCreate(1)` and nothing calls `NLSetScale` | iOS | none: frames are whole points (a third of 320 is 107 or 106, not 106.67); what is painted in a box is resolved for its frame | NitroUI passing the screen scale, as on Android (draft pull request #1182) |
 | 2 | The measure callback cannot ask for a min-content size | both | a text's min-content width goes through nucss's own `nuc_node_set_min_content` | a min-content mode in the callback |
 | 3 | `requestLayout` is internal | both | the engine lays its roots out again itself when the stylesheet or the environment changes | a public `requestLayout` |
 | 4 | NitroUI's own components cannot say which `layout` fields are set | both | for them a value equal to NitroUI's default counts as unset; nucss's components send a mask (`src/layoutMask.ts`) | — |
@@ -209,17 +212,17 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
-| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)) | exporting them |
+| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)); a prop NitroUI adds fails `packages/core/test/props.ts` | exporting them, or a way to add setters to a NitroUI host |
 | 8 | Only NitroUI's own `Text` gets text children (`shouldSetTextContent`) | both | nucss's `Text` passes them as a `text` prop | — |
-| 9 | `TextInput` is not a registered view type and has no focus events | both | the class is attached in a layout effect, its built-in `height: 44` dropped, focus watched natively (`src/TextInput.ts`) | a registered view type with focus events |
+| 9 | `TextInput`'s host component and its setters are internal, and it has no focus events | both | the class is attached in a layout effect, its built-in `height: 44` dropped, focus watched natively (`src/TextInput.ts`) | an exported host with focus events (draft pull request #924 adds `onFocus` / `onBlur`) |
 | 10 | The image loader never reports the picture's natural size | both | none: an image has no intrinsic size; `object-fit: scale-down` is drawn as `contain` | the loader reporting the size |
 | 11 | The appearance is known only once the first window exists | both | following it starts lazily (`src/engine.ts`) | — |
-| 35 | `View` and `TextInput` have no `disabled`, `editable` / `readOnly` or accessibility props | both | nucss detaches gestures and blocks touches or edits itself (`src/attributes.ts`); `aria-*` only feed selectors | those props |
+| 35 | `View` and `TextInput` have no `disabled`, `editable` / `readOnly` or accessibility props | both | nucss detaches gestures and blocks touches or edits itself (`src/attributes.ts`); `aria-*` only feed selectors | those props (accessibility: issue #838 and its pull requests; input props: draft #924) |
 | 36 | The label takes no children and no runs | both | label classes of nucss's own for a `Text` with nested texts | issue #1029; draft pull requests #1034 (`runs`), #634 (`RichText`) |
 | 37 | `LayoutNode(measure:)` is internal | iOS | the measure function is set through the contract's `NLSetMeasureCallback` | a public initializer |
 | 38 | Another package cannot turn a font asset into a font: `AssetFonts` is internal, and a font the dev server registered cannot be read back | both | nucss reads the packaged asset itself. On iOS a `Text` with nested texts shows a `font` the dev server sent only after an app build | a public `Fonts.descriptor(of:)` / `Fonts.typeface(of:)` |
-| 39 | A gesture recognizer gives no touch location | both | nucss watches touches itself to find the pressed nested text (`ios/TextHit.swift`, `TextHit.kt`) | the location in the event |
-| 40 | Recognizers choose no winner among nested views; on iOS the innermost wins | Android | none: a press on a nested text also fires a tap recognizer of a view around the `Text` | — |
+| 39 | A gesture recognizer gives no touch location | both | nucss watches touches itself to find the pressed nested text (`ios/TextHit.swift`, `TextHit.kt`) | the location in the event (pull request #1108) |
+| 40 | Recognizers choose no winner among nested views; on iOS the innermost wins | Android | none: a press on a nested text also fires a tap recognizer of a view around the `Text` | issue #813 (a root-level arbiter) |
 
 ### Painting
 
@@ -243,8 +246,9 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 Gap 17 and `overflow`: without an inner clip view, a view with a border clips its children at the outer edge and
 draws the border above them, so a translucent border shows a clipped child under it. CSS clips to the padding box.
 
-What would remove two of them: for gap 41, a `placeholderStyle` prop (color, font, decoration) on `TextInput`; for
-gap 42, the dev server sending SVG data as it sends bitmaps.
+What would remove two of them: for gap 41, a `placeholderStyle` prop (color, font, decoration) on `TextInput`
+(pull request #1058 adds `placeholderColor`); for gap 42, the dev server sending SVG data as it sends bitmaps
+(issue #985 asks for SVG from bytes at run time).
 
 ### Build and tools
 
@@ -276,10 +280,10 @@ four closed it could be NitroUI's again.
 
 | # | Gap | Platform | What nucss's class does | What would remove it |
 |---|---|---|---|---|
-| 44 | No hit mode in which a box takes no press while its children do: `isUserInteractionEnabled = false` turns off the whole subtree | both | hit modes (`CssHitTarget`) for `pointer-events: none`, `visibility: hidden` and `display: contents` with pressable children | a `pointerEvents` prop with React Native's four values, honored by NitroUI's hit testing |
+| 44 | No hit mode in which a box takes no press while its children do: `isUserInteractionEnabled = false` turns off the whole subtree | both | hit modes (`CssHitTarget`) for `pointer-events: none`, `visibility: hidden` and `display: contents` with pressable children | a `pointerEvents` prop with React Native's four values, honored by NitroUI's hit testing (issue #1226 asks for `box-none`) |
 | 45 | The container draws its `style` prop on layers of its own and sets them again at layout (gaps 13, 15, 18), against CSS on the same view | iOS | one drawer: the painter also draws the `style` prop | a hook with which a package draws the box, or public container layers |
 | 46 | The `style` prop's gradient and shadows exist on the container only, and their setters are not exported | both | the class implements them | exported setters; a public shadow and gradient API |
-| 47 | No callback when a view is laid out at a new size | both | a size hook, for the inline radius clamp and the gradient's line | that callback on the view protocol |
+| 47 | No callback when a view is laid out at a new size | both | a size hook, for the inline radius clamp and the gradient's line | that callback on the view protocol (issue #1048 asks for `onLayout`) |
 
 ### Gap 6: `NLDestroy` off the UI thread
 
@@ -386,6 +390,8 @@ holds the content: the vertical offset is the outer view's, the horizontal one t
 goes on the outer view, and `HitTarget.kt` walks both with each one's own offset.
 
 - **`onScroll`** is a prop of NitroUI's `ScrollView` component, which calls the hybrid's `setOnScroll` from a layout
-  effect. nucss's `ScrollView` does not pass it. On iOS `setOnScroll` takes the `UIScrollView`'s delegate, which
-  nucss does not use.
+  effect. nucss's `ScrollView` has a setter that calls it (`src/ScrollView.ts`). On iOS `setOnScroll` takes the
+  `UIScrollView`'s delegate, which nucss does not use: `bench/harness/scroll-events.harness.tsx` reads the painted
+  box while a handler listens.
+- **Scrolling from code** is missing in NitroUI's scroll view (issue #992).
 - **Paging and snapping** are missing in NitroUI (issue #741). `scroll-snap-*` declarations are warnings.

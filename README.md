@@ -230,6 +230,7 @@ Alpha: APIs and behavior may change between releases.
 NitroUI renders, and owns the components and their behavior: scrolling, text input, gestures. nucss replaces its
 layout engine through the layout provider contract and adds `View`, `Text`, `ScrollView`, `Image` and `TextInput`
 that take `className`. NitroUI's own components keep their `layout` prop, and CSS rules that match them apply on top.
+[Which component to import, and why nucss has its own](docs/COMPONENTS.md).
 [What nucss uses from NitroUI](docs/internals/NITRO-UI.md).
 
 nucss is not made or endorsed by the NitroUI team.

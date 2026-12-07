@@ -2,6 +2,7 @@ import { Flag, attributeValue, isAttribute, type AttributeProps, type DisabledPr
 import { createElement, useLayoutEffect, useRef } from 'react'
 import { TextInput as NitroTextInput, type TextInputProps as NitroTextInputProps, type TextInputRef } from 'nitro-ui-renderer'
 import { Element, engine } from './engine'
+import { paintMask } from './paintMask'
 import { tracker } from './tracker'
 
 /** NitroUI's `TextInput` with a `className`; `:focus` follows its editing. */
@@ -13,9 +14,9 @@ export type TextInputProps = NitroTextInputProps & { className?: string } & Attr
 }
 
 /**
- * NitroUI's `TextInput` with a `className`. NitroUI's text input is a component of its own (not a
- * registered view type), so the class, the attributes and the flags reach its native view from a layout effect,
- * after the commit's layout: the engine lays out again then, before the frame is drawn.
+ * NitroUI's `TextInput` with a `className`. NitroUI's text input is a component whose host and setters are its own
+ * (not exported), so the class, the attributes, the flags and what its `style` prop sets reach the engine from a
+ * layout effect, after the commit's layout: the engine lays out again then, before the frame is drawn.
  *
  * A text field is a form control: `:enabled` / `:disabled`, `:read-write` / `:read-only` apply. `disabled` takes
  * its touches (no focus, no editing); `readOnly` (or `editable={false}`) rejects edits and keeps focus and
@@ -53,6 +54,17 @@ export function TextInput({
     engine.setElement(view.layoutNodePtr, Element.TextInput)
     tracker.trackFocus(view)
   }, [])
+  // The `style` prop is the field's inline style: the engine leaves what it sets to NitroUI, which has just applied
+  // it. Before the class reaches the engine, so that no rule paints over the prop first.
+  const inlinePaint = paintMask(rest.style)
+  const sentPaint = useRef('')
+  useLayoutEffect(() => {
+    const view = input.current
+    if (view === null || inlinePaint === sentPaint.current) return
+    sentPaint.current = inlinePaint
+    engine.setInlinePaint(view.layoutNodePtr, inlinePaint)
+    engine.relayout()
+  }, [inlinePaint])
   useLayoutEffect(() => {
     const view = input.current
     if (view === null) return

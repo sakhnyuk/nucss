@@ -2,7 +2,8 @@
 
 A NitroUI app can hold views that neither NitroUI nor nucss made: any class a package registers with NitroUI's
 `registerView`, such as `nitro-ui-glass`'s `LiquidGlassView`, a map or a video player. This page says what CSS does
-to such a view and how to style around it.
+to such a view and how to style around it. NitroUI's own components follow the same rules
+([components](COMPONENTS.md#what-css-does-to-nitrouis-own-components)).
 
 ## Rules that match it
 
@@ -13,7 +14,9 @@ or attribute selector can name it. These still match it:
 - structural pseudo-classes: `:first-child`, `:nth-child()`, `:empty`;
 - combinators through its parents: `.toolbar > *`, `.card :first-child`.
 
-A rule that matches the view styles it as any box: background, border, radius, shadow, opacity, transform.
+A rule that matches the view styles it as any box: background, border, radius, shadow, opacity, transform. Inherited
+styles reach NitroUI's own components as well: its `Text` takes the text styles its ancestors' CSS declares
+([components](COMPONENTS.md#what-css-does-to-nitrouis-own-components)).
 
 ## Layout
 

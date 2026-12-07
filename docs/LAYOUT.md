@@ -30,7 +30,8 @@ one. On nucss's components it also takes `display`: `'block'`, `'flex'`, `'grid'
 The `style` prop and a `Text`'s own props (`color`, `fontSize`, `numberOfLines`) override CSS the same way. A view
 whose `style` prop sets `boxShadow` while CSS gives it a background or a border draws both.
 
-NitroUI's own components keep NitroUI's `layout` behavior. Rules that match them (`*`, `.card > *`) apply on top.
+NitroUI's own components keep NitroUI's `layout` behavior. Rules that match them (`*`, `.card > *`) apply on top
+([components](COMPONENTS.md#what-css-does-to-nitrouis-own-components)).
 
 ## Scrolling
 
