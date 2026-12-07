@@ -309,6 +309,57 @@ class BackgroundsTests {
     that(reds == 120) { "$reds red runs" }
   }
 
+  /** A repeating conic gradient of `bands` pairs of red and blue bands, interpolated in `space`. */
+  private fun bands(bands: Int, space: ColorSpaceCode): GradientPlan.Wedges? {
+    val p = 1.0 / bands
+    val stops = listOf(GradientRamp.Stop(0.0, red), GradientRamp.Stop(p / 2, red), GradientRamp.Stop(p / 2, blue), GradientRamp.Stop(p, blue))
+    val tile = Frame(0f, 0f, 200f, 200f)
+    return GradientPlan.make(Layer(LayerImage.Conic(100f, 100f, 0f), repeating = true, tile = tile, space = space.code), stops, 200.0, 200.0)
+      as? GradientPlan.Wedges
+  }
+
+  @Test
+  fun aBandOfOneColorIsOneWedgeInAnyColorSpace() = expecting {
+    // 360 red and 360 blue bands. In sRGB the ramp has a segment per band; in Oklab every segment is cut in
+    // `GradientRamp.SEGMENTS` pieces of the same color, which are still one band to fill.
+    for (space in listOf(ColorSpaceCode.SRGB, ColorSpaceCode.OKLAB, ColorSpaceCode.OKLCH)) {
+      val runs = bands(360, space)?.runs()
+      that(runs != null && runs.size == 720) { "$space: ${runs?.size} runs for 720 bands" }
+      that(runs != null && runs.zipWithNext().all { (a, b) -> a.color != b.color }) { "$space: two runs of one color side by side" }
+    }
+  }
+
+  @Test
+  fun theRunsOfWedgesCoverTheTurnInOrder() = expecting {
+    for (space in listOf(ColorSpaceCode.SRGB, ColorSpaceCode.OKLAB)) {
+      val runs = bands(90, space)?.runs() ?: emptyList()
+      that(runs.isNotEmpty() && abs(runs.first().from) < 1e-9 && abs(runs.last().to - 1.0) < 1e-9) { "$space: ${runs.firstOrNull()} … ${runs.lastOrNull()}" }
+      that(runs.zipWithNext().all { (a, b) -> abs(a.to - b.from) < 1e-9 }) { "$space: a gap or an overlap between two runs" }
+      that(runs.all { it.to > it.from }) { "$space: an empty run" }
+      // The bands are where the stops put them: red over the first half of each period.
+      val period = 1.0 / 90
+      that(runs.all { run -> ((run.from + run.to) / 2 % period < period / 2) == (run.color == GradientRamp.argb(red)) }) { "$space: a band of the wrong color" }
+    }
+  }
+
+  @Test
+  fun aColorChangeIsStepsOfHalfADegreeAndOneWedgePerColor() = expecting {
+    val tile = Frame(0f, 0f, 200f, 200f)
+    fun runs(a: ColorInSpace, b: ColorInSpace) =
+      (GradientPlan.make(
+        Layer(LayerImage.Conic(100f, 100f, 0f), repeating = true, tile = tile),
+        listOf(GradientRamp.Stop(0.0, a), GradientRamp.Stop(0.25, b)), 200.0, 200.0,
+      ) as? GradientPlan.Wedges)?.runs()
+    // Red to blue over a quarter turn, four times: 180 steps of half a degree a period, every one another color.
+    val far = runs(red, blue)
+    that(far != null && far.size == 720) { "${far?.size} runs" }
+    that(far != null && far.take(180).map { it.color }.distinct().size == 180)
+    // Two levels of one channel over a quarter turn: three colors a period (the steps' middles round to 100, 101, 102).
+    val near = runs(srgb(100, 100, 100), srgb(102, 100, 100))
+    that(near != null && near.size == 12) { "${near?.size} runs for 3 colors in each of 4 periods" }
+    that(near != null && near.take(3).map { (it.color shr 16) and 0xFF } == listOf(100, 101, 102)) { "${near?.take(3)}" }
+  }
+
   @Test
   fun tilesStartWhereTheyCoverTheArea() {
     // A 30-wide tile at 10, no spacing, over 0…100: instances from -1 (−20…10) to 3 (100…130 is out).

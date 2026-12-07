@@ -64,8 +64,6 @@ import com.margelo.nitro.css.paint.PathSink
 import com.margelo.nitro.css.paint.PiecePaint
 import kotlin.math.ceil
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /** Replays [BoxPath]s into an Android path, times a scale (dp to pixels). */
 internal class AndroidPathSink(private val path: Path) : PathSink {
@@ -389,35 +387,15 @@ internal class LayerDraw(
 
     /**
      * The wedges of a repeating conic gradient over a tile of `w` × `h` pixels at `s` pixels per dp: a wedge per run
-     * of one color, a color change in steps of half a degree at most (the colors between as the shader interpolates
-     * them: straight sRGB). A wedge reaches past the corners, and over the start of the next one when that one is
-     * opaque, so no seam shows between them.
+     * of the plan (`GradientPlan.Wedges.runs`). A wedge reaches past the corners, and over the start of the next one
+     * when that one is opaque, so no seam shows between them.
      */
     fun wedgesOf(plan: GradientPlan.Wedges, s: Float, w: Float, h: Float): List<Pair<Path, Int>> {
       val cx = (plan.cx * s).toFloat()
       val cy = (plan.cy * s).toFloat()
       val reach = listOf(0f to 0f, w to 0f, w to h, 0f to h).maxOf { hypot(it.first - cx, it.second - cy) } + 1f
       val oval = RectF(cx - reach, cy - reach, cx + reach, cy + reach)
-      val r = plan.ramp
-      // The runs, as [from, to) shares of a turn with a color.
-      val runs = ArrayList<Triple<Double, Double, Int>>()
-      if (r.size == 1) runs.add(Triple(0.0, 1.0, r.colors[0]))
-      for (k in 1 until r.size) {
-        val a = r.positions[k - 1]
-        val span = r.positions[k] - a
-        if (!(span > 1e-12)) continue
-        val ca = r.colors[k - 1]
-        val cz = r.colors[k]
-        if (ca == cz) {
-          runs.add(Triple(a, a + span, ca))
-          continue
-        }
-        val steps = max(ceil(span * 720).toInt(), 1)
-        for (i in 0 until steps) {
-          val t = (i + 0.5) / steps
-          runs.add(Triple(a + span * i / steps, a + span * (i + 1) / steps, mixArgb(ca, cz, t)))
-        }
-      }
+      val runs = plan.runs()
       // Up, clockwise: Android's arcs start at 3 o'clock and turn clockwise on the screen.
       fun angle(p: Double) = (plan.fromDegrees - 90 + 360 * p).toFloat()
       val overlap = 0.1 / 360
@@ -425,7 +403,7 @@ internal class LayerDraw(
       for ((k, run) in runs.withIndex()) {
         val (p0, p1, color) = run
         val next = runs.getOrNull(k + 1)
-        val end = if (next != null && (next.third ushr 24) == 0xFF) p1 + overlap else p1
+        val end = if (next != null && (next.color ushr 24) == 0xFF) p1 + overlap else p1
         val path = Path()
         path.moveTo(cx, cy)
         // An arc of a whole turn or more is taken modulo 360 degrees: in halves.
@@ -434,17 +412,6 @@ internal class LayerDraw(
         path.arcTo(oval, angle(mid), angle(end) - angle(mid), false)
         path.close()
         out.add(path to color)
-      }
-      return out
-    }
-
-    /** The color a share `t` of the way from `a` to `b`, by channel of straight ARGB. */
-    private fun mixArgb(a: Int, b: Int, t: Double): Int {
-      var out = 0
-      for (shift in intArrayOf(24, 16, 8, 0)) {
-        val ca = (a ushr shift) and 0xFF
-        val cb = (b ushr shift) and 0xFF
-        out = out or ((ca + (cb - ca) * t).roundToInt().coerceIn(0, 255) shl shift)
       }
       return out
     }
