@@ -5,13 +5,14 @@ the cascade, selectors including `:has()`, custom properties, `@media` and conta
 layout, transitions and animations, `@font-face` and nested `Text`. A native engine runs the CSS. The compiler runs
 at build time and ships as WebAssembly: no Rust toolchain.
 
-Alpha. Overview, examples and status: [the repository](https://github.com/sakhnyuk/nucss).
+The packages are `0.x`: APIs and behavior may change between minor versions. Overview, examples and status:
+[the repository](https://github.com/sakhnyuk/nucss).
 
 ## Install
 
 ```sh
-bun add @nucss/core@0.1.0-alpha.0
-# npm: npm install --save-exact @nucss/core@0.1.0-alpha.0
+bun add @nucss/core @nucss/layout
+# npm: npm install @nucss/core @nucss/layout
 ```
 
 In `app.json`:
@@ -23,9 +24,9 @@ In `app.json`:
 }
 ```
 
-Then run `bun run nitro-ui prepare` and build the app. It needs a NitroUI release that has bundler plugins, and
-iOS 16.0 or Android API 26. Under pnpm, Bun's isolated linker or in a workspace, also add `@nucss/layout` to the
-app's own dependencies.
+Then run `bun run nitro-ui prepare` and build the app. It is built for NitroUI `0.4`; apps run on iOS 16.0 and
+Android API 26 and up. `@nucss/layout` is the layout engine `app.json` names: NitroUI looks for it among the app's
+own packages, so the app installs it beside `@nucss/core`, at the same version.
 
 ## Use
 

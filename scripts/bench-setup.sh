@@ -12,8 +12,10 @@
 #
 # Links, as scripts/showcase-setup.sh makes them: NitroUI's packages and React (NitroUI's copy, one React) from this
 # checkout's third_party/nitro-ui (scripts/nitro-checkout.sh, at scripts/nitro-pin), ours from this checkout's
-# packages/ (never a global `bun link`, which would take another checkout's packages). Run it after
-# scripts/nitro-checkout.sh and after any `bun install` in bench/ (which drops the links).
+# packages/ (never a global `bun link`, which would take another checkout's packages). NitroUI and React come from
+# the checkout because ours are links: a linked package resolves `react` and `nitro-ui-renderer` from its own folder,
+# and the bundle must hold one copy of each. Run it after scripts/nitro-checkout.sh and after any `bun install` in
+# bench/ (which drops the links).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"

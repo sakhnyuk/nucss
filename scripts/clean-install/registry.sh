@@ -4,7 +4,8 @@
 #   registry_start <folder for its files> <tarball>...     sets REGISTRY (its URL) and REGISTRY_PID
 #
 # A package published here is never looked up on npm (no proxy for its name), so an install from this registry
-# cannot take another package of the same name or version from npm. The registry is verdaccio from the project's
+# cannot take another package of the same name or version from npm. Each tarball is published with `npm publish
+# <file>` and then downloaded and compared: the registry serves the file's own bytes. The registry is verdaccio from the project's
 # tools (.tools/js-tools); the caller stops it (kill "$REGISTRY_PID"). Nothing is sent anywhere but localhost.
 NUC_VERDACCIO_VERSION=7.1.3
 
@@ -68,8 +69,15 @@ registry_start() {
     "$REGISTRY/-/user/org.couchdb.user:clean-install" | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).token ?? "")')"
   [[ -n "$token" ]] || { echo "registry: no token" >&2; return 1; }
   printf 'registry=%s/\n//localhost:%s/:_authToken=%s\n' "$REGISTRY" "$port" "$token" > "$folder/npmrc"
+  local spec served
   for archive in "$@"; do
     npm publish "$archive" --registry "$REGISTRY" --userconfig "$folder/npmrc" --tag latest --loglevel error >> "$folder/publish.log" 2>&1 \
       || { tail -20 "$folder/publish.log" >&2; echo "registry: could not publish $(basename "$archive")" >&2; return 1; }
+    # `npm publish <tarball>` sends the file as it is: what the registry serves is the tarball, byte for byte.
+    spec="$(tar -xzOf "$archive" package/package.json | bun -e 'const m = JSON.parse(await Bun.stdin.text()); console.log(`${m.name}@${m.version}`)')"
+    served="$(npm view "$spec" dist.tarball --registry "$REGISTRY" --userconfig "$folder/npmrc" 2>> "$folder/publish.log")"
+    curl -fsS "$served" -o "$folder/served.tgz" && cmp -s "$folder/served.tgz" "$archive" \
+      || { echo "registry: $spec is not served with the bytes of $(basename "$archive")" >&2; return 1; }
+    rm -f "$folder/served.tgz"
   done
 }

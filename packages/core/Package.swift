@@ -15,6 +15,10 @@ let nitroDependencies: [Target.Dependency] = [
   .product(name: "NitroModules", package: "nitro-core"),
   .product(name: "NitroUIRenderer", package: "nitro-ui-renderer"),
 ]
+// The app's layout provider: NitroUI's CLI links the package `layoutEngine` names in app.json beside this one, as
+// `layout-provider`, whatever it is. The Swift target depends on it so that ios/LayoutEngine.swift can stop the
+// build when it is not nucss's.
+let layoutProvider: Target.Dependency = .product(name: "NitroLayoutProvider", package: "layout-provider")
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)),
   .define("NDEBUG", .when(configuration: .release)),
@@ -34,6 +38,7 @@ let package = Package(
   dependencies: [
     .package(path: "../nitro-core"),
     .package(path: "../nitro-ui-renderer"),
+    .package(path: "../layout-provider"),
   ],
   targets: [
     .target(
@@ -53,7 +58,7 @@ let package = Package(
     ),
     .target(
       name: name,
-      dependencies: [.target(name: "\(name)AppleCxx")] + nitroDependencies,
+      dependencies: [.target(name: "\(name)AppleCxx"), layoutProvider] + nitroDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: swiftSources),
       sources: swiftSources,

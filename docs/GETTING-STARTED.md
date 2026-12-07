@@ -4,14 +4,14 @@ Adding nucss to a NitroUI app. For a new app from nothing, see [Install in the R
 
 ## Install
 
-The app needs a NitroUI release that has bundler plugins, and iOS 16.0 or Android API 26 and up. No Rust toolchain.
+nucss is built for NitroUI `0.4`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
 
 ```sh
-bun add @nucss/core@0.1.0-alpha.0     # npm: npm install --save-exact @nucss/core@0.1.0-alpha.0
+bun add @nucss/core @nucss/layout     # npm: npm install @nucss/core @nucss/layout
 ```
 
-`@nucss/core` has the components and the CSS loader. It brings `@nucss/layout`, the layout engine NitroUI loads.
-Under pnpm, Bun's isolated linker or in a workspace, also add `@nucss/layout` to the app's own dependencies.
+`@nucss/core` has the components and the CSS loader. `@nucss/layout` is the layout engine NitroUI loads: NitroUI
+looks for it among the app's own packages, so both are named.
 
 In `app.json`, select the layout engine and add the bundler plugin:
 
@@ -22,7 +22,8 @@ In `app.json`, select the layout engine and add the bundler plugin:
 }
 ```
 
-Run `bun run nitro-ui prepare` and build the app again. After any change to `app.json`, restart the dev server.
+Run `bun run nitro-ui prepare` and build the app again. After any change to `app.json`, restart the dev server. A
+build that stops names the reason: [troubleshooting](TROUBLESHOOTING.md#the-app-does-not-build).
 
 ## Write CSS
 

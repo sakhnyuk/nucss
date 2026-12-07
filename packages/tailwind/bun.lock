@@ -12,7 +12,7 @@
         "tailwindcss": "4.3.5",
       },
       "peerDependencies": {
-        "@nucss/core": "0.1.0-alpha.0",
+        "@nucss/core": "0.1.0",
         "tailwindcss": "4.3.5",
       },
     },

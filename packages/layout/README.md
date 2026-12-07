@@ -12,9 +12,15 @@ You do not import it. `@nucss/core` depends on it at the same version, and the a
 { "layoutEngine": "@nucss/layout" }
 ```
 
-NitroUI looks the layout engine up in the app's own `node_modules`, where npm, Bun's default linker and Yarn put it.
-**Under pnpm, Bun's isolated linker or in a workspace, add `@nucss/layout` to the app's own dependencies**, at the
-same version as `@nucss/core`.
+NitroUI looks the layout engine up among the app's own packages, so the app installs it beside `@nucss/core`, at
+the same version:
+
+```sh
+bun add @nucss/core @nucss/layout
+```
+
+`@nucss/core`'s bundler plugin stops the build with the reason when `layoutEngine` names another engine, or this one
+at another version.
 
 Minimum versions: iOS 16.0, Android API 26.
 

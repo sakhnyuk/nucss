@@ -1,6 +1,6 @@
 # Releasing
 
-How the npm packages are built, checked and published. Three packages are published; their folders are listed in
+How the npm packages are built, checked and released. Three packages are published; their folders are listed in
 `scripts/release/packages.json`. An app author needs no Rust toolchain: every binary is inside a tarball.
 
 ## What a tarball holds
@@ -26,8 +26,8 @@ How the npm packages are built, checked and published. Three packages are publis
 | `bun test scripts/release/tarballs.test.ts` | checks what each tarball holds |
 | `bun scripts/release/expected-list.ts` | writes the expected file lists again, after a file was added to a package |
 | `scripts/release/resolve-matrix.sh` | installs the tarballs with npm, bun, pnpm and yarn and checks that NitroUI's CLI code finds the layout engine, the native module and the plugin |
-| `scripts/clean-install.sh --sim <UDID> --avd <AVD name>` | makes a new app from the tarballs, builds and tests it |
-| `bun scripts/release/set-version.ts <version>` | sets one version for the three packages (`--check` verifies) |
+| `scripts/clean-install.sh --sim <UDID> --avd <AVD name>` | makes a new app by the README's commands from the tarballs and NitroUI from npm, builds and tests it |
+| `bun scripts/release/set-version.ts <version>` | sets one version for the three packages and the showcase app's manifest (`--check` verifies) |
 | `bun scripts/licenses/rust-notices.ts` | writes the third-party notices (`--check`: they are current and every licence is allowed) |
 
 - **`pack.sh`** refuses a tree with uncommitted changes (`--allow-dirty` for a trial). Beside the tarballs it writes
@@ -45,15 +45,17 @@ that made it. A `files` entry that starts with `!` leaves a folder out: `!ios/Pa
 
 ## The clean install
 
-`scripts/clean-install.sh` is the gate of a release. It proves that an author's steps work with the tarballs alone:
+`scripts/clean-install.sh` is the gate of a release. It proves that the README's steps work with the tarballs alone:
 
-1. `create-nitro-ui` makes a new app in a folder outside every checkout.
-2. The package manager installs from a registry on localhost that holds only nucss's and NitroUI's tarballs and
-   proxies everything else to npm.
+1. `create-nitro-ui`, at the NitroUI release the packages' ranges name, makes a new app in a folder outside every
+   checkout.
+2. The README's install command, without versions, runs against a registry on localhost that holds only nucss's
+   tarballs and proxies everything else to npm. NitroUI comes from npm.
 3. The script adds `layoutEngine` and the bundler plugin to `app.json`, and one `.css` file with a grid, a custom
-   property, a state and a Tailwind class.
+   property and a state.
 4. The app is built for an iOS simulator and for Android, and a test inside it reads frames through NitroUI's
    `getFrame()` and a color through `getCSSVariable`.
+5. Tailwind is added to the same app, as an author adds it, and the test runs again with a Tailwind class.
 
 These steps run without Rust, cmake or this repository on their `PATH`; the script checks that first. They need
 what an author's machine has: Bun, Node with npm, Xcode, a JDK 17, and the Android SDK with `adb` on `PATH`. The
@@ -61,12 +63,18 @@ commands the script ran are in `<work>/COMMANDS.md`.
 
 | Option | Meaning |
 |---|---|
+| `--pm bun` (default), `--pm npm` | the package manager that installs the app |
 | `--avd <name>` | boots a virtual device for the Android part and shuts it down at the end |
 | `--android <serial>` | uses a device that is already connected |
-| `--nitro pin` (default) | packs NitroUI's packages from `scripts/nitro-pin` with NitroUI's own release script, under a version npm does not have |
-| `--nitro npm` | takes NitroUI from npm |
+| `--variant css`, `tailwind`, `both` (default) | plain CSS, Tailwind, or the first and then the second in one app |
+| `--release` | after the tests, which run in Debug builds, builds the app in Release, installs and launches it, and checks that it is running. What it draws is for a person to look at |
+| `--mistakes` | first leaves `layoutEngine` out and checks that the bundler plugin, the iOS build and the Android build each stop with the sentence that names the fix |
+| `--platform none` | stops after the install, `nitro-ui prepare` and the type check: no native build |
+| `--nitro npm` (default) | NitroUI from npm |
+| `--nitro pin` | packs NitroUI's packages from `scripts/nitro-pin` with NitroUI's own release script, for a pin that is not a release |
+| `--ours npm` | nucss from npm too, with no registry on localhost: the same proof for a release that is out |
 
-`--nitro pin` is the default because no NitroUI release on npm has `bundler.plugins`.
+A release needs every cell: bun and npm, iOS and Android, Debug and Release, with `--mistakes` once.
 
 ## CI
 
@@ -81,7 +89,7 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 | Compiler, plugins, types | `compiler.sh` | Linux |
 | Chrome and provider harnesses | `chrome.sh`, with Chrome for Testing at `scripts/ci/chrome-version` | macOS |
 | nuc-bench | `bench.sh` | macOS |
-| Packages | `rust.sh`, `pack.sh` | macOS |
+| Packages, and an app installed from them | `rust.sh`, `pack.sh`, `install.sh` | macOS |
 | App for an iOS simulator | `app-ios.sh` | macOS |
 | App for Android | `app-android.sh` | Linux |
 
@@ -109,6 +117,12 @@ the checkout's path, so every checkout on one machine can share one `<dir>`. The
 the Actions cache, one per pin (and per Xcode on iOS); the first run that misses writes it, and a run of `main` writes
 the one every pull request reads. The Android job builds one debug APK holding both ABIs.
 
+The Packages job ends with `install.sh`: the clean install's steps up to the type check (`--platform none`), with
+bun and with npm, from the tarballs the job has just packed and NitroUI from npm. So every pull request shows that
+an app made by the README's commands installs, prepares and type-checks. The app jobs build the showcase against
+the pinned checkout; a native build against NitroUI from npm is the clean install with a platform, run before a
+release.
+
 Two things to know when a job fails:
 
 - On Linux, `rust.sh` leaves out one test: css-motion's comparison with its committed vectors. `easing.txt` comes out
@@ -117,23 +131,28 @@ Two things to know when a job fails:
 - The plugins' hot-update tests wait for file events and can run out of time on a machine that is busy with other
   builds.
 
-## The public repository
-
-The public repository starts from one commit with no history. `scripts/export-public.sh <dir> [--rev <rev>]` writes
-the tracked tree of a commit into a new repository at `<dir>` as its only commit, on branch `main`, with no tag and
-no remote, and checks that the tree object is the commit's. With `--verify` it also runs CI's scripts in the export
-alone and fails if the build leaves a file git does not ignore.
-
 ## Publishing
 
-Before the first release, NitroUI must have a release on npm with `bundler.plugins`. Then set the ranges with
-`bun scripts/release/set-version.ts --nitro <its version> --nitro-core <the nitro-core it pins>`, move
-`scripts/nitro-pin` to that release ([Updating the pin](NITRO-UI.md#updating-the-pin)), and run
-`scripts/clean-install.sh --nitro npm`.
+A release is built against a NitroUI release: `scripts/nitro-pin` is the commit of NitroUI's tag, and the packages'
+ranges name its version ([Versions we declare](NITRO-UI.md#versions-we-declare)). `scripts/ci/release-tag.sh` refuses
+a tag otherwise.
+
+npm takes no token from this repository. Each package has a trusted publisher on npmjs.com: the repository
+`sakhnyuk/nucss`, the workflow file `publish.yml`, the environment `npm`, allowed to run `npm stage publish` only. The
+workflow's identity (OIDC) is exchanged for a short-lived token, and a staged version is not public until the
+packages' owner approves it on npmjs.com with two-factor authentication.
 
 1. Tag `v<version>` on a commit of `main` (a version change lands there as a pull request) and push the tag.
-   `.github/workflows/release.yml` builds everything from scratch and attaches the
-   tarballs, `SHA256SUMS` and the engine archives with debug information to a draft GitHub release.
-2. Start `.github/workflows/publish.yml` by hand with the tag: first with "dry run" on, then off. It publishes the
-   release's tarballs with the repository secret `NPM_TOKEN`, the layout package first. Nothing is built there.
-3. Publish the draft release.
+   `.github/workflows/release.yml` builds everything from scratch and attaches the tarballs, `SHA256SUMS` and the
+   engine archives with debug information to a draft GitHub release.
+2. Start `.github/workflows/publish.yml` by hand with the tag, "dry run" on. Its first job downloads the draft's
+   tarballs and checks them against `SHA256SUMS`; its second job, in the environment `npm`, runs
+   `scripts/ci/publish.sh`. The dry run sends nothing. It fails unless each tarball is the release's, npm does not
+   have the version, and npm gave the workflow a token for each package.
+3. Start it again with "dry run" off: `npm stage publish <tarball>` for the layout package, the main one, the
+   Tailwind one. npm is given each tarball's path and sends its bytes; nothing is packed or built in the workflow.
+4. Approve the three staged versions on npmjs.com, in the same order: the main package depends on the layout one.
+5. Publish the draft release.
+
+If a step before 4 fails, nothing is public: delete the draft and the tag, fix by a pull request, tag again. A
+version that was approved is never reused.

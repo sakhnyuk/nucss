@@ -76,9 +76,9 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 
 | Planned | Current behavior |
 |---|---|
-| A clear error when `layoutEngine` is not `@nucss/layout` | iOS: a linker error about `nuc_*` symbols. Android: `nucss_engine.h` is not found |
-| The layout provider inside `@nucss/core` | Isolated installs (pnpm, Bun's isolated linker, workspaces) add `@nucss/layout` themselves |
+| The layout provider inside `@nucss/core` | The app installs `@nucss/layout` beside `@nucss/core` |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
+| Builds on a Linux or Windows host (NitroUI builds Android there) | Built and tested on macOS only |
 
 For contributors: engine tests on an x86_64 emulator in CI; motion test vectors independent of the platform's math
 library; a Chrome comparison of nested text that needs no device; unattended Yoga and Starlight bench builds on

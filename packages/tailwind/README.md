@@ -11,11 +11,11 @@ Tailwind CSS 4 in a NitroUI app. Tailwind's own compiler finds the classes in yo
 
 ## Setup
 
-1. Install it beside `@nucss/core`, with Tailwind at exactly this version:
+1. Install it beside `@nucss/core` and `@nucss/layout`, with Tailwind at exactly this version:
 
    ```sh
-   bun add @nucss/core@0.1.0-alpha.0 @nucss/tailwind@0.1.0-alpha.0 tailwindcss@4.3.5
-   # npm: npm install --save-exact …
+   bun add @nucss/core @nucss/layout @nucss/tailwind tailwindcss@4.3.5
+   # npm: npm install --save-exact @nucss/core @nucss/layout @nucss/tailwind tailwindcss@4.3.5
    ```
 
 2. In `app.json`, list its plugin in place of `@nucss/core/bundler`, and restart the dev server:

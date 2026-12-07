@@ -1,5 +1,5 @@
 # A tag v<version>: every binary from scratch, the three tarballs attached to a DRAFT GitHub release. Nothing is
-# published to npm here: that is .github/workflows/publish.yml, started by hand.
+# sent to npm here: that is .github/workflows/publish.yml, started by hand.
 name: Release
 
 on:
@@ -42,6 +42,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: >-
-          gh release create "$TAG" --draft --prerelease --verify-tag --title "$TAG"
-          --notes "Tarballs built from $(cat dist/npm/COMMIT). Publish them with the Publish workflow."
+          gh release create "$TAG" --draft --verify-tag --title "$TAG"
+          --notes "Tarballs built from $(cat dist/npm/COMMIT). Stage them on npm with the Publish workflow."
           dist/npm/*.tgz dist/npm/SHA256SUMS dist/npm/sizes.json "dist/npm/engine-debug-${TAG}.tar.gz"

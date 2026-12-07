@@ -32,10 +32,31 @@ First look for a warning in the dev server's terminal.
 - After updating `@nucss/core`, restart the dev server: it keeps the old compiler loaded.
 - A new SVG file shows after the app is built again.
 
-## The app does not link
+## The app does not build
 
-`layoutEngine` in `app.json` is not `@nucss/layout`. On iOS the build stops with a linker error about `nuc_*`
-symbols. On Android it stops because `nucss_engine.h` is not found.
+| The build says | Cause and fix |
+|---|---|
+| `app.json has no "layoutEngine"`, or `"layoutEngine" is "…", which does not run CSS` (a bundle; the dev server's terminal when the app connects, while the app shows its last bundle as offline) | Set `"layoutEngine": "@nucss/layout"` in `app.json`, run `nitro-ui prepare`, build the app again |
+| `@nucss/core needs its own layout engine, and the app is built with another` (Xcode, Gradle) | The same. If `app.json` is right, `nitro-ui prepare` has not run since it was edited: the native projects still link the earlier engine |
+| `the app's own node_modules has no such package` | `@nucss/layout` is a dependency of `@nucss/core` only. Add it to the app: `bun add @nucss/layout` |
+| `the layout engine … is … and @nucss/core is …` | The two are one build. Install both at the same version |
+| `Tailwind's packages must be one version` | Install `tailwindcss` at the version the message names |
+| `Bundling CSS is no longer supported`, pointing at a `.css` file (the dev server, a bundle) | The plugin is not in `bundler.plugins` of `app.json`, or the dev server was started before it was added: the bundler met the file without nucss. Add `"@nucss/core/bundler"` and restart the dev server |
+| `the stylesheet was not compiled into this bundle` (when the app starts) | The same cause, in a bundle that was made another way |
+| npm refuses to install: a peer dependency on `nitro-ui-renderer` | The app is on another NitroUI minor version than nucss is built for ([install](../README.md#install)) |
+| `The CSS layout engine has no prebuilt library for …` | The device's ABI is not `arm64-v8a` or `x86_64` |
+
+## The app opens on another device
+
+The dev server's `i` and `a` choose the device themselves, by NitroUI's rules:
+
+- `i` takes a booted simulator whose name starts with "iPhone"; with none booted it boots the first such simulator
+  Xcode lists. A simulator under another name is not chosen.
+- `a` takes the first device `adb devices` lists, a phone, a tablet or an emulator.
+
+To build for one device, leave the dev server running and name it from another terminal:
+`bun run nitro-ui ios --device <simulator UDID>` (`xcrun simctl list devices`) or
+`bun run nitro-ui android --device <adb serial>` (`adb devices`).
 
 ## Reporting
 
