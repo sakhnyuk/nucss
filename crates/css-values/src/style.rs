@@ -537,36 +537,40 @@ fn apply_one(
             // `fit-content(<calc-sum>)`: never negative (CSS Sizing 3 §3.2 takes a
             // non-negative `<length-percentage>`); with a percentage a handle Taffy resolves
             // against the containing block, without one a length now.
-            let d = if c.has_percent() {
+            let target = match p {
+                StyleProp::Width => &mut s.size.width,
+                StyleProp::Height => &mut s.size.height,
+                StyleProp::FlexBasis => &mut s.flex_basis,
+                // SHORTCUT: a smallest or largest size is `auto` / `none`, as its other sizing
+                // keywords (see `limit`). No calc handle is created for these.
+                StyleProp::MinWidth => {
+                    acc.stretch[0] = false;
+                    s.min_size.width = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MinHeight => {
+                    acc.stretch[2] = false;
+                    s.min_size.height = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MaxWidth => {
+                    acc.stretch[1] = false;
+                    s.max_size.width = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MaxHeight => {
+                    acc.stretch[3] = false;
+                    s.max_size.height = LengthPercentageAuto::auto();
+                    return true;
+                }
+                _ => return false,
+            };
+            *target = if c.has_percent() {
                 let expr = CalcExpr::Max(vec![CalcExpr::Linear(0.0, 0.0), lens.resolve(c)]);
                 Dimension::fit_content_calc(calcs.add(expr))
             } else {
                 Dimension::fit_content_px(lens.eval(c).max(0.0))
             };
-            match p {
-                StyleProp::Width => s.size.width = d,
-                StyleProp::Height => s.size.height = d,
-                StyleProp::FlexBasis => s.flex_basis = d,
-                // SHORTCUT: a smallest or largest size is `auto` / `none`, as its other sizing
-                // keywords (see `limit`).
-                StyleProp::MinWidth => {
-                    acc.stretch[0] = false;
-                    s.min_size.width = LengthPercentageAuto::auto();
-                }
-                StyleProp::MinHeight => {
-                    acc.stretch[2] = false;
-                    s.min_size.height = LengthPercentageAuto::auto();
-                }
-                StyleProp::MaxWidth => {
-                    acc.stretch[1] = false;
-                    s.max_size.width = LengthPercentageAuto::auto();
-                }
-                StyleProp::MaxHeight => {
-                    acc.stretch[3] = false;
-                    s.max_size.height = LengthPercentageAuto::auto();
-                }
-                _ => return false,
-            }
         }
         Decl::Display(v) => {
             s.display = match v {

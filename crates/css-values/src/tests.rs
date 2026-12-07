@@ -689,3 +689,41 @@ fn non_finite_calc_respects_property_range_clamp() {
     assert_eq!(s.size.height, Dimension::length(0.0));
     assert_eq!(s.margin.left, LengthPercentageAuto::length(-f32::MAX));
 }
+
+#[test]
+fn fit_content_calc_on_min_max_makes_no_handle() {
+    use schema::Calc as C;
+    let l = lens();
+    let mut calcs = Calcs::default();
+    let decls = [
+        Decl::FitContentCalc(StyleProp::MinWidth, C::Percent(50.0)),
+        Decl::FitContentCalc(StyleProp::MaxHeight, C::Percent(25.0)),
+    ];
+    let s = layout_style(css_initial(), &decls, &l, &mut calcs);
+    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(calcs.live(), 0);
+    assert!(calcs.take_pending().is_empty());
+
+    // Also via compiled CSS `fit-content(calc(...))` on `min-*` / `max-*`.
+    let compiled = css("min-width: fit-content(calc(50% - 4px)); max-height: fit-content(calc(25% + 2px))");
+    let s = layout_style(css_initial(), &compiled, &l, &mut calcs);
+    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(calcs.live(), 0);
+    assert!(calcs.take_pending().is_empty());
+
+    // `width: fit-content(calc(...))` still adds exactly one handle and lays out.
+    let mut tree = Tree::default();
+    let a = node(&mut tree, "width: 100px; height: 10px", &[]);
+    let b = node(&mut tree, "width: 100px; height: 10px", &[]);
+    let mut fit_decls = css("display: flex; flex-wrap: wrap");
+    fit_decls.push(Decl::FitContentCalc(StyleProp::Width, C::Percent(50.0)));
+    let fit_style = layout_style(css_initial(), &fit_decls, &l, &mut tree.calcs);
+    assert_eq!(tree.calcs.live(), 1);
+    let fit = tree.add(fit_style, &[a, b]);
+    let root = node(&mut tree, "width: 300px", &[fit]);
+    tree.compute(root, 390.0, 844.0);
+    // min-content = 100, max-content = 200, limit = 50% of 300 = 150.
+    assert_eq!(tree.frame(fit).2, 150.0);
+}
