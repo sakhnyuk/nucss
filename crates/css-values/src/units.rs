@@ -220,10 +220,10 @@ impl Lens {
             .filter(|_| v.is_known())
     }
 
-    /// The value of an expression in pt, a percentage counting as 0.
+    /// The value of an expression in pt, a percentage counting as 0. Non-finite results follow
+    /// CSS Values 4 §10.12: `±∞` clamps to `±f32::MAX` and `NaN` becomes 0.
     pub fn eval(&self, c: &schema::Calc) -> f32 {
-        let v = c.eval(&|l| len(l, self), &|v| self.var(v));
-        if v.is_finite() { v } else { 0.0 }
+        crate::calc::clamp_non_finite(c.eval(&|l| len(l, self), &|v| self.var(v)))
     }
 
     /// An expression with its lengths and variables resolved, for Taffy to evaluate against
@@ -429,6 +429,25 @@ mod tests {
         assert_eq!(
             font_size(&[fs(Length::px(-3.0))], &parent, &none),
             Some(0.0)
+        );
+    }
+
+    #[test]
+    fn non_finite_calc_eval_clamps_per_css_values_4() {
+        let lens = Lens::rf(ROOT_FONT_SIZE);
+        // `calc(1e38px * 10)` overflows f32 to +∞ -> f32::MAX.
+        assert_eq!(lens.eval(&C::px(1e38).scale(10.0)), f32::MAX);
+        // Negative overflow -> -f32::MAX.
+        assert_eq!(lens.eval(&C::px(-1e38).scale(10.0)), -f32::MAX);
+        // Sum of two large lengths -> f32::MAX.
+        assert_eq!(lens.eval(&C::sum([C::px(2e38), C::px(2e38)])), f32::MAX);
+        // NaN (`+∞ + -∞`) -> 0.0.
+        assert_eq!(
+            lens.eval(&C::sum([
+                C::px(1e38).scale(10.0),
+                C::px(-1e38).scale(10.0),
+            ])),
+            0.0
         );
     }
 }

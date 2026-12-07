@@ -673,3 +673,19 @@ fn layout_facts_matches_separate_functions_over_corpus() {
         assert_eq!(lf.into_parts().1, f, "{label}: facts");
     }
 }
+
+#[test]
+fn non_finite_calc_respects_property_range_clamp() {
+    use schema::Calc as C;
+    let l = lens();
+    let calcs = &mut Calcs::default();
+    let decls = [
+        Decl::Calc(StyleProp::Width, C::px(1e38).scale(10.0)),
+        Decl::Calc(StyleProp::Height, C::px(-1e38).scale(10.0)),
+        Decl::Calc(StyleProp::MarginLeft, C::px(-1e38).scale(10.0)),
+    ];
+    let s = layout_style(css_initial(), &decls, &l, calcs);
+    assert_eq!(s.size.width, Dimension::length(f32::MAX));
+    assert_eq!(s.size.height, Dimension::length(0.0));
+    assert_eq!(s.margin.left, LengthPercentageAuto::length(-f32::MAX));
+}

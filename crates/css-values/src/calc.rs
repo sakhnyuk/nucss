@@ -135,10 +135,11 @@ impl Calcs {
     }
 
     /// The value of an expression for what its percentages are of; 0 for a handle that is not
-    /// of this table and for a value that is not finite. A percentage is of a size, and a size
-    /// is not negative: a basis below 0 counts as 0. An indefinite basis is NaN (Taffy's
-    /// `resolve_calc_value`): an expression without a percentage has its value all the same, one
-    /// with a percentage is NaN, and behaves as a percentage of an indefinite size does.
+    /// of this table. Non-finite results follow CSS Values 4 §10.12: `±∞` clamps to `±f32::MAX`
+    /// and `NaN` becomes 0. A percentage is of a size, and a size is not negative: a basis below
+    /// 0 counts as 0. An indefinite basis is NaN (Taffy's `resolve_calc_value`): an expression
+    /// without a percentage has its value all the same, one with a percentage is NaN, and behaves
+    /// as a percentage of an indefinite size does.
     pub fn resolve(&self, handle: CalcHandle, basis: f32) -> f32 {
         let Some(e) = self.expr(handle) else {
             return 0.0;
@@ -165,7 +166,7 @@ impl Calcs {
             }
             None => v,
         };
-        if v.is_finite() { v } else { 0.0 }
+        clamp_non_finite(v)
     }
 
     fn stepped(&self, handle: CalcHandle) -> Option<&Stepped> {
@@ -276,6 +277,20 @@ impl Calcs {
     }
 }
 
+/// Clamps non-finite `calc()` results per CSS Values 4 §10.12: `±∞` becomes `±f32::MAX` and
+/// `NaN` becomes `0.0`.
+pub(crate) fn clamp_non_finite(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else if v.is_nan() {
+        0.0
+    } else if v.is_sign_positive() {
+        f32::MAX
+    } else {
+        -f32::MAX
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,8 +393,26 @@ mod tests {
         let mut calcs = Calcs::default();
         let h = calcs.add(CalcExpr::Linear(10.0, 0.5));
         assert_eq!(calcs.resolve(h, -100.0), 10.0);
-        let inf = calcs.add(CalcExpr::Linear(f32::INFINITY, 0.0));
-        assert_eq!(calcs.resolve(inf, 100.0), 0.0);
+        // CSS Values 4 §10.12: ±∞ clamps to ±f32::MAX, NaN becomes 0.
+        let pos_inf = calcs.add(CalcExpr::Linear(f32::INFINITY, 0.0));
+        assert_eq!(calcs.resolve(pos_inf, 100.0), f32::MAX);
+        let neg_inf = calcs.add(CalcExpr::Linear(f32::NEG_INFINITY, 0.0));
+        assert_eq!(calcs.resolve(neg_inf, 100.0), -f32::MAX);
+        let overflow_sum = calcs.add(CalcExpr::Sum(vec![
+            CalcExpr::Linear(2e38, 0.0),
+            CalcExpr::Linear(2e38, 0.0),
+        ]));
+        assert_eq!(calcs.resolve(overflow_sum, 100.0), f32::MAX);
+        let neg_overflow_sum = calcs.add(CalcExpr::Sum(vec![
+            CalcExpr::Linear(-2e38, 0.0),
+            CalcExpr::Linear(-2e38, 0.0),
+        ]));
+        assert_eq!(calcs.resolve(neg_overflow_sum, 100.0), -f32::MAX);
+        let nan_expr = calcs.add(CalcExpr::Sum(vec![
+            CalcExpr::Linear(f32::INFINITY, 0.0),
+            CalcExpr::Linear(f32::NEG_INFINITY, 0.0),
+        ]));
+        assert_eq!(calcs.resolve(nan_expr, 100.0), 0.0);
     }
 
     /// An indefinite basis (NaN): an expression without a percentage has its value, a size
