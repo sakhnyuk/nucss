@@ -1,5 +1,7 @@
 //! Properties: names, shorthands and the values of each longhand.
 
+use std::borrow::Cow;
+
 use css_schema::{
     AlignContent, AlignItems, AlignSelf, Appearance, BoxShadow, BoxSizing, Color, CornerShape,
     Dimension, Display, FlexDirection, FlexWrap, FontFamilyName, FontSize, FontStyle, FontWeight,
@@ -133,7 +135,7 @@ fn every_name() -> impl Iterator<Item = &'static str> {
 
 /// The CSS name of a camelCase name, as React Native writes styles: `fontSize` → `font-size`.
 pub fn kebab(name: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(name.len());
     for c in name.chars() {
         if c.is_ascii_uppercase() {
             out.push('-');
@@ -143,6 +145,85 @@ pub fn kebab(name: &str) -> String {
         }
     }
     out
+}
+
+/// Fast shorthand lookup matching [`SHORTHANDS`].
+fn shorthand_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "mask" => "mask",
+        "padding" => "padding",
+        "margin" => "margin",
+        "inset" => "inset",
+        "gap" => "gap",
+        "flex" => "flex",
+        "font" => "font",
+        "border" => "border",
+        "border-top" => "border-top",
+        "border-right" => "border-right",
+        "border-bottom" => "border-bottom",
+        "border-left" => "border-left",
+        "border-width" => "border-width",
+        "border-color" => "border-color",
+        "border-radius" => "border-radius",
+        "border-style" => "border-style",
+        "outline" => "outline",
+        "background" => "background",
+        "background-position" => "background-position",
+        "text-decoration" => "text-decoration",
+        "font-variant" => "font-variant",
+        "white-space" => "white-space",
+        "text-wrap" => "text-wrap",
+        "word-wrap" => "word-wrap",
+        "transition" => "transition",
+        "animation" => "animation",
+        "animation-range" => "animation-range",
+        "scroll-timeline" => "scroll-timeline",
+        "view-timeline" => "view-timeline",
+        "padding-inline" => "padding-inline",
+        "padding-block" => "padding-block",
+        "padding-inline-start" => "padding-inline-start",
+        "padding-inline-end" => "padding-inline-end",
+        "padding-block-start" => "padding-block-start",
+        "padding-block-end" => "padding-block-end",
+        "margin-inline" => "margin-inline",
+        "margin-block" => "margin-block",
+        "margin-inline-start" => "margin-inline-start",
+        "margin-inline-end" => "margin-inline-end",
+        "margin-block-start" => "margin-block-start",
+        "margin-block-end" => "margin-block-end",
+        "inset-inline" => "inset-inline",
+        "inset-block" => "inset-block",
+        "border-inline" => "border-inline",
+        "border-block" => "border-block",
+        "border-inline-start" => "border-inline-start",
+        "border-inline-end" => "border-inline-end",
+        "border-block-start" => "border-block-start",
+        "border-block-end" => "border-block-end",
+        "border-inline-color" => "border-inline-color",
+        "border-block-color" => "border-block-color",
+        "border-inline-width" => "border-inline-width",
+        "border-block-width" => "border-block-width",
+        "border-inline-style" => "border-inline-style",
+        "border-block-style" => "border-block-style",
+        "container" => "container",
+        "overflow" => "overflow",
+        "overscroll-behavior" => "overscroll-behavior",
+        "scroll-padding" => "scroll-padding",
+        "scroll-padding-inline" => "scroll-padding-inline",
+        "scroll-padding-block" => "scroll-padding-block",
+        "scroll-margin" => "scroll-margin",
+        "scroll-margin-inline" => "scroll-margin-inline",
+        "scroll-margin-block" => "scroll-margin-block",
+        "grid-row" => "grid-row",
+        "grid-column" => "grid-column",
+        "grid-area" => "grid-area",
+        "grid-template" => "grid-template",
+        "grid" => "grid",
+        "place-items" => "place-items",
+        "place-self" => "place-self",
+        "place-content" => "place-content",
+        _ => return None,
+    })
 }
 
 /// A flow-relative longhand as the physical one it is here. nucss lays out left to right
@@ -194,43 +275,51 @@ fn logical(name: &str) -> Option<StyleProp> {
 
 /// A property by name; the problem is at an offset of the name.
 pub(crate) fn lookup(name: &str) -> Result<Prop, Problem> {
-    let lower = name.to_ascii_lowercase();
-    // `font-stretch` is the legacy name of `font-width` (CSS Fonts 4).
-    if lower == "font-stretch" {
-        return Ok(Prop::Long(StyleProp::FontWidth));
+    let lower: Cow<'_, str> = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(name.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    };
+    let lower = lower.as_ref();
+    if let Some(p) = StyleProp::from_name(lower) {
+        return Ok(Prop::Long(p));
     }
-    if let Some(physical) = logical(&lower) {
+    if let Some(s) = shorthand_name(lower) {
+        return Ok(Prop::Short(s));
+    }
+    // Flow-relative longhands only need checking for names containing logical axis/edge words.
+    if (lower.contains("inline")
+        || lower.contains("block")
+        || lower.contains("-start-")
+        || lower.contains("-end-"))
+        && let Some(physical) = logical(lower)
+    {
         return Ok(Prop::Long(physical));
     }
-    // Prefixed names browsers still take, as their standard property (nucss: CSS as
-    // utility frameworks emit it).
-    match lower.as_str() {
+    // `font-stretch` is the legacy name of `font-width` (CSS Fonts 4), plus prefixed aliases
+    // browsers still take (nucss: CSS as utility frameworks emit it).
+    match lower {
+        "font-stretch" => return Ok(Prop::Long(StyleProp::FontWidth)),
         "-webkit-line-clamp" => return Ok(Prop::Long(StyleProp::LineClamp)),
         "-webkit-backdrop-filter" => return Ok(Prop::Long(StyleProp::BackdropFilter)),
-        "-webkit-text-decoration" => return lookup("text-decoration"),
+        "-webkit-text-decoration" => return Ok(Prop::Short("text-decoration")),
         _ => {}
     }
     // A property the schema names but this compiler doesn't take yet keeps its hint.
     if let Some((_, why)) = DEFERRED.iter().find(|(n, _)| *n == lower) {
         return Err(Problem::new(0, name.len(), *why));
     }
-    if let Some(p) = StyleProp::from_name(&lower) {
-        return Ok(Prop::Long(p));
-    }
-    if let Some(s) = SHORTHANDS.iter().find(|s| **s == lower) {
-        return Ok(Prop::Short(s));
-    }
     let bad = Problem::new(0, name.len(), format!("unknown property `{name}`"));
     if let Some((_, css)) = RN.iter().find(|(n, _)| *n == name) {
         return Err(bad.help(format!("this is React Native's name: CSS has `{css}`")));
     }
-    if name.chars().any(|c| c.is_ascii_uppercase()) {
+    if name.bytes().any(|b| b.is_ascii_uppercase()) {
         let k = kebab(name);
         if lookup(&k).is_ok() {
             return Err(bad.help(format!("CSS names are kebab-case: `{k}`")));
         }
     }
-    Err(bad.maybe_help(did_you_mean(&lower, every_name())))
+    Err(bad.maybe_help(did_you_mean(lower, every_name())))
 }
 
 /// The whole value, for problems about it.
@@ -771,65 +860,82 @@ fn targets(t: &T) -> Result<Vec<TransitionTarget>, Problem> {
     match prop {
         Prop::Long(p) => Ok(vec![TransitionTarget::Prop(p)]),
         Prop::Short(s) => Ok(longhands_of(Prop::Short(s))
-            .into_iter()
+            .as_slice()
+            .iter()
+            .copied()
             .map(TransitionTarget::Prop)
             .collect()),
     }
 }
 
+/// Stack-allocated longhand slice returned by [`longhands_of`], avoiding a `Vec` allocation.
+#[derive(Clone, Copy)]
+pub(crate) enum Longhands {
+    One([StyleProp; 1]),
+    Many(&'static [StyleProp]),
+}
+
+impl Longhands {
+    pub(crate) fn as_slice(&self) -> &[StyleProp] {
+        match self {
+            Self::One(one) => one,
+            Self::Many(many) => many,
+        }
+    }
+}
+
 /// The longhands a property sets: itself for a longhand, the longhands of a shorthand — what a
 /// declaration whose value reads a custom property stands for before its value is known
-///. `font` without a family keeps the inherited one.
-pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
+/// . `font` without a family keeps the inherited one.
+pub(crate) fn longhands_of(prop: Prop) -> Longhands {
     use StyleProp as P;
     let name = match prop {
-        Prop::Long(p) => return vec![p],
+        Prop::Long(p) => return Longhands::One([p]),
         Prop::Short(s) => s,
     };
-    let sides = |a, b, c, d| vec![a, b, c, d];
-    match name {
-        "padding" => sides(
+    let slice: &'static [StyleProp] = match name {
+        "padding" => &[
             P::PaddingTop,
             P::PaddingRight,
             P::PaddingBottom,
             P::PaddingLeft,
-        ),
-        "margin" => sides(P::MarginTop, P::MarginRight, P::MarginBottom, P::MarginLeft),
-        "inset" => sides(P::Top, P::Right, P::Bottom, P::Left),
-        "gap" => vec![P::RowGap, P::ColumnGap],
-        "container" => vec![P::ContainerName, P::ContainerType],
-        "overflow" => vec![P::OverflowX, P::OverflowY],
-        "overscroll-behavior" => vec![P::OverscrollBehaviorX, P::OverscrollBehaviorY],
-        "scroll-padding" => sides(
+        ],
+        "margin" => &[P::MarginTop, P::MarginRight, P::MarginBottom, P::MarginLeft],
+        "inset" => &[P::Top, P::Right, P::Bottom, P::Left],
+        "gap" => &[P::RowGap, P::ColumnGap],
+        "container" => &[P::ContainerName, P::ContainerType],
+        "overflow" => &[P::OverflowX, P::OverflowY],
+        "overscroll-behavior" => &[P::OverscrollBehaviorX, P::OverscrollBehaviorY],
+        "scroll-padding" => &[
             P::ScrollPaddingTop,
             P::ScrollPaddingRight,
             P::ScrollPaddingBottom,
             P::ScrollPaddingLeft,
-        ),
-        "scroll-padding-inline" => vec![P::ScrollPaddingLeft, P::ScrollPaddingRight],
-        "scroll-padding-block" => vec![P::ScrollPaddingTop, P::ScrollPaddingBottom],
-        "scroll-margin" => sides(
+        ],
+        "scroll-padding-inline" => &[P::ScrollPaddingLeft, P::ScrollPaddingRight],
+        "scroll-padding-block" => &[P::ScrollPaddingTop, P::ScrollPaddingBottom],
+        "scroll-margin" => &[
             P::ScrollMarginTop,
             P::ScrollMarginRight,
             P::ScrollMarginBottom,
             P::ScrollMarginLeft,
-        ),
-        "scroll-margin-inline" => vec![P::ScrollMarginLeft, P::ScrollMarginRight],
-        "scroll-margin-block" => vec![P::ScrollMarginTop, P::ScrollMarginBottom],
-        "grid-row" => vec![P::GridRowStart, P::GridRowEnd],
-        "grid-column" => vec![P::GridColumnStart, P::GridColumnEnd],
-        "grid-area" => vec![
+        ],
+        "scroll-margin-inline" => &[P::ScrollMarginLeft, P::ScrollMarginRight],
+        "scroll-margin-block" => &[P::ScrollMarginTop, P::ScrollMarginBottom],
+        "grid-row" => &[P::GridRowStart, P::GridRowEnd],
+        "grid-column" => &[P::GridColumnStart, P::GridColumnEnd],
+        "grid-area" => &[
             P::GridRowStart,
             P::GridColumnStart,
             P::GridRowEnd,
             P::GridColumnEnd,
         ],
-        "grid-template" => vec![
+        "grid-template" => &[
             P::GridTemplateRows,
             P::GridTemplateColumns,
             P::GridTemplateAreas,
         ],
-        "grid" => vec![
+        "grid" => &[
             P::GridTemplateRows,
             P::GridTemplateColumns,
             P::GridTemplateAreas,
@@ -837,26 +943,26 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::GridAutoColumns,
             P::GridAutoFlow,
         ],
-        "place-items" => vec![P::AlignItems, P::JustifyItems],
-        "place-self" => vec![P::AlignSelf, P::JustifySelf],
-        "place-content" => vec![P::AlignContent, P::JustifyContent],
-        "padding-inline" => vec![P::PaddingLeft, P::PaddingRight],
-        "padding-block" => vec![P::PaddingTop, P::PaddingBottom],
-        "margin-inline" => vec![P::MarginLeft, P::MarginRight],
-        "margin-block" => vec![P::MarginTop, P::MarginBottom],
-        "inset-inline" => vec![P::Left, P::Right],
-        "inset-block" => vec![P::Top, P::Bottom],
-        "border-inline-color" => vec![P::BorderLeftColor, P::BorderRightColor],
-        "border-block-color" => vec![P::BorderTopColor, P::BorderBottomColor],
-        "border-inline-width" => vec![P::BorderLeftWidth, P::BorderRightWidth],
-        "border-block-width" => vec![P::BorderTopWidth, P::BorderBottomWidth],
-        "border-inline-style" => vec![P::BorderLeftStyle, P::BorderRightStyle],
-        "border-block-style" => vec![P::BorderTopStyle, P::BorderBottomStyle],
-        "border-inline-start" => vec![P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor],
-        "border-inline-end" => vec![P::BorderRightWidth, P::BorderRightStyle, P::BorderRightColor],
-        "border-block-start" => vec![P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor],
-        "border-block-end" => vec![P::BorderBottomWidth, P::BorderBottomStyle, P::BorderBottomColor],
-        "border-inline" => vec![
+        "place-items" => &[P::AlignItems, P::JustifyItems],
+        "place-self" => &[P::AlignSelf, P::JustifySelf],
+        "place-content" => &[P::AlignContent, P::JustifyContent],
+        "padding-inline" => &[P::PaddingLeft, P::PaddingRight],
+        "padding-block" => &[P::PaddingTop, P::PaddingBottom],
+        "margin-inline" => &[P::MarginLeft, P::MarginRight],
+        "margin-block" => &[P::MarginTop, P::MarginBottom],
+        "inset-inline" => &[P::Left, P::Right],
+        "inset-block" => &[P::Top, P::Bottom],
+        "border-inline-color" => &[P::BorderLeftColor, P::BorderRightColor],
+        "border-block-color" => &[P::BorderTopColor, P::BorderBottomColor],
+        "border-inline-width" => &[P::BorderLeftWidth, P::BorderRightWidth],
+        "border-block-width" => &[P::BorderTopWidth, P::BorderBottomWidth],
+        "border-inline-style" => &[P::BorderLeftStyle, P::BorderRightStyle],
+        "border-block-style" => &[P::BorderTopStyle, P::BorderBottomStyle],
+        "border-inline-start" => &[P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor],
+        "border-inline-end" => &[P::BorderRightWidth, P::BorderRightStyle, P::BorderRightColor],
+        "border-block-start" => &[P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor],
+        "border-block-end" => &[P::BorderBottomWidth, P::BorderBottomStyle, P::BorderBottomColor],
+        "border-inline" => &[
             P::BorderLeftWidth,
             P::BorderLeftStyle,
             P::BorderLeftColor,
@@ -864,7 +970,7 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::BorderRightStyle,
             P::BorderRightColor,
         ],
-        "border-block" => vec![
+        "border-block" => &[
             P::BorderTopWidth,
             P::BorderTopStyle,
             P::BorderTopColor,
@@ -872,16 +978,16 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::BorderBottomStyle,
             P::BorderBottomColor,
         ],
-        "padding-inline-start" => vec![P::PaddingLeft],
-        "padding-inline-end" => vec![P::PaddingRight],
-        "padding-block-start" => vec![P::PaddingTop],
-        "padding-block-end" => vec![P::PaddingBottom],
-        "margin-inline-start" => vec![P::MarginLeft],
-        "margin-inline-end" => vec![P::MarginRight],
-        "margin-block-start" => vec![P::MarginTop],
-        "margin-block-end" => vec![P::MarginBottom],
-        "flex" => vec![P::FlexGrow, P::FlexShrink, P::FlexBasis],
-        "font" => vec![
+        "padding-inline-start" => &[P::PaddingLeft],
+        "padding-inline-end" => &[P::PaddingRight],
+        "padding-block-start" => &[P::PaddingTop],
+        "padding-block-end" => &[P::PaddingBottom],
+        "margin-inline-start" => &[P::MarginLeft],
+        "margin-inline-end" => &[P::MarginRight],
+        "margin-block-start" => &[P::MarginTop],
+        "margin-block-end" => &[P::MarginBottom],
+        "flex" => &[P::FlexGrow, P::FlexShrink, P::FlexBasis],
+        "font" => &[
             P::FontSize,
             P::FontWeight,
             P::FontStyle,
@@ -895,22 +1001,22 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::FontKerning,
             P::FontOpticalSizing,
         ],
-        "font-variant" => vec![
+        "font-variant" => &[
             P::FontVariantLigatures,
             P::FontVariantCaps,
             P::FontVariantNumeric,
             P::FontVariantPosition,
         ],
-        "text-decoration" => vec![
+        "text-decoration" => &[
             P::TextDecorationLine,
             P::TextDecorationStyle,
             P::TextDecorationColor,
             P::TextDecorationThickness,
         ],
-        "white-space" => vec![P::WhiteSpaceCollapse, P::TextWrapMode],
-        "text-wrap" => vec![P::TextWrapMode, P::TextWrapStyle],
-        "word-wrap" => vec![P::OverflowWrap],
-        "border" => vec![
+        "white-space" => &[P::WhiteSpaceCollapse, P::TextWrapMode],
+        "text-wrap" => &[P::TextWrapMode, P::TextWrapStyle],
+        "word-wrap" => &[P::OverflowWrap],
+        "border" => &[
             P::BorderTopWidth,
             P::BorderRightWidth,
             P::BorderBottomWidth,
@@ -924,44 +1030,44 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::BorderBottomColor,
             P::BorderLeftColor,
         ],
-        "border-top" => vec![P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor],
-        "border-right" => vec![
+        "border-top" => &[P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor],
+        "border-right" => &[
             P::BorderRightWidth,
             P::BorderRightStyle,
             P::BorderRightColor,
         ],
-        "border-bottom" => vec![
+        "border-bottom" => &[
             P::BorderBottomWidth,
             P::BorderBottomStyle,
             P::BorderBottomColor,
         ],
-        "border-left" => vec![P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor],
-        "border-style" => sides(
+        "border-left" => &[P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor],
+        "border-style" => &[
             P::BorderTopStyle,
             P::BorderRightStyle,
             P::BorderBottomStyle,
             P::BorderLeftStyle,
-        ),
-        "outline" => vec![P::OutlineWidth, P::OutlineStyle, P::OutlineColor],
-        "border-width" => sides(
+        ],
+        "outline" => &[P::OutlineWidth, P::OutlineStyle, P::OutlineColor],
+        "border-width" => &[
             P::BorderTopWidth,
             P::BorderRightWidth,
             P::BorderBottomWidth,
             P::BorderLeftWidth,
-        ),
-        "border-color" => sides(
+        ],
+        "border-color" => &[
             P::BorderTopColor,
             P::BorderRightColor,
             P::BorderBottomColor,
             P::BorderLeftColor,
-        ),
-        "border-radius" => sides(
+        ],
+        "border-radius" => &[
             P::BorderTopLeftRadius,
             P::BorderTopRightRadius,
             P::BorderBottomRightRadius,
             P::BorderBottomLeftRadius,
-        ),
-        "background" => vec![
+        ],
+        "background" => &[
             P::BackgroundColor,
             P::BackgroundImage,
             P::BackgroundPositionX,
@@ -972,8 +1078,8 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::BackgroundOrigin,
             P::BackgroundClip,
         ],
-        "background-position" => vec![P::BackgroundPositionX, P::BackgroundPositionY],
-        "mask" => vec![
+        "background-position" => &[P::BackgroundPositionX, P::BackgroundPositionY],
+        "mask" => &[
             P::MaskImage,
             P::MaskMode,
             P::MaskRepeat,
@@ -983,23 +1089,24 @@ pub(crate) fn longhands_of(prop: Prop) -> Vec<StyleProp> {
             P::MaskSize,
             P::MaskComposite,
         ],
-        "transition" => vec![
+        "transition" => &[
             P::TransitionProperty,
             P::TransitionDuration,
             P::TransitionTimingFunction,
             P::TransitionDelay,
             P::TransitionBehavior,
         ],
-        "animation" => crate::grammar::animation::ANIMATION.to_vec(),
-        "animation-range" => vec![P::AnimationRangeStart, P::AnimationRangeEnd],
-        "scroll-timeline" => vec![P::ScrollTimelineName, P::ScrollTimelineAxis],
-        "view-timeline" => vec![
+        "animation" => &crate::grammar::animation::ANIMATION,
+        "animation-range" => &[P::AnimationRangeStart, P::AnimationRangeEnd],
+        "scroll-timeline" => &[P::ScrollTimelineName, P::ScrollTimelineAxis],
+        "view-timeline" => &[
             P::ViewTimelineName,
             P::ViewTimelineAxis,
             P::ViewTimelineInset,
         ],
-        _ => Vec::new(),
-    }
+        _ => &[],
+    };
+    Longhands::Many(slice)
 }
 
 /// The longhands of one declaration.
@@ -1946,6 +2053,31 @@ mod tests {
             .into_iter()
             .filter(|s| !resets.contains(s))
             .collect())
+    }
+
+    #[test]
+    fn lookup_tables_are_consistent() {
+        for &s in SHORTHANDS {
+            assert_eq!(shorthand_name(s), Some(s), "shorthand match missing `{s}`");
+            assert!(StyleProp::from_name(s).is_none(), "shorthand `{s}` collides with longhand");
+            assert!(logical(s).is_none(), "shorthand `{s}` collides with logical");
+            assert_eq!(lookup(s).unwrap(), Prop::Short(s));
+            assert!(!longhands_of(Prop::Short(s)).as_slice().is_empty(), "empty longhands for `{s}`");
+        }
+        for &p in StyleProp::ALL {
+            if let Some(name) = p.name() {
+                assert!(shorthand_name(name).is_none(), "longhand `{name}` collides with shorthand");
+                assert!(logical(name).is_none(), "longhand `{name}` collides with logical");
+                assert_eq!(lookup(name).unwrap(), Prop::Long(p));
+                assert_eq!(lookup(&name.to_ascii_uppercase()).unwrap(), Prop::Long(p));
+                assert_eq!(longhands_of(Prop::Long(p)).as_slice(), &[p]);
+            }
+        }
+        for &(name, _) in DEFERRED {
+            assert!(StyleProp::from_name(name).is_none());
+            assert!(shorthand_name(name).is_none());
+            assert!(lookup(name).is_err());
+        }
     }
 
     #[test]

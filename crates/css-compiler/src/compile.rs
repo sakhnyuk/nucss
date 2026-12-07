@@ -2144,6 +2144,46 @@ fn dropped() -> Variants {
     vec![(Vec::new(), Vec::new())]
 }
 
+/// Builds `Style::Pending` entries for every longhand of `prop`, normalizing `name` once and
+/// moving `from` / `value` into the last (or only) longhand to avoid redundant clones.
+fn pending_styles(
+    prop: props::Prop,
+    name: &str,
+    value: Vec<css_schema::Component>,
+) -> Vec<Style> {
+    let from = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        props::kebab(name)
+    } else {
+        name.to_owned()
+    };
+    let longhands = props::longhands_of(prop);
+    let slice = longhands.as_slice();
+    match slice {
+        [] => Vec::new(),
+        [only] => vec![Style::Pending {
+            prop: *only,
+            from,
+            value,
+        }],
+        [rest @ .., last] => {
+            let mut out = Vec::with_capacity(slice.len());
+            for &p in rest {
+                out.push(Style::Pending {
+                    prop: p,
+                    from: from.clone(),
+                    value: value.clone(),
+                });
+            }
+            out.push(Style::Pending {
+                prop: *last,
+                from,
+                value,
+            });
+            out
+        }
+    }
+}
+
 /// Parses a declaration's value into its variants' longhands.
 fn parse_decl(
     ctx: &mut Ctx<'_>,
@@ -2201,10 +2241,11 @@ fn parse_decl(
         }
     };
     // A CSS-wide keyword: on every longhand of the property, for the core's cascade.
-    if let Some(kw) = css_wide(&d.value) {
+    if let Some(kw) = css_wide(d.value) {
         let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Wide(p, kw))
+            .as_slice()
+            .iter()
+            .map(|&p| Style::Wide(p, kw))
             .collect();
         return Some(vec![(Vec::new(), styles)]);
     }
@@ -2250,21 +2291,14 @@ fn parse_decl(
         }
         if !ok {
             let styles = props::longhands_of(prop)
-                .into_iter()
-                .map(|p| Style::Wide(p, css_schema::CssWide::Unset))
+                .as_slice()
+                .iter()
+                .map(|&p| Style::Wide(p, css_schema::CssWide::Unset))
                 .collect();
             return Some(vec![(Vec::new(), styles)]);
         }
         let value = crate::grammar::to_wire(ts);
-        let from = props::kebab(&d.name).to_ascii_lowercase();
-        let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Pending {
-                prop: p,
-                from: from.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        let styles = pending_styles(prop, &d.name, value);
         return Some(vec![(Vec::new(), styles)]);
     }
     let expanded = match expand(&d.value, defs, 0) {
@@ -2388,15 +2422,7 @@ fn parse_decl(
         && reads_light_dark(ts)
     {
         let value = crate::grammar::to_wire(ts);
-        let from = props::kebab(&d.name).to_ascii_lowercase();
-        let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Pending {
-                prop: p,
-                from: from.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        let styles = pending_styles(prop, &d.name, value);
         return Some(vec![(Vec::new(), styles)]);
     }
     Some(out)
