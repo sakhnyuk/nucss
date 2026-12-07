@@ -1288,4 +1288,46 @@ fn display_is_never_sent_to_a_painter() {
     }
     assert!(!StyleProp::Display.is_visual());
 }
+
+#[test]
+fn wire_encoding_without_intermediates_matches_direct_forms() {
+    // Transform3Fn::write_args matches args().
+    let ops = [
+        Transform3Fn::Translate(1.0, 2.0, 3.0),
+        Transform3Fn::Scale(4.0, 5.0, 6.0),
+        Transform3Fn::Rotate(0.0, 1.0, 0.0, 45.0),
+        Transform3Fn::Skew(10.0, 20.0),
+        Transform3Fn::Perspective(300.0),
+        Transform3Fn::Matrix([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        Transform3Fn::Matrix3d(std::array::from_fn(|i| i as f32)),
+    ];
+    for op in ops {
+        let mut buf = Vec::new();
+        op.write_args(&mut buf);
+        let expected: Vec<u8> = op
+            .args()
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        assert_eq!(buf, expected);
+    }
+
+    // Nested Records/Runs are dropped while encoding without losing sibling records.
+    let nested = StyleValue::Records(Arc::from([
+        (StyleProp::Opacity, StyleValue::Number(0.5)),
+        (StyleProp::Placeholder, StyleValue::Records(Arc::from([]))),
+        (StyleProp::Color, StyleValue::ColorRole(ColorRole::Label)),
+    ]));
+    let bytes = encode(&[(StyleProp::Placeholder, nested)]);
+    assert_eq!(
+        decode(&bytes).unwrap(),
+        vec![(
+            StyleProp::Placeholder,
+            StyleValue::Records(Arc::from([
+                (StyleProp::Opacity, StyleValue::Number(0.5)),
+                (StyleProp::Color, StyleValue::ColorRole(ColorRole::Label)),
+            ]))
+        )]
+    );
+}
 mod vectors;

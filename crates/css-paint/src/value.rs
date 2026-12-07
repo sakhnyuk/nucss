@@ -295,34 +295,43 @@ impl ColorSet {
         self.0[Self::index(scheme, contrast)].clone()
     }
 
-    /// The canonical entries `(scheme, contrast, color)` of the buffer and of the text form
-    ///: the default (any, any); then `dark` alone when only the scheme matters,
-    /// `more` / `less` alone when only the contrast does, otherwise each exact appearance that
-    /// differs from the default.
-    pub fn entries(&self) -> Vec<(u8, u8, HostColor)> {
+    /// Visits the canonical entries `(scheme, contrast, color)` in buffer order without cloning:
+    /// the default `(ANY, ANY)`; then `dark` alone when only the scheme matters, `more` / `less`
+    /// alone when only the contrast does, otherwise each exact appearance that differs from the
+    /// default.
+    pub fn for_each_entry(&self, mut f: impl FnMut(u8, u8, &HostColor)) {
         let v = &self.0;
         let d = &v[0];
-        let mut out = vec![(ANY, ANY, d.clone())];
+        f(ANY, ANY, d);
         let by_scheme = (0..APPEARANCES).all(|i| v[i] == v[i - i % 3]);
         let by_contrast = (0..APPEARANCES).all(|i| v[i] == v[i % 3]);
         if by_scheme {
             if v[3] != *d {
-                out.push((1, ANY, v[3].clone()));
+                f(1, ANY, &v[3]);
             }
         } else if by_contrast {
             for c in 1..3u8 {
                 if v[usize::from(c)] != *d {
-                    out.push((ANY, c, v[usize::from(c)].clone()));
+                    f(ANY, c, &v[usize::from(c)]);
                 }
             }
         } else {
             for (i, color) in v.iter().enumerate().skip(1) {
                 if color != d {
                     let i = u8::try_from(i).unwrap_or(0);
-                    out.push((i / 3, i % 3, color.clone()));
+                    f(i / 3, i % 3, color);
                 }
             }
         }
+    }
+
+    /// The canonical entries `(scheme, contrast, color)` of the buffer and of the text form
+    ///: the default (any, any); then `dark` alone when only the scheme matters,
+    /// `more` / `less` alone when only the contrast does, otherwise each exact appearance that
+    /// differs from the default.
+    pub fn entries(&self) -> Vec<(u8, u8, HostColor)> {
+        let mut out = Vec::with_capacity(APPEARANCES);
+        self.for_each_entry(|s, c, color| out.push((s, c, color.clone())));
         out
     }
 
@@ -578,6 +587,39 @@ impl Transform3Fn {
             Transform3Fn::Perspective(d) => vec![d],
             Transform3Fn::Matrix(m) => m.to_vec(),
             Transform3Fn::Matrix3d(m) => m.to_vec(),
+        }
+    }
+
+    /// Writes the arguments as little-endian `f32` bytes into `out` without allocating.
+    pub fn write_args(&self, out: &mut Vec<u8>) {
+        let mut put = |v: f32| out.extend_from_slice(&v.to_le_bytes());
+        match *self {
+            Transform3Fn::Translate(x, y, z) | Transform3Fn::Scale(x, y, z) => {
+                put(x);
+                put(y);
+                put(z);
+            }
+            Transform3Fn::Rotate(x, y, z, a) => {
+                put(x);
+                put(y);
+                put(z);
+                put(a);
+            }
+            Transform3Fn::Skew(x, y) => {
+                put(x);
+                put(y);
+            }
+            Transform3Fn::Perspective(d) => put(d),
+            Transform3Fn::Matrix(m) => {
+                for v in m {
+                    put(v);
+                }
+            }
+            Transform3Fn::Matrix3d(m) => {
+                for v in m {
+                    put(v);
+                }
+            }
         }
     }
 
