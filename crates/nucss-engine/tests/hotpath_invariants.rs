@@ -604,3 +604,160 @@ fn canonicalization_preserves_block_flow_root_and_grid_auto_fill_rows() {
     assert_eq!(frame_of(c2), [0.0, 40.0, 40.0, 40.0]);
     destroy_all(&[c2, c1, grid, i3, fr, i2, i1, blk, root]);
 }
+
+// ============================================================================
+// Stage 5: Step E reuse and lazy automatic minimum main size
+// ============================================================================
+
+#[test]
+fn lazy_min_main_shrinking_item_respects_content_floor_and_overflow_hidden() {
+    load_sheet(
+        "
+        .row { display: flex; flex-direction: row; width: 60px; height: 40px; }
+        .shrink { display: flex; flex-shrink: 1; width: 100px; }
+        .shrink-ov { display: flex; flex-shrink: 1; width: 100px; overflow: hidden; }
+        .content80 { width: 80px; height: 20px; flex-shrink: 0; }
+        ",
+    );
+    // 1. Default overflow (visible): min-width: auto -> floors at content 80px (not 60px, not 0).
+    let r1 = css_view("row");
+    let s1 = css_view("shrink");
+    let c1 = css_view("content80");
+    unsafe {
+        NLAppendChild(s1, c1);
+        NLAppendChild(r1, s1);
+    }
+    solve_and_apply(r1, 60.0, 40.0);
+    assert_eq!(frame_of(s1)[2], 80.0);
+    destroy_all(&[c1, s1, r1]);
+
+    // 2. overflow: hidden -> automatic min size is 0 -> shrinks to container width 60px.
+    let r2 = css_view("row");
+    let s2 = css_view("shrink-ov");
+    let c2 = css_view("content80");
+    unsafe {
+        NLAppendChild(s2, c2);
+        NLAppendChild(r2, s2);
+    }
+    solve_and_apply(r2, 60.0, 40.0);
+    assert_eq!(frame_of(s2)[2], 60.0);
+    destroy_all(&[c2, s2, r2]);
+}
+
+#[test]
+fn lazy_min_main_edge_cases_flex_basis_zero_aspect_ratio_calc_size_and_padding() {
+    load_sheet(
+        "
+        .row200 { display: flex; flex-direction: row; align-items: flex-start; width: 200px; }
+        .row60 { display: flex; flex-direction: row; align-items: flex-start; width: 60px; }
+        .fb0 { display: flex; flex-basis: 0px; flex-grow: 0; flex-shrink: 0; width: 100px; }
+        .content80 { width: 80px; height: 20px; flex-shrink: 0; }
+        .ar-shrink { display: flex; flex-shrink: 1; width: 100px; height: 35px; aspect-ratio: 2; }
+        .ar-auto-w { display: flex; flex-shrink: 1; height: 50px; aspect-ratio: 2; }
+        .cs-auto { display: flex; flex-shrink: 1; width: calc-size(auto, size); }
+        .pad-max { display: flex; box-sizing: border-box; flex-shrink: 0; width: 50px; max-width: 10px; padding: 0 12px; }
+        ",
+    );
+    // flex-basis: 0px; width: 100px; content: 80px -> S=100 > B=0 -> NOT deferred, floored at 80px.
+    let r1 = css_view("row200");
+    let fb0 = css_view("fb0");
+    let c1 = css_view("content80");
+    unsafe {
+        NLAppendChild(fb0, c1);
+        NLAppendChild(r1, fb0);
+    }
+    solve_and_apply(r1, 200.0, 100.0);
+    assert_eq!(frame_of(fb0)[2], 80.0);
+    destroy_all(&[c1, fb0, r1]);
+
+    // aspect-ratio: 2 + width: 100px; height: 35px in 60px row -> ratio_main_size = 70 -> shrinks to 70.
+    let r2 = css_view("row60");
+    let ar1 = css_view("ar-shrink");
+    unsafe { NLAppendChild(r2, ar1) };
+    solve_and_apply(r2, 60.0, 100.0);
+    assert_eq!(frame_of(ar1)[2], 70.0);
+    destroy_all(&[ar1, r2]);
+
+    // aspect-ratio: 2 + height: 50px (no explicit width) with 80px content in 60px row.
+    let r3 = css_view("row60");
+    let ar2 = css_view("ar-auto-w");
+    let c3 = css_view("content80");
+    unsafe {
+        NLAppendChild(ar2, c3);
+        NLAppendChild(r3, ar2);
+    }
+    solve_and_apply(r3, 60.0, 100.0);
+    let expected_ar2 = frame_of(ar2)[2];
+    assert_eq!(expected_ar2, 100.0);
+    destroy_all(&[c3, ar2, r3]);
+
+    // calc-size(auto, size) with 80px content in 60px row.
+    let r4 = css_view("row60");
+    let cs = css_view("cs-auto");
+    let c4 = css_view("content80");
+    unsafe {
+        NLAppendChild(cs, c4);
+        NLAppendChild(r4, cs);
+    }
+    solve_and_apply(r4, 60.0, 100.0);
+    assert_eq!(frame_of(cs)[2], 80.0);
+    destroy_all(&[c4, cs, r4]);
+
+    // padding (24px) > max-width (10px) with explicit width (50px): pb2 floor must still hold.
+    let r5 = css_view("row200");
+    let pm = css_view("pad-max");
+    unsafe { NLAppendChild(r5, pm) };
+    solve_and_apply(r5, 200.0, 100.0);
+    assert_eq!(frame_of(pm)[2], 24.0);
+    destroy_all(&[pm, r5]);
+}
+
+#[test]
+fn lazy_min_main_intrinsic_row_sizing_and_fractional_flex_grow_with_gap() {
+    load_sheet(
+        "
+        .outer { display: flex; flex-direction: column; align-items: flex-start; width: 300px; }
+        .row-min { display: flex; flex-direction: row; width: min-content; }
+        .row-max { display: flex; flex-direction: row; width: max-content; }
+        .fixed { display: flex; width: 100px; height: 20px; flex-shrink: 1; }
+        .inner40 { width: 40px; height: 20px; flex-shrink: 0; }
+        .gap-grow { display: flex; flex-direction: row; width: 200px; gap: 40px; }
+        .g-item { display: flex; width: 50px; height: 20px; flex-grow: 0.1; flex-shrink: 1; }
+        ",
+    );
+    // Intrinsic min-content and max-content row with fixed-width shrinkable items containing 40px content.
+    let root = css_view("outer");
+    let rmin = css_view("row-min");
+    let f1 = css_view("fixed");
+    let i1 = css_view("inner40");
+    let rmax = css_view("row-max");
+    let f2 = css_view("fixed");
+    let i2 = css_view("inner40");
+    let rg = css_view("gap-grow");
+    let g1 = css_view("g-item");
+    let g2 = css_view("g-item");
+    let gi1 = css_view("inner40");
+    let gi2 = css_view("inner40");
+    unsafe {
+        NLAppendChild(f1, i1);
+        NLAppendChild(rmin, f1);
+        NLAppendChild(f2, i2);
+        NLAppendChild(rmax, f2);
+        NLAppendChild(g1, gi1);
+        NLAppendChild(g2, gi2);
+        NLAppendChild(rg, g1);
+        NLAppendChild(rg, g2);
+        NLAppendChild(root, rmin);
+        NLAppendChild(root, rmax);
+        NLAppendChild(root, rg);
+    }
+    solve_and_apply(root, 300.0, 200.0);
+    // min-content row with fixed 100px item keeps 100px (and max-content keeps 100px).
+    assert_eq!(frame_of(rmin)[2], 100.0);
+    assert_eq!(frame_of(rmax)[2], 100.0);
+    // gap: 40px + sum_flex_grow = 0.2 < 1.0 in 200px row (initial_free_space = 60, 60*0.2 - 40 = -28 ->
+    // target_size = 50 + (-28)*0.5 = 36, floored by lazy min-content = 40!).
+    assert_eq!(frame_of(g1)[2], 40.0);
+    assert_eq!(frame_of(g2)[2], 40.0);
+    destroy_all(&[gi2, gi1, g2, g1, rg, i2, f2, rmax, i1, f1, rmin, root]);
+}
