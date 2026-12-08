@@ -665,7 +665,7 @@ impl<'t> Parser<'t> {
             );
             if let Some(n) = self.notes.last_mut() {
                 n.problem = n.problem.clone().help(
-                    "the attributes here are `data-*`, `aria-*`, `class`, and `disabled`, `readonly`, `inert` from props",
+                    "the attributes here are `data-*`, `aria-*`, `role`, `class`, and `disabled`, `readonly`, `inert` from props",
                 );
             }
             return Ok(());
@@ -1051,12 +1051,12 @@ impl<'t> Parser<'t> {
     }
 }
 
-/// Whether an element here can have the attribute (a name in ASCII lowercase): `data-*` and
-/// `aria-*` (component props), `class`, and the booleans props reflect.
+/// Whether an element here can have the attribute (a name in ASCII lowercase): `data-*`,
+/// `aria-*`, and `role` (component props), `class`, and the booleans props reflect.
 fn known_attribute(name: &str) -> bool {
     name.starts_with("data-")
         || name.starts_with("aria-")
-        || matches!(name, "class" | "disabled" | "readonly" | "inert")
+        || matches!(name, "role" | "class" | "disabled" | "readonly" | "inert")
 }
 
 /// A pseudo-class that matches no element: `:not(*)`.
@@ -1396,10 +1396,12 @@ mod tests {
         // No namespaces: any namespace is none.
         assert_eq!(attr("[*|data-x]").name, "data-x");
         assert_eq!(attr("[|data-x=a]").name, "data-x");
-        // Reflected booleans and `class`.
-        for t in ["[disabled]", "[readonly]", "[inert]", "[class~=a]"] {
+        // Reflected booleans, `role`, and `class`.
+        for t in ["[disabled]", "[readonly]", "[inert]", "[class~=a]", "[role=\"button\"]", "[ROLE=\"tab\" i]"] {
             attr(t);
         }
+        let r = attr("[ROLE=\"tab\" i]");
+        assert_eq!((r.name.as_str(), r.op, r.value.as_str(), r.case), ("role", AttrOp::Equals, "tab", AttrCase::Insensitive));
         // Inside lists, and a class's specificity.
         let s = selectors(":is([data-a], .b) [aria-c=\"true\"]").unwrap();
         assert!(s[0].notes.is_empty() && !never_matches(&s[0].selector));

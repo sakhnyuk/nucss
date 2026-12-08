@@ -25,6 +25,8 @@ import android.widget.TextView
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.view.ScrollingView
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.proguard.annotations.DoNotStrip
 import com.margelo.nitro.css.BoxDrawable
@@ -214,6 +216,48 @@ class HybridCssProbe : HybridCssProbeSpec() {
 
   /** iOS's trait collections have no counterpart here. */
   override fun addColorAppearanceTrait(view: HybridViewSpec): Boolean = false
+
+  override fun accessibility(view: HybridViewSpec): String {
+    val v = (view as? NativeView)?.nativeState?.view ?: return "null"
+    val raw = v.createAccessibilityNodeInfo()
+    val info = AccessibilityNodeInfoCompat.wrap(raw)
+    val actions = info.actionList.map { it.id }.toSet()
+    val range = info.rangeInfo?.let {
+      JSONArray(listOf(it.min.toDouble(), it.max.toDouble(), it.current.toDouble()))
+    }
+    val out = JSONObject()
+      .put("platform", "android")
+      .put("className", info.className?.toString() ?: JSONObject.NULL)
+      .put("roleDescription", info.roleDescription?.toString() ?: JSONObject.NULL)
+      .put("contentDescription", info.contentDescription?.toString() ?: JSONObject.NULL)
+      .put("stateDescription", info.stateDescription?.toString() ?: JSONObject.NULL)
+      .put("hintText", info.hintText?.toString() ?: JSONObject.NULL)
+      .put("isHeading", info.isHeading)
+      .put("isEnabled", info.isEnabled)
+      .put("isClickable", info.isClickable)
+      .put("hasClickAction", actions.contains(AccessibilityNodeInfoCompat.ACTION_CLICK))
+      .put("isCheckable", info.isCheckable)
+      .put("isChecked", info.isChecked)
+      .put("isSelected", info.isSelected)
+      .put("hasExpandAction", actions.contains(AccessibilityNodeInfoCompat.ACTION_EXPAND))
+      .put("hasCollapseAction", actions.contains(AccessibilityNodeInfoCompat.ACTION_COLLAPSE))
+      .put("range", range ?: JSONObject.NULL)
+      .put("isContentInvalid", info.isContentInvalid)
+      .put("isEditable", info.isEditable)
+      .put("paneTitle", info.paneTitle?.toString() ?: JSONObject.NULL)
+      .put("importantForAccessibility", v.importantForAccessibility)
+      .put("isImportantForAccessibility", v.isImportantForAccessibility)
+      .put("liveRegion", v.accessibilityLiveRegion)
+      .put("screenReaderFocusable", if (Build.VERSION.SDK_INT >= 28) v.isScreenReaderFocusable else info.isScreenReaderFocusable)
+      .put("hasDelegate", ViewCompat.getAccessibilityDelegate(v) != null)
+      .put("hasFocus", v.hasFocus() || v.findFocus() != null)
+      .put("isVisibleToUser", info.isVisibleToUser)
+      .put("width", v.width)
+      .put("height", v.height)
+      .put("viewId", System.identityHashCode(v))
+      .put("viewEnabled", v.isEnabled)
+    return out.toString()
+  }
 
   /**
    * Into the app's external files directory (`/sdcard/Android/data/<package>/files`), which `adb pull` reads also from

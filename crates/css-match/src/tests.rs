@@ -18,6 +18,7 @@ use crate::*;
 struct N {
     component: ComponentId,
     classes: Vec<String>,
+    attrs: Vec<(Box<str>, Box<str>)>,
     parent: Option<usize>,
     children: Vec<usize>,
     states: u16,
@@ -39,6 +40,7 @@ impl Tree {
         self.nodes.push(N {
             component,
             classes: classes.split_whitespace().map(str::to_owned).collect(),
+            attrs: Vec::new(),
             parent,
             children: Vec::new(),
             states: 0,
@@ -67,6 +69,10 @@ impl Tree {
     fn set(&mut self, n: usize, states: u16) {
         self.nodes[n].states = states;
     }
+
+    fn set_attr(&mut self, n: usize, name: &str, value: &str) {
+        self.nodes[n].attrs.push((Box::from(name), Box::from(value)));
+    }
 }
 
 impl MatchTree for Tree {
@@ -85,6 +91,9 @@ impl MatchTree for Tree {
     }
     fn states(&self, n: usize) -> u16 {
         self.nodes[n].states
+    }
+    fn attributes(&self, n: usize) -> &[(Box<str>, Box<str>)] {
+        &self.nodes[n].attrs
     }
     fn is_text(&self, n: usize) -> bool {
         self.nodes[n].text
@@ -1149,6 +1158,7 @@ fn appended_extends_sibling_index_without_rebuilding() {
         t.nodes.push(N {
             component,
             classes: Vec::new(),
+            attrs: Vec::new(),
             parent: Some(r),
             children: Vec::new(),
             states: 0,
@@ -1202,6 +1212,7 @@ fn appended_extends_sibling_index_without_rebuilding() {
     t.nodes.push(N {
         component: BOX,
         classes: Vec::new(),
+        attrs: Vec::new(),
         parent: Some(r),
         children: Vec::new(),
         states: 0,
@@ -1239,6 +1250,7 @@ fn unannounced_append_still_triggers_stale_debug_assert() {
     t.nodes.push(N {
         component: BOX,
         classes: Vec::new(),
+        attrs: Vec::new(),
         parent: Some(r),
         children: Vec::new(),
         states: 0,
@@ -1258,4 +1270,26 @@ fn dir_ltr_matches_with_pseudo_specificity_and_beats_plain_class() {
     let (t, r) = Tree::root("a");
     // `.a` has specificity (1, 0), `.a:dir(ltr)` has (2, 0), so `.a:dir(ltr)` wins in cascade order.
     assert_eq!(applied(&s, &t, r), [2, 1]);
+}
+
+#[test]
+fn role_attribute_matches_and_indexes_ancestors() {
+    let s = css("
+        [role=\"button\"] { opacity: 0.01 }
+        [role=\"tablist\"] [role=\"tab\"] { opacity: 0.02 }
+    ");
+    assert!(s.attribute_read_by_others("role"));
+    let (mut t, root) = Tree::root("");
+    let list = t.view(root, "");
+    let tab = t.view(list, "");
+    let btn = t.view(root, "");
+    t.set_attr(list, "role", "tablist");
+    t.set_attr(tab, "role", "tab");
+    t.set_attr(btn, "role", "button");
+    assert_eq!(applied(&s, &t, btn), [1]);
+    assert_eq!(applied(&s, &t, tab), [2]);
+    // Without the tablist ancestor, the descendant rule must not match.
+    let lone_tab = t.view(root, "");
+    t.set_attr(lone_tab, "role", "tab");
+    assert_eq!(applied(&s, &t, lone_tab), Vec::<u32>::new());
 }

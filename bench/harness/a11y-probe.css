@@ -1,0 +1,80 @@
+.a11y-root {
+  width: 320px;
+  padding: 8px;
+  gap: 4px;
+}
+
+.a11y-box {
+  width: 100px;
+  height: 32px;
+}
+
+.a11y-box[role="button"] {
+  width: 140px;
+}
+
+[role="tablist"] [role="tab"] {
+  width: 80px;
+  height: 24px;
+}
+
+[role="tablist"] [role="tab"][aria-selected="true"] {
+  width: 120px;
+}
+
+.a11y-vis-hidden {
+  visibility: hidden;
+  width: 120px;
+  height: 40px;
+}
+
+.a11y-vis-visible {
+  visibility: visible;
+  width: 80px;
+  height: 24px;
+}
+
+.a11y-none {
+  display: none;
+  width: 100px;
+  height: 30px;
+}
+
+.a11y-inert-wrap {
+  width: 200px;
+  height: 100px;
+}
+
+.a11y-inert-child {
+  width: 180px;
+  height: 44px;
+}
+
+.a11y-scroll {
+  width: 200px;
+  height: 60px;
+}
+
+.a11y-img {
+  width: 40px;
+  height: 40px;
+}
+
+.a11y-input {
+  width: 200px;
+  height: 40px;
+}
+
+.a11y-list-wrap {
+  width: 300px;
+  height: 120px;
+}
+
+.a11y-list-row {
+  width: 300px;
+  height: 48px;
+}
+
+.a11y-pe-none {
+  pointer-events: none;
+}

@@ -103,6 +103,10 @@ abstract class HybridCssProbeSpec: HybridObject() {
   @Keep
   abstract fun addColorAppearanceTrait(view: com.margelo.nitro.renderer.HybridViewSpec): Boolean
 
+  @DoNotStrip
+  @Keep
+  abstract fun accessibility(view: com.margelo.nitro.renderer.HybridViewSpec): String
+
   // Default implementation of `HybridObject.toString()`
   override fun toString(): String {
     return "[HybridObject CssProbe]"

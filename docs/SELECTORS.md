@@ -5,7 +5,7 @@ restyles. Every selector nucss applies is listed in [CSS support](CSS-SUPPORT.md
 
 ## Attributes
 
-Every component takes `data-*` and `aria-*` props and `inert`, written as on the web:
+Every component takes `role`, `data-*` and `aria-*` props and `inert`, written as on the web:
 
 ```tsx
 <View className="item" data-state={open ? 'open' : 'closed'} aria-checked={checked} />
@@ -30,7 +30,7 @@ An element has these attributes:
 
 | Attribute | Value |
 |---|---|
-| `data-*`, `aria-*` | The element's props |
+| `data-*`, `aria-*`, `role` | The element's props |
 | `class` | Its classes joined by single spaces, in the author's order. Absent on a view without classes |
 | `disabled` | Present on a `View` or `TextInput` whose `disabled` prop is true |
 | `readonly` | Present on a read-only `TextInput` |
@@ -39,8 +39,8 @@ An element has these attributes:
 A selector that names any other attribute (`[type]`, `[href]`, `[hidden]`, `[dir]`, `[open]`) selects nothing and
 gives a warning. `:not([hidden])` then matches everything.
 
-`aria-*` and `inert` are for selectors only: `aria-*` attributes don't reach VoiceOver or TalkBack, and an `inert`
-element still takes touches and focus.
+Supported `aria-*` attributes and `role` also reach VoiceOver and TalkBack, and `inert` hides the subtree from screen
+readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)).
 
 ## Form states
 

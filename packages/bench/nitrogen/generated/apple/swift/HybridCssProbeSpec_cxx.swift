@@ -314,6 +314,18 @@ public final class HybridCssProbeSpec_cxx {
     }
   }
 
+  public final func accessibility(view: HybridViewSpec_cxx, __onResult: UnsafeRawPointer) -> bridge.Result_void {
+    do {
+      let value = try __implementation.accessibility(view: view.getHybridViewSpec())
+      withUnsafePointer(to: value) { pointer in
+        margelo.nitro.SwiftResultConsumer.consume(__onResult, UnsafeRawPointer(pointer))
+      }
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
+
   // Constructor
 
   public class func constructor() -> bridge.Result_void_ {

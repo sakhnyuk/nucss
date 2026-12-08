@@ -4,6 +4,7 @@ README.md
 THIRD-PARTY-NOTICES.md
 android/jni/NucJni.cpp
 android/nitro-ui.cmake
+android/src/main/java/com/margelo/nitro/css/Accessibility.kt
 android/src/main/java/com/margelo/nitro/css/BoxDrawable.kt
 android/src/main/java/com/margelo/nitro/css/BoxDrawing.kt
 android/src/main/java/com/margelo/nitro/css/BoxStyle.kt
@@ -18,6 +19,7 @@ android/src/main/java/com/margelo/nitro/css/Effects.kt
 android/src/main/java/com/margelo/nitro/css/FontResolve.kt
 android/src/main/java/com/margelo/nitro/css/GradientCache.kt
 android/src/main/java/com/margelo/nitro/css/HitTarget.kt
+android/src/main/java/com/margelo/nitro/css/HybridCssAccessibility.kt
 android/src/main/java/com/margelo/nitro/css/HybridCssFonts.kt
 android/src/main/java/com/margelo/nitro/css/HybridCssImages.kt
 android/src/main/java/com/margelo/nitro/css/HybridCssRichText.kt
@@ -46,6 +48,7 @@ android/src/main/java/com/margelo/nitro/css/Transforms.kt
 android/src/main/java/com/margelo/nitro/css/ViewTransformParts.kt
 android/src/main/java/com/margelo/nitro/css/Visibility.kt
 android/src/main/java/com/margelo/nitro/css/WindowProbe.kt
+android/src/main/java/com/margelo/nitro/css/a11y/AccessibilitySpec.kt
 android/src/main/java/com/margelo/nitro/css/motion/MotionCurves.kt
 android/src/main/java/com/margelo/nitro/css/motion/MotionRecords.kt
 android/src/main/java/com/margelo/nitro/css/motion/MotionSchedule.kt
@@ -84,6 +87,9 @@ bundler/nuc_css.wasm
 cpp/HybridCssEngine.cpp
 cpp/include/NitroCss/HybridCssEngine.hpp
 css.d.ts
+ios/Accessibility/Accessibility.swift
+ios/Accessibility/AccessibilitySpec.swift
+ios/HybridCssAccessibility.swift
 ios/HybridCssFonts.swift
 ios/HybridCssImages.swift
 ios/HybridStateTracker.swift
@@ -147,6 +153,7 @@ nitrogen/generated/android/c++/JCssFontWeight.cpp
 nitrogen/generated/android/c++/JCssGradientPoint.cpp
 nitrogen/generated/android/c++/JCssLinearGradient.cpp
 nitrogen/generated/android/c++/JCssTextAlignment.cpp
+nitrogen/generated/android/c++/JHybridCssAccessibilitySpec.cpp
 nitrogen/generated/android/c++/JHybridCssFontsSpec.cpp
 nitrogen/generated/android/c++/JHybridCssImagesSpec.cpp
 nitrogen/generated/android/c++/JHybridCssRichTextSpec.cpp
@@ -159,6 +166,8 @@ nitrogen/generated/android/c++/include/NitroCss/private/JCssFontWeight.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JCssGradientPoint.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JCssLinearGradient.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JCssTextAlignment.hpp
+nitrogen/generated/android/c++/include/NitroCss/private/JHybridCssAccessibilitySpec.hpp
+nitrogen/generated/android/c++/include/NitroCss/private/JHybridCssAccessibilitySpecJavaPart.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JHybridCssFontsSpec.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JHybridCssFontsSpecJavaPart.hpp
 nitrogen/generated/android/c++/include/NitroCss/private/JHybridCssImagesSpec.hpp
@@ -178,6 +187,7 @@ nitrogen/generated/android/kotlin/com/margelo/nitro/css/CssFontWeight.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/CssGradientPoint.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/CssLinearGradient.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/CssTextAlignment.kt
+nitrogen/generated/android/kotlin/com/margelo/nitro/css/HybridCssAccessibilitySpec.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/HybridCssFontsSpec.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/HybridCssImagesSpec.kt
 nitrogen/generated/android/kotlin/com/margelo/nitro/css/HybridCssRichTextSpec.kt
@@ -196,6 +206,8 @@ nitrogen/generated/apple/c++/CssFontWeight-Swift.cpp
 nitrogen/generated/apple/c++/CssGradientPoint-Swift.cpp
 nitrogen/generated/apple/c++/CssLinearGradient-Swift.cpp
 nitrogen/generated/apple/c++/CssTextAlignment-Swift.cpp
+nitrogen/generated/apple/c++/HybridCssAccessibilitySpecSwift.cpp
+nitrogen/generated/apple/c++/HybridCssAccessibilitySpec_cxx-Swift.cpp
 nitrogen/generated/apple/c++/HybridCssEngineSpecClass.cpp
 nitrogen/generated/apple/c++/HybridCssFontsSpecSwift.cpp
 nitrogen/generated/apple/c++/HybridCssFontsSpec_cxx-Swift.cpp
@@ -216,6 +228,8 @@ nitrogen/generated/apple/c++/include/NitroCss/private/CssFontWeight-Swift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/CssGradientPoint-Swift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/CssLinearGradient-Swift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/CssTextAlignment-Swift.hpp
+nitrogen/generated/apple/c++/include/NitroCss/private/HybridCssAccessibilitySpecSwift.hpp
+nitrogen/generated/apple/c++/include/NitroCss/private/HybridCssAccessibilitySpec_cxx-Swift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/HybridCssFontsSpecSwift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/HybridCssFontsSpec_cxx-Swift.hpp
 nitrogen/generated/apple/c++/include/NitroCss/private/HybridCssImagesSpecSwift.hpp
@@ -236,6 +250,8 @@ nitrogen/generated/apple/swift/CssFontWeight.swift
 nitrogen/generated/apple/swift/CssGradientPoint.swift
 nitrogen/generated/apple/swift/CssLinearGradient.swift
 nitrogen/generated/apple/swift/CssTextAlignment.swift
+nitrogen/generated/apple/swift/HybridCssAccessibilitySpec.swift
+nitrogen/generated/apple/swift/HybridCssAccessibilitySpec_cxx.swift
 nitrogen/generated/apple/swift/HybridCssFontsSpec.swift
 nitrogen/generated/apple/swift/HybridCssFontsSpec_cxx.swift
 nitrogen/generated/apple/swift/HybridCssImagesSpec.swift
@@ -251,6 +267,8 @@ nitrogen/generated/apple/swift/HybridStateTrackerSpec_cxx.swift
 nitrogen/generated/hybrid-classes.json
 nitrogen/generated/shared/c++/HybridCssEngineSpec.cpp
 nitrogen/generated/shared/c++/include/NitroCss/HybridCssEngineSpec.hpp
+nitrogen/generated/shared/javascript/CssAccessibility.cjs
+nitrogen/generated/shared/javascript/CssAccessibility.d.cts
 nitrogen/generated/shared/javascript/CssEngine.cjs
 nitrogen/generated/shared/javascript/CssEngine.d.cts
 nitrogen/generated/shared/javascript/CssFonts.cjs
@@ -266,6 +284,7 @@ nitrogen/generated/shared/javascript/CssView.d.cts
 nitrogen/generated/shared/javascript/StateTracker.cjs
 nitrogen/generated/shared/javascript/StateTracker.d.cts
 package.json
+src/CssAccessibility.nitro.ts
 src/CssEngine.nitro.ts
 src/CssFonts.nitro.ts
 src/CssImages.nitro.ts
@@ -276,6 +295,7 @@ src/Image.ts
 src/ScrollView.ts
 src/StateTracker.nitro.ts
 src/TextInput.ts
+src/accessibility.ts
 src/attributes.ts
 src/components.ts
 src/dev.ts

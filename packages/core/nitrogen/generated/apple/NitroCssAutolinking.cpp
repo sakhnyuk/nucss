@@ -8,6 +8,7 @@
 #include <NitroCss/NitroCssAutolinking.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
 
+#include <NitroCss/private/HybridCssAccessibilitySpecSwift.hpp>
 #include <NitroCss/HybridCssEngineSpec.hpp>
 #include <NitroCss/private/HybridCssFontsSpecSwift.hpp>
 #include <NitroCss/private/HybridCssImagesSpecSwift.hpp>
@@ -21,6 +22,7 @@ namespace margelo::nitro::css {
     using namespace margelo::nitro;
     using namespace margelo::nitro::css;
 
+    HybridClassRegistry::registerHybridClass("css.CssAccessibility", HybridCssAccessibilitySpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssEngine", HybridCssEngineSpec::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssFonts", HybridCssFontsSpecSwift::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssImages", HybridCssImagesSpecSwift::Class::get());

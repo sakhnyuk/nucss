@@ -27,7 +27,7 @@ import type {
   ScrollView as ScrollViewHybrid,
   View as ViewHybrid,
 } from 'nitro-ui-renderer/hybrids'
-import type { ComponentProps } from 'react'
+import type { AriaRole, ComponentProps } from 'react'
 import type { CssRichText } from '../src/CssRichText.nitro'
 import type { CssView } from '../src/CssView.nitro'
 import type { Image, ImageProps, ScrollView, ScrollViewProps, Text, TextInput, TextProps, View, ViewProps } from '../src/index'
@@ -284,4 +284,10 @@ export type Checks = [
   Expect<Equal<Exclude<keyof NitroViewRef, keyof CssView>, never>>,
   // The label behind a `Text` with nested texts has every member of NitroUI's label but these.
   Expect<Equal<Exclude<keyof LabelHybrid, keyof CssRichText>, 'text' | 'iosRenderer'>>,
+  // Every nucss component accepts `role?: AriaRole`.
+  Expect<Equal<ComponentProps<typeof View>['role'], AriaRole | undefined>>,
+  Expect<Equal<ComponentProps<typeof Text>['role'], AriaRole | undefined>>,
+  Expect<Equal<ComponentProps<typeof ScrollView>['role'], AriaRole | undefined>>,
+  Expect<Equal<ComponentProps<typeof Image>['role'], AriaRole | undefined>>,
+  Expect<Equal<ComponentProps<typeof TextInput>['role'], AriaRole | undefined>>,
 ]

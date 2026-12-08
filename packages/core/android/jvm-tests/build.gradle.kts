@@ -10,6 +10,8 @@ kotlin {
     kotlin.srcDir("../src/main/java/com/margelo/nitro/css/motion")
     // Small structures without `android.*` (the state observers' registry).
     kotlin.srcDir("../src/main/java/com/margelo/nitro/css/util")
+    // Platform-independent Android accessibility mapping (`a11y/AccessibilitySpec.kt`).
+    kotlin.srcDir("../src/main/java/com/margelo/nitro/css/a11y")
   }
 }
 

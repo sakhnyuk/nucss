@@ -10,15 +10,55 @@ final class CssUIView: UIView, CssHitTarget {
   /// Objective-C visible for nuc-bench's probe, which sets it in tests without linking this module.
   @objc var cssHitMode: UInt8 = 0
 
+  /// When `true` (`inert`), this view and its subtree take no touches.
+  var isInert: Bool = false
+
   /// Called after a layout that changed the view's size.
   var resized: ((CssUIView) -> Void)?
   private var laidOutSize: CGSize = .zero
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    if isInert { return nil }
     if cssHitMode == 0 { return super.hitTest(point, with: event) }
     if cssHitMode & CssHit.notSubtree != 0 { return nil }
     let hit = super.hitTest(point, with: event)
     return hit === self ? nil : hit
+  }
+
+  override var isAccessibilityElement: Bool {
+    get {
+      if let dynamic = Accessibility.dynamicIsElement(for: self) { return dynamic }
+      return super.isAccessibilityElement
+    }
+    set {
+      super.isAccessibilityElement = newValue
+    }
+  }
+
+  override var accessibilityContainerType: UIAccessibilityContainerType {
+    get {
+      if let dynamic = Accessibility.dynamicContainerType(for: self) { return dynamic }
+      return super.accessibilityContainerType
+    }
+    set {
+      super.accessibilityContainerType = newValue
+    }
+  }
+
+  override var accessibilityLabel: String? {
+    get {
+      if let explicit = super.accessibilityLabel { return explicit }
+      if isAccessibilityElement { return Accessibility.aggregateLabel(of: self) }
+      return nil
+    }
+    set {
+      super.accessibilityLabel = newValue
+    }
+  }
+
+  override func didAddSubview(_ subview: UIView) {
+    super.didAddSubview(subview)
+    Accessibility.notifySubviewAdded(subview, to: self)
   }
 
   override func layoutSubviews() {

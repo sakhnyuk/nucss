@@ -40,9 +40,24 @@ private let ended: Hook = { _, _ in
 }
 
 final class HybridCssProbe: HybridCssProbeSpec {
+  private var announcementObserver: NSObjectProtocol?
+  private let lastAnnouncements = NSMapTable<UIView, NSDictionary>.weakToStrongObjects()
+
   override init() throws {
     try super.init()
     symbol("nuc_trace_set_hooks", as: SetHooks.self)?(began, ended)
+    announcementObserver = NotificationCenter.default.addObserver(
+      forName: Notification.Name("nucss.a11y.announcement"),
+      object: nil,
+      queue: .main
+    ) { [weak self] note in
+      guard let view = note.object as? UIView, let info = note.userInfo as? [String: Any] else { return }
+      self?.lastAnnouncements.setObject(info as NSDictionary, forKey: view)
+    }
+  }
+
+  deinit {
+    if let obs = announcementObserver { NotificationCenter.default.removeObserver(obs) }
   }
 
   func engineTrace() throws -> String {
@@ -228,6 +243,57 @@ final class HybridCssProbe: HybridCssProbeSpec {
     v.traitOverrides[ProbeAppearanceTrait.self] = 1
     v.updateTraitsIfNeeded()
     return true
+  }
+
+  func accessibility(view: any HybridViewSpec) throws -> String {
+    guard let v = (view as? any NitroUIRenderer.View)?.view else { return "null" }
+    let t = v.accessibilityTraits
+    var traits: [String] = []
+    if t.contains(.adjustable) { traits.append("adjustable") }
+    if t.contains(.button) { traits.append("button") }
+    if t.contains(.header) { traits.append("header") }
+    if t.contains(.image) { traits.append("image") }
+    if t.contains(.link) { traits.append("link") }
+    if t.contains(.notEnabled) { traits.append("notEnabled") }
+    if t.contains(.searchField) { traits.append("searchField") }
+    if t.contains(.selected) { traits.append("selected") }
+    if t.contains(.staticText) { traits.append("staticText") }
+    if t.contains(.summaryElement) { traits.append("summaryElement") }
+    if t.contains(.tabBar) { traits.append("tabBar") }
+    if t.contains(.updatesFrequently) { traits.append("updatesFrequently") }
+    let container: String
+    switch v.accessibilityContainerType {
+    case .none: container = "none"
+    case .dataTable: container = "dataTable"
+    case .list: container = "list"
+    case .landmark: container = "landmark"
+    case .semanticGroup: container = "semanticGroup"
+    @unknown default: container = "unknown"
+    }
+    func hasFirstResponder(_ root: UIView) -> Bool {
+      if root.isFirstResponder { return true }
+      for sub in root.subviews { if hasFirstResponder(sub) { return true } }
+      return false
+    }
+    let json: [String: Any] = [
+      "platform": "ios",
+      "isElement": v.isAccessibilityElement,
+      "label": v.accessibilityLabel ?? NSNull(),
+      "hint": v.accessibilityHint ?? NSNull(),
+      "value": v.accessibilityValue ?? NSNull(),
+      "traits": traits,
+      "rawTraits": String(t.rawValue),
+      "elementsHidden": v.accessibilityElementsHidden,
+      "viewIsModal": v.accessibilityViewIsModal,
+      "containerType": container,
+      "isUserInteractionEnabled": v.isUserInteractionEnabled,
+      "hasFirstResponder": hasFirstResponder(v),
+      "frame": rect(v.frame),
+      "viewAddress": String(describing: Unmanaged.passUnretained(v).toOpaque()),
+      "lastAnnouncement": lastAnnouncements.object(forKey: v) ?? NSNull(),
+    ]
+    let data = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+    return String(decoding: data, as: UTF8.self)
   }
 }
 
