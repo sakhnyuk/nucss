@@ -7,7 +7,8 @@ import { createBottomTabNavigator, createStackNavigator, NavigationContainer } f
 import benchIcon from './assets/icons/bench.svg'
 import galleryIcon from './assets/icons/gallery.svg'
 import { BenchScreen, propsVariant, type BenchResults } from './bench/BenchScreen'
-import { benchAuto, benchDelay, benchMark, benchOnly, writeBench } from './bench/run'
+import { FramesBench } from './bench/FramesBench'
+import { benchAuto, benchDelay, benchFrames, benchMark, benchOnly, writeBench } from './bench/run'
 import { nestedVariant } from './bench/NestedTexts'
 import { cssVariant } from './gallery/BenchCss'
 import { CssDemoScreen } from './gallery/CssDemoScreen'
@@ -50,6 +51,7 @@ function BenchTab() {
 }
 
 export function App() {
+  if (benchFrames !== '') return <FramesBench scenario={benchFrames} />
   return (
     <NavigationContainer>
       <Tab.Navigator initialRouteName={benchAuto ? 'BenchTab' : 'GalleryTab'}>

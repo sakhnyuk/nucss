@@ -106,9 +106,17 @@ extension CssPaint {
             return out
         }
 
-        /// Whether Core Animation's own interpolation between two stops is CSS's: sRGB, the same
-        /// alpha (premultiplied is then straight), both in sRGB's gamut, not a mask's luminance.
-        static func linear(_ a: Color, _ b: Color, space: ColorSpaceCode, luminance: Bool) -> Bool {
+        /// Whether two resolved stops are the exact same color in the exact same space (so no
+        /// intermediate stops are needed unless interpolating along the `longer` hue arc).
+        static func sameColor(_ a: Color, _ b: Color) -> Bool {
+            a.space == b.space && a.channels == b.channels
+        }
+
+        /// Whether Core Animation's own interpolation between two stops is CSS's: identical colors
+        /// (except `longer` hue, which sweeps the full wheel), or sRGB with the same alpha
+        /// (premultiplied is then straight), both in sRGB's gamut, not a mask's luminance.
+        static func linear(_ a: Color, _ b: Color, space: ColorSpaceCode, hue: HueMethod, luminance: Bool) -> Bool {
+            if hue != .longer, sameColor(a, b) { return true }
             guard space == .srgb, !luminance else { return false }
             let ca = ColorMath.convert(a.channels, from: a.space, to: .srgb), cb = ColorMath.convert(b.channels, from: b.space, to: .srgb)
             func inGamut(_ c: ColorChannels) -> Bool { c.values.allSatisfy { $0 >= -1e-4 && $0 <= 1 + 1e-4 } }
@@ -119,17 +127,25 @@ extension CssPaint {
         /// draw, `segments` steps of CSS's.
         static func densified(_ stops: [Stop], space: ColorSpaceCode, hue: HueMethod, luminance: Bool) -> [(position: Double, color: CGColor)] {
             guard let first = stops.first else { return [] }
-            var out: [(Double, CGColor)] = [(first.position, cgColor(mix(first.color, first.color, 0, space: space, hue: hue), luminance: luminance))]
+            var lastStopColor = first.color
+            var lastCG = cgColor(mix(first.color, first.color, 0, space: space, hue: hue), luminance: luminance)
+            var out: [(Double, CGColor)] = [(first.position, lastCG)]
+            out.reserveCapacity(stops.count)
             for k in 1..<max(stops.count, 1) {
                 let a = stops[k - 1], b = stops[k]
                 let span = b.position - a.position
-                if span > 1e-9, !linear(a.color, b.color, space: space, luminance: luminance) {
+                if span > 1e-9, !linear(a.color, b.color, space: space, hue: hue, luminance: luminance) {
                     for i in 1..<segments {
                         let t = Double(i) / Double(segments)
                         out.append((a.position + span * t, cgColor(mix(a.color, b.color, t, space: space, hue: hue), luminance: luminance)))
                     }
                 }
-                out.append((b.position, cgColor(mix(b.color, b.color, 0, space: space, hue: hue), luminance: luminance)))
+                let nextCG = sameColor(b.color, lastStopColor)
+                    ? lastCG
+                    : cgColor(mix(b.color, b.color, 0, space: space, hue: hue), luminance: luminance)
+                lastStopColor = b.color
+                lastCG = nextCG
+                out.append((b.position, nextCG))
             }
             return out
         }
@@ -205,6 +221,14 @@ extension CssPaint {
                     // own length, so the edge stays where it is.
                     lo = min(lo, 0)
                     hi = max(hi, lo + 1)
+                } else {
+                    // A hard stop at `lo` or `hi` puts two entries at location 0 or 1; `CAGradientLayer`
+                    // then extends the inner stop past the endpoint instead of the outer one (CSS Images 3
+                    // §3.5.3). Widen `[lo, hi]` whenever the outer pair coincide so the outer color owns
+                    // a segment at the boundary while each stop stays at its exact CSS position.
+                    let span = hi - lo
+                    if stops.count >= 2, stops[1].position - lo <= 1e-9 { lo -= span * 0.1 }
+                    if stops.count >= 2, hi - stops[stops.count - 2].position <= 1e-9 { hi += span * 0.1 }
                 }
                 g.type = .axial
                 // Core Animation lays an axial gradient out in the layer's unit square: its lines of one color are
@@ -225,12 +249,15 @@ extension CssPaint {
                     stops = GradientRamp.repeated(stops, over: 0...far)
                 }
                 stops = GradientRamp.clipped(stops, to: 0...Double.greatestFiniteMagnitude, space: space, hue: hue)
-                let hi = stops.last!.position
+                var hi = stops.last!.position
                 guard hi > 1e-9 else { return solid(stops.last!.color) }
                 if layer.repeating {
                     let ramp = GradientRamp.densified(GradientRamp.edges(stops), space: space, hue: hue, luminance: luminance)
                     return DrawnGradient(.radial(center: CGPoint(x: cx, y: cy), rx: rx * hi, ry: ry * hi),
                                          ramp: ramp.map { ($0.position / hi, $0.color) })
+                }
+                if stops.count >= 2, hi - stops[stops.count - 2].position <= 1e-9 {
+                    hi *= 1.1
                 }
                 g.type = .radial
                 // The ending ellipse's radii are the distance from `startPoint` to `endPoint` per axis.
@@ -381,13 +408,57 @@ extension CssPaint {
                     ctx.fillPath()
                 }
                 if ramp.count == 1 { wedge(0, 1, first.color, last: true); return }
+                // Fast path for flat opaque hard-edged repeating conics (e.g. brushed titanium's 720 bands):
+                // fill the layer with the first color once, then draw one combined path per remaining color.
+                var allFlatOpaque = true
+                var palette: [CGColor] = []
+                for k in 1..<ramp.count {
+                    let a = ramp[k - 1], z = ramp[k]
+                    guard z.position - a.position > 1e-12 else { continue }
+                    if a.color != z.color || a.color.alpha < 1 - 1e-4 {
+                        allFlatOpaque = false
+                        break
+                    }
+                    if !palette.contains(a.color) {
+                        palette.append(a.color)
+                        if palette.count > 2 {
+                            allFlatOpaque = false
+                            break
+                        }
+                    }
+                }
+                if allFlatOpaque, !palette.isEmpty {
+                    ctx.setFillColor(palette[0])
+                    ctx.fill(b)
+                    if palette.count == 2 {
+                        let path = CGMutablePath()
+                        for k in 1..<ramp.count {
+                            let a = ramp[k - 1], z = ramp[k]
+                            guard z.position - a.position > 1e-12, a.color == palette[1] else { continue }
+                            path.move(to: center)
+                            path.addArc(center: center, radius: reach, startAngle: angle(a.position), endAngle: angle(z.position), clockwise: false)
+                            path.closeSubpath()
+                        }
+                        if !path.isEmpty {
+                            ctx.addPath(path)
+                            ctx.setFillColor(palette[1])
+                            ctx.fillPath()
+                        }
+                    }
+                    return
+                }
+                let extended = CGColorSpace(name: CGColorSpace.extendedSRGB)!
                 for k in 1..<ramp.count {
                     let a = ramp[k - 1], z = ramp[k]
                     let span = z.position - a.position
                     guard span > 1e-12 else { continue }
                     let last = k == ramp.count - 1
-                    let ca = a.color.converted(to: CGColorSpace(name: CGColorSpace.extendedSRGB)!, intent: .defaultIntent, options: nil)?.components
-                    let cz = z.color.converted(to: CGColorSpace(name: CGColorSpace.extendedSRGB)!, intent: .defaultIntent, options: nil)?.components
+                    if a.color == z.color {
+                        wedge(a.position, z.position, a.color, last: last)
+                        continue
+                    }
+                    let ca = a.color.converted(to: extended, intent: .defaultIntent, options: nil)?.components
+                    let cz = z.color.converted(to: extended, intent: .defaultIntent, options: nil)?.components
                     guard let ca, let cz, ca.count == 4, cz.count == 4, ca != cz else {
                         wedge(a.position, z.position, a.color, last: last)
                         continue
@@ -396,7 +467,7 @@ extension CssPaint {
                     for i in 0..<steps {
                         let t0 = Double(i) / Double(steps), t1 = Double(i + 1) / Double(steps), tm = (t0 + t1) / 2
                         let c = (0..<4).map { ca[$0] + (cz[$0] - ca[$0]) * CGFloat(tm) }
-                        let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!, components: c) ?? a.color
+                        let color = CGColor(colorSpace: extended, components: c) ?? a.color
                         wedge(a.position + span * t0, a.position + span * t1, color, last: last && i == steps - 1)
                     }
                 }

@@ -18,6 +18,9 @@
 .tr-scroll { flex: 1; min-height: 0; }
 .tr-source { padding: 0 16px 112px; }
 .tr { display: flex; flex-direction: column; gap: 24px; padding: 16px 16px 28px; color: var(--tr-ink); }
+@media (min-width: 680px) {
+  .tr, .tr-source { max-width: 540px; width: 100%; margin-inline: auto; }
+}
 
 .tr-hue-effort { --tr-hue: var(--tr-effort); }
 .tr-hue-rest { --tr-hue: var(--tr-rest); }

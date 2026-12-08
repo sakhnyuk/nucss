@@ -285,6 +285,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     if (schemeChanged) CssPaint.schemeChanged(view)
     if (transformChanged) applyTransform(view)
     box?.finish(view)
+    if (shadowState != null) applyFilterShadow(view)
     if (visibilityChanged || hidden) conceal(view)
     if (textChanged && view is TextView) {
       text?.let {
@@ -372,7 +373,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     if (shadow == null && shadowState == null) return
     val state = shadowState ?: Effects.ShadowState().also { shadowState = it }
     val color = shadow?.let { Colors.color(it.color, Colors.traits(view)) } ?: 0
-    Effects.applyShadow(view, state, shadow, color)
+    Effects.applyShadow(view, state, shadow, color, box)
   }
 
   /**

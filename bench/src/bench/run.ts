@@ -20,6 +20,7 @@ const probe = makeProbe()
 export const benchAuto = (probe?.argument('NucBench') ?? '') !== ''
 export const benchOnly = probe?.argument('NucBenchOnly') ?? ''
 export const benchDelay = Number(probe?.argument('NucBenchDelay')) || 0
+export const benchFrames = probe?.argument('NucFrames') ?? ''
 
 export function writeBench(label: string, results: BenchResults) {
   probe?.write('nuc-bench-app.json', JSON.stringify({ label, results }))

@@ -284,8 +284,12 @@ internal class LayerDraw(
    * between them and leave a seam; the clip to the layer's box keeps its rounded corners smooth.
    */
   private val paint = Paint()
-  /** A repeating conic gradient's wedges in the tile's pixels, each with its color; `null` for another tile. */
-  private val wedges: List<Pair<Path, Int>>? = (plan as? GradientPlan.Wedges)?.let { wedgesOf(it, scale, tileWidth, tileHeight) }
+  /** Repeating conic plan, when this layer draws one; AGSL RuntimeShader (API 33+) or cached tile / wedges fallback. */
+  private val conicPlan: GradientPlan.Wedges? = plan as? GradientPlan.Wedges
+  private val conicShader: Shader? = conicPlan?.let { ConicRepeatShader.create(it, scale) }
+  private var conicBitmap: Bitmap? = null
+  private var conicBitmapResolved = false
+  private var conicWedges: List<Pair<Path, Int>>? = null
   private val wedgePaint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.FILL }
   private val drawn: Boolean
   /** Whether this layer blends with the ones under it (the painter isolates the background then). */
@@ -299,7 +303,12 @@ internal class LayerDraw(
     }
     blends = image == null && imageBitmap == null && blend != CssBlendMode.NORMAL.code && CssBlendMode.fromCode(blend) != null
     if (blends) {
-      if (Build.VERSION.SDK_INT >= 29) setBlend(blend) else CssPaint.report("background-blend-mode needs Android 10 (API 29): drawn normal")
+      if (Build.VERSION.SDK_INT >= 29) {
+        setBlend(blend)
+        bitmapPaint.blendMode = paint.blendMode
+      } else {
+        CssPaint.report("background-blend-mode needs Android 10 (API 29): drawn normal")
+      }
     }
   }
 
@@ -310,7 +319,10 @@ internal class LayerDraw(
         paint.color = plan.color
         true
       }
-      is GradientPlan.Wedges -> true
+      is GradientPlan.Wedges -> {
+        if (conicShader != null) paint.shader = conicShader
+        true
+      }
       else -> {
         paint.shader = shader(plan, scale)
         true
@@ -340,7 +352,7 @@ internal class LayerDraw(
     }
   }
 
-  fun draw(canvas: Canvas) {
+  fun draw(canvas: Canvas, skipConicTileCache: Boolean = false) {
     if (!drawn || countX <= 0 || countY <= 0) return
     // A mask layer that doesn't add: drawn in a layer of its own, composed with what is under it.
     val save = if (compositePaint != null) canvas.saveLayer(null, compositePaint) else canvas.save()
@@ -354,13 +366,38 @@ internal class LayerDraw(
         when {
           image != null -> image.draw(canvas)
           imageBitmap != null -> canvas.drawBitmap(imageBitmap, null, RectF(0f, 0f, tileWidth, tileHeight), bitmapPaint)
-          wedges != null -> drawWedges(canvas, wedges)
+          conicPlan != null -> drawConic(canvas, conicPlan, skipConicTileCache)
           else -> canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
         }
         canvas.translate(-x, -y)
       }
     }
     canvas.restoreToCount(save)
+  }
+
+  /** Draws a repeating conic tile: AGSL RuntimeShader on API 33+ hardware canvases, else cached tile bitmap, else wedges. */
+  private fun drawConic(canvas: Canvas, plan: GradientPlan.Wedges, skipTileCache: Boolean) {
+    if (conicShader != null && canvas.isHardwareAccelerated && !ConicRepeatShader.forceBitmap()) {
+      canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
+      return
+    }
+    if (!skipTileCache) {
+      val cached = if (conicBitmapResolved) {
+        conicBitmap
+      } else {
+        conicBitmapResolved = true
+        GradientCache.getConic(plan, scale, tileWidth, tileHeight).also { conicBitmap = it }
+      }
+      if (cached != null) {
+        val save = canvas.save()
+        canvas.clipRect(0f, 0f, tileWidth, tileHeight)
+        canvas.drawBitmap(cached, 0f, 0f, bitmapPaint)
+        canvas.restoreToCount(save)
+        return
+      }
+    }
+    val wedges = conicWedges ?: wedgesOf(plan, scale, tileWidth, tileHeight).also { conicWedges = it }
+    drawWedges(canvas, wedges)
   }
 
   /** A tile of wedges: in a layer of its own when it blends, so the wedges blend as one image with what is under them. */

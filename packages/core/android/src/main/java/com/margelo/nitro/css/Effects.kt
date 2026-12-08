@@ -10,6 +10,7 @@ import com.margelo.nitro.css.paint.CssFilterOp
 import com.margelo.nitro.css.paint.Filter
 import com.margelo.nitro.css.paint.StyleValue
 import com.margelo.nitro.css.paint.drawnDropShadow
+import com.margelo.nitro.css.view.CssViewGroup
 
 /**
  * `filter` on Android, the part `ios/Paint/Effects.swift` draws: `opacity()` multiplies the view's
@@ -58,10 +59,35 @@ internal object Effects {
    * Draws `shadow` (lengths in dp, `color` resolved) under the view's drawing, or no shadow for
    * `null`. A shadow that would draw nothing (transparent) is no effect at all: a render effect
    * costs the view a layer.
+   *
+   * On a `CssViewGroup` with `alpha == 1` and `!clipToOutline`, routes through [DropShadowDrawer]
+   * (cached ALPHA_8 analytical silhouette once stable, or a `1/k`-scaled `RenderNode` on API 31+ for dynamic
+   * subtrees / warm-up); falls back to `view.setRenderEffect(...)` on API 31+ for leaf views and alpha/outline-clipped views.
    */
-  fun applyShadow(view: View, state: ShadowState, shadow: Filter.DropShadow?, color: Int) {
-    if (Build.VERSION.SDK_INT < 31) return
+  fun applyShadow(view: View, state: ShadowState, shadow: Filter.DropShadow?, color: Int, box: BoxStyle? = null) {
     val visible = shadow != null && (color ushr 24) != 0
+    if (view is CssViewGroup) {
+      if (!visible) {
+        view.dropShadowDrawer?.configure(0f, 0f, 0f, 0, false)
+        if (state.set && Build.VERSION.SDK_INT >= 31) {
+          view.setRenderEffect(null)
+          state.set = false
+        }
+        return
+      }
+      if (DropShadowDrawer.supports(view, box)) {
+        if (state.set && Build.VERSION.SDK_INT >= 31) {
+          view.setRenderEffect(null)
+          state.set = false
+        }
+        shadow!!
+        val drawer = view.dropShadowDrawer ?: DropShadowDrawer(view).also { view.dropShadowDrawer = it }
+        drawer.configure(shadow.x, shadow.y, shadow.blur, color, true)
+        return
+      }
+      view.dropShadowDrawer?.configure(0f, 0f, 0f, 0, false)
+    }
+    if (Build.VERSION.SDK_INT < 31) return
     if (!visible) {
       if (state.set) {
         view.setRenderEffect(null)

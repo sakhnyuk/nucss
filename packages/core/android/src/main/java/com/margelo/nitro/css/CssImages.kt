@@ -7,7 +7,10 @@ package com.margelo.nitro.css
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -18,6 +21,7 @@ import java.util.WeakHashMap
 internal object CssImages {
   private val loaders = HashMap<Int, HybridImageLoaderSpec>()
   private val loaded = HashMap<Int, NativeImage>()
+  private val hardwareBacked = HashMap<Int, Boolean>()
   /** Bumped when an index gets another loader: a load that ends after it is dropped. */
   private val generation = HashMap<Int, Int>()
   /** The views whose box waits for an image, drawn again when it arrives. */
@@ -28,6 +32,7 @@ internal object CssImages {
     if (loader != null && loaders[index] === loader) return
     if (loader == null) loaders.remove(index) else loaders[index] = loader
     loaded.remove(index)
+    hardwareBacked.remove(index)
     generation[index] = (generation[index] ?: 0) + 1
     if (loader != null) load(index)
   }
@@ -36,6 +41,7 @@ internal object CssImages {
     for (index in loaders.keys.filter { it >= count }) {
       loaders.remove(index)
       loaded.remove(index)
+      hardwareBacked.remove(index)
       generation[index] = (generation[index] ?: 0) + 1
     }
   }
@@ -59,6 +65,19 @@ internal object CssImages {
         .catch { error -> done(null, "can't be loaded (${error.message}); a new SVG shows after the app is built again") }
     } catch (error: Throwable) {
       done(null, "can't be loaded (${error.message})")
+    }
+  }
+
+  /** Monotonic generation of loaded image `index`, or `-1` while the image is not loaded yet. */
+  fun loadedGeneration(index: Int): Int = if (loaded.containsKey(index)) (generation[index] ?: 0) else -1
+
+  /** Whether loaded image `index` is backed by a `Bitmap.Config.HARDWARE` bitmap (cannot draw on a software `Canvas`). */
+  fun isHardwareBacked(index: Int): Boolean {
+    if (Build.VERSION.SDK_INT < 26) return false
+    val image = loaded[index] ?: return false
+    return hardwareBacked.getOrPut(index) {
+      val d = image.makeDrawable()
+      d is BitmapDrawable && d.bitmap?.config == Bitmap.Config.HARDWARE
     }
   }
 
@@ -86,8 +105,18 @@ internal object CssImages {
     if (width <= 0 || height <= 0) return null
     val d = drawable(index, view) ?: return null
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    d.setBounds(0, 0, width, height)
-    d.draw(Canvas(bitmap))
+    val hw = if (Build.VERSION.SDK_INT >= 26) (d as? BitmapDrawable)?.bitmap?.takeIf { it.config == Bitmap.Config.HARDWARE } else null
+    if (hw != null) {
+      val sw = hw.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+      try {
+        Canvas(bitmap).drawBitmap(sw, null, Rect(0, 0, width, height), null)
+      } finally {
+        sw.recycle()
+      }
+    } else {
+      d.setBounds(0, 0, width, height)
+      d.draw(Canvas(bitmap))
+    }
     val pixels = IntArray(width * height)
     bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
     for (i in pixels.indices) {

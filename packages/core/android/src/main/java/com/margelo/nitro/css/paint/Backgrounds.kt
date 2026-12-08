@@ -134,6 +134,26 @@ internal object GradientRamp {
     val size: Int get() = colors.size
   }
 
+  private fun isPolar(space: ColorSpaceCode): Boolean =
+    space == ColorSpaceCode.OKLCH || space == ColorSpaceCode.LCH || space == ColorSpaceCode.HSL || space == ColorSpaceCode.HWB
+
+  /**
+   * Whether CSS interpolation between `a` and `b` in `space` by `hue` is constant: identical colors in `space`
+   * (except a polar `longer hue` interpolation, which sweeps the whole hue circle even when both ends match).
+   */
+  private fun constant(a: ColorInSpace, b: ColorInSpace, space: ColorSpaceCode, hue: HueMethod): Boolean {
+    if (hue == HueMethod.LONGER && isPolar(space)) return false
+    val ca = ColorMath.convert(a.channels, a.space, space)
+    val cb = ColorMath.convert(b.channels, b.space, space)
+    if (kotlin.math.abs(ca.alphaValue - cb.alphaValue) > 1e-6) return false
+    if (ca.alphaValue <= 1e-6) return true
+    val va = ca.values
+    val vb = cb.values
+    return kotlin.math.abs(va[0] - vb[0]) <= 1e-6 &&
+      kotlin.math.abs(va[1] - vb[1]) <= 1e-6 &&
+      kotlin.math.abs(va[2] - vb[2]) <= 1e-6
+  }
+
   /** The stops the shader draws: each stop, and between two whose interpolation it doesn't draw, `SEGMENTS` steps of CSS's. */
   fun densified(stops: List<Stop>, space: ColorSpaceCode, hue: HueMethod): Ramp {
     val first = stops.firstOrNull() ?: return Ramp(DoubleArray(0), IntArray(0))
@@ -145,7 +165,7 @@ internal object GradientRamp {
       val a = stops[k - 1]
       val b = stops[k]
       val span = b.position - a.position
-      if (span > 1e-9 && !linear(a.color, b.color, space)) {
+      if (span > 1e-9 && !constant(a.color, b.color, space, hue) && !linear(a.color, b.color, space)) {
         for (i in 1 until SEGMENTS) {
           val t = i.toDouble() / SEGMENTS
           positions.add(a.position + span * t)
@@ -239,11 +259,26 @@ internal sealed class GradientPlan {
     GradientPlan()
 
   /**
-   * A repeating conic gradient as wedges around `(cx, cy)` from `fromDegrees` clockwise from up (`SweepGradient` has
-   * no tile mode): the ramp over one turn (positions 0…1), every period of it. The painter fills a wedge per run of
-   * one color, and a color change in steps of half a degree at most (the Swift's `DrawnGradient`).
+   * A repeating conic gradient around `(cx, cy)` from `fromDegrees` clockwise from up (`SweepGradient` has no tile
+   * mode): carries [period] for single-pass AGSL / tile-cached rendering and lazily builds the full-turn [ramp] for
+   * wedge rasterization when needed (API < 33, software canvas, or periods exceeding [MAX_AGSL_STOPS]).
    */
-  class Wedges(val cx: Double, val cy: Double, val fromDegrees: Double, val ramp: GradientRamp.Ramp) : GradientPlan() {
+  class Wedges private constructor(
+    val cx: Double,
+    val cy: Double,
+    val fromDegrees: Double,
+    val period: ConicPeriod?,
+    rampProvider: () -> GradientRamp.Ramp,
+  ) : GradientPlan() {
+    constructor(cx: Double, cy: Double, fromDegrees: Double, ramp: GradientRamp.Ramp, period: ConicPeriod? = null) :
+      this(cx, cy, fromDegrees, period, { ramp })
+
+    val ramp: GradientRamp.Ramp by lazy(LazyThreadSafetyMode.NONE, rampProvider)
+
+    companion object {
+      internal fun lazy(cx: Double, cy: Double, fromDegrees: Double, period: ConicPeriod?, rampProvider: () -> GradientRamp.Ramp): Wedges =
+        Wedges(cx, cy, fromDegrees, period, rampProvider)
+    }
     /** One color over `from…to` of the turn (shares of it, 0…1). */
     data class Run(val from: Double, val to: Double, val color: Int)
 
@@ -353,18 +388,58 @@ internal sealed class GradientPlan {
           Radial(cx, cy, rx * hi, ry * hi, ramp.first, ramp.second)
         }
         is LayerImage.Conic -> {
-          if (layer.repeating) stops = GradientRamp.repeated(stops, 0.0, 1.0)
-          stops = GradientRamp.clipped(stops, 0.0, 1.0, space, hue)
           if (layer.repeating) {
-            val ramp = GradientRamp.densified(GradientRamp.edges(stops), space, hue)
-            if (ramp.size == 0) return solidLast()
-            return Wedges(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), ramp)
+            val origStops = stops
+            val first = origStops.first().position
+            val last = origStops.last().position
+            val periodLen = last - first
+            val periodRamp = GradientRamp.densified(GradientRamp.edges(origStops), space, hue)
+            if (periodRamp.size == 0) return solidLast()
+            val conicPeriod = if (periodLen > 1e-9 && periodRamp.size >= 2) {
+              val normPos = FloatArray(periodRamp.size) { ((periodRamp.positions[it] - first) / periodLen).toFloat().coerceIn(0f, 1f) }
+              ConicPeriod(first, periodLen, normPos, periodRamp.colors, periodAverageArgb(normPos, periodRamp.colors))
+            } else {
+              null
+            }
+            return Wedges.lazy(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), conicPeriod) {
+              val rep = GradientRamp.clipped(GradientRamp.repeated(origStops, 0.0, 1.0), 0.0, 1.0, space, hue)
+              GradientRamp.densified(GradientRamp.edges(rep), space, hue)
+            }
           }
+          stops = GradientRamp.clipped(stops, 0.0, 1.0, space, hue)
           val ramp = ramp(stops, 0.0, 1.0, space, hue) ?: return solidLast()
           Conic(image.cx.toDouble(), image.cy.toDouble(), image.from.toDouble(), ramp.first, ramp.second)
         }
         is LayerImage.Image -> Empty
       }
+    }
+
+    /** Span-weighted premultiplied sRGB average over a normalized `[0, 1]` period ramp. */
+    private fun periodAverageArgb(positions: FloatArray, colors: IntArray): Int {
+      if (colors.isEmpty()) return 0
+      var sr = 0.0
+      var sg = 0.0
+      var sb = 0.0
+      var sa = 0.0
+      var total = 0.0
+      for (i in 1 until colors.size) {
+        val span = (positions[i] - positions[i - 1]).toDouble()
+        if (span <= 1e-9) continue
+        val c0 = colors[i - 1]
+        val c1 = colors[i]
+        val a0 = ((c0 ushr 24) and 0xFF) / 255.0
+        val a1 = ((c1 ushr 24) and 0xFF) / 255.0
+        sr += ((((c0 shr 16) and 0xFF) / 255.0) * a0 + (((c1 shr 16) and 0xFF) / 255.0) * a1) * 0.5 * span
+        sg += ((((c0 shr 8) and 0xFF) / 255.0) * a0 + (((c1 shr 8) and 0xFF) / 255.0) * a1) * 0.5 * span
+        sb += (((c0 and 0xFF) / 255.0) * a0 + ((c1 and 0xFF) / 255.0) * a1) * 0.5 * span
+        sa += (a0 + a1) * 0.5 * span
+        total += span
+      }
+      if (total <= 1e-9) return colors[0]
+      val a = (sa / total).coerceIn(0.0, 1.0)
+      fun u8(v: Double) = (v.coerceIn(0.0, 1.0) * 255.0).roundToInt()
+      if (a <= 1e-6) return 0
+      return (u8(a) shl 24) or (u8(sr / total / a) shl 16) or (u8(sg / total / a) shl 8) or u8(sb / total / a)
     }
 
     /**
