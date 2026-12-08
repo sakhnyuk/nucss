@@ -465,3 +465,142 @@ fn flex_scratch_pool_survives_deep_recursion_and_wide_containers() {
     destroy_all(&children);
     destroy_all(&[wide]);
 }
+
+// ============================================================================
+// Stage 4: Canonicalization of definite available_space.height
+// ============================================================================
+
+#[test]
+fn canonicalization_does_not_affect_wrapping_flex_column_with_max_height() {
+    load_sheet(
+        "
+        .outer { display: flex; flex-direction: row; align-items: flex-start; width: 200px; height: 60px; }
+        .wrap-col { display: flex; flex-direction: column; flex-wrap: wrap; max-height: 100px; }
+        .item { width: 30px; height: 40px; flex-shrink: 0; }
+        ",
+    );
+    let root = css_view("outer");
+    let col = css_view("wrap-col");
+    let a = css_view("item");
+    let b = css_view("item");
+    unsafe {
+        NLAppendChild(col, a);
+        NLAppendChild(col, b);
+        NLAppendChild(root, col);
+    }
+    solve_and_apply(root, 200.0, 60.0);
+    // Parent offers definite available height 60px (< max-height 100px): during ComputeSize,
+    // `wrap-col` wraps two 40px items into 2 columns -> width 60px (not 30px as under MaxContent!).
+    assert_eq!(frame_of(col), [0.0, 0.0, 60.0, 60.0]);
+    destroy_all(&[b, a, col, root]);
+}
+
+#[test]
+fn canonicalization_does_not_affect_flex_row_passing_available_height() {
+    load_sheet(
+        "
+        .outer { display: flex; flex-direction: row; align-items: flex-start; width: 300px; height: 50px; }
+        .row { display: flex; flex-direction: row; align-items: flex-start; }
+        .wrap-col { display: flex; flex-direction: column; flex-wrap: wrap; max-height: 100px; }
+        .item { width: 30px; height: 40px; flex-shrink: 0; }
+        ",
+    );
+    let root = css_view("outer");
+    let row = css_view("row");
+    let col = css_view("wrap-col");
+    let a = css_view("item");
+    let b = css_view("item");
+    unsafe {
+        NLAppendChild(col, a);
+        NLAppendChild(col, b);
+        NLAppendChild(row, col);
+        NLAppendChild(root, row);
+    }
+    solve_and_apply(root, 300.0, 50.0);
+    // `.row` receives `available_space.height = Definite(50)` with `known_dimensions.height = None`
+    // and passes it to its child `.wrap-col`, which wraps two 40px items into 2 columns (width 60).
+    // If `.row` were canonicalized to `MaxContent`, `.wrap-col` would stay 1 column (width 30).
+    assert_eq!(frame_of(row), [0.0, 0.0, 60.0, 50.0]);
+    destroy_all(&[b, a, col, row, root]);
+}
+
+#[test]
+fn canonicalization_preserves_flex_column_height_sizing_modes() {
+    load_sheet(
+        "
+        .parent { display: flex; flex-direction: row; align-items: flex-start; width: 400px; height: 100px; }
+        .c-fit { display: flex; flex-direction: column; height: fit-content; }
+        .c-pct { display: flex; flex-direction: column; height: 50%; }
+        .c-calc { display: flex; flex-direction: column; height: calc(50% + 10px); }
+        .c-calc-size { display: flex; flex-direction: column; height: calc-size(auto, size + 10px); }
+        .child { width: 30px; height: 24px; }
+        ",
+    );
+    let root = css_view("parent");
+    let c_fit = css_view("c-fit");
+    let c_pct = css_view("c-pct");
+    let c_calc = css_view("c-calc");
+    let c_cs = css_view("c-calc-size");
+    let ch1 = css_view("child");
+    let ch2 = css_view("child");
+    let ch3 = css_view("child");
+    let ch4 = css_view("child");
+    unsafe {
+        NLAppendChild(c_fit, ch1);
+        NLAppendChild(c_pct, ch2);
+        NLAppendChild(c_calc, ch3);
+        NLAppendChild(c_cs, ch4);
+        NLAppendChild(root, c_fit);
+        NLAppendChild(root, c_pct);
+        NLAppendChild(root, c_calc);
+        NLAppendChild(root, c_cs);
+    }
+    solve_and_apply(root, 400.0, 100.0);
+    assert_eq!(frame_of(c_fit), [0.0, 0.0, 30.0, 24.0]);
+    assert_eq!(frame_of(c_pct), [30.0, 0.0, 30.0, 50.0]);
+    assert_eq!(frame_of(c_calc), [60.0, 0.0, 30.0, 60.0]);
+    assert_eq!(frame_of(c_cs), [90.0, 0.0, 30.0, 34.0]);
+    destroy_all(&[ch4, ch3, ch2, ch1, c_cs, c_calc, c_pct, c_fit, root]);
+}
+
+#[test]
+fn canonicalization_preserves_block_flow_root_and_grid_auto_fill_rows() {
+    load_sheet(
+        "
+        .row { display: flex; flex-direction: row; align-items: flex-start; width: 300px; height: 120px; }
+        .blk { display: block; width: 80px; }
+        .fr { display: flow-root; width: 80px; }
+        .inner { width: 60px; height: 25px; margin: 5px 0; }
+        .grid { display: grid; grid-template-columns: 40px; grid-template-rows: repeat(auto-fill, 40px); height: 120px; }
+        .cell { width: 40px; height: 40px; }
+        ",
+    );
+    let root = css_view("row");
+    let blk = css_view("blk");
+    let i1 = css_view("inner");
+    let i2 = css_view("inner");
+    let fr = css_view("fr");
+    let i3 = css_view("inner");
+    let grid = css_view("grid");
+    let c1 = css_view("cell");
+    let c2 = css_view("cell");
+    unsafe {
+        NLAppendChild(blk, i1);
+        NLAppendChild(blk, i2);
+        NLAppendChild(fr, i3);
+        NLAppendChild(grid, c1);
+        NLAppendChild(grid, c2);
+        NLAppendChild(root, blk);
+        NLAppendChild(root, fr);
+        NLAppendChild(root, grid);
+    }
+    solve_and_apply(root, 300.0, 120.0);
+    // Block with two 25px children and 5px vertical margins (margins collapse to 5px between them;
+    // block is a flex item so it establishes an IFC -> margins don't collapse outside -> 5+25+5+25+5 = 65).
+    assert_eq!(frame_of(blk), [0.0, 0.0, 80.0, 65.0]);
+    assert_eq!(frame_of(fr), [80.0, 0.0, 80.0, 35.0]);
+    assert_eq!(frame_of(grid), [160.0, 0.0, 40.0, 120.0]);
+    assert_eq!(frame_of(c1), [0.0, 0.0, 40.0, 40.0]);
+    assert_eq!(frame_of(c2), [0.0, 40.0, 40.0, 40.0]);
+    destroy_all(&[c2, c1, grid, i3, fr, i2, i1, blk, root]);
+}

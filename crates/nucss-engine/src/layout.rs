@@ -261,12 +261,43 @@ impl Run {
             });
             return LayoutOutput::from_outer_size(size);
         }
+        let display = self.style(n).display;
+        let layout_children = self.node(n).layout_children();
+        let has_children = !layout_children.is_empty();
+        // In horizontal writing mode, an auto-height block/flow-root container or single-line CSS
+        // flex column does not depend on a definite available height (only `known_dimensions.height`
+        // and `parent_size.height` matter). Canonicalizing `Definite(H)` -> `MaxContent` before
+        // `cache_get` lets size runs under different available heights share one cache entry.
+        let mut cached_inputs = inputs;
+        if cached_inputs.known_dimensions.height.is_none()
+            && cached_inputs.available_space.height.is_definite()
+            && has_children
+            && self.node(n).follows_css()
+        {
+            let can_canonicalize = match display {
+                Display::Block | Display::FlowRoot => true,
+                Display::Flex => {
+                    let s = self.style(n);
+                    matches!(
+                        s.flex_direction,
+                        taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
+                    ) && s.flex_wrap == taffy::FlexWrap::NoWrap
+                        && (!node::any_non_css_attached()
+                            || layout_children.iter().all(|&c| {
+                                // SAFETY: `solve`'s contract: every child of a live node is live.
+                                unsafe { &*c }.follows_css()
+                            }))
+                }
+                _ => false,
+            };
+            if can_canonicalize {
+                cached_inputs.available_space.height = AvailableSpace::MaxContent;
+            }
+        }
         #[cfg(feature = "trace")]
         let mut ran = crate::trace::Answer::Cache;
-        let output = taffy::compute_cached_layout(self, n, inputs, |run, n, inputs| {
+        let output = taffy::compute_cached_layout(self, n, cached_inputs, |run, n, inputs| {
             let inputs = run.size_containment(n, inputs);
-            let display = run.style(n).display;
-            let has_children = !run.node(n).layout_children().is_empty();
             #[cfg(feature = "trace")]
             {
                 use crate::trace::Phase as P;
