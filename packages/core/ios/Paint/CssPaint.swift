@@ -97,13 +97,18 @@ enum CssPaint {
         }
     }
 
-    /// The label's CSS `text-align` keyword (`CssTextAlign`): `.some(nil)` when the CSS set it
-    /// and no longer does; `nil` when the CSS never set it.
-    static func textAlign(_ label: UILabel) -> UInt16?? {
+    /// The label's CSS `text-align` and `direction` state for `PaintBridge.syncTextAlign`.
+    static func textAlignState(_ label: UILabel) -> (align: UInt16?, alignTouched: Bool, direction: CssDirection?, directionTouched: Bool, syncedForDirection: Bool)? {
         MainActor.assumeIsolated {
-            guard let text = ViewPaint.existing(label)?.text, text.alignTouched else { return nil }
-            guard case .keyword(let k)? = text.align else { return .some(nil) }
-            return .some(k)
+            guard let text = ViewPaint.existing(label)?.text, text.alignTouched || text.directionTouched else { return nil }
+            let align: UInt16? = if case .keyword(let k)? = text.align { k } else { nil }
+            return (align, text.alignTouched, text.direction, text.directionTouched, text.syncedAlignForDirection)
+        }
+    }
+
+    static func setSyncedAlignForDirection(_ label: UILabel, _ on: Bool) {
+        MainActor.assumeIsolated {
+            ViewPaint.existing(label)?.text?.syncedAlignForDirection = on
         }
     }
 
@@ -171,6 +176,10 @@ extension CssPaint {
         private var platformAlpha: CGFloat?
         /// The view's own `overrideUserInterfaceStyle` before the first `color-scheme`.
         private var platformScheme: UIUserInterfaceStyle?
+        /// A text field's own `semanticContentAttribute` and `textAlignment` before the first CSS `direction`.
+        private var platformFieldDirection: (semantic: UISemanticContentAttribute, alignment: NSTextAlignment, touchedAlignment: Bool)?
+        /// Whether a scroll view's CSS `direction` is `rtl`.
+        private var scrollRtl = false
         private var observesTraits = false
         /// `object-fit` (`CssObjectFit`); the host applies it through its image view's own
         /// prop (`CssPaint.objectFit`). `nil`: not declared.
@@ -463,6 +472,24 @@ extension CssPaint {
                     if r.id == SID.overflow || r.id == SID.overflowY, text != nil, view is UILabel { textChanged = true }
                     continue
                 }
+                if r.id == SID.direction {
+                    if let label = view as? UILabel {
+                        let t = text ?? LabelText()
+                        text = t
+                        _ = t.set(r.id, r.value)
+                        textChanged = true
+                        metricsChanged = true
+                    } else if let field = view as? UITextField {
+                        applyFieldDirection(r.value, field: field)
+                    } else if let tv = view as? UITextView {
+                        applyTextViewDirection(r.value, textView: tv)
+                    } else if let scroll = view as? UIScrollView {
+                        let rtl = r.value == .keyword(CssDirection.rtl.rawValue)
+                        scrollRtl = rtl
+                        ScrollBox.syncDirection(scroll, rtl: rtl)
+                    }
+                    continue
+                }
                 if LabelText.styles.contains(r.id) || TextSpec.notDrawn[r.id] != nil {
                     // A text style on anything but a label has nothing to draw (the engine sends
                     // the styles a label inherits to the label itself).
@@ -564,6 +591,7 @@ extension CssPaint {
             if decorationOverlay != nil, let label = view as? UILabel { TextColor.refreshDecoration(label, paint: self) }
             if decorations != nil, let label = view as? UILabel { updateDecorations(label) }
             box?.boundsChanged(view)
+            if scrollRtl, let scroll = view as? UIScrollView { ScrollBox.resized(scroll) }
             if hidden { conceal(view) }
             // The matrix is about the view's center or its origin: both move with its size.
             if platformTransform != nil { applyTransform(view) }
@@ -735,6 +763,44 @@ extension CssPaint {
             }
             if platformScheme == nil { platformScheme = view.overrideUserInterfaceStyle }
             view.overrideUserInterfaceStyle = style
+        }
+
+        private func applyFieldDirection(_ value: StyleValue, field: UITextField) {
+            guard case .keyword(let k) = value, let dir = CssDirection(rawValue: k) else {
+                if let p = platformFieldDirection {
+                    field.semanticContentAttribute = p.semantic
+                    if p.touchedAlignment { field.textAlignment = p.alignment }
+                    platformFieldDirection = nil
+                }
+                return
+            }
+            if platformFieldDirection == nil {
+                platformFieldDirection = (field.semanticContentAttribute, field.textAlignment, field.textAlignment == .natural)
+            }
+            let rtl = dir == .rtl
+            field.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+            if platformFieldDirection?.touchedAlignment == true {
+                field.textAlignment = rtl ? .right : .left
+            }
+        }
+
+        private func applyTextViewDirection(_ value: StyleValue, textView: UITextView) {
+            guard case .keyword(let k) = value, let dir = CssDirection(rawValue: k) else {
+                if let p = platformFieldDirection {
+                    textView.semanticContentAttribute = p.semantic
+                    if p.touchedAlignment { textView.textAlignment = p.alignment }
+                    platformFieldDirection = nil
+                }
+                return
+            }
+            if platformFieldDirection == nil {
+                platformFieldDirection = (textView.semanticContentAttribute, textView.textAlignment, textView.textAlignment == .natural)
+            }
+            let rtl = dir == .rtl
+            textView.semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+            if platformFieldDirection?.touchedAlignment == true {
+                textView.textAlignment = rtl ? .right : .left
+            }
         }
 
         /// A painted view follows its traits by itself on iOS 17 and later.

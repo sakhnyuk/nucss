@@ -1,5 +1,7 @@
 package com.margelo.nitro.css
 
+import android.graphics.Path
+import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import android.widget.TextView
@@ -30,6 +32,8 @@ internal object TextHit {
   /** The label a touch went down on, while it is down. */
   private var active: TextView? = null
   private val location = IntArray(2)
+  private val hitPath = Path()
+  private val hitRect = RectF()
 
   /** After a label's paint: it takes touches when the engine's runs value says so. */
   fun sync(view: View, node: Long) {
@@ -90,7 +94,7 @@ internal object TextHit {
 
   /**
    * The character of the label's shown text drawn at a point of the label; -1 where no character is. From the
-   * label's own layout. Left-to-right text only (right-to-left comes with RTL).
+   * label's own layout, bidi-aware (works for LTR, RTL, and mixed bidirectional paragraphs).
    */
   fun character(label: TextView, x: Float, y: Float): Int {
     // A label whose text was just set (a restyle a moment ago: `:active`) has no layout until its next draw: the
@@ -102,10 +106,56 @@ internal object TextHit {
     if (ly < 0 || ly >= layout.height) return -1
     val line = layout.getLineForVertical(ly)
     if (lx < layout.getLineLeft(line) || lx > layout.getLineRight(line)) return -1
-    var at = layout.getOffsetForHorizontal(line, lx)
-    // `getOffsetForHorizontal` gives the nearest gap between characters: the character is the one left of it when
-    // the gap is right of the point.
-    if (at > layout.getLineStart(line) && layout.getPrimaryHorizontal(at) > lx) at -= 1
-    return at.coerceAtMost(layout.getLineVisibleEnd(line) - 1).coerceAtLeast(layout.getLineStart(line))
+    val lineStart = layout.getLineStart(line)
+    val lineEnd = layout.getLineVisibleEnd(line)
+    if (lineEnd <= lineStart) return -1
+    val text = layout.text
+
+    fun contains(index: Int): Boolean {
+      if (index < lineStart || index >= lineEnd) return false
+      var start = index
+      var end = index + 1
+      if (start > lineStart && Character.isLowSurrogate(text[start]) && Character.isHighSurrogate(text[start - 1])) {
+        start -= 1
+      }
+      if (end < lineEnd && Character.isHighSurrogate(text[start]) && Character.isLowSurrogate(text[end])) {
+        end += 1
+      }
+      hitPath.reset()
+      layout.getSelectionPath(start, end, hitPath)
+      hitPath.computeBounds(hitRect, true)
+      return !hitRect.isEmpty && lx >= hitRect.left && lx <= hitRect.right
+    }
+
+    // Fast path: probe the anchor from `getOffsetForHorizontal` and its logical/visual neighbors.
+    val anchor = layout.getOffsetForHorizontal(line, lx)
+    val leftOf = layout.getOffsetToLeftOf(anchor)
+    val rightOf = layout.getOffsetToRightOf(anchor)
+    val candidates = intArrayOf(anchor, anchor - 1, leftOf, leftOf - 1, rightOf, rightOf - 1)
+    for (c in candidates) {
+      if (contains(c)) return c
+    }
+
+    // Fallback for Arabic ligatures / complex bidi boundaries: scan the touched line for exact or nearest box.
+    var bestIndex = -1
+    var bestDist = Float.POSITIVE_INFINITY
+    var i = lineStart
+    while (i < lineEnd) {
+      val next =
+        if (i + 1 < lineEnd && Character.isHighSurrogate(text[i]) && Character.isLowSurrogate(text[i + 1])) i + 2 else i + 1
+      hitPath.reset()
+      layout.getSelectionPath(i, next, hitPath)
+      hitPath.computeBounds(hitRect, true)
+      if (!hitRect.isEmpty) {
+        if (lx >= hitRect.left && lx <= hitRect.right) return i
+        val dist = if (lx < hitRect.left) hitRect.left - lx else lx - hitRect.right
+        if (dist < bestDist) {
+          bestDist = dist
+          bestIndex = i
+        }
+      }
+      i = next
+    }
+    return if (bestIndex >= 0) bestIndex else anchor.coerceIn(lineStart, lineEnd - 1)
   }
 }

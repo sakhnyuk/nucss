@@ -182,7 +182,7 @@ export function flatten(root: CNode): FlatNode[] {
     n.id = id
     if (n.tag === 'input' && (n.children?.length ?? 0) > 0) throw new Error('an input has no children')
     for (const a of Object.keys(n.attrs ?? {})) {
-      if (!/^(data|aria)-/.test(a) || a === 'data-id' || a === 'data-scroll') throw new Error(`attribute ${a}: only data-* / aria-*, not data-id / data-scroll`)
+      if (!/^((data|aria)-|dir$|role$)/.test(a) || a === 'data-id' || a === 'data-scroll') throw new Error(`attribute ${a}: only data-* / aria-* / dir / role, not data-id / data-scroll`)
     }
     out.push({
       id,

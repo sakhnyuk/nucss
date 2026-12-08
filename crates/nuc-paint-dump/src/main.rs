@@ -163,6 +163,7 @@ fn keyword(prop: StyleProp, code: u16) -> Option<&'static str> {
         StyleProp::ObjectFit => s::ObjectFit::from_code(code).name(),
         StyleProp::TextOverflow => s::TextOverflow::from_code(code).name(),
         StyleProp::Visibility => s::Visibility::from_code(code).name(),
+        StyleProp::Direction => s::Direction::from_code(code).name(),
         _ => None,
     }
 }

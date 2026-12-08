@@ -127,6 +127,8 @@ pub(crate) struct Engine {
     inline_vars: HashMap<usize, Vec<CustomDecl>, FxBuild>,
     /// Per-node custom property watchers (`nuc_node_watch_value`).
     pub(crate) watchers: crate::values::NodeWatchers,
+    /// Number of live nodes with a `dir` attribute; 0 skips tree walks for `:dir()`.
+    dir_nodes: usize,
 }
 
 impl Engine {
@@ -178,6 +180,7 @@ impl Engine {
             runs: crate::runs::Texts::default(),
             inline_vars: HashMap::default(),
             watchers: crate::values::NodeWatchers::default(),
+            dir_nodes: 0,
         }
     }
 
@@ -862,6 +865,8 @@ pub(crate) unsafe fn forget(n: *mut Node) {
     let watched = bits & node::CssNode::WATCHED_VARS != 0;
     let track_queued = bits & node::CssNode::TRACK_QUEUED != 0;
     // SAFETY: the caller's contract.
+    let had_dir = unsafe { node::at(n) }.css.has_dir_attr();
+    // SAFETY: the caller's contract.
     unsafe { node::at(n) }.css.forget_flags();
     // SAFETY: the caller's contract.
     let calcs = std::mem::take(&mut unsafe { node::at(n) }.css.calcs);
@@ -885,6 +890,9 @@ pub(crate) unsafe fn forget(n: *mut Node) {
         }
         if watched {
             e.watchers.forget(n);
+        }
+        if had_dir {
+            e.dir_nodes = e.dir_nodes.saturating_sub(1);
         }
         // Nearly always empty: a destroyed node pays nothing for them.
         if !e.stack_dirty.is_empty() {
@@ -915,21 +923,25 @@ struct Tree<'a> {
     /// The document root, the parent of every tree's root (`DOC`, read once per tree: matching
     /// asks for parents far more often than a tree is made).
     doc: *mut Node,
+    /// Whether any live node currently has a `dir` attribute.
+    has_dir: bool,
 }
 
 impl<'a> Tree<'a> {
-    fn new(siblings: &'a Siblings<*mut Node>) -> Self {
+    fn new(siblings: &'a Siblings<*mut Node>, has_dir: bool) -> Self {
         Tree {
             siblings,
             doc: DOC.with(std::cell::Cell::get),
+            has_dir,
         }
     }
 
     /// With the engine at hand: its document root (`Engine::doc_root`), no thread-local read.
-    fn with(siblings: &'a Siblings<*mut Node>, doc: Option<usize>) -> Self {
+    fn with(siblings: &'a Siblings<*mut Node>, doc: Option<usize>, has_dir: bool) -> Self {
         Tree {
             siblings,
             doc: doc.map_or(std::ptr::null_mut(), |d| d as *mut Node),
+            has_dir,
         }
     }
 }
@@ -1002,6 +1014,34 @@ impl MatchTree for Tree<'_> {
         let css = &unsafe { &*n }.css;
         node_attribute(css, name)
     }
+
+    fn is_rtl(&self, mut n: *mut Node) -> bool {
+        if !self.has_dir {
+            return false;
+        }
+        loop {
+            // SAFETY: the restyle pass's contract: live nodes, no other references.
+            if let Some(d) = unsafe { &*n }.css.dir_hint() {
+                return d == css_schema::Direction::Rtl;
+            }
+            match self.parent(n) {
+                Some(p) => n = p,
+                None => return false,
+            }
+        }
+    }
+}
+
+/// Adjusts the count of live nodes carrying a `dir` attribute (`added`: +1, else -1).
+pub(crate) fn dir_attr_count(added: bool) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if added {
+            e.dir_nodes += 1;
+        } else {
+            e.dir_nodes = e.dir_nodes.saturating_sub(1);
+        }
+    });
 }
 
 /// The node's props as flags (`nuc_node_set_flags`).
@@ -1013,6 +1053,8 @@ pub(crate) mod flag {
     /// A read-only text field (`readOnly`, `editable={false}`).
     pub(crate) const READ_ONLY: u8 = 4;
     pub(crate) const INERT: u8 = 8;
+    /// Resolved `dir="auto"` directionality for a `<Text>` or `<TextInput>` (`1` = RTL, `0` = LTR).
+    pub(crate) const AUTO_RTL: u8 = 16;
 }
 
 /// Every state bit node `css` is in: its host's, and those the engine evaluates.
@@ -1161,7 +1203,7 @@ unsafe fn invalidate(n: *mut Node, change: Change<'_>) {
         };
         for entry in entries {
             // SAFETY: the caller's contract; marking doesn't touch the engine's state.
-            unsafe { apply_entry(n, entry, &mut done, &e.siblings) };
+            unsafe { apply_entry(n, entry, &mut done, &e.siblings, e.dir_nodes > 0) };
         }
     });
 }
@@ -1192,6 +1234,7 @@ unsafe fn apply_entry<'a>(
     entry: &'a css_match::Entry,
     done: &mut Vec<(css_match::Reach, &'a css_match::Req)>,
     siblings: &Siblings<*mut Node>,
+    has_dir: bool,
 ) {
     // SAFETY: the caller's contract.
     unsafe {
@@ -1203,7 +1246,7 @@ unsafe fn apply_entry<'a>(
             css_match::Reach::Own => mark(n, false),
             css_match::Reach::Subtree => mark_below(n, &entry.subject),
             css_match::Reach::Siblings { next, subtree } => {
-                let tree = Tree::new(siblings);
+                let tree = Tree::new(siblings, has_dir);
                 let Some(p) = tree.parent(n) else { return };
                 let kids = tree.children(p);
                 let Some(i) = kids.iter().position(|k| *k == n) else { return };
@@ -1360,6 +1403,7 @@ pub(crate) unsafe fn classes_changed(n: *mut Node) {
 ///
 /// As [`classes_changed`].
 pub(crate) unsafe fn attribute_changed(n: *mut Node, name: &str) {
+    let is_dir = name == "dir";
     let local = ENGINE.with(|e| {
         e.borrow()
             .sheet
@@ -1368,7 +1412,7 @@ pub(crate) unsafe fn attribute_changed(n: *mut Node, name: &str) {
     });
     // SAFETY: the caller's contract.
     unsafe {
-        mark(n, false);
+        mark(n, is_dir);
         if local {
             return;
         }
@@ -1399,6 +1443,13 @@ pub(crate) unsafe fn flags_changed(n: *mut Node, old: u8) {
         for (bit, name) in [(flag::DISABLED, "disabled"), (flag::READ_ONLY, "readonly"), (flag::INERT, "inert")] {
             if (old ^ now) & (bit | flag::CONTROL) != 0 {
                 attribute_changed(n, name);
+            }
+        }
+        if (old ^ now) & flag::AUTO_RTL != 0 {
+            if is_document_root(n) {
+                document_changed();
+            } else {
+                attribute_changed(n, "dir");
             }
         }
     }
@@ -1445,6 +1496,12 @@ struct Reads {
     /// A rule declares `color-scheme`: only then can a node's used scheme differ from the
     /// preference, and its declarations are looked through for it.
     color_scheme: bool,
+    /// A rule declares `direction`: only then can a node's direction differ from its parent's
+    /// without a `dir` attribute.
+    direction: bool,
+    /// A rule declares a direction-dependent flow-relative property (or names one in
+    /// `transition-property`): only then are declarations canonicalized before rollback/resolve.
+    logical: bool,
 }
 
 /// Which `@container` conditions of a stylesheet have a `style()` query, by index.
@@ -1477,6 +1534,17 @@ impl Reads {
                 d.known()
                     .is_some_and(|d| d.prop() == css_schema::StyleProp::ColorScheme)
             })
+        });
+        r.direction = sheet.rules.iter().any(|rule| {
+            rule.decls.iter().any(|d| {
+                d.known()
+                    .is_some_and(|d| d.prop() == css_schema::StyleProp::Direction)
+            })
+        });
+        r.logical = sheet.rules.iter().any(|rule| {
+            rule.decls
+                .iter()
+                .any(|d| d.known().is_some_and(Decl::has_logical))
         });
         r.rolls_back = sheet.rules.iter().any(|rule| {
             let rolls = |k: Option<css_schema::CssWide>| {
@@ -2036,7 +2104,7 @@ unsafe fn readers_changed(e: &mut Engine, n: *mut Node) -> bool {
         if readers.is_empty() {
             return false;
         }
-        let tree = Tree::with(&e.siblings, e.doc_root);
+        let tree = Tree::with(&e.siblings, e.doc_root, e.dir_nodes > 0);
         css_match::Matcher::new(&tree).reader_bits_into(sheet.stylesheet(), readers, n, &mut bits);
         // SAFETY: the caller's contract.
         let node = unsafe { node::at(n) };
@@ -2050,7 +2118,7 @@ unsafe fn readers_changed(e: &mut Engine, n: *mut Node) -> bool {
     if !changed {
         return false;
     }
-    let tree = Tree::with(&e.siblings, e.doc_root);
+    let tree = Tree::with(&e.siblings, e.doc_root, e.dir_nodes > 0);
     // Its later siblings (`.a:has(.b) ~ .x`), through a scroll view's anonymous content as
     // selectors see it; they are walked after `n`, so the flags are enough.
     let parent = tree.parent(n);
@@ -2176,7 +2244,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let Some(sheet) = e.sheet.as_ref() else {
         return false;
     };
-    let tree = Tree::with(&e.siblings, e.doc_root);
+    let tree = Tree::with(&e.siblings, e.doc_root, e.dir_nodes > 0);
     // `rem`: the document root's font size, except in the document root's own values (its
     // `font-size: 2rem` is twice the initial one).
     let rf = if e.doc_root == Some(n as usize) { e.rf() } else { e.rem() };
@@ -2228,7 +2296,12 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // styles: a list of a thousand alike cards is styled once. So does a node CSS doesn't reach
     // (no rule, no class), whatever its props: its cascade is its parent's context alone (its
     // `layout` prop stays its style; its inline paint is left out in `take_style`).
-    let unreached = applying_empty && !css_box;
+    let dir_hint = node.css.dir_hint();
+    let parent_dir = parent.paint.direction();
+    let unreached = applying_empty
+        && !css_box
+        && dir_hint.is_none()
+        && parent_dir == css_schema::Direction::Ltr;
     // The declarations of the key frames that show now, which a style in flight can't hold
     // (`motion_layout`): such a node's cascade is its own.
     let overrides: Vec<Decl> = node
@@ -2265,6 +2338,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         element: node.css.element,
         css_box,
         measured: node.measure.is_some(),
+        dir_hint,
         rules: match whole_id {
             Some(id) => ShareRules::Whole(id),
             None => ShareRules::Part(std::mem::take(&mut e.cascade_scratch.applying)),
@@ -2334,7 +2408,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // Where each declaration comes from, for `revert` and `revert-layer`: the user agent's, or
     // an author's layer in layer order. Kept only when the stylesheet has one of them.
     let rolls_back = e.reads.rolls_back;
-    let group = |i: u32| -> css_vars::Group { 1 + u64::from(sheet.cascade_key(i).0) };
+    let group = |i: u32| -> css_vars::Group { 2 + u64::from(sheet.cascade_key(i).0) };
     // Custom properties cascade as every property: the normal ones, inline ones, then the important ones.
     let inline_customs: &[CustomDecl] = if has_inline_vars {
         e.inline_vars.get(&(n as usize)).map_or(&[], Vec::as_slice)
@@ -2403,6 +2477,12 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     if rolls_back {
         scratch.groups.resize(ua.len(), css_vars::USER_AGENT);
     }
+    if let Some(d) = dir_hint {
+        scratch.decls.push(Decl::Direction(d));
+        if rolls_back {
+            scratch.groups.push(css_vars::PRESENTATIONAL);
+        }
+    }
     let rule_decls = |list: &[u32], decls: &mut Vec<Decl>, groups: &mut Vec<css_vars::Group>| {
         for i in list {
             let known = rules[*i as usize].decls.iter().filter_map(|d| d.known());
@@ -2441,6 +2521,64 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     });
     motion_decls(metrics, &mut scratch.decls, &mut scratch.groups);
     rule_decls(&scratch.important, &mut scratch.decls, &mut scratch.groups);
+    let registered = &sheet.stylesheet().properties;
+    let prefers = e.media.dark;
+    let parent_dark = if e.reads.color_scheme {
+        css_paint::used_dark(&[], &parent.paint, prefers)
+    } else {
+        prefers
+    };
+    // Phase 1 of the cascade: compute `direction` before resolving flow-relative logical
+    // properties so logical and physical declarations compete by normal cascade order
+    // (CSS Logical Properties 1 §1.1).
+    let computed_dir = if !e.reads.direction && dir_hint.is_none() {
+        parent_dir
+    } else {
+        let mut dir_decls: Vec<Decl> = Vec::new();
+        let mut dir_groups: Vec<css_vars::Group> = Vec::new();
+        for (idx, d) in scratch.decls.iter().enumerate() {
+            if d.prop() == css_schema::StyleProp::Direction {
+                dir_decls.push(d.clone());
+                if rolls_back {
+                    dir_groups.push(scratch.groups[idx]);
+                }
+            }
+        }
+        let dir_rolled = if rolls_back {
+            css_vars::rollback(&dir_decls, &dir_groups)
+        } else {
+            std::borrow::Cow::Borrowed(dir_decls.as_slice())
+        };
+        match dir_rolled.last() {
+            None => parent_dir,
+            Some(Decl::Direction(d)) if d.is_known() => *d,
+            Some(Decl::Wide(_, css_schema::CssWide::Initial)) => css_schema::Direction::Ltr,
+            Some(d @ Decl::Pending { .. }) => {
+                let tmp_vars =
+                    css_vars::compute(Some(&parent.vars), customs_slice, registered, parent_dark);
+                let own = css_vars::resolve(std::slice::from_ref(d), &tmp_vars, parent_dark);
+                match own.decls.last() {
+                    Some(Decl::Direction(d)) if d.is_known() => *d,
+                    Some(Decl::Wide(_, css_schema::CssWide::Initial)) => {
+                        css_schema::Direction::Ltr
+                    }
+                    _ => parent_dir,
+                }
+            }
+            _ => parent_dir,
+        }
+    };
+    let rtl = computed_dir == css_schema::Direction::Rtl;
+    // Phase 2: canonicalize flow-relative inline longhands to their physical `Left`/`Right`
+    // counterparts in-place before rollback and `var()` resolution.
+    if e.reads.logical {
+        for d in &mut scratch.decls {
+            if d.has_logical() {
+                let prev = std::mem::replace(d, Decl::Order(0));
+                *d = prev.resolve_logical(rtl);
+            }
+        }
+    }
     let rolled = if rolls_back {
         css_vars::rollback(&scratch.decls, &scratch.groups)
     } else {
@@ -2451,8 +2589,6 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // properties and its values: its own `color-scheme`, else its parent's, under the
     // preference. A `color-scheme` read from a custom property is substituted first with the
     // parent's scheme (`color-scheme` is computed before the colors that depend on it).
-    let registered = &sheet.stylesheet().properties;
-    let prefers = e.media.dark;
     // No rule declares `color-scheme`: every node is in the preference (the root's `light dark`).
     let declared_scheme = if e.reads.color_scheme {
         rolled
@@ -2461,11 +2597,6 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             .find(|d| d.prop() == css_schema::StyleProp::ColorScheme)
     } else {
         None
-    };
-    let parent_dark = if e.reads.color_scheme {
-        css_paint::used_dark(&[], &parent.paint, prefers)
-    } else {
-        prefers
     };
     let dark = match declared_scheme {
         Some(d @ Decl::Pending { .. }) => {
@@ -2477,7 +2608,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         None => parent_dark,
     };
     let vars = css_vars::compute(Some(&parent.vars), customs_slice, registered, dark);
-    let resolved = css_vars::resolve(&rolled, &vars, dark);
+    let resolved = css_vars::resolve_with_dir(&rolled, &vars, dark, rtl);
     crate::trace::lap!(t => crate::trace::Phase::Values);
     // `css-vars` leaves two CSS-wide keywords to the caller: `inherit` on a property that
     // doesn't inherit (the parent's computed value, below) and `initial` on one that does (its
@@ -2545,7 +2676,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 .cloned()
                 .collect();
             vars = computed_vars;
-            resolved = css_vars::resolve(&rolled, &vars, dark);
+            resolved = css_vars::resolve_with_dir(&rolled, &vars, dark, rtl);
             if !pass1_font.is_empty()
                 || resolved
                     .decls
@@ -2578,19 +2709,22 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         .important
         .iter()
         .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
-        .filter_map(|d| crate::style::important_bit(d.prop()))
+        .filter_map(|d| crate::style::important_bit(d.prop().to_physical(rtl)))
         .fold(0u64, |m, b| m | (1u64 << b));
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
-    let (computed, facts) = if applying.is_empty() && !css_box {
-        // Nothing of CSS reaches the node: its `layout` prop style stays as it is.
+    let (computed, facts) = if applying.is_empty() && !css_box && !rtl {
+        // Nothing of CSS or RTL reaches the node: its `layout` prop style stays as it is.
         (None, css_values::facts(&scratch.plain))
     } else {
-        let base = if css_box {
+        let mut base = if css_box {
             css_values::css_initial()
         } else {
             nitro_default()
         };
+        if rtl {
+            base.direction = taffy::Direction::Rtl;
+        }
         let (mut style, facts) =
             css_values::layout_facts(base, &scratch.plain, &lens, &mut e.calcs).into_parts();
         // The parent element: a scroll view's anonymous content is not one.
@@ -2736,11 +2870,15 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             // What its layout style starts from, as above: a key frame's layout values are
             // computed as its own are.
             let frame_base = computed.as_ref().map(|_| {
-                if css_box {
+                let mut base = if css_box {
                     css_values::css_initial()
                 } else {
                     nitro_default()
+                };
+                if rtl {
+                    base.direction = taffy::Direction::Rtl;
                 }
+                base
             });
             Some(Rc::new(crate::motion::Keyframes::resolve(
                 sheet.stylesheet(),
@@ -2756,6 +2894,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 frame_base.as_ref(),
                 &mut e.calcs,
                 paint_inherited.interpolates_keywords(),
+                rtl,
             )))
         }
         _ => None,
@@ -2769,12 +2908,19 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         Some(Rc::new(match &without_metrics {
             None => crate::motion_metrics::of(&paint_inherited),
             Some((d, g)) => {
-                let d = if rolls_back {
-                    css_vars::rollback(d, g)
+                let d_canon: Vec<Decl>;
+                let d_slice: &[Decl] = if e.reads.logical {
+                    d_canon = d.iter().cloned().map(|x| x.resolve_logical(rtl)).collect();
+                    &d_canon
                 } else {
-                    std::borrow::Cow::Borrowed(d.as_slice())
+                    d.as_slice()
                 };
-                let plain = css_vars::resolve(&d, &vars, dark);
+                let d = if rolls_back {
+                    css_vars::rollback(d_slice, g)
+                } else {
+                    std::borrow::Cow::Borrowed(d_slice)
+                };
+                let plain = css_vars::resolve_with_dir(&d, &vars, dark, rtl);
                 let sized: Vec<Decl> = plain
                     .decls
                     .iter()
@@ -2825,14 +2971,18 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         let decls: Vec<Decl> = ua
             .iter()
             .cloned()
+            .chain(dir_hint.map(Decl::Direction))
             .chain(
                 normal
                     .chain(important)
                     .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
                     .cloned(),
             )
+            .map(|d| if e.reads.logical { d.resolve_logical(rtl) } else { d })
             .collect();
-        let decls = css_vars::resolve(&decls, &vars, dark).decls.into_owned();
+        let decls = css_vars::resolve_with_dir(&decls, &vars, dark, rtl)
+            .decls
+            .into_owned();
         let (list, _) = css_paint::compute(kind, &decls, &parent.paint, &paint_env);
         // The layout properties the starting rules declare, each as the node's layout style
         // would have it with them: what its layout transitions start from. A layout style is
@@ -2844,7 +2994,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 .filter(|i| starts(i))
                 .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
             {
-                let p = d.prop();
+                let p = d.prop().to_physical(rtl);
                 if css_motion::interp::is_layout(p) && !layout_props.contains(&p) {
                     layout_props.push(p);
                 }
@@ -2853,11 +3003,14 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         let layout: PaintList = if layout_props.is_empty() {
             Vec::new()
         } else {
-            let base = if css_box {
+            let mut base = if css_box {
                 css_values::css_initial()
             } else {
                 nitro_default()
             };
+            if rtl {
+                base.direction = taffy::Direction::Rtl;
+            }
             let plain: Vec<Decl> = decls
                 .iter()
                 .filter(|d| !matches!(d, Decl::Wide(..)))
@@ -3005,6 +3158,7 @@ struct ShareKey {
     element: Option<css_schema::ComponentId>,
     css_box: bool,
     measured: bool,
+    dir_hint: Option<css_schema::Direction>,
     rules: ShareRules,
 }
 

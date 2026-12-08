@@ -229,4 +229,22 @@ class WireValuesTests {
     }
     assertTrue(found)
   }
+
+  @Test
+  fun directionRecordRoundTrips() {
+    val w = Bytes()
+    w.record(SID.DIRECTION, StyleValue.Keyword(CssDirection.RTL.code))
+    w.record(SID.DIRECTION, StyleValue.Keyword(CssDirection.LTR.code))
+    w.record(SID.DIRECTION, StyleValue.Null)
+    val out = read(w.b)
+    assertNull(out.error)
+    assertEquals(
+      listOf(
+        StyleRecord(196, StyleValue.Keyword(1)),
+        StyleRecord(196, StyleValue.Keyword(0)),
+        StyleRecord(196, StyleValue.Null),
+      ),
+      out.records,
+    )
+  }
 }

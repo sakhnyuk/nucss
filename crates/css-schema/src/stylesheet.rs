@@ -643,6 +643,7 @@ impl StylePart {
     /// the builder's gate and the core read.
     pub const fn takes(self, p: crate::StyleProp) -> bool {
         use crate::StyleProp as S;
+        let p = p.to_physical(false);
         match self {
             StylePart::Placeholder => matches!(
                 p,

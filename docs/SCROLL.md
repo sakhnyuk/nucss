@@ -79,7 +79,11 @@ A `ScrollView` takes the box properties any view takes: background, border, radi
 mask. They stay in place while the content scrolls, also during a bounce and under a navigation bar.
 
 A border is outside what scrolls: the content starts at the padding box and never covers the border. The scroll view
-clips its content at its edge.
+clips its content at its edge. Under `dir="rtl"` or `direction: rtl`, a horizontal `ScrollView` starts scrolled to its
+right edge so its first child is visible on the right and pans left toward the remaining children. While the scroll
+position remains at the start (right) edge, adding or growing content re-anchors the offset to the new right edge; once
+scrolled away from the start edge, dynamically inserting content keeps the current pixel offset from the left edge
+rather than scroll-anchoring.
 
 ## A long row or column: NitroUI's `List`
 

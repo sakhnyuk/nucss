@@ -152,6 +152,11 @@ pub struct Inherited {
     pub(crate) text: Option<Arc<TextInherited>>,
     /// The computed `color-scheme`: the schemes the subtree allows.
     pub(crate) scheme: schema::SchemeAllow,
+    /// The computed `direction`: `ltr` or `rtl`. Inherited.
+    pub(crate) direction: schema::Direction,
+    /// Whether `direction` was explicitly declared on this node or an ancestor (so `direction: ltr`
+    /// is emitted on the paint wire too, while default LTR apps emit zero `Direction` records).
+    pub(crate) direction_explicit: bool,
     /// `interpolate-size: allow-keywords` (CSS Values 5): a size keyword interpolates with a
     /// length in the node's transitions and animations. Not visual: carried here because it
     /// inherits, as the visual properties do.
@@ -269,6 +274,8 @@ impl Inherited {
             accent_color: StyleValue::Null,
             text: None,
             scheme: schema::SchemeAllow::LightDark,
+            direction: schema::Direction::Ltr,
+            direction_explicit: false,
             interpolate_keywords: false,
             text_shadow: None,
             behaviour: [0; 4],
@@ -987,7 +994,7 @@ const BORDER_STYLES: [StyleProp; 4] = [
 ];
 
 /// Dense index size covering all known [`StyleProp`] codes (`0..=195`, up to [`StyleProp::Runs`]).
-const VALUE_SLOTS: usize = 196;
+const VALUE_SLOTS: usize = 224;
 
 /// Computed visual values indexed by [`StyleProp::code`]: `at[code]` holds `position + 1` in
 /// `list`, or `0` when absent. Codes `>= VALUE_SLOTS` (only `Unknown`) fall back to a linear scan.
@@ -1172,6 +1179,11 @@ impl Inherited {
     pub fn interpolates_keywords(&self) -> bool {
         self.interpolate_keywords
     }
+
+    /// The computed `direction` (`ltr` or `rtl`) inherited by descendants.
+    pub fn direction(&self) -> schema::Direction {
+        self.direction
+    }
 }
 
 /// A node's computed `color-scheme`: its last declaration, else its parent's (`initial` is
@@ -1292,8 +1304,9 @@ pub(crate) fn compute_visual(
         Option<&[schema::filter::FilterFn]>,
     ) = (None, None);
     let mut isolated = false;
-    // `color-scheme` and `interpolate-size`, both inherited, in one pass over the declarations.
-    let (mut scheme, mut interpolate_keywords) = (None, None);
+    // `color-scheme`, `direction` and `interpolate-size`, all inherited, in one pass over the declarations.
+    let (mut scheme, mut direction, mut direction_set, mut interpolate_keywords) =
+        (None, None, false, None);
     for d in decls.iter().rev() {
         match d {
             Decl::ColorScheme(_) | Decl::Wide(StyleProp::ColorScheme, _) => {
@@ -1304,6 +1317,27 @@ pub(crate) fn compute_visual(
                 ..
             } => {
                 scheme.get_or_insert(parent.scheme);
+            }
+            Decl::Direction(dir) if dir.is_known() => {
+                if direction.is_none() {
+                    direction = Some(*dir);
+                    direction_set = true;
+                }
+            }
+            Decl::Wide(StyleProp::Direction, w) => {
+                if direction.is_none() {
+                    direction = Some(match w {
+                        schema::CssWide::Initial => schema::Direction::Ltr,
+                        _ => parent.direction,
+                    });
+                    direction_set = matches!(w, schema::CssWide::Initial);
+                }
+            }
+            Decl::Pending {
+                prop: StyleProp::Direction,
+                ..
+            } => {
+                direction.get_or_insert(parent.direction);
             }
             Decl::InterpolateSize(k) => {
                 interpolate_keywords.get_or_insert(*k);
@@ -1316,17 +1350,20 @@ pub(crate) fn compute_visual(
             }
             _ => {}
         }
-        if scheme.is_some() && interpolate_keywords.is_some() {
+        if scheme.is_some() && direction.is_some() && interpolate_keywords.is_some() {
             break;
         }
     }
     let scheme = scheme.unwrap_or(parent.scheme);
+    let direction = direction.unwrap_or(parent.direction);
+    let direction_explicit = direction_set || parent.direction_explicit;
     let interpolate_keywords = interpolate_keywords.unwrap_or(parent.interpolate_keywords);
     for d in decls {
         // The declarations that aren't plain values, in one match: the
         // background's longhands, `text-shadow`, `clip-path`, and whether a border or an
         // outline is declared.
         match d {
+            Decl::Direction(_) => continue,
             Decl::Visibility(k) => {
                 // `collapse` is `hidden`: there are no tables here.
                 behaviour[0] = Some(match k {
@@ -1414,6 +1451,7 @@ pub(crate) fn compute_visual(
             | Decl::OutlineColor(_)
             | Decl::OutlineOffset(_) => outlined = true,
             Decl::Wide(p, kw) => match p {
+                StyleProp::Direction => continue,
                 StyleProp::UserSelect => {
                     user_select = None;
                     continue;
@@ -1775,6 +1813,8 @@ pub(crate) fn compute_visual(
     let inherited = Inherited {
         text,
         scheme,
+        direction,
+        direction_explicit,
         interpolate_keywords,
         color: own_color,
         font_size: computed
@@ -1849,6 +1889,13 @@ pub(crate) fn compute_visual(
         .is_ok()
     {
         with_scheme(&mut out, parent, &inherited);
+    }
+    if direction_explicit
+        && accepted
+            .binary_search_by_key(&StyleProp::Direction.code(), |p| p.code())
+            .is_ok()
+    {
+        out.push((StyleProp::Direction, StyleValue::Keyword(direction.code())));
     }
     (out, inherited)
 }

@@ -95,6 +95,12 @@ extension CssPaint {
         static let placeholder: UInt16 = 194
         /// The engine's: a text's styled runs (nested texts), a `runs` value.
         static let runs: UInt16 = 195
+        /// Writing direction (`direction: ltr | rtl`).
+        static let direction: UInt16 = 196
+    }
+
+    enum CssDirection: UInt16 {
+        case ltr = 0, rtl = 1
     }
 
     enum CssLineStyle: UInt16 {

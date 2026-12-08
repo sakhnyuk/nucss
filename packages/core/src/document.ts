@@ -52,7 +52,13 @@ export interface DocumentElement {
   readonly style: DocumentStyle
   /** The classes, space separated; setting it replaces them all. */
   className: string
-  /** Sets a `data-*`, `aria-*`, or `role` attribute (other names are ignored, as on our components). */
+  /**
+   * Document writing direction (`"ltr"`, `"rtl"`, `"auto"`, or `""`), reflecting the `dir` content attribute
+   * per HTML DOM: setting assigns the `dir` attribute as given; reading returns the lowercased valid keyword
+   * (`"ltr"`, `"rtl"`, or `"auto"`) or `""` when absent or invalid.
+   */
+  dir: string
+  /** Sets a `data-*`, `aria-*`, `role`, or `dir` attribute (other names are ignored, as on our components). */
   setAttribute(name: string, value: string): void
   /** The attribute's value, or `null`. */
   getAttribute(name: string): string | null
@@ -83,7 +89,7 @@ function tokens(names: string[]): string[] {
   return names
 }
 
-const isAttribute = (name: string): boolean => /^(?:(?:data|aria)-|role$)/i.test(name)
+const isAttribute = (name: string): boolean => /^(?:(?:data|aria)-|role$|dir$)/i.test(name)
 
 const classList: DocumentClassList = {
   add: (...names) => setClasses([...classes, ...tokens(names)]),
@@ -146,6 +152,13 @@ export const documentElement: DocumentElement = {
   },
   set className(value: string) {
     setClasses(value.split(/\s+/))
+  },
+  get dir() {
+    const raw = attributes.get('dir')?.toLowerCase()
+    return raw === 'ltr' || raw === 'rtl' || raw === 'auto' ? raw : ''
+  },
+  set dir(value: string) {
+    documentElement.setAttribute('dir', value)
   },
   setAttribute(name, value) {
     const key = name.toLowerCase()

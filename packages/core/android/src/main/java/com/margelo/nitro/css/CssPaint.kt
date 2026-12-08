@@ -10,6 +10,7 @@ import com.margelo.nitro.css.motion.MotionSchedule
 import com.margelo.nitro.css.motion.ViewMotion
 import com.margelo.nitro.css.motion.Wake
 import com.margelo.nitro.css.motion.readMotion
+import com.margelo.nitro.css.paint.CssDirection
 import com.margelo.nitro.css.paint.PaintReport
 import com.margelo.nitro.css.paint.SID
 import com.margelo.nitro.css.view.CssHitTarget
@@ -172,6 +173,8 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     private set
   var objectFitTouched = false
     private set
+  /** Whether a scroll view's CSS `direction` is `rtl`. */
+  private var scrollRtl = false
 
   /**
    * The inline values of a view of ours (`HybridCssView`): its `style` prop's gradient and shadows, drawn by this
@@ -212,6 +215,18 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
         b.apply(r.id, r.value, view)
         // A label's `text-overflow` follows its `overflow`.
         if ((r.id == SID.OVERFLOW || r.id == SID.OVERFLOW_Y) && text != null && view is TextView) textChanged = true
+        continue
+      }
+      if (r.id == SID.DIRECTION) {
+        if (view is TextView) {
+          val t = text ?: LabelText().also { text = it }
+          t.set(r.id, r.value)
+          textChanged = true
+        } else if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
+          val rtl = (r.value as? StyleValue.Keyword)?.code == CssDirection.RTL.code
+          scrollRtl = rtl
+          ScrollBox.syncDirection(view, rtl)
+        }
         continue
       }
       if (r.id in LabelText.styles) {
@@ -324,6 +339,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
 
   fun resized(view: View) {
     box?.boundsChanged(view)
+    if (scrollRtl) ScrollBox.resized(view)
     (view as? TextView)?.let { text?.resized(it) }
     if (hidden) conceal(view)
     if (platformMatrix || viewProperties) applyTransform(view)

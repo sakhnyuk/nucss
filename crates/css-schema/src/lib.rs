@@ -52,7 +52,7 @@ pub use style::{
     TransitionTarget, VAlign, WordBreak,
 };
 pub use style_codes::{
-    BackfaceVisibility, BlendMode, ColorSpace, Cursor, FontKerning, FontOpticalSizing,
+    BackfaceVisibility, BlendMode, ColorSpace, Cursor, Direction, FontKerning, FontOpticalSizing,
     FontVariantCaps, FontVariantLigatures, FontVariantNumeric, FontVariantPosition, HueMethod,
     LineStyle, Material, ObjectFit, OverscrollBehavior, PointerEvents, TextOverflow,
     TextUnderlinePosition, TextWrapMode, TextWrapStyle, TransformStyle, UserSelect, VerticalAlign,

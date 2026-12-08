@@ -24,5 +24,8 @@ variants.
 | `aria-level` on `role="heading"` | `.header` trait only (UIKit has no heading level property) | `isHeading = true` and `roleDescription = "Heading level N"` (1–6) |
 | `aria-roledescription` | Prepended to `accessibilityHint` (UIKit has no separate role description field) | `AccessibilityNodeInfoCompat.roleDescription` |
 | `aria-checked`, `aria-expanded`, `aria-current` | `accessibilityValue` strings (`"checked"`, `"mixed"`, `"expanded"`, `"collapsed"`, `"1"`/`"0"` for `switch`) and `.selected` trait | Native `isCheckable`/`isChecked`/`isSelected`, and `stateDescription` where no boolean exists (`"expanded"` / `"collapsed"`, `"partially checked"`) |
+| `TextInput` alignment under `direction` | `direction` aligns default (`.natural`) fields to the start edge without overriding an explicit alignment; CSS `text-align` on `TextInput` is not applied | `direction` aligns default (`Gravity.START`) fields to the start edge without overriding an explicit alignment; CSS `text-align` on `TextInput` is also applied |
+| `text-align: justify` under `direction: rtl` | Last line aligns to the CSS `direction` start edge | Last line follows Android's view `layoutDirection` (without `android:supportsRtl="true"`, stays left-aligned on LTR-locale devices) |
+| `direction` on `EditText` without `android:supportsRtl="true"` | Applied natively via `semanticContentAttribute` | Gravity aligns to the start edge, while AOSP `View.resolveTextDirection()` ignores `TEXT_DIRECTION_RTL`/`LTR` on `EditText` unless the app's `AndroidManifest.xml` declares `android:supportsRtl="true"` (plain and nested `Text` apply CSS `direction` regardless) |
 
 A debug build reports, once each, what a painter does not draw.

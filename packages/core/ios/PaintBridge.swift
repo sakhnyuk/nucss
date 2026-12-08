@@ -69,21 +69,60 @@ enum PaintBridge {
   }
 
   /// NitroUI's label sets its alignment again on every layout, from its `textAlign` prop: the
-  /// CSS `text-align` goes to that prop, as the prop itself would (CSS sets it only where the
-  /// prop doesn't). `left` and `right` are physical: start or end by the layout direction.
+  /// CSS `text-align` (and default `start` under CSS `direction: rtl`) goes to that prop, as the prop
+  /// itself would (CSS sets it only where the inline prop doesn't). Physical `left`/`right` and
+  /// CSS-directional `start`/`end` are mapped onto NitroUI's `TextAlignment` relative to the label's
+  /// UIKit layout direction.
   private static func syncTextAlign(_ host: any NitroUIRenderer.View) {
-    guard let label = host.view as? UILabel, let keyword = CssPaint.textAlign(label) else { return }
-    let rtl = label.effectiveUserInterfaceLayoutDirection == .rightToLeft
+    guard let label = host.view as? UILabel, let state = CssPaint.textAlignState(label) else { return }
+    let cssRtl = state.direction == .rtl
+    let viewRtl = state.direction != nil ? cssRtl : (label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+
+    func mapRich(_ kw: CssPaint.CssTextAlign) -> CssTextAlignment {
+      switch kw {
+      case .start: cssRtl == viewRtl ? .start : .end
+      case .end: cssRtl == viewRtl ? .end : .start
+      case .left: viewRtl ? .end : .start
+      case .right: viewRtl ? .start : .end
+      case .center: .center
+      case .justify: .justify
+      }
+    }
+
+    func mapLabel(_ kw: CssPaint.CssTextAlign) -> TextAlignment {
+      switch kw {
+      case .start: cssRtl == viewRtl ? .start : .end
+      case .end: cssRtl == viewRtl ? .end : .start
+      case .left: viewRtl ? .end : .start
+      case .right: viewRtl ? .start : .end
+      case .center: .center
+      case .justify: .justify
+      }
+    }
+
     // A text with runs is a label of our own class, with the same prop and the same rule.
     if let rich = host as? HybridCssRichText {
-      let want: CssTextAlignment? = switch keyword.flatMap({ CssPaint.CssTextAlign(rawValue: $0) }) {
-      case .start?: .start
-      case .end?: .end
-      case .left?: rtl ? .end : .start
-      case .right?: rtl ? .start : .end
-      case .center?: .center
-      case .justify?: .justify
-      case nil: nil
+      let want: CssTextAlignment?
+      if let k = state.align, let kw = CssPaint.CssTextAlign(rawValue: k) {
+        CssPaint.setSyncedAlignForDirection(label, false)
+        want = mapRich(kw)
+      } else if state.alignTouched {
+        if cssRtl {
+          CssPaint.setSyncedAlignForDirection(label, true)
+          want = mapRich(.start)
+        } else {
+          CssPaint.setSyncedAlignForDirection(label, false)
+          want = nil
+        }
+      } else {
+        guard rich.textAlign == nil || state.syncedForDirection else { return }
+        if cssRtl {
+          CssPaint.setSyncedAlignForDirection(label, true)
+          want = mapRich(.start)
+        } else {
+          CssPaint.setSyncedAlignForDirection(label, false)
+          want = nil
+        }
       }
       if rich.textAlign != want {
         rich.textAlign = want
@@ -93,14 +132,27 @@ enum PaintBridge {
       return
     }
     guard let spec = host as? any HybridLabelSpec else { return }
-    let want: TextAlignment? = switch keyword.flatMap({ CssPaint.CssTextAlign(rawValue: $0) }) {
-    case .start?: .start
-    case .end?: .end
-    case .left?: rtl ? .end : .start
-    case .right?: rtl ? .start : .end
-    case .center?: .center
-    case .justify?: .justify
-    case nil: nil
+    let want: TextAlignment?
+    if let k = state.align, let kw = CssPaint.CssTextAlign(rawValue: k) {
+      CssPaint.setSyncedAlignForDirection(label, false)
+      want = mapLabel(kw)
+    } else if state.alignTouched {
+      if cssRtl {
+        CssPaint.setSyncedAlignForDirection(label, true)
+        want = mapLabel(.start)
+      } else {
+        CssPaint.setSyncedAlignForDirection(label, false)
+        want = nil
+      }
+    } else {
+      guard spec.textAlign == nil || state.syncedForDirection else { return }
+      if cssRtl {
+        CssPaint.setSyncedAlignForDirection(label, true)
+        want = mapLabel(.start)
+      } else {
+        CssPaint.setSyncedAlignForDirection(label, false)
+        want = nil
+      }
     }
     if spec.textAlign != want {
       // The setter, then `afterUpdate` (the label builds its text again there), then the CSS text

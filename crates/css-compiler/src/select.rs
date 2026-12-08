@@ -73,6 +73,7 @@ const PSEUDO: &[&str] = &[
     "enabled",
     "read-only",
     "read-write",
+    "dir",
 ];
 
 /// The selectors of a rule's prelude, split at top-level commas.
@@ -924,26 +925,34 @@ impl<'t> Parser<'t> {
                 sel.pseudo.push(Ext::Known(never()));
                 Ok(())
             }
-            // `:dir()`: layout is left to right, so `:dir(ltr)` matches every element with the
-            // specificity of one pseudo-class (`Pseudo::Dir(true)`), and `:dir(rtl)` selects
+            // `:dir(<ident>)` (Selectors 4 §7.1): matches the element's inherited `dir` attribute
+            // directionality (`ltr` or `rtl`); any other `<ident>` is valid syntax that matches
             // nothing.
             "dir" if args => {
-                let start = self.pos;
-                if !self.skip_balanced() {
-                    return Err(Problem::new(self.offset(), 1, "`)` is missing"));
+                self.bump(); // '('
+                self.skip_ws();
+                let arg_at = self.offset();
+                let direction = self.word();
+                self.skip_ws();
+                if direction.is_empty()
+                    || direction.starts_with(|c: char| c.is_ascii_digit())
+                    || direction == "-"
+                    || self.peek() != Some(')')
+                {
+                    return Err(Problem::new(
+                        arg_at,
+                        direction.len().max(1),
+                        "`:dir()` takes a single direction keyword: `ltr` or `rtl`",
+                    ));
                 }
-                let direction = &self.text[start + 1..self.pos - 1];
-                if direction.trim().eq_ignore_ascii_case("ltr") {
+                self.bump(); // ')'
+                if direction.eq_ignore_ascii_case("ltr") {
                     sel.pseudo.push(Ext::Known(Pseudo::Dir(true)));
-                    return Ok(());
+                } else if direction.eq_ignore_ascii_case("rtl") {
+                    sel.pseudo.push(Ext::Known(Pseudo::Dir(false)));
+                } else {
+                    sel.pseudo.push(Ext::Known(never()));
                 }
-                self.nothing(
-                    sel,
-                    at,
-                    len,
-                    "`:dir(rtl)` selects nothing here: nucss lays out left to right only".into(),
-                    false,
-                );
                 Ok(())
             }
             // Any other pseudo-class of CSS: a state or a kind of element nothing here has (a
@@ -1056,7 +1065,10 @@ impl<'t> Parser<'t> {
 fn known_attribute(name: &str) -> bool {
     name.starts_with("data-")
         || name.starts_with("aria-")
-        || matches!(name, "role" | "class" | "disabled" | "readonly" | "inert")
+        || matches!(
+            name,
+            "role" | "dir" | "class" | "disabled" | "readonly" | "inert"
+        )
 }
 
 /// A pseudo-class that matches no element: `:not(*)`.
@@ -1314,14 +1326,29 @@ mod tests {
         assert!(nothing(".a:visited").contains("`:visited` selects nothing here"));
         assert!(nothing(".a:lang(en)").contains("`:lang` selects nothing here"));
         assert!(nothing(".a:user-invalid").contains("`:user-invalid` selects nothing here"));
-        assert!(nothing(".a:dir(rtl)").contains("left to right"));
         assert!(nothing(".a::details-content").contains("no such part"));
         assert!(nothing(".a::part(label)").contains("no such part"));
-        // `:dir(ltr)` matches every element with the specificity of one pseudo-class.
+        // `:dir(ltr)` and `:dir(rtl)` each carry the specificity of one pseudo-class.
         let ltr = selectors(".a:dir(ltr)").unwrap();
         assert!(ltr[0].notes.is_empty());
         assert_eq!(ltr[0].selector.subject.pseudo, [Ext::Known(Pseudo::Dir(true))]);
         assert_eq!(ltr[0].selector.specificity(), (2, 0));
+        let rtl = selectors(".a:dir(RTL)").unwrap();
+        assert!(rtl[0].notes.is_empty());
+        assert_eq!(rtl[0].selector.subject.pseudo, [Ext::Known(Pseudo::Dir(false))]);
+        assert_eq!(rtl[0].selector.specificity(), (2, 0));
+        // Another `<ident>` is valid CSS and matches nothing; non-ident / empty is a parse error.
+        let other = selectors(".a:dir(auto)").unwrap();
+        assert!(other[0].notes.is_empty());
+        assert!(never_matches(&other[0].selector));
+        assert!(selectors(".a:dir()").is_err());
+        assert!(selectors(".a:dir(123)").is_err());
+        assert!(selectors(".a:dir(\"rtl\")").is_err());
+        assert!(selectors(".a:dir(ltr rtl)").is_err());
+        // `[dir="rtl"]` is a known attribute and compiles without warning.
+        let dir_attr = selectors("[dir=\"rtl\"]").unwrap();
+        assert!(dir_attr[0].notes.is_empty());
+        assert!(!never_matches(&dir_attr[0].selector));
         // Inside `:not()` it is the opposite: the selector can match.
         let not = selectors(".a:not([hidden]), .b:not(:visited)").unwrap();
         assert!(not.iter().all(|s| !never_matches(&s.selector) && s.notes.len() == 1));

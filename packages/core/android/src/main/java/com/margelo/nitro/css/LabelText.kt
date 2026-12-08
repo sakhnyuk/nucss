@@ -1,22 +1,32 @@
 package com.margelo.nitro.css
 
+import android.content.pm.ApplicationInfo
 import android.content.res.ColorStateList
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Layout
-import android.text.TextPaint
-import android.text.style.CharacterStyle
-import android.text.style.UpdateAppearance
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextUtils
+import android.text.method.TransformationMethod
+import android.text.style.CharacterStyle
 import android.text.style.LeadingMarginSpan
 import android.text.style.LineHeightSpan
+import android.text.style.UpdateAppearance
 import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
 import android.widget.TextView
+import com.margelo.nitro.css.paint.CssDirection
+import com.margelo.nitro.css.paint.CssTextAlign
 import com.margelo.nitro.css.paint.SID
 import com.margelo.nitro.css.paint.StyleValue
+import com.margelo.nitro.css.text.CssTextView
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -68,7 +78,10 @@ internal class LabelText {
         SID.WORD_SPACING to "word-spacing", SID.VERTICAL_ALIGN to "vertical-align", SID.OVERFLOW_WRAP to "overflow-wrap",
       )
 
-    val styles: Set<Int> = specStyles + setOf(SID.COLOR, SID.TEXT_ALIGN, SID.LINE_CLAMP, SID.TEXT_WRAP_MODE, SID.TEXT_OVERFLOW, SID.RUNS) + notDrawn.keys
+    val styles: Set<Int> =
+      specStyles +
+        setOf(SID.COLOR, SID.TEXT_ALIGN, SID.LINE_CLAMP, SID.TEXT_WRAP_MODE, SID.TEXT_OVERFLOW, SID.RUNS, SID.DIRECTION) +
+        notDrawn.keys
 
     /** iOS's text style sizes at the default content size (`TextStyle` codes 0…10), in sp. */
     private val textStyleSizes = floatArrayOf(34f, 28f, 22f, 20f, 17f, 15f, 17f, 16f, 13f, 12f, 11f)
@@ -92,6 +105,15 @@ internal class LabelText {
   var alignTouched = false
     private set
 
+  /** CSS `direction` (`CssDirection` code); `null`: LTR / unset. */
+  var direction: Int? = null
+    private set
+  var directionTouched = false
+    private set
+
+  /** Whether `PaintBridge.syncTextAlign` set the host's `textAlign` solely to follow CSS `direction`. */
+  var syncedAlignForDirection = false
+
   /** The label's own properties before CSS first changed them (NitroUI sets them only from its props, which CSS leaves alone). */
   private var platform: Platform? = null
   /** NitroUI's text, which the CSS text is made from; taken again whenever NitroUI sets the text. */
@@ -109,6 +131,9 @@ internal class LabelText {
     val hyphenation: Int = label.hyphenationFrequency
     val features: String? = label.fontFeatureSettings
     val variations: String? = if (Build.VERSION.SDK_INT >= 26) label.fontVariationSettings else null
+    val textDirection: Int = label.textDirection
+    val gravity: Int = label.gravity
+    val transformationMethod: TransformationMethod? = label.transformationMethod
   }
 
   /** The text's styled runs (nested texts), laid over ranges of its string ([TextRuns]). */
@@ -143,6 +168,9 @@ internal class LabelText {
     if (style == SID.TEXT_ALIGN) {
       align = (value as? StyleValue.Keyword)?.code
       alignTouched = true
+    } else if (style == SID.DIRECTION) {
+      direction = (value as? StyleValue.Keyword)?.code
+      directionTouched = true
     }
   }
 
@@ -286,6 +314,53 @@ internal class LabelText {
       }
     setIfChanged(label.hyphenationFrequency, hyphenation) { label.hyphenationFrequency = it }
     if (values.containsKey(SID.WORD_BREAK)) CssPaint.report("word-break isn't applied on Android yet")
+
+    // Writing direction: set `textDirection` natively, override `CssTextView.getTextDirection()`
+    // for nested texts, and on plain `TextView`s in apps without `android:supportsRtl="true"`
+    // (where AOSP `View.resolveTextDirection()` falls back to `FIRSTSTRONG_LTR`) apply a zero-width
+    // directional mark via `TransformationMethod` so `label.text` itself stays untouched.
+    val wantTextDir =
+      when (direction) {
+        CssDirection.RTL.code -> View.TEXT_DIRECTION_RTL
+        CssDirection.LTR.code -> View.TEXT_DIRECTION_LTR
+        else -> base.textDirection
+      }
+    if (label is CssTextView) {
+      label.cssTextDirection = if (direction != null) wantTextDir else null
+    }
+    if (label.textDirection != wantTextDir) label.textDirection = wantTextDir
+    if (label !is EditText && label !is CssTextView) {
+      val supportsRtl = (label.context.applicationInfo.flags and ApplicationInfo.FLAG_SUPPORTS_RTL) != 0
+      val cur = label.transformationMethod as? DirectionTransformationMethod
+      if (!supportsRtl && direction != null) {
+        val wantRtl = direction == CssDirection.RTL.code
+        if (cur == null || cur.rtl != wantRtl) {
+          label.transformationMethod = DirectionTransformationMethod(wantRtl, base.transformationMethod)
+        }
+      } else if (cur != null) {
+        label.transformationMethod = base.transformationMethod
+      }
+    }
+    // EditText isn't synced through PaintBridge's HybridLabelSpec: apply its horizontal gravity directly.
+    // When CSS sets `direction` without `text-align`, only override default `Gravity.START` / unset
+    // alignment (matching iOS's `.natural` check) so an explicit platform alignment is preserved.
+    if (label is EditText && (alignTouched || directionTouched)) {
+      val cssRtl = direction == CssDirection.RTL.code
+      val baseHoriz = base.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK
+      val defaultHoriz = baseHoriz == 0 || baseHoriz == Gravity.START
+      val horizontal =
+        when (align?.let { CssTextAlign.fromCode(it) }) {
+          CssTextAlign.START -> if (cssRtl) Gravity.RIGHT else Gravity.LEFT
+          CssTextAlign.END -> if (cssRtl) Gravity.LEFT else Gravity.RIGHT
+          CssTextAlign.LEFT -> Gravity.LEFT
+          CssTextAlign.RIGHT -> Gravity.RIGHT
+          CssTextAlign.CENTER -> Gravity.CENTER_HORIZONTAL
+          CssTextAlign.JUSTIFY -> if (cssRtl) Gravity.RIGHT else Gravity.LEFT
+          null -> if (direction != null && defaultHoriz) (if (cssRtl) Gravity.RIGHT else Gravity.LEFT) else baseHoriz
+        }
+      val aligned = (label.gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK.inv()) or horizontal
+      if (label.gravity != aligned) label.gravity = aligned
+    }
 
     // Font features and variations.
     setIfChanged(label.fontFeatureSettings, features() ?: base.features) { label.fontFeatureSettings = it }
@@ -638,7 +713,58 @@ internal class LabelText {
     setIfChanged(label.hyphenationFrequency, p.hyphenation) { label.hyphenationFrequency = it }
     setIfChanged(label.fontFeatureSettings, p.features) { label.fontFeatureSettings = it }
     if (Build.VERSION.SDK_INT >= 26) setIfChanged(label.fontVariationSettings, p.variations) { label.fontVariationSettings = it }
+    if (label is CssTextView) label.cssTextDirection = null
+    if (label.textDirection != p.textDirection) label.textDirection = p.textDirection
+    if (label.transformationMethod is DirectionTransformationMethod) label.transformationMethod = p.transformationMethod
+    if (label is EditText && label.gravity != p.gravity) label.gravity = p.gravity
     label.text = text
+  }
+
+  /**
+   * Forces UAX #9 paragraph base direction on a plain `TextView` when the host app does not declare
+   * `android:supportsRtl="true"` (in which case AOSP `View.resolveTextDirection()` falls back to
+   * `FIRSTSTRONG_LTR`). Prepends RLM (`\u200F`) or LRM (`\u200E`) to each paragraph in the
+   * transformed text while leaving `label.text` itself untouched.
+   */
+  private class DirectionTransformationMethod(
+    val rtl: Boolean,
+    private val wrapped: TransformationMethod?,
+  ) : TransformationMethod {
+    override fun getTransformation(source: CharSequence?, view: View): CharSequence? {
+      val base = wrapped?.getTransformation(source, view) ?: source ?: return null
+      if (base.isEmpty()) return base
+      val mark = if (rtl) "\u200F" else "\u200E"
+      if (base is Spanned) {
+        val out = SpannableStringBuilder(base)
+        var i = out.length
+        while (i > 0) {
+          i--
+          if (out[i] == '\n' && i + 1 < out.length) out.insert(i + 1, mark)
+        }
+        out.insert(0, mark)
+        return out
+      }
+      val s = base.toString()
+      if ('\n' !in s) return mark + s
+      val out = StringBuilder(s.length + 4)
+      out.append(mark)
+      for (i in s.indices) {
+        val ch = s[i]
+        out.append(ch)
+        if (ch == '\n' && i + 1 < s.length) out.append(mark)
+      }
+      return out.toString()
+    }
+
+    override fun onFocusChanged(
+      view: View?,
+      sourceText: CharSequence?,
+      focused: Boolean,
+      direction: Int,
+      previouslyFocusedRect: Rect?,
+    ) {
+      wrapped?.onFocusChanged(view, sourceText, focused, direction, previouslyFocusedRect)
+    }
   }
 
   /**

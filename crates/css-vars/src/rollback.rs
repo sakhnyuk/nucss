@@ -15,6 +15,11 @@ pub type Group = u64;
 /// The user-agent origin.
 pub const USER_AGENT: Group = 0;
 
+/// Author-origin presentational hints (HTML attributes such as `dir="rtl"`): below every author
+/// rule (layered or unlayered), reverted by `revert` (rolls back to [`USER_AGENT`]), and preserved
+/// by `revert-layer` from any author layer (CSS Cascade 5 §6.4.4).
+pub const PRESENTATIONAL: Group = 1;
+
 /// A node's declarations in cascade order (each with its [`Group`] in `groups`, as long as
 /// `decls`) with `revert` and `revert-layer` applied, for [`crate::resolve`]:
 ///

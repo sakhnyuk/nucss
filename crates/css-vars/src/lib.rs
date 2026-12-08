@@ -54,8 +54,8 @@ mod vars;
 
 pub use css_compiler::grammar::parse_components;
 pub use query::style_query_holds;
-pub use resolve::{Resolved, resolve};
-pub use rollback::{Group, USER_AGENT, rollback, rollback_custom};
+pub use resolve::{Resolved, resolve, resolve_with_dir};
+pub use rollback::{Group, PRESENTATIONAL, USER_AGENT, rollback, rollback_custom};
 pub use vars::{Vars, compute, compute_with};
 
 #[cfg(test)]

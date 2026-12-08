@@ -108,6 +108,8 @@ code_enum! {
         Baseline = 5 => "baseline",
         Stretch = 6 => "stretch",
         Normal = 7 => "normal",
+        SelfStart = 9 => "self-start",
+        SelfEnd = 10 => "self-end",
     }
 }
 
@@ -125,6 +127,8 @@ code_enum! {
         Stretch = 6 => "stretch",
         Normal = 7 => "normal",
         Auto = 8 => "auto",
+        SelfStart = 9 => "self-start",
+        SelfEnd = 10 => "self-end",
     }
 }
 
@@ -958,6 +962,30 @@ code_enum! {
         /// The engine's, never declared: the styled runs of a text (nested texts), a `Runs` value: ranges of the
         /// text's string with the styles that differ from the text's own. `Null` is none.
         Runs = 195 => "-nuc-runs",
+        /// `direction` (CSS Writing Modes 3): `ltr` or `rtl`, inherited.
+        Direction = 196 => "direction",
+        // Flow-relative inline longhands (CSS Logical Properties 1): resolved to their physical
+        // `Left` / `Right` counterparts by the node's computed `direction` in the cascade.
+        PaddingInlineStart = 197 => "padding-inline-start",
+        PaddingInlineEnd = 198 => "padding-inline-end",
+        MarginInlineStart = 199 => "margin-inline-start",
+        MarginInlineEnd = 200 => "margin-inline-end",
+        InsetInlineStart = 201 => "inset-inline-start",
+        InsetInlineEnd = 202 => "inset-inline-end",
+        BorderInlineStartWidth = 203 => "border-inline-start-width",
+        BorderInlineEndWidth = 204 => "border-inline-end-width",
+        BorderInlineStartStyle = 205 => "border-inline-start-style",
+        BorderInlineEndStyle = 206 => "border-inline-end-style",
+        BorderInlineStartColor = 207 => "border-inline-start-color",
+        BorderInlineEndColor = 208 => "border-inline-end-color",
+        BorderStartStartRadius = 209 => "border-start-start-radius",
+        BorderStartEndRadius = 210 => "border-start-end-radius",
+        BorderEndStartRadius = 211 => "border-end-start-radius",
+        BorderEndEndRadius = 212 => "border-end-end-radius",
+        ScrollMarginInlineStart = 213 => "scroll-margin-inline-start",
+        ScrollMarginInlineEnd = 214 => "scroll-margin-inline-end",
+        ScrollPaddingInlineStart = 215 => "scroll-padding-inline-start",
+        ScrollPaddingInlineEnd = 216 => "scroll-padding-inline-end",
     }
 }
 
@@ -1040,7 +1068,17 @@ impl StyleProp {
             | StyleProp::ScrollMarginTop
             | StyleProp::ScrollMarginRight
             | StyleProp::ScrollMarginBottom
-            | StyleProp::ScrollMarginLeft => StyleKind::Layout,
+            | StyleProp::ScrollMarginLeft
+            | StyleProp::PaddingInlineStart
+            | StyleProp::PaddingInlineEnd
+            | StyleProp::MarginInlineStart
+            | StyleProp::MarginInlineEnd
+            | StyleProp::InsetInlineStart
+            | StyleProp::InsetInlineEnd
+            | StyleProp::ScrollMarginInlineStart
+            | StyleProp::ScrollMarginInlineEnd
+            | StyleProp::ScrollPaddingInlineStart
+            | StyleProp::ScrollPaddingInlineEnd => StyleKind::Layout,
             StyleProp::BackgroundSize
             | StyleProp::BackgroundPositionX
             | StyleProp::BackgroundPositionY
@@ -1153,6 +1191,7 @@ impl StyleProp {
                 | StyleProp::WordSpacing
                 | StyleProp::Cursor
                 | StyleProp::InterpolateSize
+                | StyleProp::Direction
         )
     }
 
@@ -1188,6 +1227,11 @@ impl StyleProp {
                     | StyleProp::BorderRightStyle
                     | StyleProp::BorderBottomStyle
                     | StyleProp::BorderLeftStyle
+                    | StyleProp::BorderInlineStartWidth
+                    | StyleProp::BorderInlineEndWidth
+                    | StyleProp::BorderInlineStartStyle
+                    | StyleProp::BorderInlineEndStyle
+                    | StyleProp::Direction
             )
     }
 
@@ -1206,7 +1250,7 @@ impl StyleProp {
         )
     }
 
-    /// Whether it is one of the four `border-*-radius` longhands.
+    /// Whether it is one of the `border-*-radius` longhands (physical or logical).
     pub const fn is_radius(self) -> bool {
         matches!(
             self,
@@ -1214,6 +1258,10 @@ impl StyleProp {
                 | StyleProp::BorderTopRightRadius
                 | StyleProp::BorderBottomRightRadius
                 | StyleProp::BorderBottomLeftRadius
+                | StyleProp::BorderStartStartRadius
+                | StyleProp::BorderStartEndRadius
+                | StyleProp::BorderEndStartRadius
+                | StyleProp::BorderEndEndRadius
         )
     }
 
@@ -1227,6 +1275,8 @@ impl StyleProp {
                 | StyleProp::BorderRightColor
                 | StyleProp::BorderBottomColor
                 | StyleProp::BorderLeftColor
+                | StyleProp::BorderInlineStartColor
+                | StyleProp::BorderInlineEndColor
                 | StyleProp::AccentColor
                 | StyleProp::TextDecorationColor
                 | StyleProp::OutlineColor
@@ -1237,14 +1287,11 @@ impl StyleProp {
     /// shadows.
     pub const fn animatable(self) -> bool {
         self.takes_color()
+            || self.is_radius()
             || matches!(
                 self,
                 StyleProp::Opacity
                     | StyleProp::Transform
-                    | StyleProp::BorderTopLeftRadius
-                    | StyleProp::BorderTopRightRadius
-                    | StyleProp::BorderBottomRightRadius
-                    | StyleProp::BorderBottomLeftRadius
                     | StyleProp::BoxShadow
                     | StyleProp::OutlineWidth
                     | StyleProp::OutlineOffset
@@ -1259,6 +1306,91 @@ impl StyleProp {
                     | StyleProp::Filter
                     | StyleProp::BackdropFilter
             )
+    }
+
+    /// Whether this property is flow-relative along the inline axis and resolves to a physical
+    /// `Left` / `Right` longhand according to the element's computed `direction`.
+    pub const fn is_logical(self) -> bool {
+        matches!(
+            self,
+            StyleProp::PaddingInlineStart
+                | StyleProp::PaddingInlineEnd
+                | StyleProp::MarginInlineStart
+                | StyleProp::MarginInlineEnd
+                | StyleProp::InsetInlineStart
+                | StyleProp::InsetInlineEnd
+                | StyleProp::BorderInlineStartWidth
+                | StyleProp::BorderInlineEndWidth
+                | StyleProp::BorderInlineStartStyle
+                | StyleProp::BorderInlineEndStyle
+                | StyleProp::BorderInlineStartColor
+                | StyleProp::BorderInlineEndColor
+                | StyleProp::BorderStartStartRadius
+                | StyleProp::BorderStartEndRadius
+                | StyleProp::BorderEndStartRadius
+                | StyleProp::BorderEndEndRadius
+                | StyleProp::ScrollMarginInlineStart
+                | StyleProp::ScrollMarginInlineEnd
+                | StyleProp::ScrollPaddingInlineStart
+                | StyleProp::ScrollPaddingInlineEnd
+        )
+    }
+
+    /// The physical longhand corresponding to `self` under `rtl` (`true` for `direction: rtl`).
+    /// Non-logical properties are returned unchanged.
+    pub const fn to_physical(self, rtl: bool) -> StyleProp {
+        use StyleProp as P;
+        match (self, rtl) {
+            (P::PaddingInlineStart, false) | (P::PaddingInlineEnd, true) => P::PaddingLeft,
+            (P::PaddingInlineStart, true) | (P::PaddingInlineEnd, false) => P::PaddingRight,
+            (P::MarginInlineStart, false) | (P::MarginInlineEnd, true) => P::MarginLeft,
+            (P::MarginInlineStart, true) | (P::MarginInlineEnd, false) => P::MarginRight,
+            (P::InsetInlineStart, false) | (P::InsetInlineEnd, true) => P::Left,
+            (P::InsetInlineStart, true) | (P::InsetInlineEnd, false) => P::Right,
+            (P::BorderInlineStartWidth, false) | (P::BorderInlineEndWidth, true) => {
+                P::BorderLeftWidth
+            }
+            (P::BorderInlineStartWidth, true) | (P::BorderInlineEndWidth, false) => {
+                P::BorderRightWidth
+            }
+            (P::BorderInlineStartStyle, false) | (P::BorderInlineEndStyle, true) => {
+                P::BorderLeftStyle
+            }
+            (P::BorderInlineStartStyle, true) | (P::BorderInlineEndStyle, false) => {
+                P::BorderRightStyle
+            }
+            (P::BorderInlineStartColor, false) | (P::BorderInlineEndColor, true) => {
+                P::BorderLeftColor
+            }
+            (P::BorderInlineStartColor, true) | (P::BorderInlineEndColor, false) => {
+                P::BorderRightColor
+            }
+            (P::BorderStartStartRadius, false) | (P::BorderStartEndRadius, true) => {
+                P::BorderTopLeftRadius
+            }
+            (P::BorderStartStartRadius, true) | (P::BorderStartEndRadius, false) => {
+                P::BorderTopRightRadius
+            }
+            (P::BorderEndStartRadius, false) | (P::BorderEndEndRadius, true) => {
+                P::BorderBottomLeftRadius
+            }
+            (P::BorderEndStartRadius, true) | (P::BorderEndEndRadius, false) => {
+                P::BorderBottomRightRadius
+            }
+            (P::ScrollMarginInlineStart, false) | (P::ScrollMarginInlineEnd, true) => {
+                P::ScrollMarginLeft
+            }
+            (P::ScrollMarginInlineStart, true) | (P::ScrollMarginInlineEnd, false) => {
+                P::ScrollMarginRight
+            }
+            (P::ScrollPaddingInlineStart, false) | (P::ScrollPaddingInlineEnd, true) => {
+                P::ScrollPaddingLeft
+            }
+            (P::ScrollPaddingInlineStart, true) | (P::ScrollPaddingInlineEnd, false) => {
+                P::ScrollPaddingRight
+            }
+            (p, _) => p,
+        }
     }
 
     /// Whether the property changes a component's intrinsic size: part of the measurement
@@ -1295,6 +1427,7 @@ impl StyleProp {
                 | StyleProp::TabSize
                 | StyleProp::WordSpacing
                 | StyleProp::VerticalAlign
+                | StyleProp::Direction
         )
     }
 }
@@ -1366,13 +1499,15 @@ macro_rules! visit_lengths {
             | Style::Top(v)
             | Style::Right(v)
             | Style::Bottom(v)
-            | Style::Left(v) => dim(v, f),
+            | Style::Left(v)
+            | Style::LogicalDimension(_, v) => dim(v, f),
             Style::RowGap(v)
             | Style::ColumnGap(v)
             | Style::PaddingTop(v)
             | Style::PaddingRight(v)
             | Style::PaddingBottom(v)
-            | Style::PaddingLeft(v) => lp(v, f),
+            | Style::PaddingLeft(v)
+            | Style::LogicalLengthPercentage(_, v) => lp(v, f),
             Style::Radius(_, a, b) => {
                 lp(a, f);
                 lp(b, f);
@@ -1401,7 +1536,8 @@ macro_rules! visit_lengths {
             | Style::BorderTopLeftRadius(l)
             | Style::BorderTopRightRadius(l)
             | Style::BorderBottomRightRadius(l)
-            | Style::BorderBottomLeftRadius(l) => f(l),
+            | Style::BorderBottomLeftRadius(l)
+            | Style::LogicalLength(_, l) => f(l),
             Style::FontSize(FontSize::Length(l)) | Style::LineHeight(LineHeight::Length(l)) => {
                 f(l);
             }
@@ -1906,6 +2042,18 @@ pub enum Style {
         #[serde(serialize_with = "crate::value::finite_f32")] f32,
         Calc,
     ),
+    /// `direction` (CSS Writing Modes 3): `ltr` or `rtl`. Appended.
+    Direction(crate::Direction),
+    /// Flow-relative `<length-percentage>` (`padding-inline-start/end`). Appended.
+    LogicalLengthPercentage(StyleProp, LengthPercentage),
+    /// Flow-relative `<dimension>` (`margin-inline-start/end`, `inset-inline-start/end`). Appended.
+    LogicalDimension(StyleProp, Dimension),
+    /// Flow-relative `<length>` (`border-inline-*-width`, `border-*-*-radius` single length). Appended.
+    LogicalLength(StyleProp, Length),
+    /// Flow-relative `<line-style>` (`border-inline-*-style`). Appended.
+    LogicalLineStyle(StyleProp, crate::LineStyle),
+    /// Flow-relative `<color>` (`border-inline-*-color`). Appended.
+    LogicalColor(StyleProp, Color),
 }
 
 code_enum! {
@@ -2472,6 +2620,82 @@ impl Style {
             Style::ViewTransitionName(_) => StyleProp::ViewTransitionName,
             Style::TransitionBehavior(_) => StyleProp::TransitionBehavior,
             Style::AnimationComposition(_) => StyleProp::AnimationComposition,
+            Style::Direction(_) => StyleProp::Direction,
+            Style::LogicalLengthPercentage(p, _)
+            | Style::LogicalDimension(p, _)
+            | Style::LogicalLength(p, _)
+            | Style::LogicalLineStyle(p, _)
+            | Style::LogicalColor(p, _) => *p,
+        }
+    }
+
+    /// Whether this declaration refers to any flow-relative inline property that depends on
+    /// computed `direction`.
+    pub fn has_logical(&self) -> bool {
+        self.prop().is_logical()
+            || matches!(
+                self,
+                Style::TransitionProperty(ts)
+                    if ts.iter().any(|t| matches!(t, TransitionTarget::Prop(p) if p.is_logical()))
+            )
+    }
+
+    /// Rewrites any flow-relative inline property in this declaration to its physical counterpart
+    /// for `rtl` (`true` when computed `direction: rtl`). Non-logical declarations are unchanged.
+    pub fn resolve_logical(self, rtl: bool) -> Self {
+        use StyleProp as P;
+        match self {
+            Style::LogicalLengthPercentage(p, v) => match p.to_physical(rtl) {
+                P::PaddingLeft => Style::PaddingLeft(v),
+                P::PaddingRight => Style::PaddingRight(v),
+                _ => Style::LogicalLengthPercentage(p, v),
+            },
+            Style::LogicalDimension(p, v) => match p.to_physical(rtl) {
+                P::MarginLeft => Style::MarginLeft(v),
+                P::MarginRight => Style::MarginRight(v),
+                P::Left => Style::Left(v),
+                P::Right => Style::Right(v),
+                _ => Style::LogicalDimension(p, v),
+            },
+            Style::LogicalLength(p, l) => match p.to_physical(rtl) {
+                P::BorderLeftWidth => Style::BorderLeftWidth(l),
+                P::BorderRightWidth => Style::BorderRightWidth(l),
+                P::BorderTopLeftRadius => Style::BorderTopLeftRadius(l),
+                P::BorderTopRightRadius => Style::BorderTopRightRadius(l),
+                P::BorderBottomLeftRadius => Style::BorderBottomLeftRadius(l),
+                P::BorderBottomRightRadius => Style::BorderBottomRightRadius(l),
+                _ => Style::LogicalLength(p, l),
+            },
+            Style::LogicalLineStyle(p, k) => match p.to_physical(rtl) {
+                P::BorderLeftStyle => Style::BorderLeftStyle(k),
+                P::BorderRightStyle => Style::BorderRightStyle(k),
+                _ => Style::LogicalLineStyle(p, k),
+            },
+            Style::LogicalColor(p, c) => match p.to_physical(rtl) {
+                P::BorderLeftColor => Style::BorderLeftColor(c),
+                P::BorderRightColor => Style::BorderRightColor(c),
+                _ => Style::LogicalColor(p, c),
+            },
+            Style::Calc(p, c) => Style::Calc(p.to_physical(rtl), c),
+            Style::Radius(p, h, v) => Style::Radius(p.to_physical(rtl), h, v),
+            Style::RadiusCalc(p, h, v) => Style::RadiusCalc(p.to_physical(rtl), h, v),
+            Style::ScrollPadding(p, v) => Style::ScrollPadding(p.to_physical(rtl), v),
+            Style::ScrollMargin(p, l) => Style::ScrollMargin(p.to_physical(rtl), l),
+            Style::Wide(p, w) => Style::Wide(p.to_physical(rtl), w),
+            Style::Pending { prop, from, value } => Style::Pending {
+                prop: prop.to_physical(rtl),
+                from,
+                value,
+            },
+            Style::TransitionProperty(mut ts) => {
+                for t in &mut ts {
+                    if let TransitionTarget::Prop(p) = t {
+                        *p = p.to_physical(rtl);
+                    }
+                }
+                Style::TransitionProperty(ts)
+            }
+            other => other,
         }
     }
 
@@ -2843,6 +3067,8 @@ impl Style {
                         | StyleProp::ScrollPaddingRight
                         | StyleProp::ScrollPaddingBottom
                         | StyleProp::ScrollPaddingLeft
+                        | StyleProp::ScrollPaddingInlineStart
+                        | StyleProp::ScrollPaddingInlineEnd
                 ) && v.as_ref().is_none_or(lp)
             }
             Style::ScrollMargin(p, l) => {
@@ -2852,6 +3078,8 @@ impl Style {
                         | StyleProp::ScrollMarginRight
                         | StyleProp::ScrollMarginBottom
                         | StyleProp::ScrollMarginLeft
+                        | StyleProp::ScrollMarginInlineStart
+                        | StyleProp::ScrollMarginInlineEnd
                 ) && unit(l)
             }
             Style::BorderTopStyle(k)
@@ -2893,6 +3121,42 @@ impl Style {
                             && unit(&s.spread)
                             && s.color.is_known()
                     })
+            }
+            Style::Direction(k) => k.is_known(),
+            Style::LogicalLengthPercentage(p, v) => {
+                matches!(
+                    p,
+                    StyleProp::PaddingInlineStart | StyleProp::PaddingInlineEnd
+                ) && lp(v)
+            }
+            Style::LogicalDimension(p, v) => {
+                matches!(
+                    p,
+                    StyleProp::MarginInlineStart
+                        | StyleProp::MarginInlineEnd
+                        | StyleProp::InsetInlineStart
+                        | StyleProp::InsetInlineEnd
+                ) && dim(v)
+            }
+            Style::LogicalLength(p, l) => {
+                (matches!(
+                    p,
+                    StyleProp::BorderInlineStartWidth | StyleProp::BorderInlineEndWidth
+                ) || (p.is_logical() && p.is_radius()))
+                    && unit(l)
+            }
+            Style::LogicalLineStyle(p, k) => {
+                matches!(
+                    p,
+                    StyleProp::BorderInlineStartStyle | StyleProp::BorderInlineEndStyle
+                ) && k.is_known()
+                    && *k != crate::LineStyle::Auto
+            }
+            Style::LogicalColor(p, c) => {
+                matches!(
+                    p,
+                    StyleProp::BorderInlineStartColor | StyleProp::BorderInlineEndColor
+                ) && c.is_known()
             }
         }
     }
@@ -2966,6 +3230,12 @@ impl Calc {
         StyleProp::Right,
         StyleProp::Bottom,
         StyleProp::Left,
+        StyleProp::PaddingInlineStart,
+        StyleProp::PaddingInlineEnd,
+        StyleProp::MarginInlineStart,
+        StyleProp::MarginInlineEnd,
+        StyleProp::InsetInlineStart,
+        StyleProp::InsetInlineEnd,
     ];
 
     /// The text lengths a [`Style::Calc`] may set: the core computes them to
@@ -3194,8 +3464,9 @@ mod tests {
         // core's `isolation` and `overflow-y`, layout like `overflow-x`); the background's 8
         // longhands (143–150), `transform-box` (151), `isolation` and the mask's 7 longhands
         // (163–169), visual but never sent; the engine's `-nuc-stack` and `-nuc-hit` (191, 192)
-        // and `-nuc-placeholder` (194), `-nuc-runs` (195).
-        assert_eq!(visual.len(), 108);
+        // and `-nuc-placeholder` (194), `-nuc-runs` (195); `direction` (196) and the 10
+        // visual flow-relative border/radius longhands (203–212).
+        assert_eq!(visual.len(), 119);
         assert!(StyleProp::Stack.reaches_host() && !StyleProp::Stack.inherits());
         assert!(StyleProp::Hit.reaches_host() && !StyleProp::Hit.animatable());
         assert!(StyleProp::Placeholder.reaches_host() && !StyleProp::Placeholder.inherits());
@@ -3415,5 +3686,112 @@ mod tests {
                 .is_known()
         );
         assert!(Style::Width(Dimension::Length(Length::px(3.0))).is_known());
+    }
+
+    #[test]
+    fn direction_and_logical_properties_resolve() {
+        use StyleProp as P;
+        assert_eq!(crate::Direction::Ltr.code(), 0);
+        assert_eq!(crate::Direction::Rtl.code(), 1);
+        assert_eq!(crate::Direction::from_name("ltr"), Some(crate::Direction::Ltr));
+        assert_eq!(crate::Direction::from_name("rtl"), Some(crate::Direction::Rtl));
+        assert!(Style::Direction(crate::Direction::Rtl).is_known());
+        assert!(!Style::Direction(crate::Direction::Unknown(9)).is_known());
+        assert!(P::Direction.inherits() && P::Direction.read_by_layout() && P::Direction.affects_size());
+
+        let pairs: &[(P, P, P)] = &[
+            (P::PaddingInlineStart, P::PaddingLeft, P::PaddingRight),
+            (P::PaddingInlineEnd, P::PaddingRight, P::PaddingLeft),
+            (P::MarginInlineStart, P::MarginLeft, P::MarginRight),
+            (P::MarginInlineEnd, P::MarginRight, P::MarginLeft),
+            (P::InsetInlineStart, P::Left, P::Right),
+            (P::InsetInlineEnd, P::Right, P::Left),
+            (P::BorderInlineStartWidth, P::BorderLeftWidth, P::BorderRightWidth),
+            (P::BorderInlineEndWidth, P::BorderRightWidth, P::BorderLeftWidth),
+            (P::BorderInlineStartStyle, P::BorderLeftStyle, P::BorderRightStyle),
+            (P::BorderInlineEndStyle, P::BorderRightStyle, P::BorderLeftStyle),
+            (P::BorderInlineStartColor, P::BorderLeftColor, P::BorderRightColor),
+            (P::BorderInlineEndColor, P::BorderRightColor, P::BorderLeftColor),
+            (P::BorderStartStartRadius, P::BorderTopLeftRadius, P::BorderTopRightRadius),
+            (P::BorderStartEndRadius, P::BorderTopRightRadius, P::BorderTopLeftRadius),
+            (P::BorderEndStartRadius, P::BorderBottomLeftRadius, P::BorderBottomRightRadius),
+            (P::BorderEndEndRadius, P::BorderBottomRightRadius, P::BorderBottomLeftRadius),
+            (P::ScrollMarginInlineStart, P::ScrollMarginLeft, P::ScrollMarginRight),
+            (P::ScrollMarginInlineEnd, P::ScrollMarginRight, P::ScrollMarginLeft),
+            (P::ScrollPaddingInlineStart, P::ScrollPaddingLeft, P::ScrollPaddingRight),
+            (P::ScrollPaddingInlineEnd, P::ScrollPaddingRight, P::ScrollPaddingLeft),
+        ];
+        assert_eq!(
+            P::ALL.iter().filter(|p| p.is_logical()).count(),
+            pairs.len()
+        );
+        for &(logical, ltr, rtl) in pairs {
+            assert!(logical.is_logical(), "{logical:?}");
+            assert!(!ltr.is_logical() && !rtl.is_logical());
+            assert_eq!(logical.to_physical(false), ltr, "{logical:?} ltr");
+            assert_eq!(logical.to_physical(true), rtl, "{logical:?} rtl");
+        }
+
+        // `resolve_logical` covers concrete logical variants and polymorphic variants.
+        let lp = LengthPercentage::Length(Length::px(12.0));
+        assert_eq!(
+            Style::LogicalLengthPercentage(P::PaddingInlineStart, lp).resolve_logical(true),
+            Style::PaddingRight(lp)
+        );
+        assert_eq!(
+            Style::LogicalDimension(P::InsetInlineEnd, Dimension::Length(Length::px(4.0)))
+                .resolve_logical(true),
+            Style::Left(Dimension::Length(Length::px(4.0)))
+        );
+        assert_eq!(
+            Style::LogicalLength(P::BorderStartStartRadius, Length::px(8.0)).resolve_logical(true),
+            Style::BorderTopRightRadius(Length::px(8.0))
+        );
+        assert_eq!(
+            Style::LogicalLineStyle(P::BorderInlineStartStyle, crate::LineStyle::Solid)
+                .resolve_logical(true),
+            Style::BorderRightStyle(crate::LineStyle::Solid)
+        );
+        assert_eq!(
+            Style::LogicalColor(P::BorderInlineEndColor, Color::rgb(1, 2, 3)).resolve_logical(true),
+            Style::BorderLeftColor(Color::rgb(1, 2, 3))
+        );
+        assert_eq!(
+            Style::Calc(P::PaddingInlineStart, Calc::px(6.0)).resolve_logical(true),
+            Style::Calc(P::PaddingRight, Calc::px(6.0))
+        );
+        assert_eq!(
+            Style::Radius(P::BorderEndEndRadius, lp, lp).resolve_logical(true),
+            Style::Radius(P::BorderBottomLeftRadius, lp, lp)
+        );
+        assert_eq!(
+            Style::Wide(P::MarginInlineStart, CssWide::Initial).resolve_logical(true),
+            Style::Wide(P::MarginRight, CssWide::Initial)
+        );
+        assert_eq!(
+            Style::Pending {
+                prop: P::PaddingInlineStart,
+                from: "padding-inline-start".into(),
+                value: vec![],
+            }
+            .resolve_logical(true),
+            Style::Pending {
+                prop: P::PaddingRight,
+                from: "padding-inline-start".into(),
+                value: vec![],
+            }
+        );
+        let tp = Style::TransitionProperty(vec![
+            TransitionTarget::Prop(P::PaddingInlineStart),
+            TransitionTarget::All,
+        ]);
+        assert!(tp.has_logical());
+        assert_eq!(
+            tp.resolve_logical(true),
+            Style::TransitionProperty(vec![
+                TransitionTarget::Prop(P::PaddingRight),
+                TransitionTarget::All,
+            ])
+        );
     }
 }
