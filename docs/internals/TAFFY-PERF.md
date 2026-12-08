@@ -119,12 +119,15 @@ multiplied by a constant are zero: without the rotation 1024 node addresses reac
 
 ### Available height canonicalized before the size cache
 
-In `compute_node` (`crates/nucss-engine/src/layout.rs`), a CSS container with children whose height is not known and
-whose available height is definite canonicalizes the cached input's `available_space.height` to `MaxContent` when it
-is a `Block`, `FlowRoot`, or non-wrapping CSS `Flex` column whose layout children follow CSS. None of those algorithms
-read `available_space.height` (percentage heights read `parent_size.height` instead), so the size computed under an
-open height answers the layout pass's definite-height question directly from Taffy's cache. Leaves, grids, flex rows,
-wrapping flex columns, and non-CSS trees keep their definite available height.
+In `compute_node` (`crates/nucss-engine/src/layout.rs`), a CSS container with children whose height is not known,
+whose available height is definite, and whose own `height`/`min-height`/`max-height` are length or `auto`
+(`!height_reads_parent`) canonicalizes the cached input's `available_space.height` to `MaxContent` when it is a
+`Block`, `FlowRoot`, or non-wrapping CSS `Flex` column whose layout children follow CSS. None of those algorithms read
+`available_space.height` (and gating on `!height_reads_parent` ensures Taffy's size cache, which ignores
+`parent_size.height`, never aliases calls with different definite parent heights or sizing keywords), so the size
+computed under an open height answers the layout pass's definite-height question directly from Taffy's cache. Leaves,
+grids, flex rows, wrapping flex columns, percentage/calc/keyword-height containers, and non-CSS trees keep their
+definite available height.
 
 ### Deferred automatic minimum main size and Step E reuse
 

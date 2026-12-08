@@ -262,11 +262,13 @@ impl Run {
             return LayoutOutput::from_outer_size(size);
         }
         // In horizontal writing mode, an auto-height block/flow-root container or single-line CSS
-        // flex column does not depend on a definite available height (only `known_dimensions.height`
-        // and `parent_size.height` matter). Canonicalizing `Definite(H)` -> `MaxContent` before
-        // `cache_get` lets size runs under different available heights share one cache entry.
-        // Only inspect style/children when the input actually has an unknown definite height so
-        // cache-hitting `PerformLayout` and already-open `ComputeSize` calls pay a single check.
+        // flex column whose own height/min-height/max-height are length or `auto` does not depend
+        // on a definite available height or `parent_size.height`. Canonicalizing
+        // `Definite(H)` -> `MaxContent` before `cache_get` lets size runs under different
+        // available heights share one cache entry without colliding across distinct
+        // `parent_size.height` values (which Taffy's size cache ignores). Only inspect
+        // style/children when the input actually has an unknown definite height so cache-hitting
+        // `PerformLayout` and already-open `ComputeSize` calls pay a single check.
         let mut cached_inputs = inputs;
         if cached_inputs.known_dimensions.height.is_none()
             && cached_inputs.available_space.height.is_definite()
@@ -275,21 +277,22 @@ impl Run {
             let layout_children = self.node(n).layout_children();
             if !layout_children.is_empty() {
                 let s = self.style(n);
-                let can_canonicalize = match s.display {
-                    Display::Block | Display::FlowRoot => true,
-                    Display::Flex => {
-                        matches!(
-                            s.flex_direction,
-                            taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
-                        ) && s.flex_wrap == taffy::FlexWrap::NoWrap
-                            && (!node::any_non_css_attached()
-                                || layout_children.iter().all(|&c| {
-                                    // SAFETY: `solve`'s contract: every child of a live node is live.
-                                    unsafe { &*c }.follows_css()
-                                }))
-                    }
-                    _ => false,
-                };
+                let can_canonicalize = !height_reads_parent(s)
+                    && match s.display {
+                        Display::Block | Display::FlowRoot => true,
+                        Display::Flex => {
+                            matches!(
+                                s.flex_direction,
+                                taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
+                            ) && s.flex_wrap == taffy::FlexWrap::NoWrap
+                                && (!node::any_non_css_attached()
+                                    || layout_children.iter().all(|&c| {
+                                        // SAFETY: `solve`'s contract: every child of a live node is live.
+                                        unsafe { &*c }.follows_css()
+                                    }))
+                        }
+                        _ => false,
+                    };
                 if can_canonicalize {
                     cached_inputs.available_space.height = AvailableSpace::MaxContent;
                 }

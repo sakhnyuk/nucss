@@ -28,7 +28,7 @@ use super::common::scrollable_overflow::{
 };
 use super::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
 
-/// Bitflags packed into a `u16` on [`FlexItem`] to replace 13 separate `bool` fields.
+/// Bitflags packed into a `u16` on [`FlexItem`] (14 boolean flags).
 #[derive(Copy, Clone, Default)]
 struct FlexItemFlags(u16);
 
@@ -228,7 +228,8 @@ struct FlexItem {
     offset_cross: f32,
 
     /// Packed boolean flags (`definite_size`, `size_has_aspect_ratio_minimum`,
-    /// `size_is_content_based`, `margin_is_auto`, `flex_basis_is_definite`, `frozen`, `is_content_box`)
+    /// `size_is_content_based`, `margin_is_auto`, `flex_basis_is_definite`, `frozen`,
+    /// `is_content_box`, `lazy_min_main`)
     flags: FlexItemFlags,
     /// The cross-alignment of this item
     align_self: AlignSelf,

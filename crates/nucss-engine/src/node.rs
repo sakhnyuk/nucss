@@ -641,10 +641,12 @@ pub(crate) unsafe fn mark_dirty(node: *mut Node) {
         // Its sizes depend on what changed below, as Taffy's cache does.
         n.bounded.clear();
         // An empty cache says the ancestors were cleared with it; not a scroll view's anonymous
-        // content, which the layout never caches (it has no box of its own there).
+        // content or a `display: contents` wrapper, which layout never caches (neither has a box
+        // of its own there).
         if matches!(n.cache.clear(), ClearState::AlreadyEmpty)
             && at_node != node
             && !n.css.anonymous
+            && !n.css.contents()
         {
             break;
         }

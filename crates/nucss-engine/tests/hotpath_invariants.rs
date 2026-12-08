@@ -12,7 +12,6 @@ use nucss_engine::ffi::*;
 const VIEW: u16 = 1;
 const POINT: c_int = 0;
 const COLUMN: c_int = 0;
-const ROW: c_int = 1;
 
 unsafe extern "C" fn on_frame(_: *mut c_void, _: f32, _: f32, _: f32, _: f32) {}
 
@@ -178,10 +177,40 @@ fn mixed_tree_abs_nitro_child_inside_static_css_flex_with_relative_grandparent()
     let f = frame_of(abs_nitro);
     assert_eq!(f[2], 50.0);
     assert_eq!(f[3], 30.0);
-    // Also verify switching CSS child to non-CSS after an initial solve still works.
-    let row = nitro_view();
-    unsafe { NLSetFlexDirection(row, ROW) };
-    destroy_all(&[row, abs_nitro, sf, gp]);
+    destroy_all(&[abs_nitro, sf, gp]);
+}
+
+#[test]
+fn css_child_switched_to_non_css_through_display_contents_invalidates_ancestor_fit() {
+    load_sheet(
+        "
+        .row { display: flex; flex-direction: row; align-items: flex-start; box-sizing: border-box; padding: 10px; }
+        .contents { display: contents; }
+        .label { flex-shrink: 0; }
+        ",
+    );
+    let root = css_view("row");
+    let wrapper = css_view("contents");
+    let label = css_view("label");
+    unsafe {
+        // Set inline flex-shrink: 0 upfront so it takes effect once the node stops following CSS.
+        NLSetFlexShrink(label, 0.0);
+        NLSetMeasureCallback(label, 240 as *mut c_void, Some(wrap_label));
+        NLAppendChild(wrapper, label);
+        NLAppendChild(root, wrapper);
+    }
+    // First solve: every attached node follows CSS, so `root.fit` is not recorded and `label`
+    // overflows to its 240px CSS max-content width.
+    solve_and_apply(root, 120.0, 200.0);
+    assert_eq!(frame_of(label), [10.0, 10.0, 240.0, 20.0]);
+
+    // Flip `label` to non-CSS (element = 0) through the `display: contents` wrapper. `mark_dirty`
+    // must walk past `wrapper` (whose own cache is always empty) and invalidate `root` so
+    // `root.fit` is recorded and `label` wraps to 100px (3 lines = 60px).
+    unsafe { nuc_node_set_element(label, 0) };
+    solve_and_apply(root, 120.0, 200.0);
+    assert_eq!(frame_of(label), [10.0, 10.0, 100.0, 60.0]);
+    destroy_all(&[label, wrapper, root]);
 }
 
 #[test]
@@ -998,6 +1027,61 @@ fn synthetic_stress_trees_layout_correctly() {
     assert!(frame_of(r)[3] > 500.0);
     all.reverse();
     destroy_all(&all);
+}
+
+#[test]
+fn canonicalization_skipped_when_height_reads_parent_flex_column_and_block() {
+    load_sheet(
+        "
+        .list { display: flex; flex-direction: column; width: 300px; height: 600px; }
+        .card { display: flex; flex-direction: row; }
+        .tall { width: 50px; height: 200px; }
+        .col-flex { display: flex; flex-direction: column; align-self: flex-start; min-height: 50%; max-height: 50%; }
+        .inner { height: 100%; aspect-ratio: 2; }
+        .col-block { display: block; align-self: flex-start; min-height: 50%; aspect-ratio: 2; }
+        .stub { width: 10px; height: 10px; }
+        ",
+    );
+
+    // 1. Flex column with percentage min/max-height resolving on the second pass.
+    {
+        let list = css_view("list");
+        let card = css_view("card");
+        let tall = css_view("tall");
+        let col = css_view("col-flex");
+        let inner = css_view("inner");
+        unsafe {
+            NLAppendChild(col, inner);
+            NLAppendChild(card, tall);
+            NLAppendChild(card, col);
+            NLAppendChild(list, card);
+        }
+        solve_and_apply(list, 300.0, 600.0);
+        // `.card` is 200px tall from `.tall`; `.col-flex` resolves min/max-height: 50% -> 100px;
+        // `.inner` resolves height: 100% -> 100px and aspect-ratio: 2 -> width 200px.
+        assert_eq!(frame_of(col), [50.0, 0.0, 200.0, 100.0]);
+        destroy_all(&[inner, col, tall, card, list]);
+    }
+
+    // 2. Block container with percentage min-height + aspect-ratio resolving on the second pass.
+    {
+        let list = css_view("list");
+        let card = css_view("card");
+        let tall = css_view("tall");
+        let col = css_view("col-block");
+        let stub = css_view("stub");
+        unsafe {
+            NLAppendChild(col, stub);
+            NLAppendChild(card, tall);
+            NLAppendChild(card, col);
+            NLAppendChild(list, card);
+        }
+        solve_and_apply(list, 300.0, 600.0);
+        // `.card` is 200px tall from `.tall`; `.col-block` resolves min-height: 50% -> 100px and
+        // transfers width 200px through `aspect-ratio: 2` instead of hitting a stale `10px` entry.
+        assert_eq!(frame_of(col), [50.0, 0.0, 200.0, 100.0]);
+        destroy_all(&[stub, col, tall, card, list]);
+    }
 }
 
 #[test]
