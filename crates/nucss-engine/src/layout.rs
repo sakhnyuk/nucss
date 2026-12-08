@@ -1019,6 +1019,11 @@ impl LayoutFlexboxContainer for Run {
     fn get_flexbox_child_style(&self, child: NodeId) -> Self::FlexboxItemStyle<'_> {
         self.style(child)
     }
+
+    #[inline(always)]
+    fn block_axis_min_equals_max(&self) -> bool {
+        true
+    }
 }
 
 impl LayoutGridContainer for Run {

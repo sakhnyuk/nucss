@@ -1429,6 +1429,8 @@ fn determine_flex_base_size(
 
         drop(child_style);
 
+        let mut step_e_min_content: Option<f32> = None;
+
         child.flex_basis = 'flex_basis: {
             // A. If the item has a definite used flex basis, that’s the flex base size.
 
@@ -1529,22 +1531,19 @@ fn determine_flex_base_size(
             //    is auto and not definite, in this calculation use fit-content as the
             //    flex item’s cross size. The flex base size is the item’s resulting main size.
 
-            let child_available_space = Size::MAX_CONTENT
-                .with_main(
-                    dir,
-                    keyword_main_available_space.unwrap_or(
-                        // Map AvailableSpace::Definite to AvailableSpace::MaxContent
-                        if available_space.main(dir) == AvailableSpace::MinContent {
-                            AvailableSpace::MinContent
-                        } else {
-                            AvailableSpace::MaxContent
-                        },
-                    ),
-                )
-                .with_cross(dir, cross_axis_available_space);
+            let main_avail = keyword_main_available_space.unwrap_or(
+                // Map AvailableSpace::Definite to AvailableSpace::MaxContent
+                if available_space.main(dir) == AvailableSpace::MinContent {
+                    AvailableSpace::MinContent
+                } else {
+                    AvailableSpace::MaxContent
+                },
+            );
+            let child_available_space =
+                Size::MAX_CONTENT.with_main(dir, main_avail).with_cross(dir, cross_axis_available_space);
 
             debug_log!("COMPUTE CHILD BASE SIZE:");
-            break 'flex_basis tree.measure_child_size(
+            let measured = tree.measure_child_size(
                 child.node,
                 child_known_dimensions,
                 child_parent_size,
@@ -1553,6 +1552,14 @@ fn determine_flex_base_size(
                 dir.main_axis(),
                 Line::FALSE,
             );
+            if main_avail == AvailableSpace::MinContent
+                || (constants.is_column
+                    && main_avail == AvailableSpace::MaxContent
+                    && tree.block_axis_min_equals_max())
+            {
+                step_e_min_content = Some(measured);
+            }
+            break 'flex_basis measured;
         };
 
         // Floor flex-basis by the padding_border_sum (floors inner_flex_basis at zero)
@@ -1582,7 +1589,7 @@ fn determine_flex_base_size(
             child.min_size.or(child.overflow.map(Overflow::maybe_into_automatic_min_size).into()).main(dir);
 
         child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
-            let min_content_main_size = {
+            let min_content_main_size = step_e_min_content.unwrap_or_else(|| {
                 let child_available_space = Size::MIN_CONTENT.with_cross(dir, cross_axis_available_space);
 
                 debug_log!("COMPUTE CHILD MIN SIZE:");
@@ -1595,7 +1602,7 @@ fn determine_flex_base_size(
                     dir.main_axis(),
                     Line::FALSE,
                 )
-            };
+            });
 
             // The min-content size of an item with a preferred aspect ratio includes the size transferred through
             // the ratio from its cross size (css-sizing-4 §5): its definite cross size; else, in a column, its width,
