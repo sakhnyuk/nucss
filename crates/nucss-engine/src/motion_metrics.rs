@@ -67,8 +67,14 @@ fn decl(prop: StyleProp, v: &StyleValue) -> Option<Decl> {
 /// A share `p` of the way between two values of a metric that interpolate.
 fn mix(prop: StyleProp, a: &StyleValue, b: &StyleValue, p: f64) -> Option<StyleValue> {
     let (x, y) = (interp::components(prop, a)?, interp::components(prop, b)?);
-    let at: Vec<f64> = x.iter().zip(&y).map(|(x, y)| x + (y - x) * p).collect();
-    interp::from_components(prop, &at, b)
+    if x.len() != y.len() {
+        return None;
+    }
+    let mut at = [0.0; 4];
+    for (i, (x, y)) in x.iter().zip(y.iter()).enumerate() {
+        at[i] = x + (y - x) * p;
+    }
+    interp::from_components(prop, &at[..x.len()], b)
 }
 
 /// The node's metrics in motion at `now`, as declarations for its cascade; whether one of them
@@ -84,9 +90,18 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
     };
     let mut frames = false;
     let mut wake: Option<f64> = None;
+    let mut wake_at = |at: f64| {
+        if at > now {
+            wake = Some(wake.map_or(at, |w| w.min(at)));
+        }
+    };
     for r in &state.transitions.running {
         if interp::is_metric(r.prop) {
-            frames = true;
+            if r.active_at(now) {
+                frames = true;
+            } else {
+                wake_at(r.starts_at());
+            }
             if let Some(v) = r.current(now) {
                 put(r.prop, &v);
             }
@@ -114,11 +129,9 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
                 match at.phase {
                     Phase::Active => frames = true,
                     Phase::Before => {
-                        let at = sample::until_phase_change(item, elapsed).map(|dt| now + dt);
-                        wake = match (wake, at) {
-                            (Some(a), Some(b)) => Some(a.min(b)),
-                            (a, b) => a.or(b),
-                        };
+                        if let Some(dt) = sample::until_phase_change(item, elapsed) {
+                            wake_at(now + dt);
+                        }
                     }
                     Phase::After => {}
                 }
@@ -130,9 +143,7 @@ fn in_flight(state: &NodeMotion, now: f64) -> (Vec<Decl>, bool, Option<f64>) {
                 let Some(index) = METRICS.iter().position(|p| *p == track.style) else {
                     continue;
                 };
-                let Some((a, b, share)) =
-                    sample::segment(track.frames.iter().map(|f| (f.offset, &f.curve)), progress)
-                else {
+                let Some((a, b, share)) = sample::segment(&track.frames, progress) else {
                     continue;
                 };
                 // A key frame without a value is the node's own; one with a value shows it

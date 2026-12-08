@@ -506,14 +506,21 @@ fn timing_text() -> String {
         vec![(0.5, Curve::EASE)],
     ];
     for frames in &tracks {
+        let slice: Vec<Frame> = frames
+            .iter()
+            .map(|(offset, curve)| Frame {
+                offset: *offset,
+                curve: curve.clone(),
+                value: None,
+            })
+            .collect();
         let text: Vec<String> = frames
             .iter()
             .map(|(offset, curve)| format!("{offset}@{}", curve_text(curve)))
             .collect();
         for i in 0..=20 {
             let progress = f64::from(i) / 20.0;
-            let (from, to, share) =
-                sample::segment(frames.iter().map(|(o, c)| (*o, c)), progress).expect("frames");
+            let (from, to, share) = sample::segment(&slice, progress).expect("frames");
             writeln!(out, "segment {} {} {} {} {}", text.join("|"), progress, from, to, share)
                 .unwrap();
         }

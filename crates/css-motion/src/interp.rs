@@ -222,7 +222,7 @@ pub fn interpolable(prop: StyleProp, a: &StyleValue, b: &StyleValue) -> bool {
         // percentage and a `calc()` mix as `calc(a × (1 − p) + b × p)` (CSS Values 4 §3.4.2).
         Kind::Layout => match (a, b) {
             (V::Number(_), V::Number(_)) => true,
-            _ => expr(a).is_some() && expr(b).is_some(),
+            _ => is_expr(a) && is_expr(b),
         },
         // A length with a length, a multiple of the font size with another; `normal` with
         // nothing (CSS Inline 3, CSS Text 3).
@@ -320,6 +320,47 @@ pub fn from_linear(pt: f32, fraction: f32) -> StyleValue {
     })
 }
 
+/// Mixes two linear layout lengths `(pt, fraction)` a share `p` of the way from `a` to `b`.
+pub fn linear_mix((pa, fa): (f32, f32), (pb, fb): (f32, f32), p: f64) -> (f32, f32) {
+    let mix = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * p) as f32;
+    (mix(pa, pb), mix(fa, fb))
+}
+
+fn is_expr(v: &StyleValue) -> bool {
+    matches!(v, StyleValue::Numbers(e) if !e.is_empty()) || linear(v).is_some()
+}
+
+/// Validates a prefix expression and checks that every `op::SIZE` basis matches `basis`,
+/// without allocating.
+fn check_expr_basis(e: &[f32], basis: &mut Option<f32>) -> Option<()> {
+    fn walk(e: &[f32], basis: &mut Option<f32>) -> Option<usize> {
+        let (&code, rest) = e.split_first()?;
+        if code == op::LINEAR {
+            (rest.len() >= 2).then_some(3)
+        } else if code == op::SIZE {
+            let b = *rest.first()?;
+            match *basis {
+                None => *basis = Some(b),
+                Some(prev) if prev == b => {}
+                Some(_) => return None,
+            }
+            Some(2)
+        } else if code == op::SCALE {
+            Some(2 + walk(rest.get(1..)?, basis)?)
+        } else if code == op::SUM || code == op::MIN || code == op::MAX {
+            let n = *rest.first()? as usize;
+            let mut used = 2;
+            for _ in 0..n {
+                used += walk(e.get(used..)?, basis)?;
+            }
+            Some(used)
+        } else {
+            None
+        }
+    }
+    (walk(e, basis)? == e.len()).then_some(())
+}
+
 /// A layout length as an expression in prefix form; `None` for what is no length.
 pub fn expr(v: &StyleValue) -> Option<Vec<f32>> {
     match v {
@@ -337,16 +378,38 @@ pub fn layout_mix(a: &StyleValue, b: &StyleValue, p: f64) -> Option<StyleValue> 
             (f64::from(*x) + (f64::from(*y) - f64::from(*x)) * p) as f32,
         ));
     }
-    if let (Some((pa, fa)), Some((pb, fb))) = (linear(a), linear(b)) {
-        let mix = |x: f32, y: f32| (f64::from(x) + (f64::from(y) - f64::from(x)) * p) as f32;
-        return Some(from_linear(mix(pa, pb), mix(fa, fb)));
+    if let (Some(la), Some(lb)) = (linear(a), linear(b)) {
+        if p == 0.0 {
+            return Some(a.clone());
+        }
+        if p == 1.0 {
+            return Some(b.clone());
+        }
+        let (pt, fraction) = linear_mix(la, lb, p);
+        return Some(from_linear(pt, fraction));
     }
-    let (ea, eb) = (expr(a)?, expr(b)?);
+    let lin_a;
+    let ea: &[f32] = match a {
+        StyleValue::Numbers(e) if !e.is_empty() => e,
+        _ => {
+            let (pt, fraction) = linear(a)?;
+            lin_a = [op::LINEAR, pt, fraction];
+            &lin_a
+        }
+    };
+    let lin_b;
+    let eb: &[f32] = match b {
+        StyleValue::Numbers(e) if !e.is_empty() => e,
+        _ => {
+            let (pt, fraction) = linear(b)?;
+            lin_b = [op::LINEAR, pt, fraction];
+            &lin_b
+        }
+    };
     // Two size keywords interpolate only with the same basis (CSS Values 5 §calc-size()).
-    let (ba, bb) = (size_bases(&ea)?, size_bases(&eb)?);
-    if ba.iter().chain(&bb).any(|x| Some(x) != ba.first().or(bb.first())) {
-        return None;
-    }
+    let mut basis = None;
+    check_expr_basis(ea, &mut basis)?;
+    check_expr_basis(eb, &mut basis)?;
     // At an end the value is that end's own expression, not a sum that equals it.
     if p == 0.0 {
         return Some(a.clone());
@@ -356,51 +419,117 @@ pub fn layout_mix(a: &StyleValue, b: &StyleValue, p: f64) -> Option<StyleValue> 
     }
     let mut out = Vec::with_capacity(ea.len() + eb.len() + 6);
     out.extend([op::SUM, 2.0, op::SCALE, (1.0 - p) as f32]);
-    out.extend(ea);
+    out.extend_from_slice(ea);
     out.extend([op::SCALE, p as f32]);
-    out.extend(eb);
+    out.extend_from_slice(eb);
     Some(StyleValue::Numbers(out.into()))
+}
+
+/// The numeric components of a style (at most 3), stored inline without a heap allocation.
+#[derive(Clone, Copy, Debug)]
+pub struct Components {
+    values: [f64; 4],
+    len: u8,
+}
+
+impl Components {
+    pub const fn one(a: f64) -> Self {
+        Self {
+            values: [a, 0.0, 0.0, 0.0],
+            len: 1,
+        }
+    }
+
+    pub const fn two(a: f64, b: f64) -> Self {
+        Self {
+            values: [a, b, 0.0, 0.0],
+            len: 2,
+        }
+    }
+
+    pub const fn three(a: f64, b: f64, c: f64) -> Self {
+        Self {
+            values: [a, b, c, 0.0],
+            len: 3,
+        }
+    }
+}
+
+impl std::ops::Deref for Components {
+    type Target = [f64];
+
+    fn deref(&self) -> &[f64] {
+        &self.values[..usize::from(self.len)]
+    }
+}
+
+impl AsRef<[f64]> for Components {
+    fn as_ref(&self) -> &[f64] {
+        self
+    }
+}
+
+impl PartialEq for Components {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl PartialEq<[f64]> for Components {
+    fn eq(&self, other: &[f64]) -> bool {
+        **self == *other
+    }
+}
+
+impl<const N: usize> PartialEq<[f64; N]> for Components {
+    fn eq(&self, other: &[f64; N]) -> bool {
+        **self == *other
+    }
 }
 
 /// The components of a number-valued style, for the speed a spring takes over: `opacity` as
 /// one number, `translate` as x, y, z in pt, `scale` as x, y, z, `rotate` as an angle in
 /// degrees about the z axis. `None` for anything else, and for a value that isn't in that
 /// simple form.
-pub fn components(prop: StyleProp, v: &StyleValue) -> Option<Vec<f64>> {
+pub fn components(prop: StyleProp, v: &StyleValue) -> Option<Components> {
     use css_paint::value::Transform3Fn as F;
     let f = f64::from;
     if is_layout(prop) {
         return match v {
-            StyleValue::Number(n) => Some(vec![f(*n)]),
+            StyleValue::Number(n) => Some(Components::one(f(*n))),
             // A length and a fraction of what its percentage is of.
-            _ => linear(v).map(|(pt, fraction)| vec![f(pt), f(fraction)]),
+            _ => linear(v).map(|(pt, fraction)| Components::two(f(pt), f(fraction))),
         };
     }
     if is_metric(prop) {
         return match v {
-            StyleValue::Number(n) | StyleValue::Em(n) => Some(vec![f(*n)]),
+            StyleValue::Number(n) | StyleValue::Em(n) => Some(Components::one(f(*n))),
             _ => None,
         };
     }
     match (prop, v) {
-        (StyleProp::Opacity, StyleValue::Number(n)) => Some(vec![f(*n)]),
-        (StyleProp::Opacity, StyleValue::Null) => Some(vec![1.0]),
-        (StyleProp::Translate, StyleValue::Null) => Some(vec![0.0; 3]),
-        (StyleProp::Scale, StyleValue::Null) => Some(vec![1.0; 3]),
-        (StyleProp::Rotate, StyleValue::Null) => Some(vec![0.0]),
+        (StyleProp::Opacity, StyleValue::Number(n)) => Some(Components::one(f(*n))),
+        (StyleProp::Opacity, StyleValue::Null) => Some(Components::one(1.0)),
+        (StyleProp::Translate, StyleValue::Null) => Some(Components::three(0.0, 0.0, 0.0)),
+        (StyleProp::Scale, StyleValue::Null) => Some(Components::three(1.0, 1.0, 1.0)),
+        (StyleProp::Rotate, StyleValue::Null) => Some(Components::one(0.0)),
         (
             StyleProp::Translate | StyleProp::Scale | StyleProp::Rotate,
             StyleValue::Transform3(fns),
         ) => match (prop, &fns[..]) {
-            (StyleProp::Translate, []) => Some(vec![0.0; 3]),
-            (StyleProp::Scale, []) => Some(vec![1.0; 3]),
-            (StyleProp::Rotate, []) => Some(vec![0.0]),
-            (StyleProp::Translate, [F::Translate(x, y, z)]) => Some(vec![f(*x), f(*y), f(*z)]),
-            (StyleProp::Scale, [F::Scale(x, y, z)]) => Some(vec![f(*x), f(*y), f(*z)]),
+            (StyleProp::Translate, []) => Some(Components::three(0.0, 0.0, 0.0)),
+            (StyleProp::Scale, []) => Some(Components::three(1.0, 1.0, 1.0)),
+            (StyleProp::Rotate, []) => Some(Components::one(0.0)),
+            (StyleProp::Translate, [F::Translate(x, y, z)]) => {
+                Some(Components::three(f(*x), f(*y), f(*z)))
+            }
+            (StyleProp::Scale, [F::Scale(x, y, z)]) => {
+                Some(Components::three(f(*x), f(*y), f(*z)))
+            }
             (StyleProp::Rotate, [F::Rotate(x, y, z, angle)])
                 if *x == 0.0 && *y == 0.0 && *z != 0.0 =>
             {
-                Some(vec![f(*angle) * f(z.signum())])
+                Some(Components::one(f(*angle) * f(z.signum())))
             }
             _ => None,
         },
@@ -597,7 +726,10 @@ mod tests {
             &StyleValue::Null,
             &n(20.0)
         ));
-        assert_eq!(components(StyleProp::FontSize, &n(14.0)), Some(vec![14.0]));
+        assert_eq!(
+            components(StyleProp::FontSize, &n(14.0)).as_deref(),
+            Some([14.0].as_slice())
+        );
         assert_eq!(
             from_components(StyleProp::LineHeight, &[1.4], &em(1.0)),
             Some(em(1.4))
@@ -648,10 +780,13 @@ mod tests {
         assert_eq!(from_linear(12.0, 0.0), pt(12.0));
         assert_eq!(from_linear(0.0, 0.5), pc(0.5));
         assert_eq!(
-            components(StyleProp::Width, &pt(40.0)),
-            Some(vec![40.0, 0.0])
+            components(StyleProp::Width, &pt(40.0)).as_deref(),
+            Some([40.0, 0.0].as_slice())
         );
-        assert_eq!(components(StyleProp::Width, &pc(0.5)), Some(vec![0.0, 0.5]));
+        assert_eq!(
+            components(StyleProp::Width, &pc(0.5)).as_deref(),
+            Some([0.0, 0.5].as_slice())
+        );
         assert_eq!(components(StyleProp::Width, &min_expr()), None);
         assert_eq!(
             from_components(StyleProp::Width, &[25.0, 0.0], &pt(0.0)),
@@ -737,26 +872,28 @@ mod tests {
     fn components_of_number_valued_styles() {
         let t = |f: Transform3Fn| StyleValue::Transform3(Arc::from([f]));
         assert_eq!(
-            components(StyleProp::Opacity, &StyleValue::Number(0.5)),
-            Some(vec![0.5])
+            components(StyleProp::Opacity, &StyleValue::Number(0.5)).as_deref(),
+            Some([0.5].as_slice())
         );
         assert_eq!(
             components(
                 StyleProp::Translate,
                 &t(Transform3Fn::Translate(10.0, -4.0, 0.0))
-            ),
-            Some(vec![10.0, -4.0, 0.0])
+            )
+            .as_deref(),
+            Some([10.0, -4.0, 0.0].as_slice())
         );
         assert_eq!(
-            components(StyleProp::Scale, &StyleValue::Null),
-            Some(vec![1.0, 1.0, 1.0])
+            components(StyleProp::Scale, &StyleValue::Null).as_deref(),
+            Some([1.0, 1.0, 1.0].as_slice())
         );
         assert_eq!(
             components(
                 StyleProp::Rotate,
                 &t(Transform3Fn::Rotate(0.0, 0.0, 1.0, 90.0))
-            ),
-            Some(vec![90.0])
+            )
+            .as_deref(),
+            Some([90.0].as_slice())
         );
         // An axis other than z has no single angle on screen.
         assert_eq!(
@@ -775,7 +912,7 @@ mod tests {
             (StyleProp::Rotate, vec![-30.0]),
         ] {
             let v = from_components(prop, &c, &StyleValue::Null).unwrap();
-            assert_eq!(components(prop, &v), Some(c));
+            assert_eq!(components(prop, &v).as_deref(), Some(c.as_slice()));
         }
     }
 }

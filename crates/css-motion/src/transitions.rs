@@ -56,9 +56,19 @@ pub struct Running {
 }
 
 impl Running {
+    /// When its active time begins (after its delay).
+    pub fn starts_at(&self) -> f64 {
+        self.created + self.delay
+    }
+
     /// When it ends.
     pub fn end(&self) -> f64 {
         self.created + self.delay + self.duration
+    }
+
+    /// Whether it is in its active interval at `now` (`t == 0` counts as active).
+    pub fn active_at(&self, now: f64) -> bool {
+        now >= self.starts_at() && now < self.end()
     }
 
     /// Seconds into its active time at `now`; negative during its delay.
@@ -111,15 +121,15 @@ impl Running {
             return Vec::new();
         }
         from.iter()
-            .zip(&to)
+            .zip(to.iter())
             .map(|(a, b)| ((b - a) * rate) as f32)
             .collect()
     }
 
-    /// The value it shows at `now`, where that is known for certain.
-    pub fn current(&self, now: f64) -> Option<StyleValue> {
+    /// The value it shows at `now`, given its easing output `p = self.progress(now)`.
+    pub fn current_at(&self, now: f64, p: f64) -> Option<StyleValue> {
         if self.discrete {
-            return if self.progress(now) < 0.5 {
+            return if p < 0.5 {
                 self.from.clone()
             } else {
                 Some(self.to.clone())
@@ -131,7 +141,7 @@ impl Running {
         // A layout property is the engine's own: where its easing puts it, a `calc()` between
         // a length and a percentage.
         if interp::is_layout(self.prop) {
-            return interp::layout_mix(self.from.as_ref()?, &self.to, self.progress(now));
+            return interp::layout_mix(self.from.as_ref()?, &self.to, p);
         }
         // A number-valued style: its components where the easing puts them.
         let from = interp::components(self.prop, self.from.as_ref()?)?;
@@ -139,9 +149,16 @@ impl Running {
         if from.len() != to.len() {
             return None;
         }
-        let p = self.progress(now);
-        let at: Vec<f64> = from.iter().zip(&to).map(|(a, b)| a + (b - a) * p).collect();
-        interp::from_components(self.prop, &at, &self.to)
+        let mut at = [0.0; 4];
+        for (i, (a, b)) in from.iter().zip(to.iter()).enumerate() {
+            at[i] = a + (b - a) * p;
+        }
+        interp::from_components(self.prop, &at[..from.len()], &self.to)
+    }
+
+    /// The value it shows at `now`, where that is known for certain.
+    pub fn current(&self, now: f64) -> Option<StyleValue> {
+        self.current_at(now, self.progress(now))
     }
 
     /// Seconds after its delay at which a discrete transition flips: when its easing first
@@ -169,9 +186,11 @@ pub enum Decision {
     /// value held for the style before is dropped.
     Hold { at: f64 },
     /// Nothing to send: the host already shows the new value (a discrete transition taken
-    /// back before its flip) or already animates to it. Any value held for the style is
-    /// dropped.
+    /// back before its flip). Any value held for the style is dropped.
     Nothing,
+    /// Nothing to send: a running transition already animates (or waits to flip) to the new
+    /// value. Any value held for the style is kept.
+    Kept,
 }
 
 /// The running transitions of one node.
@@ -227,7 +246,7 @@ impl Transitions {
         if old.to == *after {
             // Its end value is the new value: it goes on.
             self.running.push(old);
-            return Decision::Nothing;
+            return Decision::Kept;
         }
         let current = old.current(now);
         // Its current value is the new value: cancelled, with nothing to animate.
@@ -368,7 +387,7 @@ impl Transitions {
                     .zip(interp::components(prop, after))
                     .map(|(a, b)| {
                         a.iter()
-                            .zip(&b)
+                            .zip(b.iter())
                             .zip(&velocity)
                             .filter(|((a, b), _)| (*b - *a).abs() > 1e-9)
                             .map(|((a, b), v)| f64::from(*v) / (b - a))
@@ -401,9 +420,9 @@ impl Transitions {
 
     /// After the changes of a style change: the running transitions of styles that no
     /// transition-property matches any more are cancelled (§3). `changed` are the styles
-    /// [`Transitions::change`] already saw in this style change. Returns the cancelled ones,
-    /// each with the value the host must show if it doesn't yet (a discrete transition before
-    /// its flip).
+    /// [`Transitions::change`] already saw in this style change, sorted by `StyleProp::code()`.
+    /// Returns the cancelled ones, each with the value the host must show if it doesn't yet
+    /// (a discrete transition before its flip).
     pub fn unmatched(
         &mut self,
         declared: Option<&Declared>,
@@ -411,9 +430,12 @@ impl Transitions {
         now: f64,
     ) -> Vec<(StyleProp, Option<StyleValue>)> {
         self.prune(now);
+        debug_assert!(changed.windows(2).all(|w| w[0].code() <= w[1].code()));
         let mut out = Vec::new();
         self.running.retain(|r| {
-            if changed.contains(&r.prop)
+            if changed
+                .binary_search_by_key(&r.prop.code(), |p| p.code())
+                .is_ok()
                 || declared.is_some_and(|d| d.transition_for(r.prop).is_some())
             {
                 return true;
@@ -727,7 +749,7 @@ mod tests {
         let before = t.clone();
         assert_eq!(
             t.change(Some(&d), OPACITY, &n(1.0), &n(1.0), 0.3),
-            Decision::Nothing
+            Decision::Kept
         );
         assert_eq!(t, before);
     }

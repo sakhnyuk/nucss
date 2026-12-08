@@ -70,17 +70,125 @@ impl Spring {
     }
 
     /// When a spring over a unit distance, started with velocity `v0` (in distances per
-    /// second, towards the target), is at rest: within `epsilon` of its end and slower than
-    /// `epsilon` × 2 per second. At most 60 s.
+    /// second, towards the target), stays at rest: within `epsilon` of its end and slower than
+    /// `epsilon` × 2 per second.
+    ///
+    /// Computed in O(1) from the analytic envelope of each damping regime (underdamped,
+    /// critical, overdamped), then refined on the 1/240 s grid near the envelope bound.
     pub fn settle_time(self, v0: f64, epsilon: f64) -> f64 {
-        let mut t = 0.0;
-        while t < 60.0 {
-            if self.displacement(1.0, -v0, t).abs() < epsilon
-                && self.velocity(1.0, -v0, t).abs() < epsilon * 2.0
-            {
-                return t;
+        if !(epsilon > 0.0) || !epsilon.is_finite() {
+            return 0.0;
+        }
+        let eps_x = epsilon.max(1e-12);
+        let eps_v = (epsilon * 2.0).max(1e-12);
+        let w = self.omega();
+        if !(w > 0.0) || !w.is_finite() || !v0.is_finite() {
+            return 0.0;
+        }
+        let z = self.damping_ratio();
+        let vel0 = -v0;
+
+        // Solve `(a + b * t) * exp(-w * t) <= eps` for `t >= 0` (critically damped envelope).
+        let solve_crit = |a: f64, b: f64, eps: f64| -> f64 {
+            if a <= eps && b == 0.0 {
+                return 0.0;
             }
-            t += 1.0 / 240.0;
+            if b <= 0.0 {
+                return (a / eps).ln().max(0.0) / w;
+            }
+            let peak = ((b - w * a) / (w * b)).max(0.0);
+            if (a + b * peak) * (-w * peak).exp() <= eps {
+                return 0.0;
+            }
+            let ln_eps = eps.ln();
+            let mut t = peak + 1.0 / w;
+            for _ in 0..16 {
+                let lin = a + b * t;
+                let g = lin.ln() - w * t - ln_eps;
+                let dg = b / lin - w;
+                if dg >= 0.0 {
+                    t += 1.0 / w;
+                    continue;
+                }
+                let dt = g / dg;
+                t = (t - dt).max(peak);
+                if dt.abs() <= 1e-12 * t.max(1.0) {
+                    break;
+                }
+            }
+            t
+        };
+
+        let est = if (z - 1.0).abs() < 1e-6 {
+            let c0 = 1.0f64;
+            let c1 = vel0 + w * c0;
+            solve_crit(c0.abs(), c1.abs(), eps_x).max(solve_crit(vel0.abs(), (w * c1).abs(), eps_v))
+        } else if z < 1.0 {
+            let wd = w * (1.0 - z * z).sqrt();
+            let b = (vel0 + z * w) / wd;
+            let amp = 1.0_f64.hypot(b);
+            let ratio = (amp / eps_x).max((w * amp) / eps_v);
+            ratio.ln().max(0.0) / (z * w)
+        } else {
+            let s = (z * z - 1.0).sqrt();
+            let (r1, r2) = (-w * (z - s), -w * (z + s));
+            let b = (vel0 - r1) / (r2 - r1);
+            let a = 1.0 - b;
+            let slow_x = if a.abs() > 0.0 {
+                (a.abs() / eps_x).ln().max(0.0) / -r1
+            } else {
+                0.0
+            };
+            let slow_v = if (a * r1).abs() > 0.0 {
+                ((a * r1).abs() / eps_v).ln().max(0.0) / -r1
+            } else {
+                0.0
+            };
+            let fast_x = if b.abs() > 0.0 {
+                (b.abs() / eps_x).ln().max(0.0) / -r2
+            } else {
+                0.0
+            };
+            let fast_v = if (b * r2).abs() > 0.0 {
+                ((b * r2).abs() / eps_v).ln().max(0.0) / -r2
+            } else {
+                0.0
+            };
+            // Account for the sum of both exponentials when both contribute near the estimate.
+            let combined_x = ((a.abs() + b.abs()) / eps_x).ln().max(0.0) / -r1;
+            let combined_v = (((a * r1).abs() + (b * r2).abs()) / eps_v).ln().max(0.0) / -r1;
+            slow_x
+                .max(slow_v)
+                .max(fast_x)
+                .max(fast_v)
+                .min(combined_x.max(combined_v))
+        };
+
+        if !est.is_finite() || est < 0.0 {
+            return 0.0;
+        }
+        let step = 1.0 / 240.0;
+        let settled = |t: f64| {
+            self.displacement(1.0, vel0, t).abs() < epsilon
+                && self.velocity(1.0, vel0, t).abs() < epsilon * 2.0
+        };
+        let mut t = (est / step).ceil() * step;
+        if !t.is_finite() {
+            return est;
+        }
+        let mut fwd = 0usize;
+        while !settled(t) {
+            if fwd >= 240 {
+                return est;
+            }
+            t += step;
+            fwd += 1;
+        }
+        // Step back onto the earliest settled 1/240 s grid point within the envelope's settled tail.
+        let mut back = 0usize;
+        while back < 240 && t >= step && settled(t - step) {
+            t -= step;
+            back += 1;
         }
         t
     }
@@ -104,21 +212,74 @@ impl Spring {
 
 /// A cubic Bézier easing with control points `(x1, y1)`, `(x2, y2)` at progress `t`.
 pub fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    let bez = |a: f64, b: f64, u: f64| {
-        3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
-    };
-    // The `u` whose x is `t`, by bisection (x is monotone for x1, x2 in 0 … 1).
+    if t <= 0.0 {
+        return 0.0;
+    }
+    if t >= 1.0 {
+        return 1.0;
+    }
+    if x1 == y1 && x2 == y2 {
+        return t;
+    }
+    // Polynomial coefficients for B(u) = ((a*u + b)*u + c)*u.
+    let cx = 3.0 * x1;
+    let bx = 3.0 * (x2 - x1) - cx;
+    let ax = 1.0 - cx - bx;
+
+    let cy = 3.0 * y1;
+    let by = 3.0 * (y2 - y1) - cy;
+    let ay = 1.0 - cy - by;
+
+    let sample_x = |u: f64| ((ax * u + bx) * u + cx) * u;
+    let deriv_x = |u: f64| (3.0 * ax * u + 2.0 * bx) * u + cx;
+    let sample_y = |u: f64| ((ay * u + by) * u + cy) * u;
+
+    // Solve x(u) = t by Newton-Raphson with a bracketed bisection fallback (x is monotone for
+    // x1, x2 in 0 … 1).
     let (mut lo, mut hi) = (0.0, 1.0);
+    let mut u = t;
+    for _ in 0..8 {
+        let err = sample_x(u) - t;
+        if err == 0.0 {
+            return sample_y(u);
+        }
+        if err < 0.0 {
+            lo = u;
+        } else {
+            hi = u;
+        }
+        let dx = deriv_x(u);
+        if dx.abs() < 1e-12 {
+            break;
+        }
+        let du = err / dx;
+        if du.abs() < 1e-12 && err.abs() < 1e-12 {
+            return sample_y((u - du).clamp(lo, hi));
+        }
+        let next = u - du;
+        if next <= lo || next >= hi {
+            break;
+        }
+        u = next;
+    }
     for _ in 0..40 {
-        let mid = (lo + hi) / 2.0;
-        if bez(x1, x2, mid) < t {
+        let mid = 0.5 * (lo + hi);
+        if (hi - lo) <= 1e-12 {
+            u = mid;
+            break;
+        }
+        let err = sample_x(mid) - t;
+        if err == 0.0 {
+            return sample_y(mid);
+        }
+        if err < 0.0 {
             lo = mid;
         } else {
             hi = mid;
         }
+        u = mid;
     }
-    bez(y1, y2, (lo + hi) / 2.0)
+    sample_y(u)
 }
 
 /// `steps(n, position)` at progress `t` (CSS Easing 1 §3).
@@ -142,20 +303,22 @@ pub fn linear_points(points: &[LinearPoint], t: f64) -> f64 {
         return t;
     };
     let t = t as f32;
+    if t.is_nan() {
+        return f64::from(points[points.len() - 1].output);
+    }
     if t <= first.input {
         return f64::from(first.output);
     }
-    for w in points.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if t <= b.input {
-            if b.input == a.input {
-                return f64::from(b.output);
-            }
-            let u = (t - a.input) / (b.input - a.input);
-            return f64::from(a.output + (b.output - a.output) * u);
-        }
+    let idx = points.partition_point(|p| p.input < t);
+    if idx >= points.len() {
+        return f64::from(points[points.len() - 1].output);
     }
-    f64::from(points[points.len() - 1].output)
+    let (a, b) = (points[idx - 1], points[idx]);
+    if b.input == a.input {
+        return f64::from(b.output);
+    }
+    let u = (t - a.input) / (b.input - a.input);
+    f64::from(a.output + (b.output - a.output) * u)
 }
 
 /// The control points of a cubic easing; `None` for `steps()`, `linear()` and a spring.
@@ -199,12 +362,20 @@ pub const SPRING_SAMPLES: usize = 48;
 /// spring math of its own.
 pub fn spring_points(bounce: f32) -> Vec<LinearPoint> {
     let s = Spring::new(1.0, f64::from(bounce));
+    let end = s.progress(1.0);
+    let norm = end.abs() >= 1e-9;
     (0..=SPRING_SAMPLES)
         .map(|i| {
             let t = i as f64 / SPRING_SAMPLES as f64;
+            let output = if i == 0 {
+                0.0
+            } else {
+                let at = s.progress(t);
+                if norm { at / end } else { at }
+            };
             LinearPoint {
                 input: t as f32,
-                output: s.ease(t) as f32,
+                output: output as f32,
             }
         })
         .collect()
@@ -328,5 +499,186 @@ mod tests {
             assert!((p[SPRING_SAMPLES].output - 1.0).abs() < 1e-5);
             assert!(p.windows(2).all(|w| w[0].input < w[1].input));
         }
+    }
+
+    fn cubic_bezier_bisect(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        let bez = |a: f64, b: f64, u: f64| {
+            3.0 * a * u * (1.0 - u).powi(2) + 3.0 * b * u * u * (1.0 - u) + u.powi(3)
+        };
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for _ in 0..40 {
+            let mid = (lo + hi) / 2.0;
+            if bez(x1, x2, mid) < t {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        bez(y1, y2, (lo + hi) / 2.0)
+    }
+
+    fn linear_points_scan(points: &[LinearPoint], t: f64) -> f64 {
+        let Some(first) = points.first() else {
+            return t;
+        };
+        let t = t as f32;
+        if t <= first.input {
+            return f64::from(first.output);
+        }
+        for w in points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if t <= b.input {
+                if b.input == a.input {
+                    return f64::from(b.output);
+                }
+                let u = (t - a.input) / (b.input - a.input);
+                return f64::from(a.output + (b.output - a.output) * u);
+            }
+        }
+        f64::from(points[points.len() - 1].output)
+    }
+
+    #[test]
+    fn cubic_bezier_newton_matches_bisection_grid() {
+        let curves = [
+            [0.0, 0.0, 1.0, 1.0],
+            [0.25, 0.1, 0.25, 1.0],
+            [0.42, 0.0, 1.0, 1.0],
+            [0.0, 0.0, 0.58, 1.0],
+            [0.42, 0.0, 0.58, 1.0],
+            [0.0, 1.0, 1.0, 0.0],
+            [0.3, -0.5, 0.7, 1.6],
+            [0.99, 0.0, 0.01, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+        ];
+        for [x1, y1, x2, y2] in curves {
+            assert_eq!(cubic_bezier(x1, y1, x2, y2, 0.0), 0.0);
+            assert_eq!(cubic_bezier(x1, y1, x2, y2, 1.0), 1.0);
+            for i in 1..200 {
+                let t = f64::from(i) / 200.0;
+                let got = cubic_bezier(x1, y1, x2, y2, t);
+                let want = cubic_bezier_bisect(x1, y1, x2, y2, t);
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "curve ({x1},{y1},{x2},{y2}) at t={t}: got={got}, want={want}, diff={}",
+                    (got - want).abs()
+                );
+            }
+        }
+        // `(1, 0, 0, 1)` has a triple root (`x'(0.5) = 0`) where 40-step `<` bisection drifts
+        // left by ~3e-6; verify exact midpoint, monotonicity, and agreement away from `t = 0.5`.
+        assert_eq!(cubic_bezier(1.0, 0.0, 0.0, 1.0, 0.5), 0.5);
+        let mut prev = 0.0;
+        for i in 0..=200 {
+            let t = f64::from(i) / 200.0;
+            let got = cubic_bezier(1.0, 0.0, 0.0, 1.0, t);
+            assert!(got >= prev - 1e-12, "non-monotone at t={t}: {got} < {prev}");
+            prev = got;
+            if (t - 0.5).abs() > 0.02 {
+                let want = cubic_bezier_bisect(1.0, 0.0, 0.0, 1.0, t);
+                assert!(
+                    (got - want).abs() < 1e-9,
+                    "(1,0,0,1) at t={t}: got={got}, want={want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linear_points_binary_search_matches_scan() {
+        let lp = |list: &[(f32, f32)]| -> Vec<LinearPoint> {
+            list.iter()
+                .map(|&(input, output)| LinearPoint { input, output })
+                .collect()
+        };
+        let sets = [
+            Vec::new(),
+            lp(&[(0.5, 0.4)]),
+            lp(&[(0.0, 0.0), (1.0, 1.0)]),
+            lp(&[(0.0, 0.0), (0.25, 0.75), (1.0, 1.0)]),
+            lp(&[(0.0, 0.0), (0.5, 0.2), (0.5, 0.8), (0.8, 1.2), (1.0, 1.0)]),
+            lp(&[(0.2, 0.1), (0.7, 0.9)]),
+            spring_points(0.3),
+        ];
+        let ts: Vec<f64> = (0..=40)
+            .map(|i| f64::from(i) / 40.0)
+            .chain([-0.25, 0.125 + 1e-9, 0.2499999, 0.5 - 1e-6, 0.5, 0.5 + 1e-6, 1.25])
+            .collect();
+        for pts in &sets {
+            for &t in &ts {
+                assert_eq!(linear_points(pts, t), linear_points_scan(pts, t), "t={t}");
+            }
+        }
+    }
+
+    #[test]
+    fn spring_points_matches_ease_formula() {
+        for bounce in [-0.8f32, -0.4, 0.0, 0.3, 0.7, 0.95] {
+            let s = Spring::new(1.0, f64::from(bounce));
+            let pts = spring_points(bounce);
+            for (i, p) in pts.iter().enumerate() {
+                let t = i as f64 / SPRING_SAMPLES as f64;
+                let want = s.ease(t) as f32;
+                assert!(
+                    (f64::from(p.output) - f64::from(want)).abs() < 1e-12,
+                    "bounce={bounce} i={i}: got={}, want={want}",
+                    p.output
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn settle_time_exceeds_60s_and_holds_across_regimes() {
+        let eps = 1e-3;
+        // Slow critically damped spring settles well past 60 s.
+        let slow = Spring::new(100.0, 0.0);
+        let t = slow.settle_time(0.0, eps);
+        assert!(t > 60.0, "expected real settle time > 60 s, got {t}");
+        assert!(slow.displacement(1.0, 0.0, t).abs() < eps);
+        assert!(slow.velocity(1.0, 0.0, t).abs() < eps * 2.0);
+        assert!(
+            slow.displacement(1.0, 0.0, t - 1.0 / 240.0).abs() >= eps
+                || slow.velocity(1.0, 0.0, t - 1.0 / 240.0).abs() >= eps * 2.0
+        );
+
+        // Grid across all three damping regimes (overdamped, critical, underdamped) and
+        // positive/zero/negative start velocities.
+        for duration in [0.1, 0.3, 0.5, 1.0, 5.0, 100.0] {
+            for bounce in [-0.8, -0.4, 0.0, 0.3, 0.6, 0.9] {
+                let s = Spring::new(duration, bounce);
+                for v0 in [-5.0, 0.0, 2.5, 10.0] {
+                    let t = s.settle_time(v0, eps);
+                    assert!(t.is_finite() && t > 0.0, "d={duration} b={bounce} v0={v0}: t={t}");
+                    let disp = s.displacement(1.0, -v0, t).abs();
+                    let vel = s.velocity(1.0, -v0, t).abs();
+                    assert!(
+                        disp < eps && vel < eps * 2.0,
+                        "d={duration} b={bounce} v0={v0} at t={t}: disp={disp}, vel={vel}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settle_time_handles_non_finite_and_non_positive_inputs() {
+        assert_eq!(Spring::new(f64::INFINITY, 0.0).settle_time(0.0, 1e-3), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(0.0, 0.0), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(0.0, -1.0), 0.0);
+        assert_eq!(Spring::new(1.0, 0.0).settle_time(f64::NAN, 1e-3), 0.0);
+        let huge = Spring::new(1e12, 0.0).settle_time(0.0, 1e-3);
+        assert!(huge.is_finite() && huge > 0.0);
+    }
+
+    #[test]
+    fn linear_points_handles_nan_without_panicking() {
+        let pts = [
+            LinearPoint { input: 0.0, output: 0.0 },
+            LinearPoint { input: 1.0, output: 1.0 },
+        ];
+        assert_eq!(linear_points(&pts, f64::NAN), 1.0);
     }
 }

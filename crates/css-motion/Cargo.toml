@@ -13,5 +13,8 @@ css-schema.workspace = true
 # The computed visual values (`StyleValue`) and their wire encoding, which motion records carry.
 css-paint.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+# The library forbids unsafe (`#![forbid(unsafe_code)]` in src/lib.rs); `tests/cost.rs` installs a
+# `GlobalAlloc` to count heap allocations.
+unsafe_code = "deny"
+unused_must_use = "deny"

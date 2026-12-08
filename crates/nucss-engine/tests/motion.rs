@@ -2760,3 +2760,366 @@ fn calc_size_in_a_parent_without_a_height() {
     assert_eq!(heights, [(50.0, 50.0), (100.0, 100.0), (100.0, 100.0)]);
 }
 
+#[test]
+fn a_delayed_width_transition_wakes_once_without_holding_frames() {
+    setup(
+        ".a { width: 50px; height: 20px; transition: width 300ms linear 10s; } \
+         .a.wide { width: 200px; } \
+         .z { width: 50px; height: 20px; transition: width 0s 10s; } \
+         .z.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    solve(root);
+    assert_eq!(size_of(1).0, 50.0);
+    scheduled();
+
+    at(200.0);
+    set_class(a, "a wide");
+    solve(root);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(2, 10.0)], "delay schedules one wake, not frames");
+
+    // An early tick during the delay does not start frames and keeps the remaining delay.
+    nuc_motion_tick(205.0);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(2, 5.0)]);
+
+    // At the exact end of the delay (`t == 0`), active frames start without looping wakes.
+    nuc_motion_tick(210.0);
+    assert_eq!(size_of(1).0, 50.0);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    nuc_motion_tick(210.15);
+    assert!((size_of(1).0 - 125.0).abs() <= 1.0, "got {}", size_of(1).0);
+    assert!(scheduled().is_empty());
+
+    nuc_motion_tick(210.3);
+    assert_eq!(size_of(1).0, 200.0);
+    assert_eq!(scheduled(), [(0, 0.0)]);
+
+    // Zero duration with positive delay jumps at the single wake without ever asking for frames.
+    let z = node("z", 2);
+    add(root, &[z]);
+    solve(root);
+    assert_eq!(size_of(2).0, 50.0);
+    scheduled();
+
+    at(300.0);
+    set_class(z, "z wide");
+    solve(root);
+    assert_eq!(size_of(2).0, 50.0);
+    assert_eq!(scheduled(), [(2, 10.0)]);
+
+    nuc_motion_tick(310.0);
+    assert_eq!(size_of(2).0, 200.0);
+    assert!(
+        scheduled().is_empty(),
+        "one-shot wake fired and nothing else needs scheduling"
+    );
+}
+
+#[test]
+fn a_delayed_font_size_transition_wakes_once_without_holding_frames() {
+    setup(
+        ".t { font-size: 10px; transition: font-size 300ms linear 10s; } \
+         .t.big { font-size: 20px; }",
+    );
+    let root = NLCreate(1.0);
+    let t = label("t", 1);
+    add(root, &[t]);
+    solve(root);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(10.0)));
+    take();
+    scheduled();
+
+    at(200.0);
+    set_class(t, "t big");
+    solve(root);
+    assert!(matches!(
+        last_painted(1, StyleProp::FontSize),
+        None | Some(StyleValue::Number(10.0))
+    ));
+    assert_eq!(scheduled(), [(2, 10.0)], "delay schedules one wake, not frames");
+
+    // Halfway through the delay: still no frames.
+    nuc_motion_tick(205.0);
+    assert_eq!(scheduled(), [(2, 5.0)]);
+
+    // At the end of the delay: frames begin.
+    nuc_motion_tick(210.0);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    nuc_motion_tick(210.15);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(15.0)));
+
+    nuc_motion_tick(210.3);
+    assert_eq!(last_painted(1, StyleProp::FontSize), Some(num(20.0)));
+    assert_eq!(scheduled(), [(0, 0.0)]);
+}
+
+#[test]
+fn holding_and_animating_lists_survive_churn_retarget_hide_and_destroy() {
+    setup(
+        ".a { width: 40px; height: 20px; mix-blend-mode: normal; \
+              transition: width 1s linear, mix-blend-mode 1s linear allow-discrete, display 1s allow-discrete; } \
+         .a.on { width: 140px; mix-blend-mode: multiply; } \
+         .a.gone { display: none; }",
+    );
+    let root = NLCreate(1.0);
+    let mut nodes: Vec<*mut Node> = (0..12).map(|i| node("a", i + 1)).collect();
+    add(root, &nodes);
+    solve(root);
+
+    // Put all 12 nodes on both `holding` (discrete flip) and `animating` (width).
+    at(100.0);
+    for &n in &nodes {
+        set_class(n, "a on");
+    }
+    solve(root);
+
+    // Retarget even nodes, hide a few, destroy some mid-flight, and tick across flips.
+    at(100.2);
+    for (i, &n) in nodes.iter().enumerate() {
+        match i % 4 {
+            0 => set_class(n, "a"),
+            1 => set_class(n, "a gone"),
+            _ => {}
+        }
+    }
+    solve(root);
+    nuc_motion_tick(100.25);
+
+    // Destroy nodes from the front, middle, and end while listed.
+    for idx in [11, 5, 0] {
+        let n = nodes.remove(idx);
+        unsafe {
+            NLRemoveChild(root, n);
+            NLDestroy(n);
+        }
+    }
+    solve(root);
+
+    // Re-enter hidden nodes and churn transitions again across several ticks.
+    at(100.4);
+    for &n in &nodes {
+        set_class(n, "a on");
+    }
+    solve(root);
+    nuc_motion_tick(100.6);
+    nuc_motion_tick(101.0);
+    nuc_motion_tick(102.0);
+    nuc_motion_tick(103.0);
+
+    // Every remaining node has settled at its target width (140px).
+    for (i, &n) in nodes.iter().enumerate() {
+        let _ = (i, n);
+    }
+    // Check that surviving owners settled at 140px.
+    for owner in [2usize, 3, 4, 5, 7, 8, 9, 10, 11] {
+        assert_eq!(size_of(owner).0, 140.0, "owner {owner}");
+    }
+    for n in nodes {
+        unsafe { NLDestroy(n) };
+    }
+    unsafe { NLDestroy(root) };
+}
+
+#[test]
+fn repeated_delivery_with_same_box_sends_no_new_animations_and_resize_updates_same_id() {
+    setup(
+        "@keyframes slide { from { opacity: 0; } to { opacity: 1; translate: 50% 0; } } \
+         .a { width: 100px; height: 40px; animation: slide 1s linear; } \
+         .a.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    let first = take();
+    let first_id = first
+        .iter()
+        .find_map(|g| match g {
+            Got::Motion(1, recs) => recs.iter().find_map(|r| match r {
+                Record::Animations(list) => list.first().map(|a| a.id),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("initial Animations record");
+
+    // Repeated solve with the exact same box sends no new Animations record.
+    at(100.2);
+    set_class(a, "a");
+    solve(root);
+    assert!(
+        take().is_empty(),
+        "repeated delivery with unchanged box sends nothing"
+    );
+
+    // Resize updates the box-dependent frame and sends one updated record with the same id.
+    at(100.4);
+    set_class(a, "a wide");
+    solve(root);
+    let resized = take();
+    let anims: Vec<_> = resized
+        .iter()
+        .filter_map(|g| match g {
+            Got::Motion(1, recs) => Some(recs),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|r| match r {
+            Record::Animations(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(anims.len(), 1, "one updated Animations record on resize");
+    assert_eq!(anims[0][0].id, first_id, "run keeps its id across resize");
+}
+
+#[test]
+fn a_held_discrete_transition_survives_an_unrelated_change_before_its_flip() {
+    setup(
+        ".a { width: 40px; height: 40px; mix-blend-mode: normal; opacity: 1; \
+              transition: mix-blend-mode 1s linear allow-discrete; } \
+         .a.on { mix-blend-mode: multiply; } \
+         .a.dim { opacity: 0.5; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    take();
+
+    // Hold 0 -> 1 until t = 100.5.
+    at(100.0);
+    set_class(a, "a on");
+    solve(root);
+    assert!(take().is_empty(), "discrete change is held before flip");
+
+    // Another property changes before the flip; the held flip must survive.
+    at(100.2);
+    set_class(a, "a on dim");
+    solve(root);
+    let mid = take();
+    assert!(
+        !mid.iter().any(|g| matches!(g, Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::MixBlendMode))),
+        "held property does not paint early"
+    );
+
+    // Tick after the flip: the held mix-blend-mode goes out.
+    nuc_motion_tick(100.6);
+    let after = take();
+    assert!(
+        after.iter().any(|g| matches!(g, Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::MixBlendMode))),
+        "held value must be delivered after its flip: {after:?}"
+    );
+}
+
+#[test]
+fn a_discrete_hold_interrupting_a_continuous_transition_cancels_first() {
+    setup(
+        ".a { width: 40px; height: 40px; box-shadow: 0 0 0 #000000; \
+              transition: box-shadow 1s linear allow-discrete; } \
+         .a.mid { box-shadow: 0 4px 8px #000000; } \
+         .a.inset { box-shadow: inset 0 2px 4px #ff0000; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    take();
+
+    // Start a continuous box-shadow transition (non-inset -> non-inset).
+    at(100.0);
+    set_class(a, "a mid");
+    solve(root);
+    let started = take();
+    assert!(
+        started.iter().any(|g| matches!(
+            g,
+            Got::Motion(1, recs) if recs.iter().any(|r| matches!(r, Record::Transition(t) if t.style == StyleProp::BoxShadow))
+        )),
+        "continuous box-shadow transition started: {started:?}"
+    );
+
+    // Interrupt at t = 100.2 with an inset shadow (non-interpolable, held with allow-discrete):
+    // must emit Cancel(BoxShadow) immediately and hold the inset shadow until half duration (100.7).
+    at(100.2);
+    set_class(a, "a inset");
+    solve(root);
+    let interrupted = take();
+    assert!(
+        interrupted.iter().any(|g| matches!(
+            g,
+            Got::Motion(1, recs) if recs.contains(&Record::Cancel(StyleProp::BoxShadow))
+        )),
+        "expected Cancel(BoxShadow) when Hold interrupts running continuous transition: {interrupted:?}"
+    );
+    assert!(
+        !interrupted.iter().any(|g| matches!(
+            g,
+            Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::BoxShadow)
+        )),
+        "inset shadow must be held until flip: {interrupted:?}"
+    );
+
+    // Still before the flip at t = 100.6.
+    nuc_motion_tick(100.6);
+    assert!(take().is_empty(), "must not flip before half duration");
+
+    // After the flip at t = 100.75: inset shadow is painted.
+    nuc_motion_tick(100.75);
+    let flipped = take();
+    assert!(
+        flipped.iter().any(|g| matches!(
+            g,
+            Got::Paint(1, ps) if ps.iter().any(|(p, _)| *p == StyleProp::BoxShadow)
+        )),
+        "inset shadow must flip at half duration: {flipped:?}"
+    );
+}
+
+#[test]
+fn unregistering_and_reregistering_animator_resets_schedule_and_asks_for_frames_again() {
+    setup(
+        ".a { width: 50px; height: 20px; transition: width 1s linear; } \
+         .a.wide { width: 200px; }",
+    );
+    let root = NLCreate(1.0);
+    let a = node("a", 1);
+    add(root, &[a]);
+    at(100.0);
+    solve(root);
+    scheduled();
+
+    // Start a layout transition: asks for `Frames` (mode 1).
+    at(100.0);
+    set_class(a, "a wide");
+    solve(root);
+    assert_eq!(scheduled(), [(1, 0.0)]);
+
+    // Unregister, then re-register the animator, and trigger a new layout decision:
+    // `scheduled` was reset to `Off`, so `schedule(Frames)` must be emitted again.
+    nuc_set_animator(None, None, None, None);
+    nuc_set_animator(Some(now), Some(motion), Some(schedule), Some(event));
+    at(100.2);
+    set_class(a, "a");
+    solve(root);
+    assert_eq!(
+        scheduled(),
+        [(1, 0.0)],
+        "re-registered animator must receive schedule(Frames) again"
+    );
+}
+
+
+
+
+
+

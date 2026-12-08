@@ -10,7 +10,7 @@ use css_schema::motion::{AnimationDirection, FillMode};
 
 use crate::decl::AnimationItem;
 use crate::easing;
-use crate::wire::Curve;
+use crate::wire::{Curve, Frame};
 
 /// The part of its time an animation is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,12 @@ pub struct At {
     pub progress: Option<f64>,
 }
 
+/// Relative tolerance for phase boundaries and integer iteration counts, so decimal durations
+/// like `100ms * 3` do not miss `0.3s` by one ULP.
+fn time_tol(v: f64) -> f64 {
+    1e-9 * v.abs().max(1.0)
+}
+
 /// Where the animation of `item` is `elapsed` seconds after it started (its delay included;
 /// frozen while it is paused, which is the caller's to keep).
 pub fn at(item: &AnimationItem, elapsed: f64) -> At {
@@ -52,9 +58,10 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     } else {
         duration * iterations
     };
-    let phase = if elapsed < delay {
+    let end = delay + active;
+    let phase = if elapsed < delay - time_tol(delay) {
         Phase::Before
-    } else if elapsed >= delay + active {
+    } else if end.is_finite() && elapsed >= end - time_tol(end) {
         Phase::After
     } else {
         Phase::Active
@@ -68,7 +75,7 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     // The active time: how long it has been in its iterations, held at an end by a fill.
     let time = match phase {
         Phase::Before => fills(true).then_some(0.0),
-        Phase::Active => Some(elapsed - delay),
+        Phase::Active => Some((elapsed - delay).max(0.0)),
         Phase::After => fills(false).then_some(active),
     };
     let Some(time) = time else {
@@ -90,12 +97,16 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
     };
     // At the end of the last iteration it is at that iteration's end, not at the start of one
     // more.
-    let whole = overall.is_finite() && overall.fract() == 0.0;
+    let rounded = overall.round();
+    let whole =
+        overall.is_finite() && (overall - rounded).abs() <= 1e-9 * rounded.abs().max(1.0);
     let (iteration, simple) = if !overall.is_finite() {
         // An infinite count of iterations of no length: Web Animations takes the first.
         (0.0, 1.0)
-    } else if whole && overall > 0.0 && phase == Phase::After {
-        (overall - 1.0, 1.0)
+    } else if whole && rounded > 0.0 && phase == Phase::After {
+        (rounded - 1.0, 1.0)
+    } else if whole {
+        (rounded, 0.0)
     } else {
         (overall.floor(), overall - overall.floor())
     };
@@ -119,11 +130,11 @@ pub fn at(item: &AnimationItem, elapsed: f64) -> At {
 /// one.
 pub fn until_phase_change(item: &AnimationItem, elapsed: f64) -> Option<f64> {
     let delay = f64::from(item.delay) / 1000.0;
-    if elapsed < delay {
+    if elapsed < delay - time_tol(delay) {
         return Some(delay - elapsed);
     }
     let end = crate::animations::active_end(item)?;
-    (elapsed < end).then_some(end - elapsed)
+    (elapsed < end - time_tol(end)).then_some(end - elapsed)
 }
 
 /// The output of a segment's easing at `t` (0 … 1) of the segment.
@@ -148,33 +159,28 @@ pub fn curve(curve: &Curve, t: f64) -> f64 {
     }
 }
 
-/// Where `progress` (0 … 1) is among key frames at `offsets` (ascending, each with the easing
-/// of the segment that starts there): the frame it comes from, the frame it goes to, and the
-/// eased share of the way between them. At or after the last frame both are the last and the
-/// share is 1; of several frames at one offset the last counts. `None` without frames.
-pub fn segment<'a>(
-    offsets: impl IntoIterator<Item = (f32, &'a Curve)>,
-    progress: f64,
-) -> Option<(usize, usize, f64)> {
-    let frames: Vec<(f32, &Curve)> = offsets.into_iter().collect();
+/// Where `progress` (0 … 1) is among key `frames` (ascending offset, each with the easing of
+/// the segment that starts there): the frame it comes from, the frame it goes to, and the eased
+/// share of the way between them. At or after the last frame both are the last and the share is
+/// 1; of several frames at one offset the last counts. `None` without frames.
+pub fn segment(frames: &[Frame], progress: f64) -> Option<(usize, usize, f64)> {
     let last = frames.len().checked_sub(1)?;
     // The last frame at or before the progress.
     let from = frames
-        .iter()
-        .rposition(|(offset, _)| f64::from(*offset) <= progress)
-        .unwrap_or(0);
+        .partition_point(|f| f64::from(f.offset) <= progress)
+        .saturating_sub(1);
     if from == last {
         return Some((last, last, 1.0));
     }
-    let (a, easing) = frames[from];
-    let b = frames[from + 1].0;
-    let span = f64::from(b) - f64::from(a);
+    let a = &frames[from];
+    let b = frames[from + 1].offset;
+    let span = f64::from(b) - f64::from(a.offset);
     let t = if span > 0.0 {
-        ((progress - f64::from(a)) / span).clamp(0.0, 1.0)
+        ((progress - f64::from(a.offset)) / span).clamp(0.0, 1.0)
     } else {
         1.0
     };
-    Some((from, from + 1, curve(easing, t)))
+    Some((from, from + 1, curve(&a.curve, t)))
 }
 
 #[cfg(test)]
@@ -311,33 +317,69 @@ mod tests {
         assert_eq!(until_phase_change(&forever, 7.0), None);
     }
 
+    #[test]
+    fn decimal_duration_boundary_reaches_after() {
+        // `0.1 * 3.0 == 0.30000000000000004 > 0.3` in IEEE-754 f64.
+        let mut i = item(100.0, 0.0, 3.0);
+        assert_eq!(at(&i, 0.3).phase, Phase::After);
+        assert_eq!(at(&i, 0.3).progress, None);
+        assert_eq!(until_phase_change(&i, 0.3), None);
+        // With forwards fill, ends at iteration 2, progress 1.0 (not iteration 3, progress 0).
+        i.fill = FillMode::Forwards;
+        i.direction = AnimationDirection::Alternate;
+        let end = at(&i, 0.3);
+        assert_eq!(end.phase, Phase::After);
+        assert_eq!(end.iteration, 2.0);
+        assert_eq!(end.progress, Some(1.0));
+    }
+
     const LINEAR: Curve = Curve::Cubic([0.0, 0.0, 1.0, 1.0]);
+
+    fn frame(offset: f32, curve: Curve) -> Frame {
+        Frame {
+            offset,
+            curve,
+            value: None,
+        }
+    }
 
     #[test]
     fn the_segment_of_a_progress() {
-        let frames = [(0.0, &LINEAR), (0.5, &LINEAR), (1.0, &LINEAR)];
-        assert_eq!(segment(frames, 0.0), Some((0, 1, 0.0)));
-        assert_eq!(segment(frames, 0.25), Some((0, 1, 0.5)));
+        let frames = [
+            frame(0.0, LINEAR),
+            frame(0.5, LINEAR),
+            frame(1.0, LINEAR),
+        ];
+        assert_eq!(segment(&frames, 0.0), Some((0, 1, 0.0)));
+        assert_eq!(segment(&frames, 0.25), Some((0, 1, 0.5)));
         // At a frame: the segment that starts there.
-        assert_eq!(segment(frames, 0.5), Some((1, 2, 0.0)));
-        assert_eq!(segment(frames, 0.875), Some((1, 2, 0.75)));
-        assert_eq!(segment(frames, 1.0), Some((2, 2, 1.0)));
-        assert_eq!(segment([], 0.5), None);
+        assert_eq!(segment(&frames, 0.5), Some((1, 2, 0.0)));
+        assert_eq!(segment(&frames, 0.875), Some((1, 2, 0.75)));
+        assert_eq!(segment(&frames, 1.0), Some((2, 2, 1.0)));
+        assert_eq!(segment(&[], 0.5), None);
         // One frame is where it is.
-        assert_eq!(segment([(0.0, &LINEAR)], 0.7), Some((0, 0, 1.0)));
+        assert_eq!(segment(&[frame(0.0, LINEAR)], 0.7), Some((0, 0, 1.0)));
+        // Before the first frame and after the last frame.
+        let inner = [frame(0.2, LINEAR), frame(0.6, LINEAR)];
+        assert_eq!(segment(&inner, 0.0), Some((0, 1, 0.0)));
+        assert_eq!(segment(&inner, 0.9), Some((1, 1, 1.0)));
     }
 
     #[test]
     fn a_segment_has_its_own_easing() {
         let steps = Curve::Steps(4, StepPosition::JumpEnd);
         let ease_in = Curve::Cubic([0.42, 0.0, 1.0, 1.0]);
-        let frames = [(0.0, &steps), (0.5, &ease_in), (1.0, &LINEAR)];
+        let frames = [
+            frame(0.0, steps),
+            frame(0.5, ease_in),
+            frame(1.0, LINEAR),
+        ];
         // Four steps over the first half: a jump at every eighth.
-        assert_eq!(segment(frames, 0.12), Some((0, 1, 0.0)));
-        assert_eq!(segment(frames, 0.13), Some((0, 1, 0.25)));
-        assert_eq!(segment(frames, 0.49), Some((0, 1, 0.75)));
+        assert_eq!(segment(&frames, 0.12), Some((0, 1, 0.0)));
+        assert_eq!(segment(&frames, 0.13), Some((0, 1, 0.25)));
+        assert_eq!(segment(&frames, 0.49), Some((0, 1, 0.75)));
         // The second half eases in: behind a linear one in its middle.
-        let (_, _, eased) = segment(frames, 0.75).unwrap();
+        let (_, _, eased) = segment(&frames, 0.75).unwrap();
         assert!(eased > 0.2 && eased < 0.4, "{eased}");
         // `linear()` points.
         let points = Curve::Points(vec![
@@ -362,14 +404,14 @@ mod tests {
     fn frames_at_one_offset_jump() {
         // 0%, 50%, 50%, 100%: at the middle the later of the two counts.
         let frames = [
-            (0.0, &LINEAR),
-            (0.5, &LINEAR),
-            (0.5, &LINEAR),
-            (1.0, &LINEAR),
+            frame(0.0, LINEAR),
+            frame(0.5, LINEAR),
+            frame(0.5, LINEAR),
+            frame(1.0, LINEAR),
         ];
-        let (from, to, share) = segment(frames, 0.499).unwrap();
+        let (from, to, share) = segment(&frames, 0.499).unwrap();
         assert_eq!((from, to), (0, 1));
         assert!((share - 0.998).abs() < 1e-9);
-        assert_eq!(segment(frames, 0.5), Some((2, 3, 0.0)));
+        assert_eq!(segment(&frames, 0.5), Some((2, 3, 0.0)));
     }
 }
