@@ -226,3 +226,190 @@ fn oof_hoisted_cleared_when_absolute_child_becomes_relative_or_removed() {
 
     destroy_all(&[sibling, root]);
 }
+
+// ============================================================================
+// Stage 2: Container style deduplication, OOF/hidden flags, determine_used_cross_size
+// ============================================================================
+
+#[test]
+fn flex_and_block_direct_and_bubbled_oof_candidates() {
+    load_sheet(
+        "
+        .rel-root { display: flex; flex-direction: column; position: relative; width: 200px; height: 200px; }
+        .static-flex { display: flex; flex-direction: row; padding: 10px; }
+        .static-block { display: block; padding: 10px; }
+        .item { width: 50px; height: 30px; }
+        .abs { position: absolute; top: 12px; left: 14px; width: 40px; height: 20px; }
+        .fix { position: fixed; top: 4px; left: 6px; width: 30px; height: 15px; }
+        ",
+    );
+    let root = css_view("rel-root");
+    let sf = css_view("static-flex");
+    let sb = css_view("static-block");
+    let in_flow = css_view("item");
+    let bubbled_from_flex = css_view("abs");
+    let bubbled_from_block = css_view("fix");
+    let direct_abs = css_view("abs");
+    unsafe {
+        NLAppendChild(sf, in_flow);
+        NLAppendChild(sf, bubbled_from_flex);
+        NLAppendChild(sb, bubbled_from_block);
+        NLAppendChild(root, sf);
+        NLAppendChild(root, sb);
+        NLAppendChild(root, direct_abs);
+    }
+    solve_and_apply(root, 200.0, 200.0);
+    assert_eq!(frame_of(direct_abs), [14.0, 12.0, 40.0, 20.0]);
+    // Bubbled abs child is positioned relative to `.rel-root` (its containing block)
+    assert_eq!(frame_of(bubbled_from_flex)[2..], [40.0, 20.0]);
+    assert_eq!(frame_of(bubbled_from_block)[2..], [30.0, 15.0]);
+    destroy_all(&[direct_abs, bubbled_from_block, bubbled_from_flex, in_flow, sb, sf, root]);
+}
+
+#[test]
+fn hidden_children_and_hidden_absolute_toggle_in_flex_and_block() {
+    load_sheet(
+        "
+        .flex { display: flex; flex-direction: row; }
+        .block { display: block; }
+        .vis { display: flex; width: 40px; height: 25px; }
+        .none { display: none; width: 40px; height: 25px; }
+        .none-abs { display: none; position: absolute; top: 10px; left: 10px; width: 40px; height: 25px; }
+        ",
+    );
+    for container_class in ["flex", "block"] {
+        let root = css_view(container_class);
+        let a = css_view("vis");
+        let b = css_view("none");
+        let c = css_view("none-abs");
+        unsafe {
+            NLAppendChild(root, a);
+            NLAppendChild(root, b);
+            NLAppendChild(root, c);
+        }
+        solve_and_apply(root, 200.0, 200.0);
+        assert_eq!(frame_of(a), [0.0, 0.0, 40.0, 25.0]);
+        assert_eq!(frame_of(b), [0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(frame_of(c), [0.0, 0.0, 0.0, 0.0]);
+
+        // Toggle hidden -> visible -> hidden
+        set_class(b, "vis");
+        solve_and_apply(root, 200.0, 200.0);
+        assert_eq!(frame_of(b)[2..], [40.0, 25.0]);
+        set_class(b, "none");
+        solve_and_apply(root, 200.0, 200.0);
+        assert_eq!(frame_of(b), [0.0, 0.0, 0.0, 0.0]);
+
+        destroy_all(&[c, b, a, root]);
+    }
+}
+
+#[test]
+fn aspect_ratio_min_gt_max_and_content_box_dedup_invariants() {
+    load_sheet(
+        "
+        .col { display: flex; flex-direction: column; align-items: flex-start; }
+        .ar-flex { display: flex; aspect-ratio: 2; min-width: 100px; max-width: 60px; }
+        .ar-block { display: block; aspect-ratio: 2; min-width: 100px; max-width: 60px; }
+        .ar-cb { display: flex; box-sizing: content-box; padding: 10px; width: 80px; aspect-ratio: 2; }
+        .dot { width: 10px; height: 10px; }
+        ",
+    );
+    let root = css_view("col");
+    let af = css_view("ar-flex");
+    let ab = css_view("ar-block");
+    let ac = css_view("ar-cb");
+    let d1 = css_view("dot");
+    let d2 = css_view("dot");
+    let d3 = css_view("dot");
+    unsafe {
+        NLAppendChild(af, d1);
+        NLAppendChild(ab, d2);
+        NLAppendChild(ac, d3);
+        NLAppendChild(root, af);
+        NLAppendChild(root, ab);
+        NLAppendChild(root, ac);
+    }
+    solve_and_apply(root, 300.0, 300.0);
+    // When min-width (100) > max-width (60), min wins -> width = 100, height transferred = 50.
+    assert_eq!(frame_of(af)[2..], [100.0, 50.0]);
+    assert_eq!(frame_of(ab)[2..], [100.0, 50.0]);
+    // Content-box width 80 + 20 padding = 100; aspect-ratio 2 -> 40 + 20 = 60.
+    assert_eq!(frame_of(ac)[2..], [100.0, 60.0]);
+    destroy_all(&[d3, d2, d1, ac, ab, af, root]);
+}
+
+#[test]
+fn stretched_item_max_height_percent_definite_vs_indefinite_cross() {
+    load_sheet(
+        "
+        .outer { display: flex; flex-direction: column; align-items: flex-start; }
+        .row-def { display: flex; flex-direction: row; width: 200px; height: 100px; }
+        .row-auto { display: flex; flex-direction: row; width: 200px; }
+        .tall { width: 50px; height: 100px; }
+        .stretched { width: 50px; max-height: 50%; }
+        ",
+    );
+    // Case 1 & 2: inside an auto-height column root:
+    // - `r_def` has definite height 100px -> `can_reuse_child_max == true` -> max-height: 50% = 50.
+    // - `r_auto` gets known height 100 from parent with `known_cross_size_is_definite == false` ->
+    //   exercises the `!can_reuse_child_max` fallback in `determine_used_cross_size` -> 50.
+    let root = css_view("outer");
+    let r_def = css_view("row-def");
+    let s_def = css_view("stretched");
+    let r_auto = css_view("row-auto");
+    let tall = css_view("tall");
+    let s_auto = css_view("stretched");
+    unsafe {
+        NLAppendChild(r_def, s_def);
+        NLAppendChild(r_auto, tall);
+        NLAppendChild(r_auto, s_auto);
+        NLAppendChild(root, r_def);
+        NLAppendChild(root, r_auto);
+    }
+    solve_and_apply(root, 300.0, f32::NAN);
+    assert_eq!(frame_of(s_def)[2..], [50.0, 50.0]);
+    assert_eq!(frame_of(s_auto)[2..], [50.0, 50.0]);
+    destroy_all(&[s_auto, tall, r_auto, s_def, r_def, root]);
+
+    // Case 3: auto-height row as root (`node_inner_size.height == None`):
+    // `max-height: 50%` cannot resolve -> item stretches to full line height 100.
+    let r_root = css_view("row-auto");
+    let tall2 = css_view("tall");
+    let s_root = css_view("stretched");
+    unsafe {
+        NLAppendChild(r_root, tall2);
+        NLAppendChild(r_root, s_root);
+    }
+    solve_and_apply(r_root, 200.0, f32::NAN);
+    assert_eq!(frame_of(s_root)[2..], [50.0, 100.0]);
+    destroy_all(&[s_root, tall2, r_root]);
+}
+
+#[test]
+fn rtl_flex_and_block_with_padding_and_overflow_scroll() {
+    load_sheet(
+        "
+        .root { display: flex; flex-direction: column; width: 200px; }
+        .rtl-flex { direction: rtl; display: flex; flex-direction: row; padding: 8px 12px; overflow: scroll; }
+        .rtl-block { direction: rtl; display: block; padding: 8px 12px; overflow: scroll; }
+        .child { width: 50px; height: 20px; flex-shrink: 0; }
+        ",
+    );
+    let root = css_view("root");
+    let rf = css_view("rtl-flex");
+    let fc = css_view("child");
+    let rb = css_view("rtl-block");
+    let bc = css_view("child");
+    unsafe {
+        NLAppendChild(rf, fc);
+        NLAppendChild(rb, bc);
+        NLAppendChild(root, rf);
+        NLAppendChild(root, rb);
+    }
+    solve_and_apply(root, 200.0, 200.0);
+    // RTL row: child sits at right edge minus right padding (200 - 12 - 50 = 138).
+    assert_eq!(frame_of(fc), [138.0, 8.0, 50.0, 20.0]);
+    assert_eq!(frame_of(bc), [138.0, 8.0, 50.0, 20.0]);
+    destroy_all(&[bc, rb, fc, rf, root]);
+}

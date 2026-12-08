@@ -264,6 +264,20 @@ impl AlgoConstants {
     }
 }
 
+/// Pre-resolved container box properties passed from [`compute_flexbox_layout`] into
+/// [`compute_preliminary`] / [`compute_constants`] to avoid resolving padding, border,
+/// box-sizing adjustment, and min/max sizes twice.
+struct ResolvedContainerBox {
+    padding: Rect<f32>,
+    border: Rect<f32>,
+    box_sizing_adjustment: Size<f32>,
+    aspect_ratio: Option<f32>,
+    min_size: Size<Option<f32>>,
+    max_size: Size<Option<f32>>,
+    style_size: Option<Size<Option<f32>>>,
+    orig_known_dimensions: Size<Option<f32>>,
+}
+
 /// Computes the layout of a box according to the flexbox algorithm
 pub fn compute_flexbox_layout(
     tree: &mut impl LayoutFlexboxContainer,
@@ -282,10 +296,17 @@ pub fn compute_flexbox_layout(
     let box_sizing_adjustment =
         if style.box_sizing() == BoxSizing::ContentBox { padding_border_sum } else { Size::ZERO };
 
+    // Resolve style.size() at most once (needed for aspect_ratio or InherentSize)
+    let style_size = if aspect_ratio.is_some() || inputs.sizing_mode == SizingMode::InherentSize {
+        Some(style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)))
+    } else {
+        None
+    };
+
     // What an axis's definite size is, for the limits transferred through a ratio (none without one)
-    let preferred = match aspect_ratio {
-        Some(_) => known_dimensions.or(style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))),
-        None => Size::NONE,
+    let preferred = match (aspect_ratio, style_size) {
+        (Some(_), Some(ss)) => known_dimensions.or(ss),
+        _ => Size::NONE,
     };
     let min_size = style
         .min_size()
@@ -299,8 +320,7 @@ pub fn compute_flexbox_layout(
         .maybe_add(box_sizing_adjustment);
     let clamped_style_size = if inputs.sizing_mode == SizingMode::InherentSize {
         // A size transferred into an axis with an automatic minimum is a minimum, not a size (`compute_constants`)
-        let style_size = style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis));
-        transfer_aspect_ratio(&style, style_size, aspect_ratio)
+        transfer_aspect_ratio(&style, style_size.unwrap(), aspect_ratio)
             .size
             .maybe_add(box_sizing_adjustment)
             .maybe_clamp(min_size, max_size)
@@ -321,10 +341,13 @@ pub fn compute_flexbox_layout(
     // A size known in one axis transfers through the aspect ratio into the other, unless that axis has an
     // automatic minimum (css-sizing-4 §5.1); such an axis is sized by its content, floored by the transferred size
     // (`compute_constants`)
-    let styled_based_known_dimensions =
+    let styled_based_known_dimensions = if aspect_ratio.is_some() {
         styled_based_known_dimensions.or(transfer_aspect_ratio(&style, styled_based_known_dimensions, aspect_ratio)
             .size
-            .maybe_clamp(min_size, max_size));
+            .maybe_clamp(min_size, max_size))
+    } else {
+        styled_based_known_dimensions
+    };
 
     // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
     // is ComputeSize (and thus the container's size is all that we're interested in)
@@ -341,14 +364,6 @@ pub fn compute_flexbox_layout(
         }
     }
 
-    // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
-    // is ComputeSize (and thus the container's size is all that we're interested in)
-    if run_mode == RunMode::ComputeSize {
-        if let Size { width: Some(width), height: Some(height) } = styled_based_known_dimensions {
-            return LayoutOutput::from_outer_size(Size { width, height });
-        }
-    }
-
     debug_log!("FLEX:", dbg:style.flex_direction());
     drop(style);
 
@@ -358,10 +373,22 @@ pub fn compute_flexbox_layout(
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |is_definite, known_dimension| is_definite || known_dimension.is_none());
 
+    let resolved = ResolvedContainerBox {
+        padding,
+        border,
+        box_sizing_adjustment,
+        aspect_ratio,
+        min_size,
+        max_size,
+        style_size,
+        orig_known_dimensions: known_dimensions,
+    };
+
     let mut output = compute_preliminary(
         tree,
         node,
         LayoutInput { known_dimensions: styled_based_known_dimensions, known_dimensions_are_definite, ..inputs },
+        &resolved,
     );
 
     // Layout containment suppresses the box's baseline for baseline-alignment purposes
@@ -373,7 +400,12 @@ pub fn compute_flexbox_layout(
 }
 
 /// Compute a preliminary size for an item
-fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inputs: LayoutInput) -> LayoutOutput {
+fn compute_preliminary(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    inputs: LayoutInput,
+    resolved: &ResolvedContainerBox,
+) -> LayoutOutput {
     let LayoutInput { known_dimensions, parent_size, available_space, run_mode, .. } = inputs;
 
     // Define some general constants we will need for the remainder of the algorithm.
@@ -383,6 +415,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
         known_dimensions,
         inputs.known_dimensions_are_definite,
         parent_size,
+        resolved,
     );
 
     // A container with no children has no flex items or lines, so its size follows directly
@@ -397,7 +430,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
 
     // 1. Generate anonymous flex items as described in §4 Flex Items.
     debug_log!("generate_anonymous_flex_items");
-    let mut flex_items = generate_anonymous_flex_items(tree, node, &constants);
+    let (mut flex_items, has_oof_children, has_hidden_children) = generate_anonymous_flex_items(tree, node, &constants);
 
     // 9.2. Line Length Determination
 
@@ -540,31 +573,43 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
 
     // Do a final layout pass and gather the resulting layouts
     debug_log!("final_layout_pass");
-    let inflow_overflow_rect = final_layout_pass(tree, &mut flex_lines, &constants);
+    let (inflow_overflow_rect, any_bubbled_oof) = final_layout_pass(tree, &mut flex_lines, &constants);
 
     // Collect out-of-flow candidates in document order (direct out-of-flow children interleaved
     // with candidates bubbled from in-flow children's subtrees). These are laid out by the
     // out-of-flow positioning pass (`compute_oof_layout`), which runs after this algorithm.
-    let mut candidates = OofCandidates::new();
-    collect_oof_candidates(tree, node, &constants, &mut flex_lines, &mut candidates);
+    let mut candidates = OofCandidates::NONE;
+    if has_oof_children {
+        collect_oof_candidates(tree, node, &constants, &mut flex_lines, &mut candidates);
+    } else if any_bubbled_oof {
+        for line in flex_lines.iter_mut() {
+            for item in line.items.iter_mut() {
+                if !item.oof_candidates.is_empty() {
+                    candidates.append(&mut item.oof_candidates);
+                }
+            }
+        }
+    }
 
     let absolute_position_area = constants.container_size - constants.padding_box_inset.sum_axes();
     let absolute_position_offset = Point { x: constants.padding_box_inset.left, y: constants.padding_box_inset.top };
 
-    debug_log!("hidden_layout");
-    let len = tree.child_count(node);
-    for order in 0..len {
-        let child = tree.get_child_id(node, order);
-        if tree.get_flexbox_child_style(child).box_generation_mode() == BoxGenerationMode::None {
-            tree.set_unrounded_layout(child, &Layout::with_order(order as u32));
-            tree.perform_child_layout(
-                child,
-                Size::NONE,
-                Size::NONE,
-                Size::MAX_CONTENT,
-                SizingMode::ContentSize,
-                Line::FALSE,
-            );
+    if has_hidden_children {
+        debug_log!("hidden_layout");
+        let len = tree.child_count(node);
+        for order in 0..len {
+            let child = tree.get_child_id(node, order);
+            if tree.get_flexbox_child_style(child).box_generation_mode() == BoxGenerationMode::None {
+                tree.set_unrounded_layout(child, &Layout::with_order(order as u32));
+                tree.perform_child_layout(
+                    child,
+                    Size::NONE,
+                    Size::NONE,
+                    Size::MAX_CONTENT,
+                    SizingMode::ContentSize,
+                    Line::FALSE,
+                );
+            }
         }
     }
 
@@ -705,6 +750,7 @@ fn compute_constants(
     known_dimensions: Size<Option<f32>>,
     known_dimensions_are_definite: Size<bool>,
     parent_size: Size<Option<f32>>,
+    resolved: &ResolvedContainerBox,
 ) -> AlgoConstants {
     let dir = style.flex_direction();
     let is_row = dir.is_row();
@@ -717,12 +763,10 @@ fn compute_constants(
     #[cfg(feature = "flexbox_balance")]
     let line_count = if is_wrap { Some(style.flex_line_count().max(1)) } else { None };
 
-    let aspect_ratio = style.aspect_ratio();
-    let padding = style.padding().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
-    let border = style.border().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
-    let padding_border_sum = padding.sum_axes() + border.sum_axes();
-    let box_sizing_adjustment =
-        if style.box_sizing() == BoxSizing::ContentBox { padding_border_sum } else { Size::ZERO };
+    let aspect_ratio = resolved.aspect_ratio;
+    let padding = resolved.padding;
+    let border = resolved.border;
+    let box_sizing_adjustment = resolved.box_sizing_adjustment;
 
     // `normal` behaves as `stretch` for flex items. This is resolved once here so that
     // items with an `align_self` of `None`, which defer to this value, are also resolved.
@@ -777,26 +821,38 @@ fn compute_constants(
         bottom: content_box_inset.bottom - border.bottom - scrollbar_gutter.y,
     };
 
-    // What an axis's definite size is, for the limits transferred through a ratio (none without one)
-    let preferred = match aspect_ratio {
-        Some(_) => known_dimensions.or(style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))),
-        None => Size::NONE,
+    // Reuse min/max sizes computed in `compute_flexbox_layout` whenever `aspect_ratio` is absent
+    // or `known_dimensions` did not change (avoiding duplicate resolution of min/max/size styles).
+    let (min_size, max_size) = if aspect_ratio.is_none() {
+        (resolved.min_size, resolved.max_size)
+    } else {
+        let (min_size, max_size) = if known_dimensions == resolved.orig_known_dimensions {
+            (resolved.min_size, resolved.max_size)
+        } else {
+            let style_size = resolved
+                .style_size
+                .unwrap_or_else(|| style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)));
+            let preferred = known_dimensions.or(style_size);
+            let min_size = style
+                .min_size()
+                .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+                .maybe_apply_aspect_ratio_into_auto(aspect_ratio, preferred)
+                .maybe_add(box_sizing_adjustment);
+            let max_size = style
+                .max_size()
+                .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+                .maybe_apply_aspect_ratio_into_auto(aspect_ratio, preferred)
+                .maybe_add(box_sizing_adjustment);
+            (min_size, max_size)
+        };
+        // An axis whose size is transferred through the aspect ratio and has an automatic minimum (css-sizing-4 §5.1)
+        // is sized by its content, floored by the transferred size
+        let aspect_ratio_minimum = transfer_aspect_ratio(&style, known_dimensions, aspect_ratio)
+            .automatic_minimum
+            .maybe_clamp(min_size, max_size);
+        let min_size = min_size.zip_map(aspect_ratio_minimum, |min, ratio_min| ratio_min.or(min));
+        (min_size, max_size)
     };
-    let min_size = style
-        .min_size()
-        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-        .maybe_apply_aspect_ratio_into_auto(aspect_ratio, preferred)
-        .maybe_add(box_sizing_adjustment);
-    let max_size = style
-        .max_size()
-        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-        .maybe_apply_aspect_ratio_into_auto(aspect_ratio, preferred)
-        .maybe_add(box_sizing_adjustment);
-    // An axis whose size is transferred through the aspect ratio and has an automatic minimum (css-sizing-4 §5.1)
-    // is sized by its content, floored by the transferred size
-    let aspect_ratio_minimum =
-        transfer_aspect_ratio(&style, known_dimensions, aspect_ratio).automatic_minimum.maybe_clamp(min_size, max_size);
-    let min_size = min_size.zip_map(aspect_ratio_minimum, |min, ratio_min| ratio_min.or(min));
 
     let node_outer_size = known_dimensions;
     let node_inner_size = node_outer_size.maybe_sub(content_box_inset.sum_axes());
@@ -877,7 +933,7 @@ fn generate_anonymous_flex_items(
     tree: &impl LayoutFlexboxContainer,
     node: NodeId,
     constants: &AlgoConstants,
-) -> Vec<FlexItem> {
+) -> (Vec<FlexItem>, bool, bool) {
     // Percentage sizes of items resolve against the container's inner size, but only if that size
     // is definite. A known size which is derived from the container's own content is treated as
     // indefinite here. (Only a height can be indefinite: a known width is always definite.)
@@ -892,96 +948,101 @@ fn generate_anonymous_flex_items(
     // Allocate once, for the child count, when the first item is generated (some children may not generate one)
     let child_count = tree.child_count(node);
     let mut flex_items = Vec::new();
-    tree.child_ids(node)
-        .enumerate()
-        .map(|(index, child)| (index, child, tree.get_flexbox_child_style(child)))
-        .filter(|(_, _, style)| !style.position().is_out_of_flow())
-        .filter(|(_, _, style)| style.box_generation_mode() != BoxGenerationMode::None)
-        .map(|(index, child, child_style)| {
-            let aspect_ratio = child_style.aspect_ratio();
-            let padding = child_style
-                .padding()
-                .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis));
-            let border = child_style
-                .border()
-                .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis));
-            let box_sizing_adjustment = if child_style.box_sizing() == BoxSizing::ContentBox {
-                (padding + border).sum_axes()
+    let mut has_oof_children = false;
+    let mut has_hidden_children = false;
+
+    for (index, child) in tree.child_ids(node).enumerate() {
+        let child_style = tree.get_flexbox_child_style(child);
+        if child_style.box_generation_mode() == BoxGenerationMode::None {
+            has_hidden_children = true;
+            continue;
+        }
+        if child_style.position().is_out_of_flow() {
+            has_oof_children = true;
+            continue;
+        }
+        let aspect_ratio = child_style.aspect_ratio();
+        let padding = child_style
+            .padding()
+            .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis));
+        let border = child_style
+            .border()
+            .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis));
+        let box_sizing_adjustment = if child_style.box_sizing() == BoxSizing::ContentBox {
+            (padding + border).sum_axes()
+        } else {
+            Size::ZERO
+        };
+        let style_size =
+            child_style.size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis));
+        let size_has_aspect_ratio_minimum = transfer_aspect_ratio(&child_style, style_size, aspect_ratio)
+            .automatic_minimum
+            .map(|size| size.is_some());
+        let item = FlexItem {
+            node: child,
+            order: index as u32,
+            size: style_size.maybe_apply_aspect_ratio(aspect_ratio).maybe_add(box_sizing_adjustment),
+            definite_size: style_size.map(|v| v.is_some()),
+            size_has_aspect_ratio_minimum,
+            size_is_content_based: child_style.size().map(|size| tree.is_content_based_calc(size)),
+            size_style: child_style.size(),
+            min_size: child_style
+                .min_size()
+                .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
+                .maybe_add(box_sizing_adjustment),
+            max_size: child_style
+                .max_size()
+                .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
+                .maybe_add(box_sizing_adjustment),
+            aspect_ratio,
+
+            relative_inset: if child_style.position() == Position::Relative {
+                let inset = child_style.inset().zip_size(constants.node_inner_size, |p, s| {
+                    p.maybe_resolve(s, |val, basis| tree.calc(val, basis))
+                });
+                resolve_relative_inset(inset, constants)
             } else {
                 Size::ZERO
-            };
-            let style_size =
-                child_style.size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis));
-            let size_has_aspect_ratio_minimum = transfer_aspect_ratio(&child_style, style_size, aspect_ratio)
-                .automatic_minimum
-                .map(|size| size.is_some());
-            FlexItem {
-                node: child,
-                order: index as u32,
-                size: style_size.maybe_apply_aspect_ratio(aspect_ratio).maybe_add(box_sizing_adjustment),
-                definite_size: style_size.map(|v| v.is_some()),
-                size_has_aspect_ratio_minimum,
-                size_is_content_based: child_style.size().map(|size| tree.is_content_based_calc(size)),
-                size_style: child_style.size(),
-                min_size: child_style
-                    .min_size()
-                    .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
-                    .maybe_add(box_sizing_adjustment),
-                max_size: child_style
-                    .max_size()
-                    .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
-                    .maybe_add(box_sizing_adjustment),
-                aspect_ratio,
+            },
+            margin: child_style
+                .margin()
+                .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis)),
+            margin_is_auto: child_style.margin().map(LengthPercentageAuto::is_auto),
+            padding,
+            border,
+            align_self: resolve_normal_alignment(child_style.align_self().unwrap_or(constants.align_items))
+                .resolve_self_relative(child_style.direction(), constants.layout_direction, constants.is_column),
+            overflow: child_style.overflow(),
+            contain: child_style.contain(),
+            scrollbar_width: child_style.scrollbar_width(),
+            flex_grow: child_style.flex_grow(),
+            flex_shrink: child_style.flex_shrink(),
+            flex_basis_is_definite: false,
+            flex_basis: 0.0,
+            inner_flex_basis: 0.0,
+            violation: 0.0,
+            frozen: false,
 
-                relative_inset: if child_style.position() == Position::Relative {
-                    let inset = child_style.inset().zip_size(constants.node_inner_size, |p, s| {
-                        p.maybe_resolve(s, |val, basis| tree.calc(val, basis))
-                    });
-                    resolve_relative_inset(inset, constants)
-                } else {
-                    Size::ZERO
-                },
-                margin: child_style
-                    .margin()
-                    .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis)),
-                margin_is_auto: child_style.margin().map(LengthPercentageAuto::is_auto),
-                padding,
-                border,
-                align_self: resolve_normal_alignment(child_style.align_self().unwrap_or(constants.align_items))
-                    .resolve_self_relative(child_style.direction(), constants.layout_direction, constants.is_column),
-                overflow: child_style.overflow(),
-                contain: child_style.contain(),
-                scrollbar_width: child_style.scrollbar_width(),
-                flex_grow: child_style.flex_grow(),
-                flex_shrink: child_style.flex_shrink(),
-                flex_basis_is_definite: false,
-                flex_basis: 0.0,
-                inner_flex_basis: 0.0,
-                violation: 0.0,
-                frozen: false,
+            resolved_minimum_main_size: 0.0,
+            hypothetical_inner_size: Size::zero(),
+            hypothetical_outer_size: Size::zero(),
+            target_size: Size::zero(),
+            outer_target_size: Size::zero(),
+            content_flex_fraction: 0.0,
 
-                resolved_minimum_main_size: 0.0,
-                hypothetical_inner_size: Size::zero(),
-                hypothetical_outer_size: Size::zero(),
-                target_size: Size::zero(),
-                outer_target_size: Size::zero(),
-                content_flex_fraction: 0.0,
+            baseline: 0.0,
 
-                baseline: 0.0,
+            offset_main: 0.0,
+            offset_cross: 0.0,
 
-                offset_main: 0.0,
-                offset_cross: 0.0,
-
-                oof_candidates: OofCandidates::NONE,
-            }
-        })
-        .for_each(|item| {
-            if flex_items.capacity() == 0 {
-                flex_items = new_vec_with_capacity(child_count);
-            }
-            flex_items.push(item);
-        });
-    flex_items
+            oof_candidates: OofCandidates::NONE,
+        };
+        if flex_items.capacity() == 0 {
+            flex_items = new_vec_with_capacity(child_count);
+        }
+        flex_items.push(item);
+    }
+    (flex_items, has_oof_children, has_hidden_children)
 }
 
 /// Determine the available main and cross space for the flex items.
@@ -2477,11 +2538,16 @@ fn determine_used_cross_size(
     flex_lines: &mut [FlexLine],
     constants: &AlgoConstants,
 ) {
+    // `child.max_size` was resolved in `generate_anonymous_flex_items` against `percent_resolution_size`
+    // (without `aspect_ratio` and with `box_sizing_adjustment`). Its cross-axis basis equals
+    // `constants.node_inner_size.cross(dir)` whenever the cross size is definite or `None`.
+    let can_reuse_child_max =
+        constants.known_cross_size_is_definite || constants.node_inner_size.cross(constants.dir).is_none();
+
     for line in flex_lines {
         let line_cross_size = line.cross_size;
 
         for child in line.items.iter_mut() {
-            let child_style = tree.get_flexbox_child_style(child.node);
             // A cross size of `stretch` stretches to the flex line like align-self: stretch
             // (but regardless of the alignment style)
             child.target_size.set_cross(
@@ -2492,21 +2558,25 @@ fn determine_used_cross_size(
                     // a reasonable interpretation. Although it seems to me that the spec *should* apply aspect_ratio here.
                     // Percentage padding and border resolve against the container's inline size
                     // (its width) on all four sides, not against its height for the top/bottom sides
-                    let box_sizing_adjustment = child.box_sizing_adjustment(&child_style);
-
-                    let max_size_ignoring_aspect_ratio = child_style
-                        .max_size()
-                        .maybe_resolve(constants.node_inner_size, |val, basis| tree.calc(val, basis))
-                        .maybe_add(box_sizing_adjustment);
+                    let max_cross = if can_reuse_child_max {
+                        child.max_size.cross(constants.dir)
+                    } else {
+                        let child_style = tree.get_flexbox_child_style(child.node);
+                        let box_sizing_adjustment = child.box_sizing_adjustment(&child_style);
+                        child_style
+                            .max_size()
+                            .cross(constants.dir)
+                            .maybe_resolve(constants.node_inner_size.cross(constants.dir), |val, basis| {
+                                tree.calc(val, basis)
+                            })
+                            .maybe_add(box_sizing_adjustment.cross(constants.dir))
+                    };
 
                     // Like any used size, the stretched size is at least the item's padding and border
                     let padding_border_sum = (child.padding + child.border).cross_axis_sum(constants.dir);
                     (line_cross_size - child.margin.cross_axis_sum(constants.dir))
                         .max(0.0)
-                        .maybe_clamp(
-                            child.min_size.cross(constants.dir),
-                            max_size_ignoring_aspect_ratio.cross(constants.dir),
-                        )
+                        .maybe_clamp(child.min_size.cross(constants.dir), max_cross)
                         .max(padding_border_sum)
                 } else {
                     child.hypothetical_inner_size.cross(constants.dir)
@@ -2808,6 +2878,7 @@ fn calculate_flex_item(
     total_offset_main: &mut f32,
     total_offset_cross: f32,
     line_offset_cross: f32,
+    any_bubbled_oof: &mut bool,
     #[cfg(feature = "content_size")] total_overflow_rect: &mut Rect<f32>,
     #[cfg(feature = "content_size")] overflow_container: &ScrollableOverflowContainer,
     constants: &AlgoConstants,
@@ -2896,6 +2967,7 @@ fn calculate_flex_item(
     // item-relative to container-relative coordinates
     item.oof_candidates = layout_output.oof_candidates.take();
     if !item.oof_candidates.is_empty() {
+        *any_bubbled_oof = true;
         item.oof_candidates.translate(location);
     }
 
@@ -2929,6 +3001,7 @@ fn calculate_layout_line(
     tree: &mut impl LayoutFlexboxContainer,
     line: &mut FlexLine,
     total_offset_cross: &mut f32,
+    any_bubbled_oof: &mut bool,
     #[cfg(feature = "content_size")] overflow_rect: &mut Rect<f32>,
     #[cfg(feature = "content_size")] overflow_container: &ScrollableOverflowContainer,
     constants: &AlgoConstants,
@@ -2957,6 +3030,7 @@ fn calculate_layout_line(
                 &mut total_offset_main,
                 *total_offset_cross,
                 line_offset_cross,
+                any_bubbled_oof,
                 #[cfg(feature = "content_size")]
                 overflow_rect,
                 #[cfg(feature = "content_size")]
@@ -2972,6 +3046,7 @@ fn calculate_layout_line(
                 &mut total_offset_main,
                 *total_offset_cross,
                 line_offset_cross,
+                any_bubbled_oof,
                 #[cfg(feature = "content_size")]
                 overflow_rect,
                 #[cfg(feature = "content_size")]
@@ -2992,7 +3067,7 @@ fn final_layout_pass(
     tree: &mut impl LayoutFlexboxContainer,
     flex_lines: &mut [FlexLine],
     constants: &AlgoConstants,
-) -> Rect<f32> {
+) -> (Rect<f32>, bool) {
     #[cfg(feature = "content_size")]
     let overflow_container = ScrollableOverflowContainer {
         parent_is_scroll_container: constants.is_scroll_container,
@@ -3010,6 +3085,7 @@ fn final_layout_pass(
 
     #[cfg_attr(not(feature = "content_size"), allow(unused_mut))]
     let mut overflow_rect = Rect::ZERO;
+    let mut any_bubbled_oof = false;
 
     if constants.is_wrap_reverse {
         for line in flex_lines.iter_mut().rev() {
@@ -3017,6 +3093,7 @@ fn final_layout_pass(
                 tree,
                 line,
                 &mut total_offset_cross,
+                &mut any_bubbled_oof,
                 #[cfg(feature = "content_size")]
                 &mut overflow_rect,
                 #[cfg(feature = "content_size")]
@@ -3030,6 +3107,7 @@ fn final_layout_pass(
                 tree,
                 line,
                 &mut total_offset_cross,
+                &mut any_bubbled_oof,
                 #[cfg(feature = "content_size")]
                 &mut overflow_rect,
                 #[cfg(feature = "content_size")]
@@ -3069,7 +3147,7 @@ fn final_layout_pass(
             bottom: constants.content_box_inset.bottom - constants.border.bottom - constants.scrollbar_gutter.y,
         });
     }
-    overflow_rect
+    (overflow_rect, any_bubbled_oof)
 }
 
 /// Collect out-of-flow candidates in document order: direct out-of-flow children (computing their
