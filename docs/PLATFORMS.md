@@ -20,5 +20,9 @@ variants.
 | `@media (prefers-contrast: more)` | Follows Increase Contrast | Never matches |
 | A press on a nested `Text` in a pressable view ([nested text](TEXT.md)) | Only the text's `onPress` runs | The outer view's tap recognizer runs too |
 | A bold text in a family without a bold face ([fonts](FONTS-AND-IMAGES.md)) | Drawn with the lighter face | The lighter face is emboldened |
+| `aria-live` (`polite`, `assertive`, `role="status"`/`"alert"`) ([accessibility](COMPONENTS.md#accessibility)) | Coalesced `UIAccessibility.post(.announcement)` on post-mount label or descendant text updates (iOS 17+ speech priority; queued for `polite`) | Native `View.accessibilityLiveRegion` (`POLITE` / `ASSERTIVE`) |
+| `aria-level` on `role="heading"` | `.header` trait only (UIKit has no heading level property) | `isHeading = true` and `roleDescription = "Heading level N"` (1–6) |
+| `aria-roledescription` | Prepended to `accessibilityHint` (UIKit has no separate role description field) | `AccessibilityNodeInfoCompat.roleDescription` |
+| `aria-checked`, `aria-expanded`, `aria-current` | `accessibilityValue` strings (`"checked"`, `"mixed"`, `"expanded"`, `"collapsed"`, `"1"`/`"0"` for `switch`) and `.selected` trait | Native `isCheckable`/`isChecked`/`isSelected`, and `stateDescription` where no boolean exists (`"expanded"` / `"collapsed"`, `"partially checked"`) |
 
 A debug build reports, once each, what a painter does not draw.

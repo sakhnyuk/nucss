@@ -1,3 +1,4 @@
+import { accessibility } from './accessibility'
 import { withAttributes, type AttributeProps } from './attributes'
 import { processColor, registerView, viewPropsSetters, type ImageProps as NitroImageProps, type ViewDefinitionMap } from 'nitro-ui-renderer'
 import { ImageView as ImageViewHybrid } from 'nitro-ui-renderer/hybrids'
@@ -98,7 +99,7 @@ const CssImage = registerView(
     resizeMode(view, value) {
       view.resizeMode = value
     },
-  }, engine),
+  }, engine, accessibility),
 )
 
 /**

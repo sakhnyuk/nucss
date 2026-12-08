@@ -93,6 +93,7 @@ namespace margelo::nitro::cssbench {
     jboolean scrollTo(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y, jboolean beyond);
     jboolean scrollAnimated(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y);
     jboolean addColorAppearanceTrait(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
+    jni::local_ref<jni::JString> accessibility(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
 
   public:
     // Constructor and static members

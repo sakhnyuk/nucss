@@ -15,6 +15,7 @@ import { applyInlineVars, stripVars, type CSSVars } from './inlineVars'
 import { layoutMask } from './layoutMask'
 import { motionEventSetters, type MotionEventProps } from './motionEvents'
 import { paintMask } from './paintMask'
+import { accessibility, hasLive, notifyLiveTextChanged } from './accessibility'
 import { controlSetters, withAttributes, type AttributeProps, type DisabledProps } from './attributes'
 import { tracker } from './tracker'
 import { layoutPaintMask, setPaintMask, viewStyle } from './viewStyle'
@@ -204,11 +205,14 @@ const viewSetters = withAttributes(
     style: viewStyle,
     className: viewClassName,
     ...motionEventSetters,
-    ...controlSetters(engine, (view: ContainerView, recognizers: GestureRecognizers) =>
-      viewPropsSetters.gestureRecognizers?.(view, recognizers),
+    ...controlSetters(
+      engine,
+      (view: ContainerView, recognizers: GestureRecognizers) => viewPropsSetters.gestureRecognizers?.(view, recognizers),
+      accessibility,
     ),
   },
   engine,
+  accessibility,
 )
 
 type GestureRecognizers = Parameters<NonNullable<typeof viewPropsSetters.gestureRecognizers>>[1]
@@ -252,6 +256,7 @@ const CssText = registerView(
     },
     text: (view, newText) => {
       view.text = newText
+      if (hasLive) notifyLiveTextChanged(view)
     },
     color(view, value) {
       view.color = value === undefined ? 0x000000ff : processColor(value)
@@ -284,7 +289,7 @@ const CssText = registerView(
       viewPropsSetters.gestureRecognizers?.(view, propValue)
     },
     onPress,
-  }, engine),
+  }, engine, accessibility),
 )
 
 /** The host behind a {@link Text} that has nested texts: a label of our own that takes them (src/textRuns.ts). */
@@ -301,7 +306,7 @@ const CssRichTextHost = registerView(
       engine.setInlinePaint(view.layoutNodePtr, names ?? '')
     },
     ...richTextSetters,
-  }, engine),
+  }, engine, accessibility),
 )
 
 

@@ -286,6 +286,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     if (transformChanged) applyTransform(view)
     box?.finish(view)
     if (shadowState != null) applyFilterShadow(view)
+    if (visibilityChanged) Accessibility.setCssHidden(view, hidden)
     if (visibilityChanged || hidden) conceal(view)
     if (textChanged && view is TextView) {
       text?.let {
@@ -295,29 +296,19 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     }
   }
 
-  /** A view not of nucss's own classes whose subtree is off: its own `isEnabled` before. */
-  private var platformEnabled: Boolean? = null
-
   /**
    * `-nuc-hit` on the view: nucss's own view classes take the mode (`CssHitTarget`); another view (NitroUI's
    * label, image, text field, scroll view) can only be switched off whole, with its own `isEnabled` (what NitroUI's
-   * `isUserInteractionEnabled` sets), which is put back after. A view of another class whose children are targets while
-   * it is none (bit 1 alone) stays a target: a limit, docs/STACKING.md.
+   * `isUserInteractionEnabled` sets), coordinated via [InteractionLock] with `inert` and `TextInput` `disabled`.
+   * A view of another class whose children are targets while it is none (bit 1 alone) stays a target: a limit,
+   * docs/STACKING.md.
    */
   private fun applyHit(view: View) {
     if (view is CssHitTarget) {
       view.cssHitMode = hit
       return
     }
-    if (hit and CssHitTarget.NOT_SUBTREE != 0) {
-      if (platformEnabled == null) platformEnabled = view.isEnabled
-      view.isEnabled = false
-    } else {
-      platformEnabled?.let {
-        view.isEnabled = it
-        platformEnabled = null
-      }
-    }
+    InteractionLock.set(view, InteractionLock.CSS_HIT, hit and CssHitTarget.NOT_SUBTREE != 0)
   }
 
   /** A hidden container draws nothing of its own, its children what they say; a hidden leaf is transparent (`applyAlpha`). */

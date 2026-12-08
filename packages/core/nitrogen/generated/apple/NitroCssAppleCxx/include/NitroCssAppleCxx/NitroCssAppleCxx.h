@@ -10,19 +10,21 @@
 // treats the namespace as owned by one of them. Re-export the modules this one
 // uses, so Swift files that import this module can name the namespace.
 #include <NitroUIRendererAppleCxx/NitroUIRendererAppleCxx.h>
+// Forward declaration of `HybridCssAccessibilitySpec_cxx` to properly resolve imports.
+namespace NitroCss { class HybridCssAccessibilitySpec_cxx; }
+// Forward declaration of `HybridViewSpec_cxx` to properly resolve imports.
+namespace NitroUIRenderer { class HybridViewSpec_cxx; }
+namespace swift { class String; }
+#ifndef SWIFT_SWIFT_H
+namespace swift { template <class T> class Optional; }
+#endif
+#include <NitroModules/Result.hpp>
 // Forward declaration of `HybridCssFontsSpec_cxx` to properly resolve imports.
 namespace NitroCss { class HybridCssFontsSpec_cxx; }
-namespace swift { class String; }
-#include <NitroModules/Result.hpp>
 // Forward declaration of `HybridCssImagesSpec_cxx` to properly resolve imports.
 namespace NitroCss { class HybridCssImagesSpec_cxx; }
 // Forward declaration of `HybridImageLoaderSpec_cxx` to properly resolve imports.
 namespace NitroUIRenderer { class HybridImageLoaderSpec_cxx; }
-#ifndef SWIFT_SWIFT_H
-namespace swift { template <class T> class Optional; }
-#endif
-// Forward declaration of `HybridViewSpec_cxx` to properly resolve imports.
-namespace NitroUIRenderer { class HybridViewSpec_cxx; }
 // Forward declaration of `EdgeInsets` to properly resolve imports.
 namespace NitroUIRenderer { class EdgeInsets; }
 // Forward declaration of `Corner` to properly resolve imports.
@@ -64,15 +66,17 @@ namespace NitroCss { class CssBoxShadow; }
 // Forward declaration of `HybridStateTrackerSpec_cxx` to properly resolve imports.
 namespace NitroCss { class HybridStateTrackerSpec_cxx; }
 #include <NitroModules/HybridObject.hpp>
+// Forward declaration of `HybridCssAccessibilitySpecSwift` to properly resolve imports.
+namespace margelo::nitro::css { class HybridCssAccessibilitySpecSwift; }
+#include <NitroModules/NitroDefines.hpp>
+// Forward declaration of `HybridViewSpecSwift` to properly resolve imports.
+namespace margelo::nitro::renderer { class HybridViewSpecSwift; }
 // Forward declaration of `HybridCssFontsSpecSwift` to properly resolve imports.
 namespace margelo::nitro::css { class HybridCssFontsSpecSwift; }
-#include <NitroModules/NitroDefines.hpp>
 // Forward declaration of `HybridCssImagesSpecSwift` to properly resolve imports.
 namespace margelo::nitro::css { class HybridCssImagesSpecSwift; }
 // Forward declaration of `HybridImageLoaderSpecSwift` to properly resolve imports.
 namespace margelo::nitro::renderer { class HybridImageLoaderSpecSwift; }
-// Forward declaration of `HybridViewSpecSwift` to properly resolve imports.
-namespace margelo::nitro::renderer { class HybridViewSpecSwift; }
 // Forward declaration of `HybridAnimatorSpecSwift` to properly resolve imports.
 namespace margelo::nitro::renderer { class HybridAnimatorSpecSwift; }
 // Forward declaration of `HybridGestureRecognizerSpecSwift` to properly resolve imports.
@@ -87,6 +91,24 @@ namespace margelo::nitro::css { class HybridCssViewSpecSwift; }
 namespace margelo::nitro::css { class HybridStateTrackerSpecSwift; }
 
 namespace margelo::nitro::css::swift_bridge {
+  using std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_ = std::shared_ptr<margelo::nitro::css::HybridCssAccessibilitySpecSwift>;
+  using std__weak_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_ = std::weak_ptr<margelo::nitro::css::HybridCssAccessibilitySpecSwift>;
+  inline std__weak_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_ weakify_std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_(const std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_ create_std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_(const std::shared_ptr<HybridObject>& value);
+  using std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
+  using std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
+  inline std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_& value) {
+    return value;
+  }
+  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer);
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value);
+  // Distinct specializations prevent duplicate Swift metadata across module headers.
+  struct ResultTag {};
+  using Result_void = Result<void, margelo::nitro::css::swift_bridge::ResultTag>;
+  using Result_void_ = Result<void*, margelo::nitro::css::swift_bridge::ResultTag>;
   using std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_ = std::shared_ptr<margelo::nitro::css::HybridCssFontsSpecSwift>;
   using std__weak_ptr_margelo__nitro__css__HybridCssFontsSpec_ = std::weak_ptr<margelo::nitro::css::HybridCssFontsSpecSwift>;
   inline std__weak_ptr_margelo__nitro__css__HybridCssFontsSpec_ weakify_std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_(const std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_& value) {
@@ -94,10 +116,6 @@ namespace margelo::nitro::css::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_ create_std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_(const std::shared_ptr<HybridObject>& value);
-  // Distinct specializations prevent duplicate Swift metadata across module headers.
-  struct ResultTag {};
-  using Result_void = Result<void, margelo::nitro::css::swift_bridge::ResultTag>;
-  using Result_void_ = Result<void*, margelo::nitro::css::swift_bridge::ResultTag>;
   using std__shared_ptr_margelo__nitro__css__HybridCssImagesSpec_ = std::shared_ptr<margelo::nitro::css::HybridCssImagesSpecSwift>;
   using std__weak_ptr_margelo__nitro__css__HybridCssImagesSpec_ = std::weak_ptr<margelo::nitro::css::HybridCssImagesSpecSwift>;
   inline std__weak_ptr_margelo__nitro__css__HybridCssImagesSpec_ weakify_std__shared_ptr_margelo__nitro__css__HybridCssImagesSpec_(const std__shared_ptr_margelo__nitro__css__HybridCssImagesSpec_& value) {
@@ -112,13 +130,6 @@ namespace margelo::nitro::css::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__renderer__HybridImageLoaderSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridImageLoaderSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridImageLoaderSpec_(const std::shared_ptr<HybridObject>& value);
-  using std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
-  using std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
-  inline std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_& value) {
-    return value;
-  }
-  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer);
-  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value);
   using std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridAnimatorSpecSwift>;
   using std__weak_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridAnimatorSpecSwift>;
   inline std__weak_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_& value) {

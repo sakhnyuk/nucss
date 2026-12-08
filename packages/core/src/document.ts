@@ -52,7 +52,7 @@ export interface DocumentElement {
   readonly style: DocumentStyle
   /** The classes, space separated; setting it replaces them all. */
   className: string
-  /** Sets a `data-*` or `aria-*` attribute (other names are ignored, as on our components). */
+  /** Sets a `data-*`, `aria-*`, or `role` attribute (other names are ignored, as on our components). */
   setAttribute(name: string, value: string): void
   /** The attribute's value, or `null`. */
   getAttribute(name: string): string | null
@@ -83,7 +83,7 @@ function tokens(names: string[]): string[] {
   return names
 }
 
-const isAttribute = (name: string): boolean => /^(data|aria)-/i.test(name)
+const isAttribute = (name: string): boolean => /^(?:(?:data|aria)-|role$)/i.test(name)
 
 const classList: DocumentClassList = {
   add: (...names) => setClasses([...classes, ...tokens(names)]),

@@ -5,15 +5,34 @@
 /// Copyright © Marc Rousavy @ Margelo
 ///
 #include <NitroCss/private/NitroCss-Swift-Cxx-Umbrella.hpp>
+#include <NitroCss/private/HybridCssAccessibilitySpecSwift.hpp>
+#include <NitroUIRendererAppleCxx/NitroUIRendererAppleCxx.h>
 #include <NitroCss/private/HybridCssFontsSpecSwift.hpp>
 #include <NitroCss/private/HybridCssImagesSpecSwift.hpp>
-#include <NitroUIRendererAppleCxx/NitroUIRendererAppleCxx.h>
 #include <NitroCss/private/HybridCssRichTextSpecSwift.hpp>
 #include <NitroCss/private/HybridCssTextRunSpecSwift.hpp>
 #include <NitroCss/private/HybridCssViewSpecSwift.hpp>
 #include <NitroCss/private/HybridStateTrackerSpecSwift.hpp>
 
 namespace margelo::nitro::css::swift_bridge {
+  std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_ create_std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_(void* NON_NULL pointer) {
+    return std::make_shared<margelo::nitro::css::HybridCssAccessibilitySpecSwift>(::NitroCss::HybridCssAccessibilitySpec_cxx::fromUnsafe(pointer));
+  }
+
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__css__HybridCssAccessibilitySpec_(const std::shared_ptr<HybridObject>& value) {
+    auto wrapper = std::dynamic_pointer_cast<margelo::nitro::css::HybridCssAccessibilitySpecSwift>(value);
+    if (!wrapper) throw std::runtime_error("HybridCssAccessibilitySpec is not implemented in Swift");
+    return wrapper->getSwiftPart().toUnsafe();
+  }
+
+  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer) {
+    return margelo::nitro::renderer::swift_bridge::create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(pointer);
+  }
+
+  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value) {
+    return margelo::nitro::renderer::swift_bridge::get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(value);
+  }
+
   std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_ create_std__shared_ptr_margelo__nitro__css__HybridCssFontsSpec_(void* NON_NULL pointer) {
     return std::make_shared<margelo::nitro::css::HybridCssFontsSpecSwift>(::NitroCss::HybridCssFontsSpec_cxx::fromUnsafe(pointer));
   }
@@ -40,14 +59,6 @@ namespace margelo::nitro::css::swift_bridge {
 
   void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridImageLoaderSpec_(const std::shared_ptr<HybridObject>& value) {
     return margelo::nitro::renderer::swift_bridge::get_std__shared_ptr_margelo__nitro__renderer__HybridImageLoaderSpec_(value);
-  }
-
-  std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(void* NON_NULL pointer) {
-    return margelo::nitro::renderer::swift_bridge::create_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(pointer);
-  }
-
-  void* NON_NULL get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std::shared_ptr<HybridObject>& value) {
-    return margelo::nitro::renderer::swift_bridge::get_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(value);
   }
 
   std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_ create_std__shared_ptr_margelo__nitro__renderer__HybridAnimatorSpec_(void* NON_NULL pointer) {

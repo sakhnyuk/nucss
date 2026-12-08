@@ -29,7 +29,7 @@ NitroUI's components take no `className`. To style one today:
 ## Why nucss has components of its own
 
 NitroUI applies a component's props with a fixed set of functions, one per prop, chosen when the component is
-registered. A package cannot add a prop to NitroUI's `View`. So `className`, `data-*` and `aria-*` need components
+registered. A package cannot add a prop to NitroUI's `View`. So `className`, `role`, `data-*` and `aria-*` need components
 that nucss registers, and those do four things NitroUI's cannot:
 
 - **They are elements for the stylesheet.** Each tells the engine its name (`View`, `Text`, …), its classes, its
@@ -77,7 +77,7 @@ More, with the same rules for another package's views: [Views of other packages]
 | `isUserInteractionEnabled` | Unchanged |
 | `ref` | The native view (per component, below) |
 
-nucss adds `className`, `data-*`, `aria-*` and `inert` to all five ([selectors](SELECTORS.md)); the transition and
+nucss adds `className`, `role`, `data-*`, `aria-*` and `inert` to all five ([selectors](SELECTORS.md), [accessibility](#accessibility)); the transition and
 animation events to `View` and `Text` ([motion](MOTION.md)); `disabled` to `View` and `TextInput`.
 
 What a `style` field overrides:
@@ -186,6 +186,50 @@ nucss's `TextInput` wraps NitroUI's component, so every prop reaches it: `multil
 | `isUserInteractionEnabled` | The same; off while the field is `disabled` |
 | — | `disabled`, `readOnly`, `editable`; `:focus`, `:disabled`, `:read-only`; `::placeholder` ([selectors](SELECTORS.md#form-states)) |
 
+## Accessibility
+
+All five components (`View`, `Text`, `ScrollView`, `Image`, `TextInput`) forward `role`, supported `aria-*` attributes,
+`disabled`, `readOnly`, and `inert` to VoiceOver (`UIAccessibility` on iOS) and TalkBack (`ViewCompat` and a lazy
+`AccessibilityDelegateCompat` on Android). Views without accessibility props carry no native bridge overhead, and
+removing props restores each view's platform defaults so recycled `List` cells stay clean.
+
+- **Roles (`role?: AriaRole`):**
+  - Widgets: `button`, `link`, `heading` (`header`), `img` (`image`), `checkbox`, `switch`, `radio`, `tab`,
+    `progressbar`, `slider`, `spinbutton`, `searchbox`, `textbox`, `combobox`, `alert`, `status`, `timer`, `summary`,
+    `menuitem`, `menuitemcheckbox`, `menuitemradio`, `option`.
+  - Containers and landmarks: `tablist`, `navigation`, `main`, `banner`, `contentinfo`, `complementary`, `search`,
+    `region`, `form`, `list`, `menu`, `menubar`, `listbox`, `tree`, `group`, `radiogroup`, `toolbar`, `dialog`,
+    `alertdialog`, `tabpanel`, `article`, `feed`, `listitem`, `treeitem`, `table`, `grid`, `separator`, `scrollbar`.
+  - Semantic stripping: `none` and `presentation` remove the element's own semantics while keeping its children
+    accessible.
+- **Supported attributes and props:** `aria-label`, `aria-description`, `aria-roledescription`, `aria-hidden`,
+  `aria-disabled`, `disabled`, `aria-checked`, `aria-selected`, `aria-pressed`, `aria-expanded`, `aria-busy`,
+  `aria-live`, `aria-atomic`, `aria-modal`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`,
+  `aria-level`, `aria-current`, `aria-invalid`, `aria-required`, `aria-readonly`, `readOnly`, `aria-placeholder`, and
+  `inert`.
+- **Composite widgets:** a `<View role="button">` without an explicit `aria-label` aggregates the visible text of its
+  accessible children on iOS (`<View role="button"><Text>Save</Text></View>` reads `"Save"`).
+- **`inert`:** hides the element and its subtree from screen readers, blocks touch hit-testing, and clears focus on any
+  focused `TextInput` inside the subtree.
+- **CSS visibility:** `visibility: hidden` hides the element itself from screen readers while leaving `visibility: visible`
+  descendants accessible; `display: none` collapses the frame to `0 × 0`.
+- **Attributes for selectors only:** the following remain accepted by React types and CSS selectors (`[aria-…]`), but
+  are not forwarded to VoiceOver or TalkBack:
+  - IDREF attributes (no DOM `id` registry): `aria-labelledby`, `aria-describedby`, `aria-controls`, `aria-owns`,
+    `aria-flowto`, `aria-activedescendant`, `aria-details`, `aria-errormessage` — use `aria-label` and
+    `aria-description` instead.
+  - Table and collection indices: `aria-rowcount`, `aria-rowindex`, `aria-rowindextext`, `aria-rowspan`,
+    `aria-colcount`, `aria-colindex`, `aria-colindextext`, `aria-colspan`, `aria-setsize`, `aria-posinset`, `aria-sort`.
+  - Desktop, Braille, and ARIA 1.1 attributes: `aria-keyshortcuts`, `aria-braillelabel`, `aria-brailleroledescription`,
+    `aria-dropeffect`, `aria-grabbed`, `aria-relevant`, `aria-haspopup`, `aria-autocomplete`, `aria-multiline`,
+    `aria-multiselectable`, `aria-orientation`.
+  - Interactive adjustable callbacks for `slider` / `spinbutton` (increment/decrement actions have no standard React
+    ARIA props).
+  - Nested `<Text>` runs: screen readers read the outer paragraph as one element ([nested text](TEXT.md)); `role` and
+    `aria-*` on a nested `<Text>` match CSS selectors only.
+
+Platform-specific mapping details are listed in [iOS and Android](PLATFORMS.md).
+
 ## NitroUI's components without a nucss one
 
 | Component | How to style it | Limits |
@@ -203,4 +247,4 @@ nucss's `TextInput` wraps NitroUI's component, so every prop reaches it: `multil
   prop NitroUI adds or removes fails the type check there, and `props.test.ts` checks each row against the setters
   nucss registers.
 - The app's tests read the props back from the native views on both platforms
-  (`bench/harness/components.harness.tsx`, `scroll-events.harness.tsx`, `list.harness.tsx`).
+  (`bench/harness/components.harness.tsx`, `scroll-events.harness.tsx`, `list.harness.tsx`, `a11y.harness.tsx`).

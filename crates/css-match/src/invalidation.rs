@@ -22,7 +22,7 @@ use css_schema::{Combinator, ComponentId, Compound, Pseudo, Selector, StyleSheet
 pub struct Req {
     pub component: Option<ComponentId>,
     pub classes: Vec<String>,
-    /// Own attribute names (`data-*`, `aria-*`).
+    /// Own attribute names (`data-*`, `aria-*`, `role`).
     pub attributes: Vec<String>,
 }
 
@@ -35,7 +35,11 @@ impl Req {
                 .pseudo
                 .iter()
                 .filter_map(|p| match p.known() {
-                    Some(Pseudo::Attr(a)) if a.name.starts_with("data-") || a.name.starts_with("aria-") => {
+                    Some(Pseudo::Attr(a))
+                        if a.name.starts_with("data-")
+                            || a.name.starts_with("aria-")
+                            || a.name == "role" =>
+                    {
                         Some(a.name.clone())
                     }
                     _ => None,

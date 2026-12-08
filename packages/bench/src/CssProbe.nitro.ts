@@ -134,4 +134,13 @@ export declare class CssProbe extends HybridObject {
    * controller's floating bar adds one to a pushed screen once it is in the window. iOS 17 and later; `false` elsewhere.
    */
   addColorAppearanceTrait(view: View): boolean
+
+  /**
+   * The platform accessibility properties currently exposed by `view` as JSON. iOS: `UIAccessibility`
+   * (`isAccessibilityElement`, `accessibilityLabel`, `accessibilityHint`, `accessibilityValue`, `accessibilityTraits`,
+   * `accessibilityElementsHidden`, `accessibilityViewIsModal`, `accessibilityContainerType`). Android:
+   * `AccessibilityNodeInfo` from `createAccessibilityNodeInfo()`, `importantForAccessibility`, `accessibilityLiveRegion`,
+   * and whether an `AccessibilityDelegateCompat` is installed.
+   */
+  accessibility(view: View): string
 }

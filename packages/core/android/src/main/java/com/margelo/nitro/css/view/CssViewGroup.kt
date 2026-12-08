@@ -31,6 +31,9 @@ import kotlin.math.roundToInt
 class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
   override var cssHitMode: Int = 0
 
+  /** When `true` (`inert`), this view and its subtree take no touches. */
+  var isInert: Boolean = false
+
   /** Called when the view's size changes, for the inline values that follow it. */
   var resized: (() -> Unit)? = null
 
@@ -86,6 +89,7 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
     }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (isInert) return false
     if (cssHitMode and CssHitTarget.NOT_SUBTREE != 0) return false
     if (cssHitMode and CssHitTarget.NOT_SELF == 0) return super.dispatchTouchEvent(event)
     askingChildren = true
