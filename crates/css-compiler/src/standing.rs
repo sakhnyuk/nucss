@@ -184,7 +184,7 @@ pub(crate) fn unknown_function(ts: &[T], offset: usize) -> Option<(String, Optio
     let (t, _) = token_at(ts, offset)?;
     let Tok::Func(name, _) = &t.tok else { return None };
     let lower = name.to_ascii_lowercase();
-    if name.is_empty() || function(&lower) || own_function(&lower) {
+    if name.is_empty() || matches!(name.as_str(), "[" | "{") || function(&lower) || own_function(&lower) {
         return None;
     }
     // Swapped letters first (`clac`): the same letters as a function of CSS; else the nearest name.
@@ -253,7 +253,9 @@ pub(crate) fn value_is_css(name: &str, css: &Property, ts: &[T]) -> Result<(), (
             Tok::Dim(_, unit) if !listed(UNITS, unit) => {
                 return Err((t.at, t.len, format!("`{unit}` is not a unit of CSS")));
             }
-            Tok::Func(function_name, _) if !function(function_name) => {
+            Tok::Func(function_name, _)
+                if !matches!(function_name.as_str(), "" | "[" | "{") && !function(function_name) =>
+            {
                 return Err((
                     t.at,
                     t.len,

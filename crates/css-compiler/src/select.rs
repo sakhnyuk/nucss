@@ -2,6 +2,8 @@
 //! structural pseudo-classes, `:not()`, `:is()`, `:where()`, `:has()`, and the combinators
 //! descendant, `>`, `+`, `~`.
 
+use std::borrow::Cow;
+
 use css_schema::catalog::component;
 use css_schema::{
     AttrCase, AttrOp, AttrSelector, Combinator, Compound, Ext, Nth, Pseudo, Relative, Selector, State,
@@ -30,6 +32,11 @@ pub(crate) struct Note {
     /// through the list's other selectors. A name NitroUI doesn't have (`Buton`) is more
     /// likely a mistake and is always reported.
     pub web_only: bool,
+}
+
+#[inline]
+fn ascii_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
 fn ident_char(c: char) -> bool {
@@ -122,8 +129,7 @@ pub(crate) fn selectors(text: &str) -> Result<Vec<Sel>, Problem> {
 
 struct Parser<'t> {
     text: &'t str,
-    chars: Vec<(usize, char)>,
-    i: usize,
+    pos: usize,
     base: usize,
     /// What selects nothing in the selector read now (see [`Sel::notes`]).
     notes: Vec<Note>,
@@ -133,27 +139,53 @@ impl<'t> Parser<'t> {
     fn new(text: &'t str, base: usize) -> Self {
         Parser {
             text,
-            chars: text.char_indices().collect(),
-            i: 0,
+            pos: 0,
             base,
             notes: Vec::new(),
         }
     }
 
+    #[inline]
     fn offset(&self) -> usize {
-        self.base + self.chars.get(self.i).map_or(self.text.len(), |c| c.0)
+        self.base + self.pos
     }
 
+    #[inline]
     fn peek(&self) -> Option<char> {
-        self.chars.get(self.i).map(|c| c.1)
+        let b = *self.text.as_bytes().get(self.pos)?;
+        if b < 0x80 {
+            Some(b as char)
+        } else {
+            self.text[self.pos..].chars().next()
+        }
     }
 
-    fn peek_at(&self, k: usize) -> Option<char> {
-        self.chars.get(self.i + k).map(|c| c.1)
+    #[inline]
+    fn peek_next(&self) -> Option<char> {
+        let b = *self.text.as_bytes().get(self.pos)?;
+        let next_pos = self.pos
+            + if b < 0x80 {
+                1
+            } else {
+                self.text[self.pos..].chars().next()?.len_utf8()
+            };
+        let nb = *self.text.as_bytes().get(next_pos)?;
+        if nb < 0x80 {
+            Some(nb as char)
+        } else {
+            self.text[next_pos..].chars().next()
+        }
     }
 
+    #[inline]
     fn bump(&mut self) {
-        self.i += 1;
+        if let Some(&b) = self.text.as_bytes().get(self.pos) {
+            self.pos += if b < 0x80 {
+                1
+            } else {
+                self.text[self.pos..].chars().next().map_or(1, char::len_utf8)
+            };
+        }
     }
 
     /// Skips from an opening `(` or `[` to past its closing one, over nested ones and strings;
@@ -191,52 +223,85 @@ impl<'t> Parser<'t> {
         sel.pseudo.push(Ext::Known(never()));
     }
 
+    #[inline]
     fn skip_ws(&mut self) -> bool {
-        let start = self.i;
-        while self.peek().is_some_and(char::is_whitespace) {
-            self.i += 1;
+        let start = self.pos;
+        let bytes = self.text.as_bytes();
+        while let Some(&b) = bytes.get(self.pos) {
+            if b.is_ascii_whitespace() {
+                self.pos += 1;
+            } else if b >= 0x80
+                && let Some(c) = self.text[self.pos..].chars().next()
+                && c.is_whitespace()
+            {
+                self.pos += c.len_utf8();
+            } else {
+                break;
+            }
         }
-        self.i > start
+        self.pos > start
     }
 
     /// An identifier, with CSS escapes (CSS Syntax 3 §4.3.7): `\:` is `:`, `\31 ` is `1`. Utility
     /// class names are written with them: `.md\:flex`, `.w-1\/2`, `.p-\[10px\]`.
-    fn word(&mut self) -> String {
-        let mut s = String::new();
+    fn word(&mut self) -> Cow<'t, str> {
+        let start = self.pos;
+        let bytes = self.text.as_bytes();
+        while let Some(&b) = bytes.get(self.pos) {
+            if ascii_ident_byte(b) {
+                self.pos += 1;
+            } else if b == b'\\' {
+                let mut s = String::from(&self.text[start..self.pos]);
+                self.word_escaped(&mut s);
+                return Cow::Owned(s);
+            } else if b >= 0x80 {
+                let c = self.text[self.pos..].chars().next().unwrap();
+                if ident_char(c) {
+                    self.pos += c.len_utf8();
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        Cow::Borrowed(&self.text[start..self.pos])
+    }
+
+    fn word_escaped(&mut self, s: &mut String) {
         loop {
             match self.peek() {
-                Some('\\') => match self.peek_at(1) {
+                Some('\\') => match self.peek_next() {
                     None | Some('\n' | '\r' | '\u{c}') => break,
                     Some(h) if h.is_ascii_hexdigit() => {
-                        self.i += 1;
+                        self.pos += 1;
                         let mut v = 0u32;
                         let mut n = 0;
                         while n < 6
                             && let Some(d) = self.peek().and_then(|c| c.to_digit(16))
                         {
                             v = v * 16 + d;
-                            self.i += 1;
+                            self.pos += 1;
                             n += 1;
                         }
                         if self.peek().is_some_and(char::is_whitespace) {
-                            self.i += 1;
+                            self.bump();
                         }
                         let c = char::from_u32(v).filter(|c| *c != '\0');
                         s.push(c.unwrap_or('\u{fffd}'));
                     }
                     Some(c) => {
-                        self.i += 2;
+                        self.pos += 1 + c.len_utf8();
                         s.push(c);
                     }
                 },
                 Some(c) if ident_char(c) => {
                     s.push(c);
-                    self.i += 1;
+                    self.pos += c.len_utf8();
                 }
                 _ => break,
             }
         }
-        s
     }
 
     /// A complex selector, up to a top-level `,` or `)`; `relative` (inside `:has()`) allows a
@@ -353,7 +418,7 @@ impl<'t> Parser<'t> {
 
     fn compound(&mut self, depth: u32) -> Result<Compound, Problem> {
         let mut sel = Compound::default();
-        let first = self.i;
+        let first = self.pos;
         while let Some(c) = self.peek() {
             let at = self.offset();
             match c {
@@ -363,13 +428,13 @@ impl<'t> Parser<'t> {
                     if name.is_empty() {
                         return Err(Problem::new(at, 1, "a class needs a name"));
                     }
-                    if !sel.classes.contains(&name) {
-                        sel.classes.push(name);
+                    if !sel.classes.iter().any(|c| c == name.as_ref()) {
+                        sel.classes.push(name.into_owned());
                     }
                 }
-                '*' if self.i == first => self.bump(),
-                ':' if self.peek_at(1) == Some(':') => {
-                    self.i += 2;
+                '*' if self.pos == first => self.bump(),
+                ':' if self.peek_next() == Some(':') => {
+                    self.pos += 2;
                     let name = self.word();
                     // Generated content and the top layer don't exist here: such a selector
                     // selects nothing (`*, ::before, ::after { … }` still styles `*`).
@@ -386,7 +451,7 @@ impl<'t> Parser<'t> {
                         sel.pseudo.push(Ext::Known(never()));
                         continue;
                     }
-                    let part = match name.as_str() {
+                    let part = match name.as_ref() {
                         "placeholder" => css_schema::StylePart::Placeholder,
                         // A selectable text's selection.
                         "selection" => css_schema::StylePart::Selection,
@@ -398,7 +463,7 @@ impl<'t> Parser<'t> {
                         _ => css_schema::StylePart::Unknown(255),
                     };
                     if matches!(part, css_schema::StylePart::Unknown(_)) {
-                        let standard = match name.as_str() {
+                        let standard = match name.as_ref() {
                             "-webkit-slider-thumb" | "-moz-range-thumb" | "thumb" => {
                                 Some("CSS Form Control Styling's name is `::slider-thumb`")
                             }
@@ -454,7 +519,7 @@ impl<'t> Parser<'t> {
                         false,
                     );
                 }
-                c if (ident_char(c) || c == '\\') && self.i == first => {
+                c if (ident_char(c) || c == '\\') && self.pos == first => {
                     let name = self.word();
                     match component_of(&name, at)? {
                         Some(id) => sel.component = Some(id),
@@ -488,7 +553,7 @@ impl<'t> Parser<'t> {
                 }
             }
         }
-        if self.i == first {
+        if self.pos == first {
             return Err(Problem::new(self.offset(), 1, "a selector is missing"));
         }
         sel.classes.sort();
@@ -504,11 +569,11 @@ impl<'t> Parser<'t> {
         // namespace; a prefix is CSS only once `@namespace` declares it.
         let mut name = if self.peek() == Some('*') {
             self.bump();
-            "*".to_owned()
+            Cow::Borrowed("*")
         } else {
             self.word()
         };
-        if self.peek() == Some('|') && self.peek_at(1) != Some('=') {
+        if self.peek() == Some('|') && self.peek_next() != Some('=') {
             self.bump();
             if !(name.is_empty() || name == "*") {
                 return Err(Problem::new(at, 1, format!("the namespace prefix `{name}` is not declared"))
@@ -521,9 +586,13 @@ impl<'t> Parser<'t> {
         if name.is_empty() {
             return Err(Problem::new(self.offset(), 1, "an attribute selector needs a name: `[data-state]`"));
         }
-        let name = name.to_ascii_lowercase();
+        let name = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            name.to_ascii_lowercase()
+        } else {
+            name.into_owned()
+        };
         self.skip_ws();
-        let op = match (self.peek(), self.peek_at(1)) {
+        let op = match (self.peek(), self.peek_next()) {
             (Some(']'), _) => None,
             (Some('='), _) => Some((AttrOp::Equals, 1)),
             (Some('~'), Some('=')) => Some((AttrOp::Includes, 2)),
@@ -540,12 +609,12 @@ impl<'t> Parser<'t> {
         let (op, value, case) = match op {
             None => (AttrOp::Exists, String::new(), AttrCase::Default),
             Some((op, len)) => {
-                self.i += len;
+                self.pos += len;
                 self.skip_ws();
                 let value_at = self.offset();
                 let value = match self.peek() {
                     Some(q @ ('"' | '\'')) => self.string(q, value_at)?,
-                    Some(c) if c.is_ascii_digit() || (c == '-' && self.peek_at(1).is_some_and(|d| d.is_ascii_digit())) => {
+                    Some(c) if c.is_ascii_digit() || (c == '-' && self.peek_next().is_some_and(|d| d.is_ascii_digit())) => {
                         return Err(Problem::new(value_at, 1, "an attribute's value is an identifier or a string")
                             .help("quote it: `[data-n=\"1\"]`"));
                     }
@@ -555,7 +624,7 @@ impl<'t> Parser<'t> {
                             return Err(Problem::new(value_at, 1, "an attribute selector needs a value after its operator")
                                 .help("quote it: `[data-state=\"open\"]`"));
                         }
-                        v
+                        v.into_owned()
                     }
                 };
                 self.skip_ws();
@@ -565,17 +634,16 @@ impl<'t> Parser<'t> {
                         let flag_at = self.offset();
                         let flag = self.word();
                         self.skip_ws();
-                        match flag.to_ascii_lowercase().as_str() {
-                            "i" => AttrCase::Insensitive,
-                            "s" => AttrCase::Sensitive,
-                            "" => {
-                                let c = self.peek().unwrap_or(' ');
-                                return Err(Problem::new(flag_at, 1, format!("`{c}` can't be in an attribute selector")));
-                            }
-                            _ => {
-                                return Err(Problem::new(flag_at, flag.len(), format!("unknown attribute selector flag `{flag}`"))
-                                    .help("the flags are `i` (any case) and `s` (as written)"));
-                            }
+                        if flag.eq_ignore_ascii_case("i") {
+                            AttrCase::Insensitive
+                        } else if flag.eq_ignore_ascii_case("s") {
+                            AttrCase::Sensitive
+                        } else if flag.is_empty() {
+                            let c = self.peek().unwrap_or(' ');
+                            return Err(Problem::new(flag_at, 1, format!("`{c}` can't be in an attribute selector")));
+                        } else {
+                            return Err(Problem::new(flag_at, flag.len(), format!("unknown attribute selector flag `{flag}`"))
+                                .help("the flags are `i` (any case) and `s` (as written)"));
                         }
                     }
                 };
@@ -619,15 +687,15 @@ impl<'t> Parser<'t> {
                     self.bump();
                     return Ok(s);
                 }
-                Some('\\') => match self.peek_at(1) {
+                Some('\\') => match self.peek_next() {
                     // An escaped newline continues the string.
-                    Some('\n' | '\r' | '\u{c}') => self.i += 2,
-                    None => self.i += 1,
+                    Some('\n' | '\r' | '\u{c}') => self.pos += 2,
+                    None => self.pos += 1,
                     Some(_) => {
                         let w = self.word();
                         if w.is_empty() {
-                            let c = self.peek_at(1).unwrap_or(' ');
-                            self.i += 2;
+                            let c = self.peek_next().unwrap_or(' ');
+                            self.pos += 1 + c.len_utf8();
                             s.push(c);
                         } else {
                             s.push_str(&w);
@@ -674,8 +742,12 @@ impl<'t> Parser<'t> {
                 Ok(())
             }
             // A shadow host: there is no shadow DOM here, so it selects nothing
-            // (Tailwind's theme is on `:root, :host`).
+            // (Tailwind's theme is on `:root, :host`). Both `:host` and `:host(<selector>)`
+            // are valid CSS.
             "host" => {
+                if args && !self.skip_balanced() {
+                    return Err(Problem::new(self.offset(), 1, "`)` is missing"));
+                }
                 self.notes.push(Note {
                     problem: Problem::new(
                         at,
@@ -684,7 +756,8 @@ impl<'t> Parser<'t> {
                     ),
                     web_only: true,
                 });
-                plain(self, never(), sel)
+                sel.pseudo.push(Ext::Known(never()));
+                Ok(())
             }
             "pressed" => {
                 sel.states |= State::PRESSED;
@@ -851,15 +924,17 @@ impl<'t> Parser<'t> {
                 sel.pseudo.push(Ext::Known(never()));
                 Ok(())
             }
-            // `:dir()`: layout is left to right, so `:dir(ltr)` is every element and
-            // `:dir(rtl)` none.
+            // `:dir()`: layout is left to right, so `:dir(ltr)` matches every element with the
+            // specificity of one pseudo-class (`Pseudo::Dir(true)`), and `:dir(rtl)` selects
+            // nothing.
             "dir" if args => {
-                let start = self.i;
+                let start = self.pos;
                 if !self.skip_balanced() {
                     return Err(Problem::new(self.offset(), 1, "`)` is missing"));
                 }
-                let direction: String = self.chars[start + 1..self.i - 1].iter().map(|c| c.1).collect();
+                let direction = &self.text[start + 1..self.pos - 1];
                 if direction.trim().eq_ignore_ascii_case("ltr") {
+                    sel.pseudo.push(Ext::Known(Pseudo::Dir(true)));
                     return Ok(());
                 }
                 self.nothing(
@@ -894,38 +969,61 @@ impl<'t> Parser<'t> {
     /// `an+b`, `odd`, `even`, then `of S` where allowed, up to and past the `)`.
     fn nth(&mut self, of_allowed: bool, depth: u32) -> Result<Nth, Problem> {
         self.skip_ws();
-        let start = self.i;
+        let start = self.pos;
         // The end of the argument, and where a top-level `of` starts.
-        let mut j = self.i;
+        let bytes = self.text.as_bytes();
+        let mut j = self.pos;
         let mut level = 0usize;
         let mut of_at = None;
-        while let Some(&(_, c)) = self.chars.get(j) {
-            match c {
-                '(' => level += 1,
-                ')' if level == 0 => break,
-                ')' => level -= 1,
-                'o' if level == 0
+        let mut prev_ws = false;
+        while j < bytes.len() {
+            let b = bytes[j];
+            match b {
+                b'(' => {
+                    level += 1;
+                    prev_ws = false;
+                    j += 1;
+                }
+                b')' if level == 0 => break,
+                b')' => {
+                    level -= 1;
+                    prev_ws = false;
+                    j += 1;
+                }
+                b'o' if level == 0
                     && of_at.is_none()
-                    && self.chars.get(j + 1).map(|c| c.1) == Some('f')
-                    && j > start
-                    && self.chars[j - 1].1.is_whitespace()
-                    && self.chars.get(j + 2).is_some_and(|c| c.1.is_whitespace()) =>
+                    && prev_ws
+                    && bytes.get(j + 1) == Some(&b'f')
+                    && self.text[j + 2..]
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_whitespace) =>
                 {
                     of_at = Some(j);
+                    prev_ws = false;
+                    j += 1;
                 }
-                _ => {}
+                b if b < 0x80 => {
+                    prev_ws = b.is_ascii_whitespace();
+                    j += 1;
+                }
+                _ => {
+                    let c = self.text[j..].chars().next().unwrap();
+                    prev_ws = c.is_whitespace();
+                    j += c.len_utf8();
+                }
             }
-            j += 1;
         }
-        if j >= self.chars.len() {
+        if j >= bytes.len() {
             return Err(Problem::new(self.offset(), 1, "`)` is missing"));
         }
         let end = of_at.unwrap_or(j);
-        let text: String = self.chars[start..end]
-            .iter()
-            .map(|c| c.1)
-            .filter(|c| !c.is_whitespace())
-            .collect();
+        let raw = &self.text[start..end];
+        let text: Cow<'_, str> = if raw.contains(char::is_whitespace) {
+            Cow::Owned(raw.chars().filter(|c| !c.is_whitespace()).collect())
+        } else {
+            Cow::Borrowed(raw)
+        };
         let at = self.offset();
         let (a, b) = anb(&text).ok_or_else(|| {
             Problem::new(at, text.len().max(1), format!("`{text}` is not `an+b`"))
@@ -934,18 +1032,18 @@ impl<'t> Parser<'t> {
         let of = match of_at {
             Some(o) => {
                 if !of_allowed {
-                    self.i = o;
+                    self.pos = o;
                     return Err(Problem::new(
                         self.offset(),
                         2,
                         "`of` is only for `:nth-child()` and `:nth-last-child()`",
                     ));
                 }
-                self.i = o + 2;
+                self.pos = o + 2;
                 Some(self.list(depth)?)
             }
             None => {
-                self.i = j + 1;
+                self.pos = j + 1;
                 None
             }
         };
@@ -1219,9 +1317,11 @@ mod tests {
         assert!(nothing(".a:dir(rtl)").contains("left to right"));
         assert!(nothing(".a::details-content").contains("no such part"));
         assert!(nothing(".a::part(label)").contains("no such part"));
-        // `:dir(ltr)` is every element: nothing is noted and nothing added.
+        // `:dir(ltr)` matches every element with the specificity of one pseudo-class.
         let ltr = selectors(".a:dir(ltr)").unwrap();
-        assert!(ltr[0].notes.is_empty() && ltr[0].selector.subject.pseudo.is_empty());
+        assert!(ltr[0].notes.is_empty());
+        assert_eq!(ltr[0].selector.subject.pseudo, [Ext::Known(Pseudo::Dir(true))]);
+        assert_eq!(ltr[0].selector.specificity(), (2, 0));
         // Inside `:not()` it is the opposite: the selector can match.
         let not = selectors(".a:not([hidden]), .b:not(:visited)").unwrap();
         assert!(not.iter().all(|s| !never_matches(&s.selector) && s.notes.len() == 1));
@@ -1318,5 +1418,19 @@ mod tests {
         assert!(e("[svg|data-a]").message.contains("namespace prefix `svg`"));
         assert!(e("[data-a=\"b]").message.contains("doesn't end"));
         assert!(e("[data-a").message.contains("`]` is missing"));
+    }
+
+    #[test]
+    fn escaped_class_identifiers() {
+        let classes = |s: &str| {
+            let mut list = selectors(s).unwrap();
+            assert_eq!(list.len(), 1);
+            std::mem::take(&mut list[0].selector.subject.classes)
+        };
+        assert_eq!(classes(r".md\:flex"), ["md:flex"]);
+        assert_eq!(classes(r".\31 a"), ["1a"]);
+        assert_eq!(classes(r".b\,c"), ["b,c"]);
+        assert_eq!(classes(r".b\&c"), ["b&c"]);
+        assert_eq!(classes(r".p-\[10px\]"), ["p-[10px]"]);
     }
 }

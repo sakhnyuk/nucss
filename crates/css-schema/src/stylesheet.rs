@@ -251,6 +251,9 @@ pub enum Pseudo {
     /// An attribute selector: `[data-state="open" i]` (Selectors 4 §6). Its specificity is a
     /// class's.
     Attr(AttrSelector),
+    /// `:dir(ltr)` (`true`) / `:dir(rtl)` (`false`) (Selectors 4 §7.1). Its specificity is a
+    /// pseudo-class's.
+    Dir(bool),
 }
 
 /// An attribute selector: the attribute, how its value is compared, with what.

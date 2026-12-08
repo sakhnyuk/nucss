@@ -24,12 +24,9 @@ fn whole(ts: &[T], msg: impl Into<String>) -> Problem {
 }
 
 /// The layers of a list value, split at its commas.
-pub(crate) fn layers(ts: &[T], what: &str) -> Result<Vec<Vec<T>>, Problem> {
-    let parts: Vec<Vec<T>> = ts
-        .split(|t| t.tok == Tok::Comma)
-        .map(<[T]>::to_vec)
-        .collect();
-    if let Some(empty) = parts.iter().position(Vec::is_empty) {
+pub(crate) fn layers<'a>(ts: &'a [T], what: &str) -> Result<Vec<&'a [T]>, Problem> {
+    let parts: Vec<&'a [T]> = ts.split(|t| t.tok == Tok::Comma).collect();
+    if let Some(empty) = parts.iter().position(|p| p.is_empty()) {
         let at = ts
             .iter()
             .filter(|t| t.tok == Tok::Comma)
@@ -417,9 +414,17 @@ fn stop_pos(t: &T, conic: bool) -> Result<StopPos, Problem> {
 fn stop_list(args: &[Vec<T>], conic: bool, t: &T) -> Result<(Vec<StopItem>, bool), Problem> {
     let mut out: Vec<StopItem> = Vec::new();
     let mut legacy = true;
+    let mut colors: Vec<(&T, Color)> = Vec::new();
+    let mut positions: Vec<&T> = Vec::new();
     for (i, a) in args.iter().enumerate() {
-        let colors: Vec<&T> = a.iter().filter(|x| value::color(x).is_ok()).collect();
-        let positions: Vec<&T> = a.iter().filter(|x| value::color(x).is_err()).collect();
+        colors.clear();
+        positions.clear();
+        for x in a {
+            match value::color(x) {
+                Ok(color) => colors.push((x, color)),
+                Err(_) => positions.push(x),
+            }
+        }
         match (colors.as_slice(), positions.as_slice()) {
             ([], [p]) => {
                 // A hint sits between two color stops.
@@ -429,9 +434,8 @@ fn stop_list(args: &[Vec<T>], conic: bool, t: &T) -> Result<(Vec<StopItem>, bool
                 }
                 out.push(StopItem::Hint(stop_pos(p, conic)?));
             }
-            ([c], ps) if ps.len() <= 2 => {
+            ([(c, color)], ps) if ps.len() <= 2 => {
                 legacy &= value::is_legacy(c);
-                let color: Color = value::color(c)?;
                 if ps.is_empty() {
                     out.push(StopItem::Color {
                         color: color.clone(),
@@ -452,7 +456,7 @@ fn stop_list(args: &[Vec<T>], conic: bool, t: &T) -> Result<(Vec<StopItem>, bool
             (_, ps) if ps.len() > 2 => {
                 return Err(ps[2].problem("a color stop takes up to two positions"));
             }
-            (cs, _) => return Err(cs[1].problem("a color stop takes one color")),
+            (cs, _) => return Err(cs[1].0.problem("a color stop takes one color")),
         }
     }
     let colors = out

@@ -1758,3 +1758,317 @@ fn interpolate_size_and_calc_size() {
     assert!(errors("app.css", ".x { -nuc-placeholder: red; }").contains("is what the engine tells a painter"));
     assert!(errors("app.css", ".x { interpolate-size: maybe; }").contains("`numeric-only` or `allow-keywords`"));
 }
+
+/// `!important` with comments around or after it (CSS Cascade 5 §6.4), and `!important` inside a
+/// string or comment left alone.
+#[test]
+fn important_with_comments() {
+    let css = r#"
+.plain { color: red !important; }
+.after { color: red !important /* note */; }
+.before { color: red /* note */ !important; }
+.between { color: red ! /* note */ important; }
+.multiple { color: red ! /* a */ IMPORTANT /* b */; }
+.commented { color: red /* !important */; }
+.str { --s: "hello !important"; color: red; }
+"#;
+    let c = compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    for cls in ["plain", "after", "before", "between", "multiple"] {
+        let rule = c
+            .sheet
+            .rules
+            .iter()
+            .find(|r| r.selector.subject.classes == [cls])
+            .unwrap_or_else(|| panic!("missing rule for .{cls}"));
+        assert!(rule.important, ".{cls} should be !important");
+        assert_eq!(rule.decls.len(), 1);
+    }
+    let commented = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["commented"])
+        .unwrap();
+    assert!(!commented.important, ".commented should not be !important");
+    let str_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["str"] && !r.custom.is_empty())
+        .unwrap();
+    assert!(!str_rule.important, "string containing !important is not !important");
+    assert_eq!(
+        str_rule.custom[0].value,
+        vec![css_schema::Component::Str("hello !important".into())]
+    );
+}
+
+/// Non-ASCII characters (including emoji, two UTF-16 code units) before a syntax error on the same
+/// line report the exact byte offset and column of the error, and duplicate warnings appear once.
+#[test]
+fn non_ascii_error_position_and_warning_dedupe() {
+    // `.a { /* café 🎉 */ broken; }` — `broken` starts at byte 22, column 19 (1-based chars).
+    let css = ".a { /* café 🎉 */ broken; }\n";
+    let errs = compile(&[("app.css", css)]).unwrap_err();
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    let e = &errs[0];
+    let expected_offset = css.find("broken").unwrap();
+    assert_eq!(e.offset, expected_offset, "offset wrong: {e:?}");
+    assert_eq!((e.line, e.column), (1, 19), "line/col wrong: {e:?}");
+    assert!(
+        e.render(css).contains("1 | .a { /* café 🎉 */ broken; }\n  |                   ^^^^^^"),
+        "rendered caret misaligned:\n{}",
+        e.render(css)
+    );
+
+    // Duplicate warnings at the same place (e.g. a rule split around a nested rule re-emitting
+    // the parent's selector warning) appear only once.
+    let css_warn = ".a::before {\n  color: red;\n  .b { color: blue; }\n  opacity: 0.5;\n}\n";
+    let c = compile(&[("app.css", css_warn)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+}
+
+/// Nesting respects escaped commas/ampersands and attribute strings, and `{}` blocks in custom
+/// properties survive as `Function("{", ...)` instead of `Delim('C')`.
+#[test]
+fn nesting_escapes_and_curly_custom_properties() {
+    let css = r#"
+.a {
+  .b\,c { color: red; }
+  .grid-cols-\[1fr\,2fr\] { color: green; }
+  [data-x=","] { color: blue; }
+  [data-x="&"] { color: black; }
+  .b\&c { color: white; }
+  &[data-x="&"] { opacity: 0.5; }
+}
+:root { --blk: { 10px; 20px }; }
+.use { --copy: var(--blk); color: red; }
+"#;
+    let c = compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let sheet = text(&c.sheet);
+    assert!(sheet.contains(".a .b,c { Color("), "{sheet}");
+    assert!(sheet.contains(".a .grid-cols-[1fr,2fr] { Color("), "{sheet}");
+    assert!(sheet.contains(".a .b&c { Color("), "{sheet}");
+    assert!(sheet.contains(".a { Opacity(0.5) }"), "{sheet}");
+
+    // Check attribute selectors `[data-x=","]`, `[data-x="&"]`, and `&[data-x="&"]` directly.
+    let attrs: Vec<(&[String], bool, &str)> = c
+        .sheet
+        .rules
+        .iter()
+        .filter_map(|r| {
+            let a = r.selector.subject.pseudo.iter().find_map(|p| match p.known() {
+                Some(css_schema::Pseudo::Attr(a)) => Some(a),
+                _ => None,
+            })?;
+            Some((
+                r.selector.subject.classes.as_slice(),
+                !r.selector.rest.is_empty(),
+                a.value.as_str(),
+            ))
+        })
+        .collect();
+    assert_eq!(
+        attrs,
+        vec![
+            (&[][..], true, ","),
+            (&[][..], true, "&"),
+            (&["a".to_owned()][..], false, "&"),
+        ]
+    );
+
+    // The custom property's `{}` block is stored as `Function("{", ...)`, never `Delim('C')`.
+    let root_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.root && !r.custom.is_empty())
+        .expect("missing :root custom rule");
+    assert_eq!(root_rule.custom[0].name, "--blk");
+    assert!(
+        matches!(
+            root_rule.custom[0].value.as_slice(),
+            [css_schema::Component::Function(name, args)] if name == "{" && args.len() == 1 && !args[0].is_empty()
+        ),
+        "unexpected wire value for --blk: {:?}",
+        root_rule.custom[0].value
+    );
+    // And substituting `--blk` via `var()` in `css_vars` preserves the block intact.
+    let use_rule = c
+        .sheet
+        .rules
+        .iter()
+        .find(|r| r.selector.subject.classes == ["use"] && !r.custom.is_empty())
+        .expect("missing .use custom rule");
+    assert_eq!(use_rule.custom[0].name, "--copy");
+    assert_eq!(
+        use_rule.custom[0].value,
+        vec![css_schema::Component::Function(
+            "var".into(),
+            vec![vec![css_schema::Component::Ident("--blk".into())]]
+        )]
+    );
+}
+
+/// `@container style(--layout: inline-size)` preserves its value without logical-feature
+/// rewriting; `@import "/x.css"` resolves from the project root (first stylesheet's directory)
+/// and strips `?query`/`#fragment`; `MAX_IMAGES` includes images from `@keyframes`; nested rules
+/// in `@property` / `@font-face` are errors.
+#[test]
+fn container_style_imports_image_limit_and_descriptor_nesting() {
+    // 1. `@container style(--layout: inline-size)` keeps `inline-size` as its value.
+    let c = compile(&[(
+        "app.css",
+        "@container style(--layout: inline-size) and (inline-size >= 300px) { .a { color: red; } }",
+    )])
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    let cond = &c.sheet.containers[0].queries[0].condition;
+    let rendered_cond = format!("{cond:?}");
+    assert!(
+        rendered_cond.contains(r#"Style { name: "--layout", value: Some([Ident("inline-size")]) }"#),
+        "style() value was rewritten: {rendered_cond}"
+    );
+    assert!(
+        rendered_cond.contains("MinWidth("),
+        "size feature inline-size should still map to MinWidth: {rendered_cond}"
+    );
+
+    // 2. `@import "/x.css"` from a nested stylesheet resolves from the first stylesheet's
+    // directory (project root), and `?query` / `#fragment` are stripped.
+    let mut loaded: Vec<String> = Vec::new();
+    let mut load = |_root: usize, path: &str| -> Result<String, String> {
+        loaded.push(path.to_owned());
+        match path {
+            "src/sub/b.css" => Ok("@import \"/x.css\";\n@import \"a.css?v=2#frag\";\n.b { color: blue; }\n".into()),
+            "src/x.css" => Ok(".x { color: green; }\n".into()),
+            "src/sub/a.css" => Ok(".a { color: red; }\n".into()),
+            other => Err(format!("missing {other}")),
+        }
+    };
+    let c = css_compiler::compile_with(
+        &[("src/app.css", "@import \"sub/b.css?cache=1\";\n.app { color: black; }\n")],
+        &mut load,
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(loaded, ["src/sub/b.css", "src/x.css", "src/sub/a.css"]);
+    assert_eq!(c.sheet.rules.len(), 4);
+
+    // 3. 4096 images in rules plus 1 more in `@keyframes` exceeds `MAX_IMAGES`.
+    let mut big = String::new();
+    for i in 0..css_schema::StyleSheet::MAX_IMAGES {
+        big.push_str(&format!(".i{i} {{ background-image: url(\"img{i}.png\"); }}\n"));
+    }
+    big.push_str("@keyframes kf { to { background-image: url(\"extra.png\"); } }\n");
+    let errs = compile(&[("app.css", &big)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("more than 4096 image files")),
+        "expected MAX_IMAGES error, got: {errs:?}"
+    );
+
+    // 4. Nested rules in `@property` and `@font-face` report errors.
+    let prop_err = errors(
+        "app.css",
+        "@property --x { syntax: '<color>'; inherits: true; initial-value: red; .a { color: red; } }",
+    );
+    assert!(
+        prop_err.contains("takes descriptors, not rules"),
+        "expected error for nested rule in @property, got:\n{prop_err}"
+    );
+    let face_err = errors(
+        "app.css",
+        "@font-face { font-family: \"A\"; src: url(\"a.ttf\"); .a { color: red; } }",
+    );
+    assert!(
+        face_err.contains("takes descriptors, not rules"),
+        "expected error for nested rule in @font-face, got:\n{face_err}"
+    );
+}
+
+/// `:dir(ltr)` carries pseudo-class specificity `(2, 0)` on `.a:dir(ltr)` via `Pseudo::Dir(true)`;
+/// `:host(.x)` compiles with a warning rather than an error; deeply nested values, rules, and
+/// `@import` chains hit the 128 depth limit cleanly with a positioned error instead of overflowing
+/// the stack.
+#[test]
+fn dir_specificity_host_args_and_depth_limits() {
+    // 1. `.a:dir(ltr)` has specificity (2, 0), while `.a:dir(rtl)` still warns and matches nothing.
+    let c = compile(&[("app.css", ".a:dir(ltr) { color: red; }\n.a { color: blue; }\n")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    assert_eq!(c.sheet.rules[0].selector.specificity(), (2, 0));
+    assert_eq!(c.sheet.rules[1].selector.specificity(), (1, 0));
+
+    let rtl = compile(&[("app.css", ".a:dir(rtl) { color: red; }")]).unwrap();
+    assert_eq!(rtl.warnings.len(), 1);
+    assert!(rtl.warnings[0].message.contains("`:dir(rtl)`"));
+
+    // 2. `:host(.x)` is valid CSS and produces a warning, not an error.
+    let host = compile(&[("app.css", ":host(.x) { color: red; }")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(host.warnings.len(), 1, "{:?}", host.warnings);
+    assert!(
+        host.warnings[0].message.contains("`:host` selects nothing here"),
+        "{:?}",
+        host.warnings
+    );
+    let host_list = compile(&[("app.css", ":root, :host(.x) { color: red; }")])
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(host_list.warnings.is_empty(), "{:?}", host_list.warnings);
+
+    // 3. 10,000 nested `calc(` returns Err with a positioned error, not a stack overflow.
+    let n = 10_000usize;
+    let deep_calc = format!(".a {{ width: {}1px{}; }}", "calc(".repeat(n), ")".repeat(n));
+    let errs = compile(&[("app.css", &deep_calc)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("depth") || e.message.contains("limit of 128")),
+        "expected depth error for nested calc(), got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 4. 10,000 nested rules returns Err with a positioned error, not a stack overflow.
+    let deep_rules = format!("{}color: red;{}", ".a { ".repeat(n), " }".repeat(n));
+    let errs = compile(&[("app.css", &deep_rules)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("limit of 128")),
+        "expected depth error for nested rules, got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 5. 10,000 nested `@media` blocks returns Err with a positioned error, not a stack overflow.
+    let deep_media = format!(
+        "{}.a {{ color: red; }}{}",
+        "@media (width > 1px) { ".repeat(n),
+        " }".repeat(n)
+    );
+    let errs = compile(&[("app.css", &deep_media)]).unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("limit of 128")),
+        "expected depth error for nested @media, got: {errs:?}"
+    );
+    assert!(errs[0].offset > 0 && errs[0].line == 1);
+
+    // 6. 10,000 chained `@import` files returns Err with a positioned error, not a stack overflow.
+    let mut load = |_root: usize, path: &str| -> Result<String, String> {
+        let num: usize = path
+            .trim_start_matches('f')
+            .trim_end_matches(".css")
+            .parse()
+            .unwrap_or(0);
+        if num < n {
+            Ok(format!("@import \"f{}.css\";\n.c{num} {{ color: red; }}\n", num + 1))
+        } else {
+            Ok(".end { color: blue; }\n".into())
+        }
+    };
+    let errs = css_compiler::compile_with(
+        &[("f0.css", "@import \"f1.css\";\n.c0 { color: red; }\n")],
+        &mut load,
+    )
+    .unwrap_err();
+    assert!(
+        errs.iter().any(|e| e.message.contains("`@import` nesting exceeds the limit of 128")),
+        "expected depth error for @import chain, got: {errs:?}"
+    );
+    assert_eq!(errs[0].line, 1);
+}

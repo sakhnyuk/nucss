@@ -187,7 +187,9 @@ fn logical(ts: &[T]) -> Vec<T> {
                         *w = to.to_owned();
                     }
                 }
-                Tok::Func(_, args) => {
+                // Only rewrite inside parenthesized groups `(...)`, never inside `style(...)` or
+                // other named functions.
+                Tok::Func(name, args) if name.is_empty() => {
                     for a in args.iter_mut() {
                         *a = logical(a);
                     }

@@ -513,4 +513,32 @@ mod tests {
             "{header}"
         );
     }
+
+    #[test]
+    fn deeply_nested_css_returns_error_not_stack_overflow() {
+        let n = 10_000usize;
+        let deep_calc = format!(".a {{ width: {}1px{}; }}", "calc(".repeat(n), ")".repeat(n));
+        let out = answer(
+            &write_request(Mode::Compile, &[("src/app.css", &deep_calc)]),
+            &mut nowhere,
+            &mut unread,
+            &mut |_| None,
+        );
+        let (header, sheet) = split_response(&out).unwrap();
+        assert!(header.starts_with("{\"ok\":false,"), "{header}");
+        assert!(header.contains("limit of 128"), "{header}");
+        assert!(sheet.is_empty());
+
+        let deep_rules = format!("{}color: red;{}", ".a { ".repeat(n), " }".repeat(n));
+        let out = answer(
+            &write_request(Mode::Compile, &[("src/app.css", &deep_rules)]),
+            &mut nowhere,
+            &mut unread,
+            &mut |_| None,
+        );
+        let (header, sheet) = split_response(&out).unwrap();
+        assert!(header.starts_with("{\"ok\":false,"), "{header}");
+        assert!(header.contains("limit of 128"), "{header}");
+        assert!(sheet.is_empty());
+    }
 }

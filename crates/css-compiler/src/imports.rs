@@ -2,6 +2,8 @@
 //! rules, as a browser does — at build time, by the file loader the caller gives
 //! ([`crate::compile_with`]).
 
+use std::borrow::Cow;
+
 use cssparser::{
     AtRuleParser, CowRcStr, ParseError, Parser, ParserState, QualifiedRuleParser, StyleSheetParser,
 };
@@ -12,9 +14,9 @@ use crate::media;
 
 /// One file of a stylesheet, in cascade order, with the condition its `@import` put on it.
 #[derive(Clone, Debug)]
-pub(crate) struct Source {
-    pub name: String,
-    pub text: String,
+pub(crate) struct Source<'a> {
+    pub name: Cow<'a, str>,
+    pub text: Cow<'a, str>,
     /// The media list of the `@import`s that brought the file in, outermost first.
     pub media: Vec<MediaQuery>,
     /// The layers of those `@import`s, outermost first: a name, or `None` for `layer` alone —
@@ -241,6 +243,28 @@ impl<'i> AtRuleParser<'i> for Scan<'_> {
     }
 }
 
+/// Whether `text` could contain an `@import` at-rule (ASCII case-insensitive, without allocating
+/// a lowercased copy). Also returns `true` when a backslash appears within the first six bytes
+/// after `@` in case the rule name uses CSS escapes (e.g. `@\69mport` or `@i\6dport`).
+fn contains_at_import(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == b'@') else {
+            return false;
+        };
+        let pos = i + rel;
+        let end = (pos + 7).min(bytes.len());
+        if bytes[pos + 1..end].contains(&b'\\')
+            || (pos + 7 <= bytes.len() && bytes[pos + 1..pos + 7].eq_ignore_ascii_case(b"import"))
+        {
+            return true;
+        }
+        i = pos + 1;
+    }
+    false
+}
+
 fn scan(name: &str, text: &str) -> (Vec<Import>, Vec<CssError>) {
     let mut s = Scan {
         name,
@@ -256,15 +280,29 @@ fn scan(name: &str, text: &str) -> (Vec<Import>, Vec<CssError>) {
     (s.imports, s.errors)
 }
 
+/// Strips `?query` and `#fragment` from an `@import` URL.
+fn strip_query_fragment(url: &str) -> &str {
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    &url[..end]
+}
+
 /// `dir/of/sheet.css` and `other.css` → `dir/of/other.css`, with `.` and `..` folded; `None`
-/// past the crate's root.
-pub(crate) fn resolve(sheet: &str, url: &str) -> Option<String> {
-    let mut parts: Vec<&str> = sheet.split('/').collect();
+/// past the crate's root. A leading `/` resolves from `root`'s directory (the project root), and
+/// any `?query` or `#fragment` is stripped.
+pub(crate) fn resolve_from(root: &str, sheet: &str, url: &str) -> Option<String> {
+    let url = strip_query_fragment(url);
+    let absolute = url.starts_with('/');
+    let base = if absolute { root } else { sheet };
+    let mut parts: Vec<&str> = base.split('/').collect();
     parts.pop();
+    let min_len = if absolute { parts.len() } else { 0 };
     for p in url.split('/') {
         match p {
             "" | "." => {}
             ".." => {
+                if parts.len() <= min_len {
+                    return None;
+                }
                 parts.pop()?;
             }
             p => parts.push(p),
@@ -286,19 +324,19 @@ pub type Locator<'a> = &'a mut dyn FnMut(&str, &str) -> Option<String>;
 /// The files of a stylesheet in cascade order: each listed file preceded by what it imports,
 /// recursively; and the mistakes of the imports (a file that can't be taken in is left out, so
 /// the mistakes of the rest are reported too).
-pub(crate) fn expand(
-    roots: &[(&str, &str)],
+pub(crate) fn expand<'a>(
+    roots: &[(&'a str, &'a str)],
     locate: Locator<'_>,
     load: Loader<'_>,
-) -> (Vec<Source>, Vec<CssError>) {
+) -> (Vec<Source<'a>>, Vec<CssError>) {
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for (root, (name, text)) in roots.iter().enumerate() {
         let mut stack = vec![(*name).to_owned()];
         take(
             root,
-            name,
-            text,
+            Cow::Borrowed(*name),
+            Cow::Borrowed(*text),
             (Vec::new(), Vec::new()),
             &mut stack,
             (&mut *locate, &mut *load),
@@ -310,90 +348,134 @@ pub(crate) fn expand(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn take(
+fn take<'a>(
     root: usize,
-    name: &str,
-    text: &str,
+    name: Cow<'a, str>,
+    text: Cow<'a, str>,
     (media, layers): (Vec<MediaQuery>, Vec<Option<String>>),
     stack: &mut Vec<String>,
     (locate, load): (Locator<'_>, Loader<'_>),
-    out: &mut Vec<Source>,
+    out: &mut Vec<Source<'a>>,
     errors: &mut Vec<CssError>,
 ) {
-    let (imports, mut problems) = scan(name, text);
-    errors.append(&mut problems);
-    for i in imports {
-        let err = |m: String, help: Option<&str>| {
-            CssError::at(name, text, i.at, i.len, m).help(help.map(str::to_owned))
-        };
-        let Some(path) = locate(name, &i.url) else {
-            errors.push(err(
-                format!("`{}` is outside the crate", i.url),
-                Some("`@import` is relative to the `.css` file, as in a browser"),
-            ));
-            continue;
-        };
-        if stack.contains(&path) {
-            errors.push(err(
-                format!("`{path}` imports itself through `{}`", stack.join("` → `")),
-                None,
-            ));
-            continue;
-        }
-        let mut cond = media.clone();
-        if let Some((s, at, bare)) = &i.supports {
-            match crate::compile::supports(s) {
-                Ok(q) => cond.push(q),
-                Err(p) => {
-                    // Parentheses put around the condition move it by one.
-                    let off = p.offset.saturating_sub(usize::from(*bare));
-                    errors.push(
-                        CssError::at(name, text, at + off, p.len.max(1), p.message).help(p.help),
-                    );
-                    continue;
+    if contains_at_import(&text) {
+        let (imports, mut problems) = scan(&name, &text);
+        errors.append(&mut problems);
+        for i in imports {
+            let err = |m: String, help: Option<&str>| {
+                CssError::at(&name, &text, i.at, i.len, m).help(help.map(str::to_owned))
+            };
+            let Some(path) = locate(&name, &i.url) else {
+                errors.push(err(
+                    format!("`{}` is outside the crate", i.url),
+                    Some("`@import` is relative to the `.css` file, as in a browser"),
+                ));
+                continue;
+            };
+            if stack.contains(&path) {
+                errors.push(err(
+                    format!("`{path}` imports itself through `{}`", stack.join("` → `")),
+                    None,
+                ));
+                continue;
+            }
+            const MAX_DEPTH: usize = css_schema::depth::MAX_DEPTH as usize;
+            if stack.len() > MAX_DEPTH {
+                errors.push(err(
+                    format!("`@import` nesting exceeds the limit of {MAX_DEPTH}"),
+                    None,
+                ));
+                continue;
+            }
+            let mut cond = media.clone();
+            if let Some((s, at, bare)) = &i.supports {
+                match crate::compile::supports(s) {
+                    Ok(q) => cond.push(q),
+                    Err(p) => {
+                        // Parentheses put around the condition move it by one.
+                        let off = p.offset.saturating_sub(usize::from(*bare));
+                        errors.push(
+                            CssError::at(&name, &text, at + off, p.len.max(1), p.message)
+                                .help(p.help),
+                        );
+                        continue;
+                    }
                 }
             }
-        }
-        let mut inner_layers = layers.clone();
-        if let Some(l) = &i.layer {
-            inner_layers.push(l.clone());
-        }
-        if let Some((m, at)) = &i.media {
-            match media::parse(m) {
-                Ok(q) => cond.push(q),
-                Err(p) => {
-                    errors.push(
-                        CssError::at(name, text, at + p.offset, p.len, p.message).help(p.help),
-                    );
-                    continue;
+            let mut inner_layers = layers.clone();
+            if let Some(l) = &i.layer {
+                inner_layers.push(l.clone());
+            }
+            if let Some((m, at)) = &i.media {
+                match media::parse(m) {
+                    Ok(q) => cond.push(q),
+                    Err(p) => {
+                        errors.push(
+                            CssError::at(&name, &text, at + p.offset, p.len, p.message)
+                                .help(p.help),
+                        );
+                        continue;
+                    }
                 }
             }
-        }
-        match load(root, &path) {
-            Ok(body) => {
-                stack.push(path.clone());
-                take(
-                    root,
-                    &path,
-                    &body,
-                    (cond, inner_layers),
-                    stack,
-                    (&mut *locate, &mut *load),
-                    out,
-                    errors,
-                );
-                stack.pop();
+            match load(root, &path) {
+                Ok(body) => {
+                    stack.push(path.clone());
+                    take(
+                        root,
+                        Cow::Owned(path),
+                        Cow::Owned(body),
+                        (cond, inner_layers),
+                        stack,
+                        (&mut *locate, &mut *load),
+                        out,
+                        errors,
+                    );
+                    stack.pop();
+                }
+                Err(e) => errors.push(err(
+                    format!("can't read `{path}`: {e}"),
+                    Some("`@import` is relative to the `.css` file, as in a browser"),
+                )),
             }
-            Err(e) => errors.push(err(
-                format!("can't read `{path}`: {e}"),
-                Some("`@import` is relative to the `.css` file, as in a browser"),
-            )),
         }
     }
     out.push(Source {
-        name: name.to_owned(),
-        text: text.to_owned(),
+        name,
+        text,
         media,
         layers,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contains_at_import_detects_case_insensitively() {
+        assert!(!contains_at_import(".a { color: red; } @media (width > 1px) {}"));
+        assert!(contains_at_import("@import \"a.css\";"));
+        assert!(contains_at_import("@IMPORT \"a.css\";"));
+        assert!(contains_at_import(".a {} @ImPoRt \"b.css\";"));
+        assert!(contains_at_import("@\\69mport \"c.css\";"));
+        assert!(contains_at_import("@i\\6dport \"d.css\";"));
+    }
+
+    #[test]
+    fn resolve_from_handles_absolute_and_query_fragment() {
+        assert_eq!(
+            resolve_from("src/app.css", "src/sub/b.css", "/x.css").as_deref(),
+            Some("src/x.css")
+        );
+        assert_eq!(
+            resolve_from("app.css", "sub/b.css", "/x.css?v=2#top").as_deref(),
+            Some("x.css")
+        );
+        assert_eq!(
+            resolve_from("src/app.css", "src/sub/b.css", "a.css?v=2").as_deref(),
+            Some("src/sub/a.css")
+        );
+        assert_eq!(resolve_from("src/app.css", "src/sub/b.css", "/../up.css"), None);
+    }
 }

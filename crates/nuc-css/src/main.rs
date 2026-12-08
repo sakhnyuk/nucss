@@ -37,11 +37,31 @@ fn tidy(path: &Path) -> PathBuf {
     out
 }
 
-/// Where the file an `@import` in `importer` names is: beside the importer, else in a `node_modules` above it.
-fn locate(importer: &str, url: &str) -> Option<String> {
+/// Where the file an `@import` in `importer` names is: a leading `/` resolves from `root_dir`
+/// (the first stylesheet's directory), otherwise beside the importer, else in a `node_modules`
+/// above it. Any `?query` or `#fragment` is stripped.
+fn locate(root_dir: &Path, importer: &str, url: &str) -> Option<String> {
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    if url.starts_with('/') {
+        let mut parts = Vec::new();
+        for p in url.split('/') {
+            match p {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                p => parts.push(p),
+            }
+        }
+        let mut resolved = root_dir.to_path_buf();
+        for p in parts {
+            resolved.push(p);
+        }
+        return Some(tidy(&resolved).to_string_lossy().into_owned());
+    }
     let dir = Path::new(importer).parent().unwrap_or(Path::new(""));
     let beside = tidy(&dir.join(url));
-    let package = !url.starts_with('.') && !url.starts_with('/');
+    let package = !url.starts_with('.');
     if package && !beside.is_file() {
         let start = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
         for up in start.ancestors() {
@@ -98,7 +118,12 @@ fn main() -> ExitCode {
         imported.push((name.to_owned(), text.clone()));
         Ok(text)
     };
-    let compiled = css_compiler::compile_locating(&sources, &mut locate, &mut load);
+    let root_dir = Path::new(&inputs[0])
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_path_buf();
+    let mut locate_from_root = |importer: &str, url: &str| locate(&root_dir, importer, url);
+    let compiled = css_compiler::compile_locating(&sources, &mut locate_from_root, &mut load);
     let text_of = |file: &str| {
         sources
             .iter()
@@ -159,4 +184,27 @@ fn main() -> ExitCode {
     };
     eprintln!("{rules} rules, {} bytes{warnings}", bytes.len());
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locate_resolves_absolute_from_root_and_strips_query_fragment() {
+        let root = Path::new("src");
+        assert_eq!(
+            locate(root, "src/sub/b.css", "/x.css?v=2#frag").as_deref(),
+            Some("src/x.css")
+        );
+        assert_eq!(
+            locate(root, "src/sub/b.css", "./a.css?v=1").as_deref(),
+            Some("src/sub/a.css")
+        );
+        assert_eq!(
+            locate(root, "src/sub/b.css", "///x.css").as_deref(),
+            Some("src/x.css")
+        );
+        assert_eq!(locate(root, "src/sub/b.css", "/../up.css"), None);
+    }
 }

@@ -5,7 +5,9 @@
 //! `light-dark()` are expanded here, at build time: the stylesheet holds
 //! typed declarations under typed conditions only.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
@@ -16,7 +18,7 @@ use css_schema::{
     StyleRule, StyleSheet,
 };
 
-use crate::error::{CssError, CssWarning, Problem, did_you_mean};
+use crate::error::{CssError, CssWarning, LineIndex, Problem, did_you_mean, utf16_col_to_byte};
 use crate::fonts::{FontFaceDecl, RawFace};
 use crate::media;
 use crate::props;
@@ -26,6 +28,9 @@ use crate::value::{self, role_names};
 
 /// The most rules one source rule may expand into through `var()` and `light-dark()`.
 const MAX_VARIANTS: usize = 64;
+
+/// Maximum nesting depth of rules and conditional blocks, matching the decoder's limit.
+const MAX_DEPTH: usize = css_schema::depth::MAX_DEPTH as usize;
 
 /// A compiled stylesheet and what the build may want to know of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,37 +51,103 @@ pub struct Compiled {
 
 /// A declaration as read: its name and value text with their offsets in the file.
 #[derive(Clone, Debug)]
-pub(crate) struct RawDecl {
-    pub name: String,
+pub(crate) struct RawDecl<'t> {
+    pub name: CowRcStr<'t>,
     pub name_at: usize,
     /// The value without its `!important`.
-    pub value: String,
+    pub value: &'t str,
     pub value_at: usize,
     pub important: bool,
 }
 
-/// A declaration's value text and whether it ends with `!important` (CSS Cascade 5 §6.4:
-/// `!` and `important`, any case, white space allowed between them).
-fn split_important(value: &str) -> (String, bool) {
-    let trimmed = value.trim();
-    if let Some(bang) = trimmed.rfind('!')
-        && trimmed[bang + 1..].trim().eq_ignore_ascii_case("important")
-    {
-        return (trimmed[..bang].trim_end().to_owned(), true);
+/// Skips leading whitespace and CSS comments (`/* … */`, including an unclosed comment at EOF).
+fn skip_ws_and_comments(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(end) => s = &rest[end + 2..],
+                None => return "",
+            }
+        } else {
+            return s;
+        }
     }
-    (trimmed.to_owned(), false)
+}
+
+/// A declaration's value text and whether it ends with `!important` (CSS Cascade 5 §6.4:
+/// `!` and `important`, any case, white space and comments allowed between or after them,
+/// outside strings and comments).
+fn split_important(value: &str) -> (&str, bool) {
+    let trimmed = value.trim();
+    if !trimmed.as_bytes().contains(&b'!') {
+        return (trimmed, false);
+    }
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    let mut bang = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                match trimmed[i..].find("*/") {
+                    Some(end) => i += end + 2,
+                    None => i = bytes.len(),
+                }
+            }
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += trimmed[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'!' => {
+                bang = Some(i);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    if let Some(bang) = bang {
+        let after = skip_ws_and_comments(&trimmed[bang + 1..]);
+        if after.len() >= 9
+            && after.is_char_boundary(9)
+            && after[..9].eq_ignore_ascii_case("important")
+            && skip_ws_and_comments(&after[9..]).is_empty()
+        {
+            return (trimmed[..bang].trim_end(), true);
+        }
+    }
+    (trimmed, false)
 }
 
 /// A style rule as read, with the `@media` and `@starting-style` blocks around it.
 #[derive(Clone, Debug)]
-struct RawRule {
+struct RawRule<'t> {
     file: usize,
-    prelude: String,
+    prelude: Cow<'t, str>,
     prelude_at: usize,
     /// A selector made by nesting: the length of what was written at `prelude_at`,
     /// where its mistakes are reported.
     prelude_len: Option<usize>,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
     media: Vec<MediaQuery>,
     /// The `@container` queries around it, outermost first.
     containers: Vec<css_schema::ContainerQuery>,
@@ -86,7 +157,7 @@ struct RawRule {
     exit: bool,
 }
 
-impl RawRule {
+impl RawRule<'_> {
     /// Where a selector of the rule is written: its own place, or — for a selector made by
     /// nesting — the nested selector as written.
     fn span(&self, sel: &select::Sel) -> (usize, usize) {
@@ -99,13 +170,13 @@ impl RawRule {
 
 /// An `@property` block as read.
 #[derive(Clone, Debug)]
-struct RawProperty {
+struct RawProperty<'t> {
     file: usize,
     /// Where `@property` starts, and the name after it.
     at: usize,
-    name: String,
+    name: &'t str,
     name_at: usize,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
 }
 
 /// Whether `name` is read as the platform's role here: a role's name that the stylesheet doesn't
@@ -170,9 +241,10 @@ struct Reader<'t> {
     file: usize,
     name: &'t str,
     text: &'t str,
-    rules: Vec<RawRule>,
-    faces: Vec<RawFace>,
-    properties: Vec<RawProperty>,
+    lines: Option<LineIndex>,
+    rules: Vec<RawRule<'t>>,
+    faces: Vec<RawFace<'t>>,
+    properties: Vec<RawProperty<'t>>,
     errors: Vec<CssError>,
     /// CSS that is read and does nothing here (`crate::standing`): a media feature with no
     /// answer, an at-rule nucss has none of.
@@ -186,24 +258,25 @@ struct Reader<'t> {
     anonymous: u32,
     starting: bool,
     exit: bool,
-    keyframes: Vec<RawKeyframes>,
+    depth: usize,
+    keyframes: Vec<RawKeyframes<'t>>,
 }
 
 /// An `@keyframes` block as read.
 #[derive(Clone, Debug)]
-struct RawKeyframes {
+struct RawKeyframes<'t> {
     file: usize,
-    name: String,
+    name: &'t str,
     media: Vec<MediaQuery>,
     layer: Option<String>,
-    blocks: Vec<RawKfBlock>,
+    blocks: Vec<RawKfBlock<'t>>,
 }
 
 /// One block of an `@keyframes`: its offsets (0 … 1) and declarations.
 #[derive(Clone, Debug)]
-struct RawKfBlock {
+struct RawKfBlock<'t> {
     offsets: Vec<f32>,
-    decls: Vec<RawDecl>,
+    decls: Vec<RawDecl<'t>>,
 }
 
 impl Reader<'_> {
@@ -237,9 +310,22 @@ impl Reader<'_> {
 }
 
 impl Reader<'_> {
+    fn line_index(&mut self) -> &LineIndex {
+        let text = self.text;
+        self.lines.get_or_insert_with(|| LineIndex::new(text))
+    }
+
+    fn utf16_offset(&mut self, line: u32, column: u32) -> usize {
+        let text = self.text;
+        self.line_index().utf16_offset(text, line, column)
+    }
+
     fn error(&mut self, at: usize, len: usize, message: String, help: Option<String>) {
+        let text = self.text;
+        let name = self.name;
+        let idx = self.lines.get_or_insert_with(|| LineIndex::new(text));
         self.errors
-            .push(CssError::at(self.name, self.text, at, len, message).help(help));
+            .push(CssError::at_indexed(name, text, idx, at, len, message).help(help));
     }
 
     fn problem(&mut self, base: usize, p: Problem) {
@@ -247,16 +333,17 @@ impl Reader<'_> {
     }
 
     fn warn(&mut self, at: usize, len: usize, message: String, help: Option<String>) {
-        let w = CssWarning::at(self.name, self.text, at, len, message).help(help);
-        if !self.warnings.contains(&w) {
-            self.warnings.push(w);
-        }
+        let text = self.text;
+        let name = self.name;
+        let idx = self.lines.get_or_insert_with(|| LineIndex::new(text));
+        self.warnings
+            .push(CssWarning::at_indexed(name, text, idx, at, len, message).help(help));
     }
 
     /// `@media`'s condition, with what is CSS and false here as warnings.
-    fn media_query(&mut self, p: &Prelude) -> Result<MediaQuery, Problem> {
+    fn media_query(&mut self, p: &Prelude<'_>) -> Result<MediaQuery, Problem> {
         let mut notes = Vec::new();
-        let q = media::parse_noting(&p.text, &mut notes)?;
+        let q = media::parse_noting(p.text, &mut notes)?;
         for note in notes {
             self.warn(p.at + note.offset, note.len, note.message, note.help);
         }
@@ -265,39 +352,39 @@ impl Reader<'_> {
 }
 
 /// The prelude of a rule or at-rule: its text and where it starts.
-struct Prelude {
-    text: String,
+struct Prelude<'i> {
+    text: &'i str,
     at: usize,
 }
 
-fn rest<'i>(input: &mut Parser<'i>) -> Prelude {
+fn rest<'i>(input: &mut Parser<'i>) -> Prelude<'i> {
     let start = input.position();
     while input.next_including_whitespace_and_comments().is_ok() {}
     Prelude {
-        text: input.slice_from(start).to_owned(),
+        text: input.slice_from(start),
         at: start.byte_index(),
     }
 }
 
-enum AtKind {
-    Media(Prelude),
+enum AtKind<'i> {
+    Media(Prelude<'i>),
     /// `@import`: the files were taken in before.
     Import,
     Starting,
     /// `@font-face`, and where it starts.
     FontFace(usize),
     /// `@property <name>`, where it starts.
-    Property(Prelude, usize),
+    Property(Prelude<'i>, usize),
     /// `@container name? <condition>`.
-    Container(Prelude),
+    Container(Prelude<'i>),
     /// `@supports <condition>`.
-    Supports(Prelude),
+    Supports(Prelude<'i>),
     /// `@layer <names>?`: a block of a layer, or the statement that orders layers.
-    Layer(Prelude),
+    Layer(Prelude<'i>),
     /// `@-nuc-exit-style`.
     Exit,
     /// `@keyframes <name>`, where it starts.
-    Keyframes(Prelude, usize),
+    Keyframes(Prelude<'i>, usize),
     /// An at-rule of CSS that nucss has none of (`@scope`, `@page`, `@counter-style`): read
     /// past, with a warning.
     Unsupported,
@@ -317,37 +404,51 @@ const HANDLED_AT_RULES: [&str; 10] = [
     "property",
 ];
 
-impl<'i> QualifiedRuleParser<'i> for Reader<'_> {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for Reader<'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
-        self.rule_body(prelude.text.trim().to_owned(), prelude.at, None, input);
+        self.rule_body(Cow::Borrowed(prelude.text.trim()), prelude.at, None, input);
         Ok(())
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The body of a rule of `selector`: its declarations, and the rules and conditional
     /// blocks nested in it (CSS Nesting), each in its own place after the rule.
     /// `exact` is the length of the selector as written when `selector` was made from it.
     fn rule_body(
         &mut self,
-        selector: String,
+        selector: Cow<'t, str>,
         at: usize,
         exact: Option<usize>,
-        input: &mut Parser<'_>,
+        input: &mut Parser<'t>,
     ) {
+        if self.depth >= MAX_DEPTH {
+            self.error(
+                at,
+                exact.unwrap_or_else(|| selector.len()).max(1),
+                format!("rule nesting exceeds the limit of {MAX_DEPTH}"),
+                None,
+            );
+            while input.next().is_ok() {}
+            return;
+        }
+        self.depth += 1;
         let index = self.rules.len();
         self.rules.push(RawRule {
             file: self.file,
@@ -372,13 +473,14 @@ impl Reader<'_> {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                items.push((slice.to_owned(), loc));
+                items.push((slice, loc));
             }
         }
+        self.depth -= 1;
         for (slice, loc) in items {
             let trimmed = slice.trim();
             if !trimmed.is_empty() {
-                let at = line_col_offset(self.text, loc.line, loc.column);
+                let at = self.utf16_offset(loc.line, loc.column);
                 self.error(
                     at,
                     trimmed.len().min(40),
@@ -387,6 +489,63 @@ impl Reader<'_> {
                 );
             }
         }
+    }
+}
+
+/// Replaces unescaped `&` outside strings with `replacement`; returns `None` if no such `&`
+/// appears in `text`.
+fn replace_ampersand(text: &str, replacement: &str) -> Option<String> {
+    if !text.as_bytes().contains(&b'&') {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut last = 0usize;
+    let mut i = 0usize;
+    let mut found = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += text[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += text[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'&' => {
+                if !found {
+                    out.reserve(text.len() + replacement.len());
+                    found = true;
+                }
+                out.push_str(&text[last..i]);
+                out.push_str(replacement);
+                i += 1;
+                last = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if found {
+        out.push_str(&text[last..]);
+        Some(out)
+    } else {
+        None
     }
 }
 
@@ -407,29 +566,57 @@ fn nest_selector(parent: &str, child: &str) -> String {
         .into_iter()
         .map(|c| {
             let c = c.trim();
-            if c.contains('&') {
-                c.replace('&', &p)
-            } else {
-                format!("{p} {c}")
-            }
+            replace_ampersand(c, &p).unwrap_or_else(|| format!("{p} {c}"))
         })
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// A selector list split at its top-level commas.
+/// A selector list split at its top-level commas, respecting `()`, `[]`, `{}`, strings, and
+/// backslash escapes.
 fn split_top(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let (mut depth, mut from) = (0i32, 0);
-    for (i, c) in text.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
+    let bytes = text.as_bytes();
+    let (mut depth, mut from, mut i) = (0i32, 0usize, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += text[i..].chars().next().map_or(1, char::len_utf8);
+                }
+            }
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                        if i < bytes.len() {
+                            i += text[i..].chars().next().map_or(1, char::len_utf8);
+                        }
+                    } else if bytes[i] == q {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                i += 1;
+            }
+            b',' if depth == 0 => {
                 out.push(&text[from..i]);
                 from = i + 1;
+                i += 1;
             }
-            _ => {}
+            _ => i += 1,
         }
     }
     out.push(&text[from..]);
@@ -440,14 +627,14 @@ fn split_top(text: &str) -> Vec<&str> {
 /// reader.
 struct Nest<'a, 't> {
     r: &'a mut Reader<'t>,
-    selector: String,
+    selector: Cow<'t, str>,
     /// The rule the declarations read now go to: the parent's until a nested rule, then —
     /// CSS Nesting's nested declarations — a rule of the parent's selector after it.
     rule: usize,
     after_nested: bool,
 }
 
-impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
+impl<'i> DeclarationParser<'i> for Nest<'_, 'i> {
     type Declaration = ();
     type Error = Reported;
 
@@ -464,15 +651,23 @@ impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
             // selector — its specificity — after the nested one (CSS Nesting §3.2).
             let parent = &self.r.rules[self.rule];
             let next = RawRule {
+                file: parent.file,
+                prelude: parent.prelude.clone(),
+                prelude_at: parent.prelude_at,
+                prelude_len: parent.prelude_len,
                 decls: Vec::new(),
-                ..parent.clone()
+                media: parent.media.clone(),
+                containers: parent.containers.clone(),
+                layer: parent.layer.clone(),
+                starting: parent.starting,
+                exit: parent.exit,
             };
             self.rule = self.r.rules.len();
             self.r.rules.push(next);
         }
-        let (value, important) = split_important(&v.text);
+        let (value, important) = split_important(v.text);
         self.r.rules[self.rule].decls.push(RawDecl {
-            name: name.to_string(),
+            name,
             name_at: start.position().byte_index(),
             value,
             value_at: v.at + lead,
@@ -482,18 +677,21 @@ impl<'i> DeclarationParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for Nest<'_, 'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -501,7 +699,7 @@ impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
         let written = prelude.text.trim();
         let selector = nest_selector(&self.selector, written);
         self.r.rule_body(
-            selector,
+            Cow::Owned(selector),
             prelude.at + lead,
             Some(written.len().max(1)),
             input,
@@ -511,8 +709,8 @@ impl<'i> QualifiedRuleParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
-    type Prelude = (String, Prelude, usize);
+impl<'i> AtRuleParser<'i> for Nest<'_, 'i> {
+    type Prelude = (CowRcStr<'i>, Prelude<'i>, usize);
     type AtRule = ();
     type Error = Reported;
 
@@ -520,21 +718,26 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
         &mut self,
         name: CowRcStr<'i>,
         input: &mut Parser<'i>,
-    ) -> Result<(String, Prelude, usize), ParseError<Reported>> {
+    ) -> Result<(CowRcStr<'i>, Prelude<'i>, usize), ParseError<Reported>> {
         let at = input.position().byte_index().saturating_sub(name.len() + 1);
-        Ok((name.to_ascii_lowercase(), rest(input), at))
+        Ok((name, rest(input), at))
     }
 
     fn parse_block(
         &mut self,
-        (name, p, at): (String, Prelude, usize),
+        (name, p, at): (CowRcStr<'i>, Prelude<'i>, usize),
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
         // A conditional block inside a rule: its declarations are the rule's, under it.
         let selector = self.selector.clone();
         self.after_nested = true;
-        match name.as_str() {
+        let lower: Cow<'_, str> = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(&*name)
+        };
+        match lower.as_ref() {
             "media" => match self.r.media_query(&p) {
                 Ok(q) => {
                     self.r.media.push(q);
@@ -543,7 +746,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
                 }
                 Err(e) => self.r.problem(p.at, e),
             },
-            "supports" => match supports(&p.text) {
+            "supports" => match supports(p.text) {
                 Ok(q) => {
                     self.r.media.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
@@ -551,7 +754,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
                 }
                 Err(e) => self.r.problem(p.at, e),
             },
-            "container" => match media::parse_container(&p.text) {
+            "container" => match media::parse_container(p.text) {
                 Ok(q) => {
                     self.r.containers.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
@@ -604,7 +807,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, '_> {
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for Nest<'_, '_> {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for Nest<'_, 'i> {
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -618,8 +821,8 @@ fn short(s: &str) -> &str {
     &s[..end]
 }
 
-impl<'i> AtRuleParser<'i> for Reader<'_> {
-    type Prelude = AtKind;
+impl<'i> AtRuleParser<'i> for Reader<'i> {
+    type Prelude = AtKind<'i>;
     type AtRule = ();
     type Error = Reported;
 
@@ -627,12 +830,16 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
         &mut self,
         name: CowRcStr<'i>,
         input: &mut Parser<'i>,
-    ) -> Result<AtKind, ParseError<Reported>> {
+    ) -> Result<AtKind<'i>, ParseError<Reported>> {
         let start = input.position().byte_index();
         let at = start.saturating_sub(name.len() + 1);
         let prelude = rest(input);
-        let lower = name.to_ascii_lowercase();
-        let hint = match lower.as_str() {
+        let lower: Cow<'_, str> = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(name.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(&*name)
+        };
+        let hint = match lower.as_ref() {
             "media" => return Ok(AtKind::Media(prelude)),
             "container" => return Ok(AtKind::Container(prelude)),
             "supports" => return Ok(AtKind::Supports(prelude)),
@@ -674,14 +881,13 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
         Err(reported())
     }
 
-    fn rule_without_block(&mut self, prelude: AtKind, start: &ParserState) -> Result<(), ()> {
+    fn rule_without_block(&mut self, prelude: AtKind<'i>, start: &ParserState) -> Result<(), ()> {
         if matches!(prelude, AtKind::Import | AtKind::Unsupported) {
             return Ok(());
         }
         // `@layer a, b;`: the order of the layers, before their rules.
         if let AtKind::Layer(p) = prelude {
-            let names: Vec<String> = p.text.split(',').map(|n| n.trim().to_owned()).collect();
-            if names.iter().any(|n| !layer_name_ok(n)) {
+            if p.text.split(',').any(|n| !layer_name_ok(n.trim())) {
                 self.error(
                     p.at,
                     p.text.len().max(1),
@@ -690,8 +896,8 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 );
                 return Err(());
             }
-            for n in names {
-                self.name_layer(Some(&n));
+            for n in p.text.split(',') {
+                self.name_layer(Some(n.trim()));
             }
             return Ok(());
         }
@@ -706,7 +912,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
 
     fn parse_block(
         &mut self,
-        prelude: AtKind,
+        prelude: AtKind<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -734,11 +940,19 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
             for item in RuleBodyParser::new(input, &mut body) {
                 let _ = item;
             }
+            for nested_at in body.nested {
+                self.error(
+                    nested_at,
+                    1,
+                    "`@property` takes descriptors, not rules".into(),
+                    Some("`@property` takes `syntax`, `inherits` and `initial-value`".into()),
+                );
+            }
             let lead = p.text.len() - p.text.trim_start().len();
             self.properties.push(RawProperty {
                 file: self.file,
                 at,
-                name: p.text.trim().to_owned(),
+                name: p.text.trim(),
                 name_at: p.at + lead,
                 decls: body.decls,
             });
@@ -781,6 +995,17 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 // What isn't a declaration is reported as its descriptor is missed.
                 let _ = item;
             }
+            for nested_at in body.nested {
+                self.error(
+                    nested_at,
+                    1,
+                    "`@font-face` takes descriptors, not rules".into(),
+                    Some(
+                        "write descriptors like `font-family` and `src` directly in `@font-face`"
+                            .into(),
+                    ),
+                );
+            }
             self.faces.push(RawFace {
                 file: self.file,
                 at,
@@ -788,6 +1013,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
             });
             return Ok(());
         }
+        let block_at = _start.position().byte_index();
         let (pushed, was_starting) = match prelude {
             // `@supports` is a condition among the `@media` ones.
             AtKind::Supports(p) => match supports(&p.text) {
@@ -814,7 +1040,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 let exit = matches!(prelude, AtKind::Exit);
                 if (exit && self.starting) || (!exit && self.exit) {
                     self.error(
-                        _start.position().byte_index(),
+                        block_at,
                         1,
                         "`@starting-style` and `@-nuc-exit-style` don't nest in each other".into(),
                         None,
@@ -827,7 +1053,7 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 } else {
                     self.starting = true;
                 }
-                let r = self.nested_rules(input);
+                let r = self.nested_rules(block_at, input);
                 (self.starting, self.exit) = was;
                 return r;
             }
@@ -844,14 +1070,14 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 }
                 let full = self.name_layer((!name.is_empty()).then_some(name));
                 let outer = self.layer.replace(full);
-                let r = self.nested_rules(input);
+                let r = self.nested_rules(block_at, input);
                 self.layer = outer;
                 return r;
             }
             AtKind::Container(p) => match media::parse_container(&p.text) {
                 Ok(q) => {
                     self.containers.push(q);
-                    let r = self.nested_rules(input);
+                    let r = self.nested_rules(block_at, input);
                     self.containers.pop();
                     return r;
                 }
@@ -864,44 +1090,44 @@ impl<'i> AtRuleParser<'i> for Reader<'_> {
                 return Ok(());
             }
         };
-        let mut failed = Vec::new();
-        for item in StyleSheetParser::new(input, self) {
-            if let Err((e, slice, loc)) = item
-                && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
-            {
-                failed.push((slice.to_owned(), loc));
-            }
-        }
-        for (slice, loc) in failed {
-            let at = line_col_offset(self.text, loc.line, loc.column);
-            self.error(
-                at,
-                slice.trim().len().clamp(1, 40),
-                format!("`{}` can't be read", short(slice.trim())),
-                None,
-            );
-        }
+        let r = self.nested_rules(block_at, input);
         if pushed {
             self.media.pop();
         }
         self.starting = was_starting;
-        Ok(())
+        r
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The rules of a block, read with the conditions around it.
-    fn nested_rules(&mut self, input: &mut Parser<'_>) -> Result<(), ParseError<Reported>> {
+    fn nested_rules(
+        &mut self,
+        at: usize,
+        input: &mut Parser<'t>,
+    ) -> Result<(), ParseError<Reported>> {
+        if self.depth >= MAX_DEPTH {
+            self.error(
+                at,
+                1,
+                format!("rule nesting exceeds the limit of {MAX_DEPTH}"),
+                None,
+            );
+            while input.next().is_ok() {}
+            return Ok(());
+        }
+        self.depth += 1;
         let mut failed = Vec::new();
         for item in StyleSheetParser::new(input, self) {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                failed.push((slice.to_owned(), loc));
+                failed.push((slice, loc));
             }
         }
+        self.depth -= 1;
         for (slice, loc) in failed {
-            let at = line_col_offset(self.text, loc.line, loc.column);
+            let at = self.utf16_offset(loc.line, loc.column);
             self.error(
                 at,
                 slice.trim().len().clamp(1, 40),
@@ -913,19 +1139,19 @@ impl Reader<'_> {
     }
 }
 
-impl Reader<'_> {
+impl<'t> Reader<'t> {
     /// The blocks of `@keyframes <name> { … }`.
     fn keyframes_block(
         &mut self,
-        p: Prelude,
+        p: Prelude<'t>,
         at: usize,
-        input: &mut Parser<'_>,
+        input: &mut Parser<'t>,
     ) -> Result<(), ParseError<Reported>> {
-        let name = p.text.trim().trim_matches(['"', '\'']).to_owned();
+        let name = p.text.trim().trim_matches(['"', '\'']);
         let ok = !name.is_empty()
             && !name.contains(char::is_whitespace)
             && !matches!(
-                name.as_str(),
+                name,
                 "none" | "initial" | "inherit" | "unset" | "default" | "revert" | "revert-layer"
             );
         if !ok || self.starting || self.exit {
@@ -951,13 +1177,13 @@ impl Reader<'_> {
             if let Err((e, slice, loc)) = item
                 && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
             {
-                let slice = slice.trim().to_owned();
+                let slice = slice.trim();
                 if !slice.is_empty() {
                     failed.push((
-                        line_col_offset(self.text, loc.line, loc.column),
+                        self.utf16_offset(loc.line, loc.column),
                         format!(
                             "`{}` is not a keyframe: `30% {{ scale: 1.2 }}`",
-                            short(&slice)
+                            short(slice)
                         ),
                     ));
                 }
@@ -979,8 +1205,8 @@ impl Reader<'_> {
 }
 
 /// The blocks of an `@keyframes`.
-struct KfList {
-    blocks: Vec<RawKfBlock>,
+struct KfList<'t> {
+    blocks: Vec<RawKfBlock<'t>>,
     /// `(offset, message)` of what isn't a keyframe.
     errors: Vec<(usize, String)>,
 }
@@ -1006,18 +1232,21 @@ fn keyframe_offsets(text: &str) -> Option<Vec<f32>> {
     Some(out)
 }
 
-impl<'i> QualifiedRuleParser<'i> for KfList {
-    type Prelude = Prelude;
+impl<'i> QualifiedRuleParser<'i> for KfList<'i> {
+    type Prelude = Prelude<'i>;
     type QualifiedRule = ();
     type Error = Reported;
 
-    fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Prelude, ParseError<Reported>> {
+    fn parse_prelude(
+        &mut self,
+        input: &mut Parser<'i>,
+    ) -> Result<Prelude<'i>, ParseError<Reported>> {
         Ok(rest(input))
     }
 
     fn parse_block(
         &mut self,
-        prelude: Prelude,
+        prelude: Prelude<'i>,
         _start: &ParserState,
         input: &mut Parser<'i>,
     ) -> Result<(), ParseError<Reported>> {
@@ -1032,7 +1261,7 @@ impl<'i> QualifiedRuleParser<'i> for KfList {
             self.errors
                 .push((at, "a keyframe takes declarations, not rules".into()));
         }
-        match keyframe_offsets(&prelude.text) {
+        match keyframe_offsets(prelude.text) {
             Some(offsets) => self.blocks.push(RawKfBlock {
                 offsets,
                 decls: body.decls,
@@ -1049,7 +1278,7 @@ impl<'i> QualifiedRuleParser<'i> for KfList {
     }
 }
 
-impl<'i> AtRuleParser<'i> for KfList {
+impl<'i> AtRuleParser<'i> for KfList<'i> {
     type Prelude = ();
     type AtRule = ();
     type Error = Reported;
@@ -1067,12 +1296,12 @@ impl<'i> AtRuleParser<'i> for KfList {
     }
 }
 
-impl<'i> DeclarationParser<'i> for KfList {
+impl<'i> DeclarationParser<'i> for KfList<'i> {
     type Declaration = ();
     type Error = Reported;
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList<'i> {
     fn parse_declarations(&self) -> bool {
         false
     }
@@ -1082,13 +1311,13 @@ impl<'i> RuleBodyItemParser<'i, (), Reported> for KfList {
 }
 
 /// Declarations of one rule body.
-struct Body {
-    decls: Vec<RawDecl>,
+struct Body<'t> {
+    decls: Vec<RawDecl<'t>>,
     /// Where a nested rule starts.
     nested: Vec<usize>,
 }
 
-impl<'i> DeclarationParser<'i> for Body {
+impl<'i> DeclarationParser<'i> for Body<'i> {
     type Declaration = ();
     type Error = Reported;
 
@@ -1100,9 +1329,9 @@ impl<'i> DeclarationParser<'i> for Body {
     ) -> Result<(), ParseError<Reported>> {
         let v = rest(input);
         let lead = v.text.len() - v.text.trim_start().len();
-        let (value, important) = split_important(&v.text);
+        let (value, important) = split_important(v.text);
         self.decls.push(RawDecl {
-            name: name.to_string(),
+            name,
             name_at: start.position().byte_index(),
             value,
             value_at: v.at + lead,
@@ -1112,7 +1341,7 @@ impl<'i> DeclarationParser<'i> for Body {
     }
 }
 
-impl<'i> AtRuleParser<'i> for Body {
+impl<'i> AtRuleParser<'i> for Body<'i> {
     type Prelude = ();
     type AtRule = ();
     type Error = Reported;
@@ -1127,7 +1356,7 @@ impl<'i> AtRuleParser<'i> for Body {
     }
 }
 
-impl<'i> QualifiedRuleParser<'i> for Body {
+impl<'i> QualifiedRuleParser<'i> for Body<'i> {
     type Prelude = ();
     type QualifiedRule = ();
     type Error = Reported;
@@ -1138,7 +1367,7 @@ impl<'i> QualifiedRuleParser<'i> for Body {
     }
 }
 
-impl<'i> RuleBodyItemParser<'i, (), Reported> for Body {
+impl<'i> RuleBodyItemParser<'i, (), Reported> for Body<'i> {
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -1149,26 +1378,27 @@ impl<'i> RuleBodyItemParser<'i, (), Reported> for Body {
 
 /// What one file holds: its rules, `@font-face` and `@property` blocks, layer names and
 /// `@keyframes`.
-type Read = (
-    Vec<RawRule>,
-    Vec<RawFace>,
-    Vec<RawProperty>,
+type Read<'t> = (
+    Vec<RawRule<'t>>,
+    Vec<RawFace<'t>>,
+    Vec<RawProperty<'t>>,
     Vec<String>,
-    Vec<RawKeyframes>,
+    Vec<RawKeyframes<'t>>,
 );
 
 /// Reads one file into raw rules and `@font-face` blocks.
-fn read(
+fn read<'t>(
     file: usize,
-    name: &str,
-    text: &str,
+    name: &'t str,
+    text: &'t str,
     (media, import_layers): (Vec<MediaQuery>, &[Option<String>]),
-    (errors, warnings): (&mut Vec<CssError>, &mut Vec<CssWarning>),
-) -> Read {
+    (errors, warnings, lines): (&mut Vec<CssError>, &mut Vec<CssWarning>, &mut Option<LineIndex>),
+) -> Read<'t> {
     let mut reader = Reader {
         file,
         name,
         text,
+        lines: lines.take(),
         rules: Vec::new(),
         faces: Vec::new(),
         properties: Vec::new(),
@@ -1181,6 +1411,7 @@ fn read(
         anonymous: 0,
         starting: false,
         exit: false,
+        depth: 0,
         keyframes: Vec::new(),
     };
     // The layers of the `@import`s that brought the file in: its rules are in them.
@@ -1189,16 +1420,17 @@ fn read(
         reader.layer = Some(full);
     }
     let mut input = Parser::new(text);
+    input.set_nested_block_limit((MAX_DEPTH + 1) as u8);
     let mut failed = Vec::new();
     for item in StyleSheetParser::new(&mut input, &mut reader) {
         if let Err((e, slice, loc)) = item
             && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
         {
-            failed.push((slice.to_owned(), loc));
+            failed.push((slice, loc));
         }
     }
     for (slice, loc) in failed {
-        let at = line_col_offset(text, loc.line, loc.column);
+        let at = reader.utf16_offset(loc.line, loc.column);
         reader.error(
             at,
             slice.trim().len().clamp(1, 40),
@@ -1206,6 +1438,7 @@ fn read(
             None,
         );
     }
+    *lines = reader.lines;
     errors.append(&mut reader.errors);
     warnings.append(&mut reader.warnings);
     (
@@ -1221,11 +1454,12 @@ fn read(
 /// only, `animation-timing-function` for the segment.
 fn keyframes(
     ctx: &mut Ctx<'_>,
-    raw: &[RawKeyframes],
+    raw: &[RawKeyframes<'_>],
     defs: &HashMap<String, Vec<Def>>,
-    declared: &std::collections::HashSet<String>,
+    declared: &HashSet<String>,
     ranks: &HashMap<String, u16>,
     media: &mut Vec<MediaQuery>,
+    media_index: &mut MediaIndex,
 ) -> Vec<css_schema::KeyframesRule> {
     let mut out = Vec::new();
     for k in raw {
@@ -1311,7 +1545,7 @@ fn keyframes(
                     match and(cond) {
                         None => decls.extend(styles),
                         Some(q) => {
-                            let i = index_of(media, q);
+                            let i = media_index.index_of(media, q);
                             match conditional.iter_mut().find(|(c, _)| *c == i) {
                                 Some((_, v)) => v.extend(styles),
                                 None => conditional.push((i, styles)),
@@ -1327,8 +1561,8 @@ fn keyframes(
             });
         }
         out.push(css_schema::KeyframesRule {
-            name: k.name.clone(),
-            media: and(k.media.clone()).map(|q| index_of(media, q)),
+            name: k.name.to_owned(),
+            media: and(k.media.clone()).map(|q| media_index.index_of(media, q)),
             layer: k.layer.as_ref().and_then(|l| ranks.get(l)).copied(),
             frames,
         });
@@ -1351,34 +1585,38 @@ fn layer_name_ok(n: &str) -> bool {
 /// The ranks of the layers, a later one above an earlier (CSS Cascade 5 §6.4): in the order
 /// they were first named, a layer's sublayers below its own rules.
 fn layer_ranks(names: &[String]) -> HashMap<String, u16> {
-    fn visit(at: &str, names: &[String], out: &mut HashMap<String, u16>) {
-        // The direct sublayers of `at`, in order.
-        let prefix = if at.is_empty() {
-            String::new()
-        } else {
-            format!("{at}.")
-        };
-        for n in names {
-            if let Some(rest) = n.strip_prefix(&prefix)
-                && !rest.contains('.')
-                && !rest.is_empty()
-                && !out.contains_key(n)
-            {
-                visit(n, names, out);
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
+    for n in names {
+        let n = n.as_str();
+        if n.is_empty() || !seen.insert(n) {
+            continue;
+        }
+        let parent = n.rsplit_once('.').map_or("", |(p, _)| p);
+        children.entry(parent).or_default().push(n);
+    }
+    fn visit(
+        at: &str,
+        children: &HashMap<&str, Vec<&str>>,
+        out: &mut HashMap<String, u16>,
+    ) {
+        if let Some(kids) = children.get(at) {
+            for &k in kids {
+                visit(k, children, out);
                 let rank = u16::try_from(out.len()).unwrap_or(u16::MAX);
-                out.insert(n.clone(), rank);
+                out.insert(k.to_owned(), rank);
             }
         }
     }
-    let mut out = HashMap::new();
-    visit("", names, &mut out);
+    let mut out = HashMap::with_capacity(seen.len());
+    visit("", &children, &mut out);
     out
 }
 
 /// The `@property` rules: each checked — a name, a syntax the compiler takes,
 /// `inherits`, an initial value that fits the syntax and depends on nothing — a later one of a
 /// name replacing an earlier, as CSS registers.
-fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::PropertyRule> {
+fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty<'_>]) -> Vec<css_schema::PropertyRule> {
     let mut out: Vec<css_schema::PropertyRule> = Vec::new();
     for p in raw {
         if !p.name.starts_with("--") || p.name.len() < 3 || p.name.contains(char::is_whitespace) {
@@ -1412,7 +1650,7 @@ fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::Propert
         };
         let mut ok = true;
         for d in &p.decls {
-            if !matches!(d.name.as_str(), "syntax" | "inherits" | "initial-value") {
+            if !matches!(d.name.as_ref(), "syntax" | "inherits" | "initial-value") {
                 ctx.err(
                     p.file,
                     d.name_at,
@@ -1538,7 +1776,7 @@ fn properties(ctx: &mut Ctx<'_>, raw: &[RawProperty]) -> Vec<css_schema::Propert
         }
         out.retain(|q| q.name != p.name);
         out.push(css_schema::PropertyRule {
-            name: p.name.clone(),
+            name: p.name.to_owned(),
             syntax,
             inherits,
             initial,
@@ -1586,7 +1824,7 @@ fn line_col_offset(text: &str, line: u32, column: u32) -> usize {
     let mut off = 0;
     for (i, l) in text.split_inclusive('\n').enumerate() {
         if i == line as usize {
-            return off + (column as usize).saturating_sub(1).min(l.len());
+            return off + utf16_col_to_byte(l, column);
         }
         off += l.len();
     }
@@ -1643,12 +1881,47 @@ fn is_role(name: &str) -> bool {
     value::color_role(name).is_some() || value::text_style_role(name).is_some()
 }
 
+/// The result of [`expand`]: either the text needed no substitution (no allocation), or the
+/// expanded variants.
+enum Expanded {
+    Unchanged,
+    Variants(Vec<Variant>),
+}
+
+/// A CSS-wide keyword (`initial`, `inherit`, `unset`, `revert`, `revert-layer`) without
+/// allocating a lowercased copy in the common case.
+fn css_wide(s: &str) -> Option<css_schema::CssWide> {
+    let s = s.trim();
+    if s.len() > 16 {
+        return None;
+    }
+    if s.bytes().any(|b| b.is_ascii_uppercase()) {
+        css_schema::CssWide::from_name(&s.to_ascii_lowercase())
+    } else {
+        css_schema::CssWide::from_name(s)
+    }
+}
+
+fn expand_variants(
+    text: &str,
+    defs: &HashMap<String, Vec<Def>>,
+    depth: usize,
+) -> Result<Vec<Variant>, String> {
+    match expand(text, defs, depth)? {
+        Expanded::Unchanged => Ok(vec![Variant {
+            cond: Vec::new(),
+            text: text.to_owned(),
+        }]),
+        Expanded::Variants(v) => Ok(v),
+    }
+}
+
 /// Expands every `var()` of an author property and every `light-dark()` of `text`.
 fn expand(
     text: &str,
     defs: &HashMap<String, Vec<Def>>,
     depth: usize,
-) -> Result<Vec<Variant>, String> {
+) -> Result<Expanded, String> {
     if depth > 8 {
         return Err("custom properties refer to each other in a cycle".into());
     }
@@ -1675,7 +1948,7 @@ fn expand(
             let unconditional = list.is_some_and(|l| l.iter().any(|d| d.cond.is_empty()));
             if !unconditional {
                 match fallback {
-                    Some(fb) => out.extend(expand(&splice(fb), defs, depth + 1)?),
+                    Some(fb) => out.extend(expand_variants(&splice(fb), defs, depth + 1)?),
                     None if list.is_none() => {
                         let known: Vec<&str> = defs.keys().map(String::as_str).collect();
                         let roles: Vec<String> = role_names().collect();
@@ -1690,7 +1963,7 @@ fn expand(
                 }
             }
             for d in list.into_iter().flatten() {
-                for mut v in expand(&splice(&d.value), defs, depth + 1)? {
+                for mut v in expand_variants(&splice(&d.value), defs, depth + 1)? {
                     let mut cond = d.cond.clone();
                     cond.append(&mut v.cond);
                     v.cond = cond;
@@ -1702,7 +1975,7 @@ fn expand(
                     "this value expands into more than {MAX_VARIANTS} rules"
                 ));
             }
-            return Ok(out);
+            return Ok(Expanded::Variants(out));
         }
         if boundary && tail.starts_with("light-dark(") {
             let open = i + "light-dark".len();
@@ -1715,7 +1988,7 @@ fn expand(
                 (ColorScheme::Dark, &inner[c + 1..]),
             ] {
                 let spliced = format!("{}{}{}", &text[..i], part.trim(), &text[close + 1..]);
-                for mut v in expand(&spliced, defs, depth + 1)? {
+                for mut v in expand_variants(&spliced, defs, depth + 1)? {
                     v.cond.insert(
                         0,
                         MediaQuery::Feature(Ext::Known(MediaFeature::ColorScheme(scheme))),
@@ -1723,14 +1996,11 @@ fn expand(
                     out.push(v);
                 }
             }
-            return Ok(out);
+            return Ok(Expanded::Variants(out));
         }
         from = i + 1;
     }
-    Ok(vec![Variant {
-        cond: Vec::new(),
-        text: text.to_owned(),
-    }])
+    Ok(Expanded::Unchanged)
 }
 
 /// A condition of several parts as one.
@@ -1789,10 +2059,18 @@ impl Decls {
 pub(crate) struct Ctx<'a> {
     pub names: &'a [&'a str],
     pub(crate) texts: &'a [&'a str],
+    lines: Vec<Option<LineIndex>>,
     errors: Vec<CssError>,
     warnings: Vec<CssWarning>,
     /// The image files the values name, in the order they are first named.
     images: Vec<ImageDecl>,
+    /// `(path, normalized scale bits)` already present in `images`.
+    image_seen: HashSet<(String, u32)>,
+}
+
+#[inline]
+fn f32_bits(v: f32) -> u32 {
+    if v == 0.0 { 0 } else { v.to_bits() }
 }
 
 /// One image file a `url()` or `image-set()` of the stylesheet names: resolved against
@@ -1876,7 +2154,7 @@ impl Ctx<'_> {
         image_files(ts, base, &mut found);
         for (written, scale, at, len) in found {
             if let Some(key) = crate::images::data_key(&written) {
-                if !self.images.iter().any(|i| i.path == key && i.scale == scale) {
+                if self.image_seen.insert((key.clone(), f32_bits(scale))) {
                     self.images.push(ImageDecl {
                         path: key,
                         data: Some(written.clone()),
@@ -1920,11 +2198,7 @@ impl Ctx<'_> {
                 );
                 continue;
             };
-            if !self
-                .images
-                .iter()
-                .any(|i| i.path == path && i.scale == scale)
-            {
+            if self.image_seen.insert((path.clone(), f32_bits(scale))) {
                 self.images.push(ImageDecl {
                     path,
                     data: None,
@@ -1954,6 +2228,12 @@ impl Ctx<'_> {
         }
     }
 
+    pub(crate) fn line_col(&mut self, file: usize, offset: usize) -> (usize, usize) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
+        idx.line_col(text, offset)
+    }
+
     pub(crate) fn err(
         &mut self,
         file: usize,
@@ -1962,17 +2242,26 @@ impl Ctx<'_> {
         message: String,
         help: Option<String>,
     ) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
         self.errors
-            .push(CssError::at(self.names[file], self.texts[file], at, len, message).help(help));
+            .push(CssError::at_indexed(self.names[file], text, idx, at, len, message).help(help));
     }
 
-    /// A warning at `at..at + len` of `file`; the same one at the same place is kept once (a
-    /// rule nesting rules is read once per nested part).
-    pub(crate) fn warn(&mut self, file: usize, at: usize, len: usize, message: String, help: Option<String>) {
-        let w = CssWarning::at(self.names[file], self.texts[file], at, len, message).help(help);
-        if !self.warnings.contains(&w) {
-            self.warnings.push(w);
-        }
+    /// A warning at `at..at + len` of `file`; duplicates are removed after sorting at the end
+    /// (first occurrence wins).
+    pub(crate) fn warn(
+        &mut self,
+        file: usize,
+        at: usize,
+        len: usize,
+        message: String,
+        help: Option<String>,
+    ) {
+        let text = self.texts[file];
+        let idx = self.lines[file].get_or_insert_with(|| LineIndex::new(text));
+        self.warnings
+            .push(CssWarning::at_indexed(self.names[file], text, idx, at, len, message).help(help));
     }
 
     /// A problem of a value that starts at `base` of `file`.
@@ -1987,11 +2276,51 @@ fn dropped() -> Variants {
     vec![(Vec::new(), Vec::new())]
 }
 
+/// Builds `Style::Pending` entries for every longhand of `prop`, normalizing `name` once and
+/// moving `from` / `value` into the last (or only) longhand to avoid redundant clones.
+fn pending_styles(
+    prop: props::Prop,
+    name: &str,
+    value: Vec<css_schema::Component>,
+) -> Vec<Style> {
+    let from = if name.bytes().any(|b| b.is_ascii_uppercase()) {
+        props::kebab(name)
+    } else {
+        name.to_owned()
+    };
+    let longhands = props::longhands_of(prop);
+    let slice = longhands.as_slice();
+    match slice {
+        [] => Vec::new(),
+        [only] => vec![Style::Pending {
+            prop: *only,
+            from,
+            value,
+        }],
+        [rest @ .., last] => {
+            let mut out = Vec::with_capacity(slice.len());
+            for &p in rest {
+                out.push(Style::Pending {
+                    prop: p,
+                    from: from.clone(),
+                    value: value.clone(),
+                });
+            }
+            out.push(Style::Pending {
+                prop: *last,
+                from,
+                value,
+            });
+            out
+        }
+    }
+}
+
 /// Parses a declaration's value into its variants' longhands.
 fn parse_decl(
     ctx: &mut Ctx<'_>,
     file: usize,
-    d: &RawDecl,
+    d: &RawDecl<'_>,
     defs: &HashMap<String, Vec<Def>>,
     declared: Option<&std::collections::HashSet<String>>,
 ) -> Option<Variants> {
@@ -2043,23 +2372,26 @@ fn parse_decl(
             return None;
         }
     };
-    let lower = d.value.to_ascii_lowercase();
     // A CSS-wide keyword: on every longhand of the property, for the core's cascade.
-    if let Some(kw) = css_schema::CssWide::from_name(lower.trim()) {
+    if let Some(kw) = css_wide(d.value) {
         let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Wide(p, kw))
+            .as_slice()
+            .iter()
+            .map(|&p| Style::Wide(p, kw))
             .collect();
         return Some(vec![(Vec::new(), styles)]);
     }
+    // Tokenize the declaration's value once and reuse it across `var()`, `light-dark()`,
+    // parsing, and error diagnostics whenever expansion leaves the value text unchanged.
+    let orig_tokens = value::tokens(&d.value);
     // A value that reads an author's custom property is the core's to build: its
     // longhands wait for the value, as typed components.
-    if let Ok(ts) = value::tokens(&d.value)
-        && reads_author_var(&ts, declared)
+    if let Ok(ts) = &orig_tokens
+        && reads_author_var(ts, declared)
     {
-        ctx.note_images(file, d.value_at, &ts);
+        ctx.note_images(file, d.value_at, ts);
         let mut bare = Vec::new();
-        bare_vars(&ts, &mut bare);
+        bare_vars(ts, &mut bare);
         let mut ok = true;
         for (name, at, len) in bare {
             let Some(declared) = declared else { continue };
@@ -2091,24 +2423,17 @@ fn parse_decl(
         }
         if !ok {
             let styles = props::longhands_of(prop)
-                .into_iter()
-                .map(|p| Style::Wide(p, css_schema::CssWide::Unset))
+                .as_slice()
+                .iter()
+                .map(|&p| Style::Wide(p, css_schema::CssWide::Unset))
                 .collect();
             return Some(vec![(Vec::new(), styles)]);
         }
-        let value = crate::grammar::to_wire(&ts);
-        let from = props::kebab(&d.name).to_ascii_lowercase();
-        let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Pending {
-                prop: p,
-                from: from.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        let value = crate::grammar::to_wire(ts);
+        let styles = pending_styles(prop, &d.name, value);
         return Some(vec![(Vec::new(), styles)]);
     }
-    let variants = match expand(&d.value, defs, 0) {
+    let expanded = match expand(&d.value, defs, 0) {
         Ok(v) => v,
         Err(m) => {
             ctx.err(file, d.value_at, d.value.len(), m, None);
@@ -2116,17 +2441,21 @@ fn parse_decl(
         }
     };
     let mut out = Vec::new();
-    for v in variants {
-        let exact = v.text == d.value;
-        let parsed = value::tokens(&v.text).and_then(|ts| {
-            let styles = props::declaration(prop, &ts)?;
-            Ok((ts, styles))
-        });
+    let mut parse_one = |cond: Vec<MediaQuery>,
+                         text: &str,
+                         exact: bool,
+                         tokens: &Result<Vec<value::T>, Problem>|
+     -> Result<(), Option<Variants>> {
+        let parsed = match tokens {
+            Ok(ts) => props::declaration(prop, ts).map(|styles| (ts.as_slice(), styles)),
+            Err(p) => Err(p.clone()),
+        };
         match parsed {
             Ok((ts, mut styles)) => {
-                ctx.note_images(file, if exact { d.value_at } else { 0 }, &ts);
+                ctx.note_images(file, if exact { d.value_at } else { 0 }, ts);
                 ctx.resolve_images(file, &mut styles);
-                out.push((v.cond, styles));
+                out.push((cond, styles));
+                Ok(())
             }
             Err(p) => {
                 let (at, len) = if exact {
@@ -2138,73 +2467,94 @@ fn parse_decl(
                 // of the property, a unit, a function): CSS nucss doesn't support, not a
                 // mistake. The declaration is dropped, as a browser without the value drops it,
                 // and a declaration of the property that comes before it stays.
-                let tokens = value::tokens(&v.text).ok();
+                let ts = tokens.as_deref().ok();
                 // A function CSS has and this compiler has no grammar for where it stands (a
                 // math function outside `calc()`'s own, `if()`, `attr()`, `anchor()` …): the
                 // same, and the warning names it rather than what the grammar expected instead.
                 let lacking = (!p.unsupported())
-                    .then(|| tokens.as_deref().and_then(|ts| standing::lacking_function(ts, p.offset)))
+                    .then(|| ts.and_then(|ts| standing::lacking_function(ts, p.offset)))
                     .flatten();
                 if let Some(function) = lacking {
                     // A math function is read in the channels of a color: not "here".
-                    let here = if standing::math_function(&function) { " here" } else { "" };
+                    let here = if standing::math_function(&function) {
+                        " here"
+                    } else {
+                        ""
+                    };
                     let message = format!(
                         "`{}: {}` has no effect: nucss doesn't support `{function}()`{here} yet",
                         d.name,
-                        v.text.trim(),
+                        text.trim(),
                     );
                     ctx.warn(file, at, len, message, None);
-                    return Some(dropped());
+                    return Err(Some(dropped()));
                 }
                 let css = p.unsupported()
-                    || tokens
-                        .as_deref()
-                        .is_some_and(|ts| standing::refused_token_is_css(&d.name, &ts, p.offset));
+                    || ts.is_some_and(|ts| standing::refused_token_is_css(&d.name, ts, p.offset));
                 if css {
                     let message = format!(
                         "`{}: {}` has no effect: nucss doesn't support this value ({})",
                         d.name,
-                        v.text.trim(),
+                        text.trim(),
                         p.message
                     );
                     ctx.warn(file, at, len, message, p.help);
-                    return Some(dropped());
+                    return Err(Some(dropped()));
                 }
                 // A function CSS doesn't have: said so, with the nearest one it has.
                 if let Some((function, help)) =
-                    tokens.as_deref().and_then(|ts| standing::unknown_function(ts, p.offset))
+                    ts.and_then(|ts| standing::unknown_function(ts, p.offset))
                 {
-                    ctx.err(file, at, len, format!("`{function}()` is not a function of CSS"), help);
-                    return None;
+                    ctx.err(
+                        file,
+                        at,
+                        len,
+                        format!("`{function}()` is not a function of CSS"),
+                        help,
+                    );
+                    return Err(None);
                 }
                 let msg = if exact {
                     p.message
                 } else {
                     format!(
                         "{} (in `{}`, after its custom properties)",
-                        p.message, v.text
+                        p.message, text
                     )
                 };
                 ctx.err(file, at, len, msg, p.help);
-                return None;
+                Err(None)
+            }
+        }
+    };
+    match expanded {
+        Expanded::Unchanged => {
+            if let Err(early) = parse_one(Vec::new(), &d.value, true, &orig_tokens) {
+                return early;
+            }
+        }
+        Expanded::Variants(variants) => {
+            for v in variants {
+                let exact = v.text == d.value;
+                let res = if exact {
+                    parse_one(v.cond, &v.text, true, &orig_tokens)
+                } else {
+                    let v_tokens = value::tokens(&v.text);
+                    parse_one(v.cond, &v.text, false, &v_tokens)
+                };
+                if let Err(early) = res {
+                    return early;
+                }
             }
         }
     }
     // `light-dark()` follows the used scheme of the element: the core picks its branch,
     // or sends both as a color per appearance. Both were checked above.
-    if let Ok(ts) = value::tokens(&d.value)
-        && reads_light_dark(&ts)
+    if let Ok(ts) = &orig_tokens
+        && reads_light_dark(ts)
     {
-        let value = crate::grammar::to_wire(&ts);
-        let from = props::kebab(&d.name).to_ascii_lowercase();
-        let styles = props::longhands_of(prop)
-            .into_iter()
-            .map(|p| Style::Pending {
-                prop: p,
-                from: from.clone(),
-                value: value.clone(),
-            })
-            .collect();
+        let value = crate::grammar::to_wire(ts);
+        let styles = pending_styles(prop, &d.name, value);
         return Some(vec![(Vec::new(), styles)]);
     }
     Some(out)
@@ -2220,12 +2570,92 @@ fn reads_light_dark(ts: &[value::T]) -> bool {
     })
 }
 
-fn index_of(media: &mut Vec<MediaQuery>, q: MediaQuery) -> u16 {
-    if let Some(i) = media.iter().position(|m| *m == q) {
-        return u16::try_from(i).unwrap_or(u16::MAX);
+/// Hash index beside `StyleSheet::media` preserving insertion order and `PartialEq` semantics.
+struct MediaIndex {
+    buckets: HashMap<u64, Vec<usize>>,
+}
+
+impl MediaIndex {
+    fn new() -> Self {
+        Self {
+            buckets: HashMap::new(),
+        }
     }
-    media.push(q);
-    u16::try_from(media.len() - 1).unwrap_or(u16::MAX)
+
+    fn index_of(&mut self, media: &mut Vec<MediaQuery>, q: MediaQuery) -> u16 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        hash_media_query(&q, &mut h);
+        let bucket = self.buckets.entry(h.finish()).or_default();
+        for &idx in bucket.iter() {
+            if media[idx] == q {
+                return u16::try_from(idx).unwrap_or(u16::MAX);
+            }
+        }
+        let idx = media.len();
+        media.push(q);
+        bucket.push(idx);
+        u16::try_from(idx).unwrap_or(u16::MAX)
+    }
+}
+
+fn hash_media_query(q: &MediaQuery, h: &mut impl Hasher) {
+    match q {
+        MediaQuery::All(qs) => {
+            0u8.hash(h);
+            qs.len().hash(h);
+            for inner in qs {
+                hash_media_query(inner, h);
+            }
+        }
+        MediaQuery::Any(qs) => {
+            1u8.hash(h);
+            qs.len().hash(h);
+            for inner in qs {
+                hash_media_query(inner, h);
+            }
+        }
+        MediaQuery::Not(inner) => {
+            2u8.hash(h);
+            hash_media_query(inner, h);
+        }
+        MediaQuery::Feature(ext) => {
+            3u8.hash(h);
+            if let Some(f) = ext.known() {
+                match f {
+                    MediaFeature::ColorScheme(v) => (0u8, v).hash(h),
+                    MediaFeature::Contrast(v) => (1u8, v).hash(h),
+                    MediaFeature::ReducedMotion(v) => (2u8, *v).hash(h),
+                    MediaFeature::MinWidth(l) => (3u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MaxWidth(l) => (4u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::Platform(v) => (5u8, v).hash(h),
+                    MediaFeature::MinHeight(l) => (6u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MaxHeight(l) => (7u8, f32_bits(l.value), l.unit).hash(h),
+                    MediaFeature::MinAspectRatio(v) => (8u8, f32_bits(*v)).hash(h),
+                    MediaFeature::MaxAspectRatio(v) => (9u8, f32_bits(*v)).hash(h),
+                    MediaFeature::Orientation(v) => (10u8, v).hash(h),
+                    MediaFeature::Hover(v) => (11u8, v).hash(h),
+                    MediaFeature::AnyHover(v) => (12u8, v).hash(h),
+                    MediaFeature::Pointer(v) => (13u8, v).hash(h),
+                    MediaFeature::AnyPointer(v) => (14u8, v).hash(h),
+                    MediaFeature::ReducedTransparency(v) => (15u8, *v).hash(h),
+                }
+            }
+        }
+        MediaQuery::Supports(decls) => {
+            4u8.hash(h);
+            decls.len().hash(h);
+            for d in decls {
+                if let Some(st) = d.known() {
+                    st.prop().hash(h);
+                }
+            }
+        }
+        MediaQuery::Style { name, value } => {
+            5u8.hash(h);
+            name.hash(h);
+            value.as_ref().map(Vec::len).hash(h);
+        }
+    }
 }
 
 /// Compiles `.css` files, `(name, text)` in cascade order. Every mistake of every
@@ -2244,7 +2674,12 @@ pub fn compile_with(
     roots: &[(&str, &str)],
     load: crate::imports::Loader<'_>,
 ) -> Result<Compiled, Vec<CssError>> {
-    compile_locating(roots, &mut |sheet, url| crate::imports::resolve(sheet, url), load)
+    let root = roots.first().map_or("", |(n, _)| *n);
+    compile_locating(
+        roots,
+        &mut |sheet, url| crate::imports::resolve_from(root, sheet, url),
+        load,
+    )
 }
 
 /// The files of a stylesheet in cascade order, as [`compile_locating`] reads them, without
@@ -2256,7 +2691,7 @@ pub fn stylesheet_files(
     load: crate::imports::Loader<'_>,
 ) -> Vec<String> {
     let (sources, _) = crate::imports::expand(roots, locate, load);
-    sources.into_iter().map(|s| s.name).collect()
+    sources.into_iter().map(|s| s.name.into_owned()).collect()
 }
 
 /// The image files and `data:` URLs a stylesheet's declarations name, as [`compile_locating`]
@@ -2268,8 +2703,9 @@ pub fn stylesheet_images(
     load: crate::imports::Loader<'_>,
 ) -> Vec<ImageDecl> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut warnings = Vec::new();
     let mut raw = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2278,16 +2714,18 @@ pub fn stylesheet_images(
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut warnings),
+            (&mut errors, &mut warnings, &mut lines[i]),
         );
         raw.extend(rules);
     }
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     for r in &raw {
         for d in &r.decls {
@@ -2308,8 +2746,9 @@ pub fn stylesheet_fonts(
     load: crate::imports::Loader<'_>,
 ) -> Vec<FontFaceDecl> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut warnings = Vec::new();
     let mut raw_faces = Vec::new();
     for (i, src) in sources.iter().enumerate() {
@@ -2318,16 +2757,18 @@ pub fn stylesheet_fonts(
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut warnings),
+            (&mut errors, &mut warnings, &mut lines[i]),
         );
         raw_faces.extend(faces);
     }
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     crate::fonts::faces(&raw_faces, &mut ctx)
 }
@@ -2341,28 +2782,30 @@ pub fn compile_locating(
     load: crate::imports::Loader<'_>,
 ) -> Result<Compiled, Vec<CssError>> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
-    let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_str()).collect();
+    let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
+    let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
+    let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
     let mut raw = Vec::new();
     let mut raw_faces = Vec::new();
-    let mut raw_kf: Vec<RawKeyframes> = Vec::new();
+    let mut raw_kf: Vec<RawKeyframes<'_>> = Vec::new();
     let mut raw_props = Vec::new();
     let mut read_warnings = Vec::new();
     let mut layer_names: Vec<String> = Vec::new();
+    let mut layer_seen: HashSet<String> = HashSet::new();
     for (i, src) in sources.iter().enumerate() {
         let (rules, faces, props, layers, keyframes) = read(
             i,
             &src.name,
             &src.text,
             (src.media.clone(), &src.layers),
-            (&mut errors, &mut read_warnings),
+            (&mut errors, &mut read_warnings, &mut lines[i]),
         );
         raw.extend(rules);
         raw_kf.extend(keyframes);
         raw_faces.extend(faces);
         raw_props.extend(props);
         for l in layers {
-            if !layer_names.contains(&l) {
+            if layer_seen.insert(l.clone()) {
                 layer_names.push(l);
             }
         }
@@ -2370,9 +2813,11 @@ pub fn compile_locating(
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines,
         errors,
         warnings: read_warnings,
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
 
     // Selectors of every rule.
@@ -2423,8 +2868,8 @@ pub fn compile_locating(
             // A registered property's value is checked where it is known (Р-М3).
             // A CSS-wide keyword is a value of every custom property, whatever its syntax
             // (`--tw-gradient-from: inherit`): css-vars gives it its meaning.
-            let wide = css_schema::CssWide::from_name(d.value.trim().to_ascii_lowercase().as_str()).is_some();
-            if let Some(reg) = registered.iter().find(|p| p.name == d.name)
+            let wide = css_wide(&d.value).is_some();
+            if let Some(reg) = registered.iter().find(|p| p.name == d.name.as_ref())
                 && !wide
                 && !css_schema::Component::reads_var(&value)
                 && !crate::grammar::fits(&reg.syntax, &value)
@@ -2442,11 +2887,11 @@ pub fn compile_locating(
                 );
                 continue;
             }
-            declared.insert(d.name.clone());
+            declared.insert(d.name.to_string());
             let own = &mut own[usize::from(d.important)];
-            own.retain(|c| c.name != d.name);
+            own.retain(|c| c.name != d.name.as_ref());
             own.push(css_schema::CustomDecl {
-                name: d.name.clone(),
+                name: d.name.to_string(),
                 value,
             });
         }
@@ -2460,7 +2905,7 @@ pub fn compile_locating(
             .cloned()
             .collect();
         if let Some(name) = rule_cycle(&given) {
-            let d = r.decls.iter().rev().find(|d| d.name == name);
+            let d = r.decls.iter().rev().find(|d| d.name.as_ref() == name);
             ctx.err(
                 r.file,
                 d.map_or(r.prelude_at, |d| d.name_at),
@@ -2545,10 +2990,10 @@ pub fn compile_locating(
         properties: registered.clone(),
         ..StyleSheet::default()
     };
+    let mut media_index = MediaIndex::new();
     let ranks = layer_ranks(&layer_names);
     let mut first = 0;
-    for (k, ((r, s), p)) in raw.iter().zip(&sels).zip(&parsed).enumerate() {
-        let styles: Vec<StyleProp> = p.styles().map(Style::prop).collect();
+    for (k, ((r, s), p)) in raw.iter().zip(sels).zip(&parsed).enumerate() {
         for sel in s {
             // A part: a text field's, with its text styles; the element itself takes
             // none of them.
@@ -2569,13 +3014,13 @@ pub fn compile_locating(
                 if sel.selector.subject.component.is_some_and(|c| !part.of(c)) {
                     ctx.err(
                         r.file,
-                        r.span(sel).0,
+                        r.span(&sel).0,
                         sel.len,
                         format!("`::{name}` is a part of {owners}"),
                         Some(format!("write {write}")),
                     );
                 }
-                if let Some(st) = styles.iter().find(|st| !part.takes(**st)) {
+                if let Some(st) = p.styles().map(Style::prop).find(|st| !part.takes(*st)) {
                     let (what, help) = match part {
                         P::Selection => ("`::selection` takes", "`color` and `background-color`"),
                         P::Placeholder => (
@@ -2599,14 +3044,21 @@ pub fn compile_locating(
                     // left out of the rule, with a warning.
                     ctx.warn(
                         r.file,
-                        r.span(sel).0,
+                        r.span(&sel).0,
                         sel.len,
                         format!("{what}: `{}` has no effect on it", st.name().unwrap_or("?")),
                         Some(help.into()),
                     );
                 }
                 let taken = p.only(|st| part.takes(st));
-                emit(&mut sheet, &sel.selector, r, &taken, &customs[k]);
+                emit(
+                    &mut sheet,
+                    &mut media_index,
+                    sel.selector,
+                    r,
+                    &taken,
+                    &customs[k],
+                );
                 let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
                 for rule in &mut sheet.rules[first..] {
                     rule.layer = rank;
@@ -2614,7 +3066,7 @@ pub fn compile_locating(
                 first = sheet.rules.len();
                 continue;
             }
-            emit(&mut sheet, &sel.selector, r, p, &customs[k]);
+            emit(&mut sheet, &mut media_index, sel.selector, r, p, &customs[k]);
             // The rules just emitted are in the source rule's layer.
             let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
             for rule in &mut sheet.rules[first..] {
@@ -2634,6 +3086,16 @@ pub fn compile_locating(
         );
     }
     let fonts = crate::fonts::faces(&raw_faces, &mut ctx);
+    // `@keyframes` and the names `animation-name` gives.
+    sheet.keyframes = keyframes(
+        &mut ctx,
+        &raw_kf,
+        &defs,
+        &declared,
+        &ranks,
+        &mut sheet.media,
+        &mut media_index,
+    );
     if ctx.images.len() > StyleSheet::MAX_IMAGES {
         ctx.err(
             0,
@@ -2643,16 +3105,7 @@ pub fn compile_locating(
             None,
         );
     }
-    // `@keyframes` and the names `animation-name` gives.
-    sheet.keyframes = keyframes(
-        &mut ctx,
-        &raw_kf,
-        &defs,
-        &declared,
-        &ranks,
-        &mut sheet.media,
-    );
-    let defined: Vec<&str> = raw_kf.iter().map(|k| k.name.as_str()).collect();
+    let defined: Vec<&str> = raw_kf.iter().map(|k| k.name).collect();
     for (r, p) in raw.iter().zip(&parsed) {
         for (i, variants) in &p.items {
             for st in variants.iter().flat_map(|(_, st)| st.iter()) {
@@ -2691,16 +3144,24 @@ pub fn compile_locating(
         })
         .collect();
     let images = std::mem::take(&mut ctx.images);
+    let file_index = || {
+        let mut m: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+        for (i, &n) in names.iter().enumerate() {
+            m.entry(n).or_insert(i);
+        }
+        m
+    };
     if !ctx.errors.is_empty() {
         let mut errors = ctx.errors;
-        let file_of = |e: &CssError| names.iter().position(|n| *n == e.file).unwrap_or(0);
-        errors.sort_by_key(|e| (file_of(e), e.offset));
+        let idx = file_index();
+        errors.sort_by_key(|e| (idx.get(e.file.as_str()).copied().unwrap_or(0), e.offset));
         return Err(errors);
     }
     let custom = custom_names(&sheet);
     let mut warnings = ctx.warnings;
-    let file_of = |w: &CssWarning| names.iter().position(|n| *n == w.file).unwrap_or(0);
-    warnings.sort_by_key(|w| (file_of(w), w.offset));
+    let idx = file_index();
+    warnings.sort_by_key(|w| (idx.get(w.file.as_str()).copied().unwrap_or(0), w.offset));
+    let warnings = dedupe_warnings(warnings);
     Ok(Compiled {
         sheet,
         fonts,
@@ -2711,10 +3172,29 @@ pub fn compile_locating(
     })
 }
 
+/// Removes duplicate warnings from a list stably sorted by `(file, offset)`, keeping the first
+/// occurrence of each warning.
+fn dedupe_warnings(warnings: Vec<CssWarning>) -> Vec<CssWarning> {
+    let mut out: Vec<CssWarning> = Vec::with_capacity(warnings.len());
+    let mut group_start = 0usize;
+    for w in warnings {
+        let same_place = out
+            .get(group_start)
+            .is_some_and(|first| first.file == w.file && first.offset == w.offset);
+        if !same_place {
+            group_start = out.len();
+        } else if out[group_start..].contains(&w) {
+            continue;
+        }
+        out.push(w);
+    }
+    out
+}
+
 /// The warnings of a rule's selectors: each part that selects nothing here, and what that
 /// does to the rule. A selector made by nesting reports what its own written text
 /// holds; what came from its parent was reported with the parent.
-fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel]) {
+fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule<'_>, sels: &[Sel]) {
     let dead = !sels.is_empty() && sels.iter().all(|s| select::never_matches(&s.selector));
     for sel in sels {
         let never = select::never_matches(&sel.selector);
@@ -2760,7 +3240,7 @@ fn selector_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel]) {
 
 /// The warnings of a rule that can apply: a block nucss doesn't apply, a part it
 /// doesn't draw, declarations it doesn't apply ([`crate::noeffect`]).
-fn rule_warnings(ctx: &mut Ctx<'_>, r: &RawRule, sels: &[Sel], p: &Decls) {
+fn rule_warnings(ctx: &mut Ctx<'_>, r: &RawRule<'_>, sels: &[Sel], p: &Decls) {
     let live: Vec<&Sel> = sels
         .iter()
         .filter(|s| !select::never_matches(&s.selector))
@@ -2912,22 +3392,11 @@ fn custom_names(sheet: &StyleSheet) -> Vec<String> {
 /// its `!important` ones.
 fn emit(
     sheet: &mut StyleSheet,
-    selector: &Selector,
-    r: &RawRule,
+    media_index: &mut MediaIndex,
+    selector: Selector,
+    r: &RawRule<'_>,
     p: &Decls,
     custom: &[Vec<css_schema::CustomDecl>; 2],
-) {
-    emit_pass(sheet, selector, r, p, &custom[0], false);
-    emit_pass(sheet, selector, r, p, &custom[1], true);
-}
-
-fn emit_pass(
-    sheet: &mut StyleSheet,
-    selector: &Selector,
-    r: &RawRule,
-    p: &Decls,
-    custom: &[css_schema::CustomDecl],
-    important: bool,
 ) {
     // Its `@container` queries, one condition of the sheet's table.
     let container = (!r.containers.is_empty()).then(|| {
@@ -2942,9 +3411,86 @@ fn emit_pass(
             }
         }
     });
+    let has_important =
+        !custom[1].is_empty() || p.items.iter().any(|(i, _)| r.decls[*i].important);
+    let has_normal =
+        !custom[0].is_empty() || p.items.iter().any(|(i, _)| !r.decls[*i].important);
+    match (has_normal, has_important) {
+        (true, true) => {
+            emit_pass(
+                sheet,
+                media_index,
+                selector.clone(),
+                container,
+                r,
+                p,
+                &custom[0],
+                false,
+            );
+            emit_pass(
+                sheet,
+                media_index,
+                selector,
+                container,
+                r,
+                p,
+                &custom[1],
+                true,
+            );
+        }
+        (true, false) => emit_pass(
+            sheet,
+            media_index,
+            selector,
+            container,
+            r,
+            p,
+            &custom[0],
+            false,
+        ),
+        (false, true) => emit_pass(
+            sheet,
+            media_index,
+            selector,
+            container,
+            r,
+            p,
+            &custom[1],
+            true,
+        ),
+        (false, false) => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_pass(
+    sheet: &mut StyleSheet,
+    media_index: &mut MediaIndex,
+    selector: Selector,
+    container: Option<u16>,
+    r: &RawRule<'_>,
+    p: &Decls,
+    custom: &[css_schema::CustomDecl],
+    important: bool,
+) {
+    let has_decls = p.items.iter().any(|(i, _)| r.decls[*i].important == important);
     // The rule's custom properties, at its place in the cascade.
     if !custom.is_empty() {
-        let media = and(r.media.clone()).map(|q| index_of(&mut sheet.media, q));
+        let media = and(r.media.clone()).map(|q| media_index.index_of(&mut sheet.media, q));
+        if !has_decls {
+            sheet.rules.push(StyleRule {
+                selector,
+                media,
+                container,
+                layer: None,
+                starting: r.starting,
+                exit: r.exit,
+                important,
+                decls: Vec::new(),
+                custom: custom.to_vec(),
+            });
+            return;
+        }
         sheet.rules.push(StyleRule {
             selector: selector.clone(),
             media,
@@ -2957,16 +3503,22 @@ fn emit_pass(
             custom: custom.to_vec(),
         });
     }
+    if !has_decls {
+        return;
+    }
     let mut chunk: Vec<Style> = Vec::new();
-    let flush = |sheet: &mut StyleSheet, chunk: &mut Vec<Style>, extra: Vec<MediaQuery>| {
+    let mut flush = |sheet: &mut StyleSheet,
+                     sel: Selector,
+                     chunk: &mut Vec<Style>,
+                     extra: Vec<MediaQuery>| {
         if chunk.is_empty() && extra.is_empty() {
             return;
         }
         let mut parts = r.media.clone();
         parts.extend(extra);
-        let media = and(parts).map(|q| index_of(&mut sheet.media, q));
+        let media = and(parts).map(|q| media_index.index_of(&mut sheet.media, q));
         sheet.rules.push(StyleRule {
-            selector: selector.clone(),
+            selector: sel,
             media,
             container,
             layer: None,
@@ -2985,18 +3537,22 @@ fn emit_pass(
         match item.as_slice() {
             [(cond, styles)] if cond.is_empty() => chunk.extend(styles.iter().cloned()),
             variants => {
-                flush(sheet, &mut chunk, Vec::new());
+                if !chunk.is_empty() {
+                    flush(sheet, selector.clone(), &mut chunk, Vec::new());
+                }
                 for (cond, styles) in variants {
                     let mut c = styles.clone();
                     if c.is_empty() {
                         continue;
                     }
-                    flush(sheet, &mut c, cond.clone());
+                    flush(sheet, selector.clone(), &mut c, cond.clone());
                 }
             }
         }
     }
-    flush(sheet, &mut chunk, Vec::new());
+    if !chunk.is_empty() {
+        flush(sheet, selector, &mut chunk, Vec::new());
+    }
 }
 
 /// Reads `style="…"` of an element of `component`: its longhands, in order.
@@ -3023,7 +3579,7 @@ pub fn parse_inline_all(
         if let Err((e, slice, loc)) = item
             && !matches!(e.kind, cssparser::ParseErrorKind::Custom(Reported))
         {
-            bad.push((slice.to_owned(), loc));
+            bad.push((slice, loc));
         }
     }
     for at in &body.nested {
@@ -3056,20 +3612,22 @@ pub fn parse_inline_all(
     let mut ctx = Ctx {
         names: &names,
         texts: &texts,
+        lines: vec![None],
         errors,
         warnings: Vec::new(),
         images: Vec::new(),
+        image_seen: HashSet::new(),
     };
     let defs = HashMap::new();
     let mut out = Vec::new();
     let mut custom: Vec<css_schema::CustomDecl> = Vec::new();
     for d in &body.decls {
         if d.name.starts_with("--") {
-            match value::tokens(&d.value) {
+            match value::tokens(d.value) {
                 Ok(ts) => {
-                    custom.retain(|c| c.name != d.name);
+                    custom.retain(|c| c.name != d.name.as_ref());
                     custom.push(css_schema::CustomDecl {
-                        name: d.name.clone(),
+                        name: d.name.to_string(),
                         value: crate::grammar::to_wire(&ts),
                     });
                 }
@@ -3235,5 +3793,72 @@ fn supports_in_parens(text: &str, t: &value::T) -> Result<MediaQuery, Problem> {
             })
         }
         other => Err(t.problem(format!("`{other}()` is not a condition of `@supports`"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expand_skips_allocation_when_unchanged() {
+        let defs = HashMap::new();
+        assert!(matches!(expand("red", &defs, 0), Ok(Expanded::Unchanged)));
+        assert!(matches!(
+            expand("var(--label)", &defs, 0),
+            Ok(Expanded::Unchanged)
+        ));
+        assert!(matches!(
+            expand("light-dark(white, black)", &defs, 0),
+            Ok(Expanded::Variants(v)) if v.len() == 2
+        ));
+    }
+
+    #[test]
+    fn css_wide_matches_case_insensitively() {
+        assert_eq!(css_wide("initial"), Some(css_schema::CssWide::Initial));
+        assert_eq!(css_wide("  INHERIT "), Some(css_schema::CssWide::Inherit));
+        assert_eq!(
+            css_wide("Revert-Layer"),
+            Some(css_schema::CssWide::RevertLayer)
+        );
+        assert_eq!(css_wide("not-a-css-wide-keyword-at-all"), None);
+    }
+
+    #[test]
+    fn layer_ranks_preserves_nested_post_order() {
+        let names: Vec<String> = ["a", "a.b", "a.c", "d", "a.b.x"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let ranks = layer_ranks(&names);
+        assert_eq!(ranks.get("a.b.x"), Some(&0));
+        assert_eq!(ranks.get("a.b"), Some(&1));
+        assert_eq!(ranks.get("a.c"), Some(&2));
+        assert_eq!(ranks.get("a"), Some(&3));
+        assert_eq!(ranks.get("d"), Some(&4));
+    }
+
+    #[test]
+    fn media_and_image_tables_preserve_first_seen_order() {
+        let css = r#"
+@media (prefers-color-scheme: dark) { .a { background-image: url("b.png"), url("a.png"); } }
+@media (min-width: 600px) { .b { background-image: url("a.png"), url("c.png"); } }
+@media (prefers-color-scheme: dark) { .c { color: red; } }
+"#;
+        let c = compile(&[("app.css", css)]).unwrap();
+        assert_eq!(c.sheet.media.len(), 2);
+        assert_eq!(
+            c.sheet.media[0],
+            MediaQuery::Feature(Ext::Known(MediaFeature::ColorScheme(ColorScheme::Dark)))
+        );
+        assert_eq!(
+            c.sheet.media[1],
+            MediaQuery::Feature(Ext::Known(MediaFeature::MinWidth(
+                css_schema::Length::px(600.0)
+            )))
+        );
+        let paths: Vec<&str> = c.sheet.images.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(paths, ["b.png", "a.png", "c.png"]);
     }
 }
