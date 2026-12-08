@@ -761,3 +761,278 @@ fn lazy_min_main_intrinsic_row_sizing_and_fractional_flex_grow_with_gap() {
     assert_eq!(frame_of(g2)[2], 40.0);
     destroy_all(&[gi2, gi1, g2, g1, rg, i2, f2, rmax, i1, f1, rmin, root]);
 }
+
+// ============================================================================
+// Stage 6: Empty measureless leaf fast path and mark_dirty invariants
+// ============================================================================
+
+#[test]
+fn empty_block_leaf_margin_collapsing_through_and_blockers() {
+    load_sheet(
+        "
+        .blk { display: block; width: 200px; }
+        .a { display: block; height: 20px; margin-bottom: 10px; }
+        .b { display: block; height: 20px; margin-top: 15px; }
+        .empty { display: block; margin: 25px 0; }
+        .empty-border { display: block; margin: 25px 0; border-top: 1px solid black; }
+        .empty-pad { display: block; margin: 25px 0; padding-top: 1px; }
+        .empty-ov { display: block; margin: 25px 0; overflow: hidden; }
+        .empty-minh { display: block; margin: 25px 0; min-height: 1px; }
+        ",
+    );
+    let run = |mid_class: &str| -> f32 {
+        let root = css_view("blk");
+        let a = css_view("a");
+        let mid = css_view(mid_class);
+        let b = css_view("b");
+        unsafe {
+            NLAppendChild(root, a);
+            NLAppendChild(root, mid);
+            NLAppendChild(root, b);
+        }
+        solve_and_apply(root, 200.0, f32::NAN);
+        let by = frame_of(b)[1];
+        destroy_all(&[b, mid, a, root]);
+        by
+    };
+    // Empty block collapses through: single collapsed margin max(10, 25, 25, 15) = 25 -> b.y = 45.
+    assert_eq!(run("empty"), 45.0);
+    // Blockers prevent collapsing through -> two margins: max(10, 25) + height + max(25, 15) = 50 + height.
+    assert_eq!(run("empty-border"), 71.0);
+    assert_eq!(run("empty-pad"), 71.0);
+    assert_eq!(run("empty-ov"), 70.0);
+    assert_eq!(run("empty-minh"), 71.0);
+}
+
+#[test]
+fn empty_leaf_content_box_aspect_ratio_scroll_rtl_and_container_queries() {
+    load_sheet(
+        "
+        .col { display: flex; flex-direction: column; align-items: flex-start; width: 200px; }
+        .cb { box-sizing: content-box; padding: 6px; border: 2px solid black; width: 40px; height: 20px; }
+        .ar { width: 60px; aspect-ratio: 3; }
+        .rtl-scroll { direction: rtl; overflow: scroll; width: 50px; height: 30px; padding: 4px; }
+        .cq { container-type: inline-size; width: 80px; height: 25px; }
+        ",
+    );
+    let root = css_view("col");
+    let cb = css_view("cb");
+    let ar = css_view("ar");
+    let rs = css_view("rtl-scroll");
+    let cq = css_view("cq");
+    unsafe {
+        NLAppendChild(root, cb);
+        NLAppendChild(root, ar);
+        NLAppendChild(root, rs);
+        NLAppendChild(root, cq);
+    }
+    solve_and_apply(root, 200.0, f32::NAN);
+    assert_eq!(frame_of(cb)[2..], [56.0, 36.0]);
+    assert_eq!(frame_of(ar)[2..], [60.0, 20.0]);
+    assert_eq!(frame_of(rs)[2..], [58.0, 38.0]);
+    assert_eq!(frame_of(cq)[2..], [80.0, 25.0]);
+    destroy_all(&[cq, rs, ar, cb, root]);
+}
+
+#[test]
+fn mark_dirty_propagates_from_physical_child_of_layout_leaf() {
+    load_sheet(
+        "
+        .row { display: flex; flex-direction: row; align-items: flex-start; }
+        .box { display: flex; }
+        .contents { display: contents; }
+        .vis { display: flex; width: 50px; height: 30px; }
+        ",
+    );
+    // `holder` has a physical child `wrapper` (`display: contents`) which is empty, so `holder`
+    // has 0 `layout_children()` (a layout-leaf!). After an initial solve, mutating `wrapper` to
+    // become a visible box must dirty `holder` and `root` so the ancestor chain re-layouts.
+    let root = css_view("row");
+    let holder = css_view("box");
+    let wrapper = css_view("contents");
+    unsafe {
+        NLAppendChild(holder, wrapper);
+        NLAppendChild(root, holder);
+    }
+    solve_and_apply(root, 200.0, f32::NAN);
+    assert_eq!(frame_of(holder), [0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(frame_of(root), [0.0, 0.0, 200.0, 0.0]);
+
+    set_class(wrapper, "vis");
+    solve_and_apply(root, 200.0, f32::NAN);
+    assert_eq!(frame_of(wrapper), [0.0, 0.0, 50.0, 30.0]);
+    assert_eq!(frame_of(holder), [0.0, 0.0, 50.0, 30.0]);
+    assert_eq!(frame_of(root), [0.0, 0.0, 200.0, 30.0]);
+
+    destroy_all(&[wrapper, holder, root]);
+}
+
+// ============================================================================
+// Synthetic stress trees: deep 40, wide 2000, flex-wrap 500, block + grid + flex + RTL
+// ============================================================================
+
+fn build_deep_40() -> (*mut Node, Vec<*mut Node>) {
+    load_sheet(
+        "
+        .d-col { display: flex; flex-direction: column; padding: 1px; }
+        .d-row { display: flex; flex-direction: row; padding: 1px; }
+        .d-leaf { width: 20px; height: 10px; flex-shrink: 0; }
+        ",
+    );
+    let mut all = Vec::with_capacity(42);
+    let root = css_view("d-col");
+    all.push(root);
+    let mut cur = root;
+    for i in 0..40 {
+        let next = css_view(if i % 2 == 0 { "d-row" } else { "d-col" });
+        unsafe { NLAppendChild(cur, next) };
+        all.push(next);
+        cur = next;
+    }
+    let leaf = css_view("d-leaf");
+    unsafe { NLAppendChild(cur, leaf) };
+    all.push(leaf);
+    (root, all)
+}
+
+fn build_wide_2000() -> (*mut Node, Vec<*mut Node>) {
+    load_sheet(
+        "
+        .w-col { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+        .w-item { width: 100px; height: 16px; flex-shrink: 0; }
+        ",
+    );
+    let mut all = Vec::with_capacity(2001);
+    let root = css_view("w-col");
+    all.push(root);
+    for _ in 0..2000 {
+        let item = css_view("w-item");
+        unsafe { NLAppendChild(root, item) };
+        all.push(item);
+    }
+    (root, all)
+}
+
+fn build_wrap_500() -> (*mut Node, Vec<*mut Node>) {
+    load_sheet(
+        "
+        .wr-box { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 8px; }
+        .wr-chip { width: 32px; height: 20px; flex-shrink: 0; }
+        ",
+    );
+    let mut all = Vec::with_capacity(501);
+    let root = css_view("wr-box");
+    all.push(root);
+    for _ in 0..500 {
+        let chip = css_view("wr-chip");
+        unsafe { NLAppendChild(root, chip) };
+        all.push(chip);
+    }
+    (root, all)
+}
+
+fn build_mixed_block_grid_flex_rtl() -> (*mut Node, Vec<*mut Node>) {
+    load_sheet(
+        "
+        .m-root { display: block; direction: rtl; padding: 8px; }
+        .m-sec { display: block; margin: 6px 0; }
+        .m-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+        .m-card { display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 4px; }
+        .m-icon { width: 24px; height: 24px; flex-shrink: 0; }
+        .m-col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+        .m-line { height: 12px; }
+        ",
+    );
+    let mut all = Vec::new();
+    let root = css_view("m-root");
+    all.push(root);
+    for _ in 0..20 {
+        let sec = css_view("m-sec");
+        let grid = css_view("m-grid");
+        unsafe { NLAppendChild(sec, grid) };
+        unsafe { NLAppendChild(root, sec) };
+        all.push(sec);
+        all.push(grid);
+        for _ in 0..9 {
+            let card = css_view("m-card");
+            let icon = css_view("m-icon");
+            let col = css_view("m-col");
+            let l1 = css_view("m-line");
+            let l2 = css_view("m-line");
+            unsafe {
+                NLAppendChild(col, l1);
+                NLAppendChild(col, l2);
+                NLAppendChild(card, icon);
+                NLAppendChild(card, col);
+                NLAppendChild(grid, card);
+            }
+            all.extend_from_slice(&[card, icon, col, l1, l2]);
+        }
+    }
+    (root, all)
+}
+
+#[test]
+fn synthetic_stress_trees_layout_correctly() {
+    let (r, mut all) = build_deep_40();
+    solve_and_apply(r, 400.0, f32::NAN);
+    assert_eq!(frame_of(r)[3], 92.0);
+    all.reverse();
+    destroy_all(&all);
+
+    let (r, mut all) = build_wide_2000();
+    solve_and_apply(r, 400.0, f32::NAN);
+    assert_eq!(frame_of(r)[3], 16.0 + 2000.0 * 16.0 + 1999.0 * 2.0);
+    all.reverse();
+    destroy_all(&all);
+
+    let (r, mut all) = build_wrap_500();
+    solve_and_apply(r, 732.0, f32::NAN);
+    // inner width = 716; 20 chips per row = 20*32 + 19*4 = 716 -> 25 rows -> 16 + 25*20 + 24*4 = 612
+    assert_eq!(frame_of(r)[3], 612.0);
+    all.reverse();
+    destroy_all(&all);
+
+    let (r, mut all) = build_mixed_block_grid_flex_rtl();
+    solve_and_apply(r, 400.0, f32::NAN);
+    assert!(frame_of(r)[3] > 500.0);
+    all.reverse();
+    destroy_all(&all);
+}
+
+#[test]
+#[ignore = "release stress timing benchmark"]
+fn bench_synthetic_stress_release() {
+    use std::time::Instant;
+    let measure = |name: &str, w: f32, build: fn() -> (*mut Node, Vec<*mut Node>)| {
+        let mut samples_first = Vec::with_capacity(21);
+        let mut samples_relayout = Vec::with_capacity(21);
+        for _ in 0..21 {
+            let (root, mut all) = build();
+            let t0 = Instant::now();
+            solve_and_apply(root, w, f32::NAN);
+            samples_first.push(t0.elapsed().as_nanos() as u64);
+
+            for &n in &all {
+                unsafe { NLMarkDirty(n) };
+            }
+            let t1 = Instant::now();
+            solve_and_apply(root, w, f32::NAN);
+            samples_relayout.push(t1.elapsed().as_nanos() as u64);
+
+            all.reverse();
+            destroy_all(&all);
+        }
+        samples_first.sort_unstable();
+        samples_relayout.sort_unstable();
+        let med_first = samples_first[samples_first.len() / 2] as f64 / 1e6;
+        let med_relayout = samples_relayout[samples_relayout.len() / 2] as f64 / 1e6;
+        println!("| {name} | {med_first:.4} | {med_relayout:.4} |");
+    };
+    println!("| scenario | first layout (ms) | relayout all (ms) |");
+    println!("|---|---:|---:|");
+    measure("deep-40 (42 nodes)", 400.0, build_deep_40);
+    measure("wide-2000 (2001 nodes)", 400.0, build_wide_2000);
+    measure("wrap-500 (501 nodes)", 732.0, build_wrap_500);
+    measure("block+grid+flex+rtl (941 nodes)", 400.0, build_mixed_block_grid_flex_rtl);
+}

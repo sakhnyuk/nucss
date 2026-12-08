@@ -165,8 +165,9 @@ where
     // A scroll container's own padding at the end of the content is part of its scrollable
     // overflow region, so it is included in the overflow rect. Boxes that are not scroll
     // containers do not extend their overflow region by their own padding.
+    // On `ComputeSize`, `scrollable_overflow_rect` is unused (see the early return above).
     #[cfg(feature = "content_size")]
-    let scrollable_overflow_rect = {
+    let scrollable_overflow_rect = if run_mode == RunMode::PerformLayout {
         let is_scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
         let is_rtl = style.direction().is_rtl();
         let start_padding = if is_rtl { padding.right } else { padding.left };
@@ -185,6 +186,8 @@ where
             Point { x: is_rtl, y: false },
             is_scroll_container,
         )
+    } else {
+        crate::tree::ScrollableOverflow::ZERO
     };
 
     LayoutOutput {
