@@ -179,6 +179,9 @@ struct SiblingIndex<K> {
     last: Option<K>,
     elements: u32,
     of_type: FxHashMap<ComponentId, u32>,
+    /// The host reported one or more appends since this index was last synced; cleared once
+    /// [`SiblingIndex::extend`] catches up.
+    appended: bool,
 }
 
 impl<K> Default for SiblingIndex<K> {
@@ -189,6 +192,7 @@ impl<K> Default for SiblingIndex<K> {
             last: None,
             elements: 0,
             of_type: FxHashMap::default(),
+            appended: false,
         }
     }
 }
@@ -220,6 +224,7 @@ impl<K: Copy + Eq + Hash> SiblingIndex<K> {
             );
         }
         self.last = kids.last().copied();
+        self.appended = false;
     }
 
     /// Whether it was built from `kids`, or from the start of them (as far as one look tells).
@@ -247,8 +252,8 @@ impl<K: Copy + Eq + Hash> SiblingIndex<K> {
 
 /// The sibling indexes of a tree, by parent: what a host keeps to answer
 /// [`MatchTree::position`] in O(1) after one O(siblings) pass per list. The host calls
-/// [`Siblings::forget`] whenever a parent's children change (insert, remove, move) and when a
-/// node is removed.
+/// [`Siblings::appended`] when a child is appended to `parent`'s list, and [`Siblings::forget`]
+/// on any other change (insert before the end, remove, move) and when a node is removed.
 ///
 /// A list is indexed as the host's tree has it.
 #[derive(Debug)]
@@ -272,6 +277,14 @@ impl<K: Copy + Eq + Hash> Siblings<K> {
     /// Drops what is known of `parent`'s children.
     pub fn forget(&self, parent: K) {
         self.lists.borrow_mut().remove(&parent);
+    }
+
+    /// Marks `parent`'s indexed list as having had a child appended at the end, so the next
+    /// [`Siblings::position`] extends the existing index instead of rebuilding it.
+    pub fn appended(&self, parent: K) {
+        if let Some(index) = self.lists.borrow_mut().get_mut(&parent) {
+            index.appended = true;
+        }
     }
 
     /// How many parents' lists are indexed.
@@ -299,15 +312,18 @@ impl<K: Copy + Eq + Hash> Siblings<K> {
         let kids = t.children(p);
         let mut map = self.lists.borrow_mut();
         let index = map.entry(p).or_default();
-        // A list that changed without `forget` is a bug of the host: debug builds fail here,
-        // release builds build the index again.
-        let stale = !index.fits(kids) || (index.len > 0 && index.len != kids.len());
+        // A list that changed without `forget` (or `appended` for a pure append) is a bug of the
+        // host: debug builds fail here, release builds build the index again.
+        let stale = !index.fits(kids)
+            || (index.len > 0 && index.len != kids.len() && !index.appended);
         if stale {
             debug_assert!(false, "a sibling index outlived its list");
             *index = SiblingIndex::default();
         }
         if index.len < kids.len() {
             index.extend(t, kids);
+        } else {
+            index.appended = false;
         }
         index.position(n, kind).unwrap_or(Position::ALONE)
     }

@@ -40,8 +40,8 @@ pub(crate) struct Engine {
     sheet: Option<Sheet>,
     cache: MatchCache,
     /// Where each node is among its siblings, per list, for structural selectors: built once per
-    /// list and dropped when the list changes (`children_changed`), so `:nth-child` on a long list
-    /// costs O(siblings), not O(siblings²).
+    /// list, extended when a child is appended, and dropped on other changes (`children_changed`),
+    /// so `:nth-child` on a long list costs O(siblings), not O(siblings²).
     siblings: Siblings<*mut Node>,
     /// Styles shared in this restyle pass, by what they come from (`ShareKey`).
     share: HashMap<ShareKey, (u64, Rc<Cascaded>), FxBuild>,
@@ -61,6 +61,8 @@ pub(crate) struct Engine {
     kind_states: Vec<Option<u16>>,
     /// The reader bits of the node being styled (`readers_changed`), kept to allocate once.
     reader_scratch: Vec<u64>,
+    /// Reusable buffers for one node's cascade (`style_one`), kept to allocate once.
+    cascade_scratch: CascadeScratch,
     /// A style read the surface (viewport or container units, `env()`) since the stylesheet was
     /// loaded: a new window size or safe area restyles every node only then.
     reads_env: bool,
@@ -128,6 +130,7 @@ impl Engine {
             vars_compared: None,
             kind_states: Vec::new(),
             reader_scratch: Vec::new(),
+            cascade_scratch: CascadeScratch::default(),
             next_style_id: 1,
             kinds: HashMap::from_iter([(
                 kind_hash(NO_ELEMENT, &[]),
@@ -1047,8 +1050,10 @@ unsafe fn apply_entry<'a>(
                 mark(n, true);
                 let parent = node::at(n).parent;
                 if !parent.is_null() {
-                    for s in node::at(parent).children.clone() {
+                    let mut i = 0;
+                    while let Some(&s) = node::at(parent).children.get(i) {
                         mark(s, true);
+                        i += 1;
                     }
                 }
             }
@@ -1065,17 +1070,32 @@ unsafe fn mark_below(n: *mut Node, r: &css_match::Req) {
     // SAFETY: the caller's contract.
     unsafe {
         if r.is_any() {
-            for c in node::at(n).children.clone() {
+            let mut i = 0;
+            while let Some(&c) = node::at(n).children.get(i) {
                 mark(c, true);
+                i += 1;
             }
             return;
         }
-        let mut stack: Vec<*mut Node> = node::at(n).children.clone();
-        while let Some(k) = stack.pop() {
+        mark_below_matching(n, r);
+    }
+}
+
+/// Recursive helper for [`mark_below`] when `r` filters descendants.
+///
+/// # Safety
+///
+/// As [`mark_below`].
+unsafe fn mark_below_matching(n: *mut Node, r: &css_match::Req) {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let mut i = 0;
+        while let Some(&k) = node::at(n).children.get(i) {
             if fits(k, r) {
                 mark(k, false);
             }
-            stack.extend(node::at(k).children.iter().copied());
+            mark_below_matching(k, r);
+            i += 1;
         }
     }
 }
@@ -1098,11 +1118,13 @@ unsafe fn mark_has_anchors(n: *mut Node, children: bool) {
         while !node::at(at).parent.is_null() {
             let p = node::at(at).parent;
             if siblings {
-                for s in node::at(p).children.clone() {
+                let mut i = 0;
+                while let Some(&s) = node::at(p).children.get(i) {
                     if s == at {
                         break;
                     }
                     mark(s, false);
+                    i += 1;
                 }
             }
             if children {
@@ -1470,17 +1492,37 @@ pub(crate) unsafe fn states_changed(n: *mut Node, changed: u16) {
 ///
 /// As [`mark`], for the parent, its children and ancestors.
 pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut Node) {
-    // The list's sibling index is stale; selectors see a scroll view's anonymous content's
-    // children as the scroll view's, so that list is the scroll view's.
+    // The list's sibling index is stale unless a child was appended at the end; selectors see a
+    // scroll view's anonymous content's children as the scroll view's, so that list is the scroll
+    // view's.
     // SAFETY: the caller's contract.
-    let owner = match unsafe { node::at(parent) } {
-        p if p.css.anonymous && !p.parent.is_null() => p.parent,
-        _ => parent,
+    let (owner, appended) = unsafe {
+        let p = node::at(parent);
+        let c = node::at(child);
+        let owner = if p.css.anonymous && !p.parent.is_null() {
+            p.parent
+        } else {
+            parent
+        };
+        let appended = c.parent == parent
+            && at + 1 == p.children.len()
+            && !c.css.anonymous
+            && !(p.children.len() == 2 && node::at(p.children[0]).css.anonymous);
+        (owner, appended)
     };
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
-        e.siblings.forget(parent);
-        e.siblings.forget(owner);
+        if appended {
+            e.siblings.appended(parent);
+            if owner != parent {
+                e.siblings.appended(owner);
+            }
+        } else {
+            e.siblings.forget(parent);
+            if owner != parent {
+                e.siblings.forget(owner);
+            }
+        }
         // Nothing of stacking to keep when no node has stacking state, the parent takes presses and the child left
         // (a tree being torn down pays nothing more for it).
         // SAFETY: the caller's contract.
@@ -1763,9 +1805,14 @@ unsafe fn walk(e: &mut Engine, n: *mut Node, parent: &Inherited, force: Force) {
     } else {
         Force::None
     };
-    for child in node.children.clone() {
+    let mut i = 0;
+    // The child list does not change during a restyle; read it at each step so no `&Node` lives
+    // across the recursive call.
+    // SAFETY: as above.
+    while let Some(&child) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
         unsafe { walk(e, child, &here, next) };
+        i += 1;
     }
 }
 
@@ -1832,24 +1879,37 @@ unsafe fn readers_changed(e: &mut Engine, n: *mut Node) -> bool {
 /// As [`restyle`].
 unsafe fn mark_inheritors(n: *mut Node) -> bool {
     let mut any = false;
+    let mut i = 0;
     // SAFETY: the caller's contract.
-    for c in unsafe { node::at(n) }.children.clone() {
+    while let Some(&c) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
-        let child = unsafe { node::at(c) };
-        if child.css.anonymous {
-            for cc in child.children.clone() {
+        if unsafe { node::at(c) }.css.anonymous {
+            let mut j = 0;
+            let mut marked = false;
+            // SAFETY: as above.
+            while let Some(&cc) = unsafe { node::at(c) }.children.get(j) {
                 // SAFETY: as above.
                 let grandchild = unsafe { node::at(cc) };
                 if grandchild.css.inherits_layout {
                     grandchild.css.restyle = true;
-                    child.css.below = true;
-                    any = true;
+                    marked = true;
                 }
+                j += 1;
             }
-        } else if child.css.inherits_layout {
-            child.css.restyle = true;
-            any = true;
+            if marked {
+                // SAFETY: as above.
+                unsafe { node::at(c) }.css.below = true;
+                any = true;
+            }
+        } else {
+            // SAFETY: as above.
+            let child = unsafe { node::at(c) };
+            if child.css.inherits_layout {
+                child.css.restyle = true;
+                any = true;
+            }
         }
+        i += 1;
     }
     any
 }
@@ -1862,6 +1922,41 @@ enum Force {
     One,
     /// Its whole subtree.
     Subtree,
+}
+
+/// Reusable buffers for one node's cascade (`style_one`), kept on [`Engine`] to avoid
+/// per-node heap allocations.
+#[derive(Default)]
+struct CascadeScratch {
+    applying: Vec<u32>,
+    normal: Vec<u32>,
+    important: Vec<u32>,
+    customs: Vec<&'static CustomDecl>,
+    custom_groups: Vec<css_vars::Group>,
+    decls: Vec<Decl>,
+    groups: Vec<css_vars::Group>,
+    wide: Vec<(css_schema::StyleProp, css_schema::CssWide)>,
+    plain: Vec<Decl>,
+}
+
+impl CascadeScratch {
+    fn clear(&mut self) {
+        self.applying.clear();
+        self.normal.clear();
+        self.important.clear();
+        self.customs.clear();
+        self.custom_groups.clear();
+        self.decls.clear();
+        self.groups.clear();
+        self.wide.clear();
+        self.plain.clear();
+    }
+}
+
+/// Reuses an empty `Vec<&T>`'s allocation for a different lifetime `'b`.
+fn reuse_refs<'b, T>(mut v: Vec<&T>) -> Vec<&'b T> {
+    v.clear();
+    v.into_iter().map(|_| unreachable!()).collect()
 }
 
 /// Computes one node's style; whether what its children inherit changed.
@@ -1891,17 +1986,37 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // `@container` conditions against the node's containers' boxes of the last layout and
     // their custom properties of this pass.
     let mut reads_style = false;
-    let (mut applying, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
-        (sheet.match_node(&mut e.cache, &tree, n, &e.bits), false)
+    let (whole_id, reads_conditions) = if sheet.stylesheet().containers.is_empty() {
+        (
+            sheet.match_node_into(
+                &mut e.cache,
+                &tree,
+                n,
+                &e.bits,
+                &mut e.cascade_scratch.applying,
+            ),
+            false,
+        )
     } else {
         let (styled, sized) = (&e.style_conditions, !e.containers.is_empty());
-        sheet.match_node_in(&mut e.cache, &tree, n, &e.bits, |c| {
-            reads_style |= styled.get(usize::from(c)) == Some(&true);
-            // SAFETY: the caller's contract; the ancestors were styled before the node.
-            unsafe { container_condition_holds(sheet, c, n, env, sized) }
-        })
+        sheet.match_node_in_into(
+            &mut e.cache,
+            &tree,
+            n,
+            &e.bits,
+            |c| {
+                reads_style |= styled.get(usize::from(c)) == Some(&true);
+                // SAFETY: the caller's contract; the ancestors were styled before the node.
+                unsafe { container_condition_holds(sheet, c, n, env, sized) }
+            },
+            &mut e.cascade_scratch.applying,
+        )
     };
-    crate::trace::count!(crate::trace::Counter::RulesMatched, applying.len());
+    let applying_empty = e.cascade_scratch.applying.is_empty();
+    crate::trace::count!(
+        crate::trace::Counter::RulesMatched,
+        e.cascade_scratch.applying.len()
+    );
     crate::trace::lap!(t => crate::trace::Phase::Share);
     // SAFETY: the caller's contract.
     unsafe { node::at(n) }.css.reads_style_queries = reads_style;
@@ -1915,7 +2030,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // styles: a list of a thousand alike cards is styled once. So does a node CSS doesn't reach
     // (no rule, no class), whatever its props: its cascade is its parent's context alone (its
     // `layout` prop stays its style; its inline paint is left out in `take_style`).
-    let unreached = applying.is_empty() && !css_box;
+    let unreached = applying_empty && !css_box;
     // The declarations of the key frames that show now, which a style in flight can't hold
     // (`motion_layout`): such a node's cascade is its own.
     let overrides: Vec<Decl> = node
@@ -1950,13 +2065,22 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         element: node.css.element,
         css_box,
         measured: node.measure.is_some(),
-        rules: std::mem::take(&mut applying),
+        rules: match whole_id {
+            Some(id) => ShareRules::Whole(id),
+            None => ShareRules::Part(std::mem::take(&mut e.cascade_scratch.applying)),
+        },
     });
-    let applying: &[u32] = key.as_ref().map_or(&applying, |k| &k.rules);
     if let Some(k) = &key
         && let Some((id, shared)) = e.share.get(k)
     {
         let (id, shared) = (*id, Rc::clone(shared));
+        if let Some(ShareKey {
+            rules: ShareRules::Part(v),
+            ..
+        }) = key
+        {
+            e.cascade_scratch.applying = v;
+        }
         crate::trace::count!(crate::trace::Counter::Shared);
         // A shared style never reads the parent's own values (see below).
         node.css.inherits_layout = false;
@@ -1967,6 +2091,14 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         return inherited;
     }
     crate::trace::lap!(t => crate::trace::Phase::Cascade);
+    let mut scratch = std::mem::take(&mut e.cascade_scratch);
+    let applying: &[u32] = match &key {
+        Some(ShareKey {
+            rules: ShareRules::Part(v),
+            ..
+        }) => v.as_slice(),
+        _ => scratch.applying.as_slice(),
+    };
     let rules = &sheet.stylesheet().rules;
     // Normal declarations in cascade order, then `!important` ones: an important declaration
     // beats every normal one, and among important ones an earlier layer wins, the unlayered
@@ -1984,19 +2116,18 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 .iter()
                 .any(|p| matches!(p.known(), Some(css_schema::Pseudo::Part(_))))
     };
-    let normal: Vec<u32> = applying
-        .iter()
-        .copied()
-        .filter(usable)
-        .filter(|i| !rules[*i as usize].important)
-        .collect();
-    let mut important: Vec<u32> = applying
-        .iter()
-        .copied()
-        .filter(usable)
-        .filter(|i| rules[*i as usize].important)
-        .collect();
-    important.sort_by_key(|i| {
+    scratch.normal.clear();
+    scratch.important.clear();
+    for &i in applying {
+        if usable(&i) {
+            if rules[i as usize].important {
+                scratch.important.push(i);
+            } else {
+                scratch.normal.push(i);
+            }
+        }
+    }
+    scratch.important.sort_by_key(|i| {
         let (layer, specificity, source) = sheet.cascade_key(*i);
         (Reverse(layer), specificity, source)
     });
@@ -2005,19 +2136,28 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let rolls_back = e.reads.rolls_back;
     let group = |i: u32| -> css_vars::Group { 1 + u64::from(sheet.cascade_key(i).0) };
     // Custom properties cascade as every property: the normal ones, then the important ones.
-    let customs: Vec<&CustomDecl> = if rolls_back {
-        let (customs, custom_groups): (Vec<&CustomDecl>, Vec<css_vars::Group>) = normal
-            .iter()
-            .chain(important.iter())
-            .flat_map(|i| rules[*i as usize].custom.iter().map(|c| (c, group(*i))))
-            .unzip();
-        css_vars::rollback_custom(&customs, &custom_groups)
+    let mut customs: Vec<&CustomDecl> = reuse_refs(std::mem::take(&mut scratch.customs));
+    scratch.custom_groups.clear();
+    let customs_rolled: Vec<&CustomDecl>;
+    let customs_slice: &[&CustomDecl] = if rolls_back {
+        for &i in scratch.normal.iter().chain(scratch.important.iter()) {
+            let g = group(i);
+            for c in &rules[i as usize].custom {
+                customs.push(c);
+                scratch.custom_groups.push(g);
+            }
+        }
+        if customs.is_empty() {
+            &[]
+        } else {
+            customs_rolled = css_vars::rollback_custom(&customs, &scratch.custom_groups);
+            &customs_rolled
+        }
     } else {
-        normal
-            .iter()
-            .chain(important.iter())
-            .flat_map(|i| rules[*i as usize].custom.iter())
-            .collect()
+        for &i in scratch.normal.iter().chain(scratch.important.iter()) {
+            customs.extend(rules[i as usize].custom.iter());
+        }
+        &customs
     };
     crate::trace::lap!(t => crate::trace::Phase::Cascade);
     // SAFETY: the caller's contract.
@@ -2030,10 +2170,11 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     } else {
         &[]
     };
-    let mut decls: Vec<Decl> = ua.to_vec();
-    let mut groups: Vec<css_vars::Group> = Vec::new();
+    scratch.decls.clear();
+    scratch.decls.extend_from_slice(ua);
+    scratch.groups.clear();
     if rolls_back {
-        groups.resize(ua.len(), css_vars::USER_AGENT);
+        scratch.groups.resize(ua.len(), css_vars::USER_AGENT);
     }
     let rule_decls = |list: &[u32], decls: &mut Vec<Decl>, groups: &mut Vec<css_vars::Group>| {
         for i in list {
@@ -2058,25 +2199,25 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             }
             decls.extend(list);
         };
-    rule_decls(&normal, &mut decls, &mut groups);
+    rule_decls(&scratch.normal, &mut scratch.decls, &mut scratch.groups);
     // A run's inline style beats every normal declaration and loses to the important ones (CSS Cascade 5 §6.1).
     if !run_inline.is_empty() {
-        motion_decls(run_inline, &mut decls, &mut groups);
+        motion_decls(run_inline, &mut scratch.decls, &mut scratch.groups);
     }
-    motion_decls(overrides, &mut decls, &mut groups);
+    motion_decls(overrides, &mut scratch.decls, &mut scratch.groups);
     // The same cascade without the text metrics in flight: what the node's CSS says they are,
     // which their transitions are decided on.
     let without_metrics = (!metrics.is_empty()).then(|| {
-        let (mut d, mut g) = (decls.clone(), groups.clone());
-        rule_decls(&important, &mut d, &mut g);
+        let (mut d, mut g) = (scratch.decls.clone(), scratch.groups.clone());
+        rule_decls(&scratch.important, &mut d, &mut g);
         (d, g)
     });
-    motion_decls(metrics, &mut decls, &mut groups);
-    rule_decls(&important, &mut decls, &mut groups);
-    let decls = if rolls_back {
-        css_vars::rollback(&decls, &groups)
+    motion_decls(metrics, &mut scratch.decls, &mut scratch.groups);
+    rule_decls(&scratch.important, &mut scratch.decls, &mut scratch.groups);
+    let rolled = if rolls_back {
+        css_vars::rollback(&scratch.decls, &scratch.groups)
     } else {
-        std::borrow::Cow::Borrowed(decls.as_slice())
+        std::borrow::Cow::Borrowed(scratch.decls.as_slice())
     };
     crate::trace::lap!(t => crate::trace::Phase::Vars);
     // The node's used color scheme, which `light-dark()` picks by (CSS Color 5) in its custom
@@ -2087,7 +2228,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let prefers = e.media.dark;
     // No rule declares `color-scheme`: every node is in the preference (the root's `light dark`).
     let declared_scheme = if e.reads.color_scheme {
-        decls
+        rolled
             .iter()
             .rev()
             .find(|d| d.prop() == css_schema::StyleProp::ColorScheme)
@@ -2101,33 +2242,28 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     };
     let dark = match declared_scheme {
         Some(d @ Decl::Pending { .. }) => {
-            let vars = css_vars::compute(Some(&parent.vars), &customs, registered, parent_dark);
+            let vars = css_vars::compute(Some(&parent.vars), customs_slice, registered, parent_dark);
             let own = css_vars::resolve(std::slice::from_ref(d), &vars, parent_dark);
             css_paint::used_dark(&own.decls, &parent.paint, prefers)
         }
-        Some(_) => css_paint::used_dark(&decls, &parent.paint, prefers),
+        Some(_) => css_paint::used_dark(&rolled, &parent.paint, prefers),
         None => parent_dark,
     };
-    let vars = css_vars::compute(Some(&parent.vars), &customs, registered, dark);
-    let resolved = css_vars::resolve(&decls, &vars, dark);
+    let vars = css_vars::compute(Some(&parent.vars), customs_slice, registered, dark);
+    scratch.customs = reuse_refs(customs);
+    let resolved = css_vars::resolve(&rolled, &vars, dark);
     crate::trace::lap!(t => crate::trace::Phase::Values);
     // `css-vars` leaves two CSS-wide keywords to the caller: `inherit` on a property that
     // doesn't inherit (the parent's computed value, below) and `initial` on one that does (its
     // initial value; of the layout, `font-size`).
-    let wide: Vec<(css_schema::StyleProp, css_schema::CssWide)> = resolved
-        .decls
-        .iter()
-        .filter_map(|d| match d {
-            Decl::Wide(p, k) => Some((*p, *k)),
-            _ => None,
-        })
-        .collect();
-    let decls: Vec<Decl> = resolved
-        .decls
-        .iter()
-        .filter(|d| !matches!(d, Decl::Wide(..)))
-        .cloned()
-        .collect();
+    scratch.wide.clear();
+    scratch.plain.clear();
+    for d in resolved.decls.iter() {
+        match d {
+            Decl::Wide(p, k) => scratch.wide.push((*p, *k)),
+            _ => scratch.plain.push(d.clone()),
+        }
+    }
     // `cq*` units: the boxes of the node's nearest containers (CSS Contain 3 §6); with no
     // container anywhere, the small viewport (no walk up the ancestors).
     let cq = if e.containers.is_empty() {
@@ -2139,23 +2275,25 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let _ = css_values::take_container_read();
     let mut parent_lens = Lens::new(rf, &e.units).with_em(parent.em);
     parent_lens.viewport.container = cq;
-    let initial_font = wide.iter().any(|(p, k)| {
+    let initial_font = scratch.wide.iter().any(|(p, k)| {
         *p == css_schema::StyleProp::FontSize && *k == css_schema::CssWide::Initial
     });
     let em = if initial_font {
         rf
     } else {
-        css_values::font_size(&decls, &parent_lens, &|_| None).unwrap_or(parent.em)
+        css_values::font_size(&scratch.plain, &parent_lens, &|_| None).unwrap_or(parent.em)
     };
     let mut lens = Lens::new(rf, &e.units).with_em(em);
     lens.viewport.container = cq;
     // `inherit` takes the parent's own computed value: such a style is the node's own.
-    let inherits_from_parent = wide
+    let inherits_from_parent = scratch
+        .wide
         .iter()
         .any(|(_, k)| *k == css_schema::CssWide::Inherit);
 
     // The layout fields an `!important` declaration sets.
-    let important_fields = important
+    let important_fields = scratch
+        .important
         .iter()
         .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
         .filter_map(|d| crate::style::important_bit(d.prop()))
@@ -2171,13 +2309,13 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         } else {
             nitro_default()
         };
-        let mut style = css_values::layout_style(base, &decls, &lens, &mut e.calcs);
+        let mut style = css_values::layout_style(base, &scratch.plain, &lens, &mut e.calcs);
         // The parent element: a scroll view's anonymous content is not one.
         let parent_element = node.layout_parent();
         if !parent_element.is_null() {
             // SAFETY: as above; the parent was styled before its children.
             let from = unsafe { node::at(parent_element) }.styled().clone();
-            for (p, k) in &wide {
+            for (p, k) in &scratch.wide {
                 if *k == css_schema::CssWide::Inherit {
                     inherit(&mut style, &from, *p, &mut e.calcs);
                 }
@@ -2203,10 +2341,10 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // A scroll view: the axes its `overflow` closes to the user, from the values as declared (the layout style has
     // `visible` beside a scrolling axis as `hidden`, which the user can scroll and `hidden` not).
     let locks = if node.css.element == Some(css_schema::catalog::component::SCROLL) {
-        let mut declared = css_values::declared_overflow(&decls);
+        let mut declared = css_values::declared_overflow(&scratch.plain);
         if let Some(style) = &computed {
             // `inherit`: the parent's computed value, as the layout has it.
-            for (p, k) in &wide {
+            for (p, k) in &scratch.wide {
                 if *k == css_schema::CssWide::Inherit {
                     match p {
                         css_schema::StyleProp::OverflowX => declared.x = style.overflow.x,
@@ -2246,9 +2384,10 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // A run has no box: nothing of its paint waits for one.
     let needs = if kind == css_paint::NodeKind::Run {
         // What its rules declare that a run doesn't take, for a debug build's report.
-        let dropped: Vec<css_schema::StyleProp> = normal
+        let dropped: Vec<css_schema::StyleProp> = scratch
+            .normal
             .iter()
-            .chain(important.iter())
+            .chain(scratch.important.iter())
             .flat_map(|i| rules[*i as usize].decls.iter().filter_map(|d| d.known()))
             .map(Decl::prop)
             .filter(|p| !css_paint::RUN.contains(p) && p.kind() != css_schema::StyleKind::Unknown)
@@ -2270,8 +2409,9 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         })
     });
     crate::trace::lap!(t => crate::trace::Phase::Values);
-    let mut order = css_values::order(&decls);
-    if wide
+    let mut order = css_values::order(&scratch.plain);
+    if scratch
+        .wide
         .iter()
         .any(|w| *w == (css_schema::StyleProp::Order, css_schema::CssWide::Inherit))
     {
@@ -2284,8 +2424,11 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             unsafe { node::at(p) }.css.order
         };
     }
-    let mut z_index = css_values::z_index(&decls);
-    if wide.contains(&(css_schema::StyleProp::ZIndex, css_schema::CssWide::Inherit)) {
+    let mut z_index = css_values::z_index(&scratch.plain);
+    if scratch
+        .wide
+        .contains(&(css_schema::StyleProp::ZIndex, css_schema::CssWide::Inherit))
+    {
         // SAFETY: as above.
         let p = unsafe { node::at(n) }.parent;
         // SAFETY: as above; the parent was styled before its children.
@@ -2464,7 +2607,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     };
     crate::trace::lap!(t => crate::trace::Phase::Values);
     let reads_units = css_values::take_container_read();
-    let (container, container_names) = container_of(&decls, &wide, unsafe { node::at(n) });
+    let (container, container_names) =
+        container_of(&scratch.plain, &scratch.wide, unsafe { node::at(n) });
     let cascaded = Rc::new(Cascaded {
         computed: computed.map(Rc::new),
         vars,
@@ -2474,8 +2618,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         paint_input,
         order,
         z_index,
-        contents: css_values::is_contents(&decls),
-        contains_oof: css_values::contains_out_of_flow(&decls),
+        contents: css_values::is_contents(&scratch.plain),
+        contains_oof: css_values::contains_out_of_flow(&scratch.plain),
         locks,
         motion,
         keyframes,
@@ -2490,13 +2634,15 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     e.next_style_id += 1;
     // A `calc()` handle belongs to one node; `inherit` reads the parent's own style; `cq*` units
     // read the node's own containers, which nodes of one parent context needn't share.
-    if let Some(k) = key
-        && calcs.is_empty()
-        && !inherits_from_parent
-        && !reads_units
-    {
-        e.share.insert(k, (id, Rc::clone(&cascaded)));
+    if let Some(k) = key {
+        if calcs.is_empty() && !inherits_from_parent && !reads_units {
+            e.share.insert(k, (id, Rc::clone(&cascaded)));
+        } else if let ShareRules::Part(v) = k.rules {
+            scratch.applying = v;
+        }
     }
+    scratch.clear();
+    e.cascade_scratch = scratch;
     // SAFETY: as above.
     let inherited = unsafe { take_style(e, n, &cascaded, calcs, id) };
     // SAFETY: as above.
@@ -2557,6 +2703,15 @@ pub(crate) struct Starting {
     input: PaintInput,
 }
 
+/// The rule list part of a [`ShareKey`]: a fixed-size [`css_match::NodeMatch`] id when every
+/// rule in the cached match applied (`0` when no rule applied), or the filtered rule indices when
+/// states or conditions dropped some rules.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ShareRules {
+    Whole(u32),
+    Part(Vec<u32>),
+}
+
 /// What a shared style comes from: the parent's context (`Inherited::id`), the node's matched
 /// rules (in cascade order, with its states and position already decided by matching), its
 /// element, whether it is a CSS box (CSS initial or NitroUI's defaults) and whether it is
@@ -2567,7 +2722,7 @@ struct ShareKey {
     element: Option<css_schema::ComponentId>,
     css_box: bool,
     measured: bool,
-    rules: Vec<u32>,
+    rules: ShareRules,
 }
 
 /// Gives a node a cascaded style: its layout style, its paint changes, its order, what it hands
@@ -3891,8 +4046,9 @@ unsafe fn take_container(e: &mut Engine, n: *mut Node, cascaded: &Cascaded, cond
 /// As [`mark`], for `n` and its descendants.
 unsafe fn mark_container_readers(n: *mut Node) -> bool {
     let mut any = false;
+    let mut i = 0;
     // SAFETY: the caller's contract.
-    for c in unsafe { node::at(n) }.children.clone() {
+    while let Some(&c) = unsafe { node::at(n) }.children.get(i) {
         // SAFETY: as above.
         unsafe {
             if node::at(c).css.reads_containers {
@@ -3901,6 +4057,7 @@ unsafe fn mark_container_readers(n: *mut Node) -> bool {
             }
             any |= mark_container_readers(c);
         }
+        i += 1;
     }
     any
 }
@@ -4012,5 +4169,22 @@ mod fx_hasher_tests {
             .map(|i| build.hash_one(0x1_0000_0000usize + i * stride) & 1023)
             .collect();
         assert!(low.len() > 256, "{} distinct buckets of 1024", low.len());
+    }
+
+    #[test]
+    fn cascade_scratch_reuses_reference_capacity() {
+        let values = [1u32, 2, 3, 4];
+        let mut refs: Vec<&u32> = Vec::with_capacity(8);
+        refs.extend(values.iter());
+        let cap = refs.capacity();
+        let ptr = refs.as_ptr();
+        let stored: Vec<&'static u32> = super::reuse_refs(refs);
+        assert!(stored.is_empty());
+        assert_eq!(stored.capacity(), cap);
+        assert_eq!(stored.as_ptr(), ptr);
+        let back: Vec<&u32> = super::reuse_refs(stored);
+        assert!(back.is_empty());
+        assert_eq!(back.capacity(), cap);
+        assert_eq!(back.as_ptr(), ptr);
     }
 }

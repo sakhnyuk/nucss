@@ -1057,3 +1057,194 @@ fn a_state_beside_is_or_where_needs_the_classes_inside() {
     assert_eq!(s.states_of(BOX, &classes(&["b", "c"])), pressed);
     assert_eq!(s.states_of(BOX, &classes(&["a", "b"])), 0);
 }
+
+#[test]
+fn match_node_into_reports_whole_match_id_or_subset() {
+    let s = css("
+        .card { opacity: 0.01 }
+        .card:hover { opacity: 0.02 }
+        .plain { opacity: 0.03 }
+    ");
+    let (mut t, r) = Tree::root("");
+    let c1 = t.view(r, "card");
+    let c2 = t.view(r, "card");
+    t.set(c2, State::HOVER);
+    let p1 = t.view(r, "plain");
+    let p2 = t.view(r, "plain unused");
+    let empty = t.view(r, "nope");
+
+    let mut cache = MatchCache::new();
+    let mut buf = Vec::new();
+
+    // Unmatched node: empty output, whole id 0.
+    assert_eq!(s.match_node_into(&mut cache, &t, empty, &[], &mut buf), Some(0));
+    assert!(buf.is_empty());
+
+    // `.plain` and `.plain.unused` match the same rule set and share one non-zero id.
+    let id_p1 = s.match_node_into(&mut cache, &t, p1, &[], &mut buf);
+    assert!(id_p1.is_some_and(|id| id > 0));
+    assert_eq!(buf.len(), 1);
+    let id_p2 = s.match_node_into(&mut cache, &t, p2, &[], &mut buf);
+    assert_eq!(id_p1, id_p2);
+    assert_eq!(buf.len(), 1);
+
+    // `.card` without :hover gets a proper subset -> None.
+    assert_eq!(s.match_node_into(&mut cache, &t, c1, &[], &mut buf), None);
+    assert_eq!(buf.len(), 1);
+
+    // `.card` with :hover keeps every rule -> Some(id) distinct from `.plain`.
+    let id_c2 = s.match_node_into(&mut cache, &t, c2, &[], &mut buf);
+    assert!(id_c2.is_some_and(|id| id > 0));
+    assert_ne!(id_c2, id_p1);
+    assert_eq!(buf.len(), 2);
+}
+
+#[test]
+fn kind_match_by_id_reuses_one_entry_and_same_arc() {
+    let s = css(".a { opacity: 0.01 } .b { opacity: 0.02 }");
+    let mut cache = MatchCache::new();
+    let ab = vec!["a".to_string(), "b".to_string()];
+    let ba = vec!["b".to_string(), "a".to_string(), "a".to_string()];
+    let none = vec!["unmatched".to_string()];
+
+    // First node populates both `kinds` and `by_kind_id[1]`.
+    let first = s.kind_match_by_id(&mut cache, 1, BOX, &ab).unwrap();
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // Second node with the same kind_id hits `by_kind_id` without matching again and shares Arc.
+    let second = s.kind_match_by_id(&mut cache, 1, BOX, &ab).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // Another kind_id with the same classes (unsorted/duplicated) hits `kinds` and shares Arc.
+    let alias = s.kind_match_by_id(&mut cache, 2, BOX, &ba).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &alias));
+    assert_eq!(cache.stats.kind_matchings, 1);
+
+    // An unmatched kind is also cached in `by_kind_id` without matching again.
+    assert!(s.kind_match_by_id(&mut cache, 3, BOX, &none).is_none());
+    assert_eq!(cache.stats.kind_matchings, 2);
+    assert!(s.kind_match_by_id(&mut cache, 3, BOX, &none).is_none());
+    assert_eq!(cache.stats.kind_matchings, 2);
+}
+
+#[test]
+fn appended_extends_sibling_index_without_rebuilding() {
+    let mut t = Tree {
+        siblings: Some(Siblings::new()),
+        ..Tree::default()
+    };
+    let r = t.add(None, BOX, "");
+    let mut kids: Vec<usize> = (0..50)
+        .map(|i| t.add(Some(r), if i % 3 == 0 { TEXT } else { BOX }, ""))
+        .collect();
+    // Build the index once.
+    for &k in &kids {
+        let _ = t.position(k);
+    }
+
+    // Append a child without `forget`, signalling `appended` instead.
+    let push_appended = |t: &mut Tree, component: ComponentId| -> usize {
+        let id = t.nodes.len();
+        t.nodes.push(N {
+            component,
+            classes: Vec::new(),
+            parent: Some(r),
+            children: Vec::new(),
+            states: 0,
+            text: false,
+            has_text: false,
+        });
+        t.nodes[r].children.push(id);
+        t.siblings.as_ref().unwrap().appended(r);
+        id
+    };
+
+    t.steps.set(0);
+    let late = push_appended(&mut t, TEXT);
+    kids.push(late);
+    // Extending indexes only the 1 appended child.
+    let pos_late = t.position(late);
+    assert_eq!(t.steps.get(), 1);
+    assert_eq!(pos_late.index, 51);
+    assert_eq!(t.position(kids[0]).count, 51);
+    assert_eq!(t.steps.get(), 1);
+
+    // Second walk over every child costs 0 steps.
+    t.steps.set(0);
+    let cached: Vec<Position> = kids.iter().map(|&k| t.position(k)).collect();
+    assert_eq!(t.steps.get(), 0);
+    for (&k, got) in kids.iter().zip(cached) {
+        assert_eq!(got, scan_position(&t, k));
+    }
+
+    // Multiple appends before the next query extend once for the tail only.
+    for i in 0..5 {
+        let c = push_appended(&mut t, if i % 2 == 0 { BOX } else { TEXT });
+        kids.push(c);
+    }
+    t.steps.set(0);
+    let cached: Vec<Position> = kids.iter().map(|&k| t.position(k)).collect();
+    assert_eq!(t.steps.get(), 5);
+    for (&k, got) in kids.iter().zip(cached) {
+        assert_eq!(got, scan_position(&t, k));
+    }
+
+    // Second walk after multi-append costs 0 steps.
+    t.steps.set(0);
+    for &k in &kids {
+        let _ = t.position(k);
+    }
+    assert_eq!(t.steps.get(), 0);
+
+    // Middle insert and removal with `forget` match `scan_position`.
+    let mid = t.nodes.len();
+    t.nodes.push(N {
+        component: BOX,
+        classes: Vec::new(),
+        parent: Some(r),
+        children: Vec::new(),
+        states: 0,
+        text: false,
+        has_text: false,
+    });
+    t.nodes[r].children.insert(10, mid);
+    kids.insert(10, mid);
+    t.siblings.as_ref().unwrap().forget(r);
+    for &k in &kids {
+        assert_eq!(t.position(k), scan_position(&t, k));
+    }
+
+    let removed = t.nodes[r].children.remove(20);
+    kids.remove(20);
+    t.nodes[removed].parent = None;
+    t.siblings.as_ref().unwrap().forget(r);
+    for &k in &kids {
+        assert_eq!(t.position(k), scan_position(&t, k));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a sibling index outlived its list")]
+fn unannounced_append_still_triggers_stale_debug_assert() {
+    let mut t = Tree {
+        siblings: Some(Siblings::new()),
+        ..Tree::default()
+    };
+    let r = t.add(None, BOX, "");
+    let a = t.add(Some(r), BOX, "");
+    let _ = t.position(a);
+    let b = t.nodes.len();
+    t.nodes.push(N {
+        component: BOX,
+        classes: Vec::new(),
+        parent: Some(r),
+        children: Vec::new(),
+        states: 0,
+        text: false,
+        has_text: false,
+    });
+    t.nodes[r].children.push(b);
+    let _ = t.position(b);
+}
