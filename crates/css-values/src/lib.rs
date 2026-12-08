@@ -23,8 +23,8 @@ pub use deps::{
     uses_viewport, z_index,
 };
 pub use style::{
-    MEDIUM, apply, border_decls, css_initial, declared_overflow, layout_style, no_border,
-    scroll_locks,
+    Facts, LayoutFacts, MEDIUM, apply, border_decls, css_initial, declared_overflow, facts,
+    layout_facts, layout_style, no_border, scroll_locks,
 };
 pub use units::{
     ALL_ENV, ENV_VARS, Env, Insets, Lens, ROOT_FONT_SIZE, Viewport, calc_at, changed_vars,

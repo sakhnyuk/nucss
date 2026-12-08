@@ -1805,3 +1805,38 @@ fn a_padded_text_in_a_column_wraps_at_its_content_width() {
         }
     }
 }
+
+/// Registered custom properties compute on the declaring element (CSS Properties and Values API 1
+/// §2.4): `--gap: 2em` on a parent with `font-size: 10px` computes to `20px` and is inherited as
+/// `20px` by a child with `font-size: 20px` (whereas an unregistered property stays `2em` and
+/// resolves to `40px` on the child).
+#[test]
+fn registered_custom_property_computes_on_declaring_element() {
+    load(
+        "@property --gap { syntax: '<length>'; inherits: true; initial-value: 0px; } \
+         .parent { font-size: 10px; --gap: 2em; --unreg: 2em; } \
+         .child { font-size: 20px; width: var(--gap); height: var(--unreg); } \
+         .redecl { font-size: 20px; --gap: 1.5em; width: var(--gap); height: 10px; }",
+    );
+    let root = plain();
+    let parent = view("parent");
+    let child = view("child");
+    let redecl = view("redecl");
+    add(root, &[parent]);
+    add(parent, &[child, redecl]);
+    solve(root, 300.0, 300.0);
+    // Registered `--gap` inherited from `.parent`: 2 * 10px = 20px.
+    // Unregistered `--unreg` substituted on `.child`: 2 * 20px = 40px.
+    assert_eq!(frame(child)[2..], [20.0, 40.0]);
+    // Redeclared on `.redecl`: 1.5 * 20px = 30px.
+    assert_eq!(frame(redecl)[2..], [30.0, 10.0]);
+    unsafe {
+        NLRemoveChild(parent, child);
+        NLRemoveChild(parent, redecl);
+        NLDestroy(child);
+        NLDestroy(redecl);
+        NLRemoveChild(root, parent);
+        NLDestroy(parent);
+        NLDestroy(root);
+    }
+}

@@ -728,3 +728,24 @@ fn a_background_tile_fills_the_frame_the_view_was_given() {
         .collect();
     assert_eq!(widths, [107.0, 106.0, 107.0]);
 }
+
+#[test]
+fn font_size_reading_registered_em_matches_computed_em() {
+    setup(
+        "@property --reg { syntax: '<length>'; inherits: true; initial-value: 0px; }\n\
+         .parent { font-size: 10px; }\n\
+         .txt { --reg: 2em; font-size: var(--reg); }",
+    );
+    let root = NLCreate(1.0);
+    let parent = node(VIEW, "parent", 1);
+    let txt = node(TEXT, "txt", 2);
+    add(parent, &[txt]);
+    add(root, &[parent]);
+    solve(root, 200.0, 100.0);
+    let painted = take();
+    let fs = of(&painted, 2)
+        .into_iter()
+        .rev()
+        .find(|(p, _)| *p == StyleProp::FontSize);
+    assert_eq!(fs, Some((StyleProp::FontSize, StyleValue::Number(20.0))));
+}

@@ -9,7 +9,6 @@ use taffy::style::{
 };
 
 use crate::calc::{CalcExpr, Calcs};
-use crate::deps::is_sticky;
 use crate::units::{Lens, len};
 
 /// CSS's initial layout values as a Taffy style: Taffy's default with `display: block`
@@ -52,7 +51,7 @@ fn dim(v: schema::Dimension, lens: &Lens) -> Dimension {
 }
 
 /// A smallest or largest size: never negative. For `max-*`, `Auto` is `none`. `stretch` is set
-/// after every declaration ([`stretch_limits`]). SHORTCUT: `min-content`, `max-content` and
+/// after every declaration ([`apply_stretch_limits`]). SHORTCUT: `min-content`, `max-content` and
 /// `fit-content` are `auto` (`none`) here: Taffy 0.16 takes them in sizes only, and the compiler
 /// warns where that differs from CSS.
 fn limit(v: schema::Dimension, lens: &Lens) -> LengthPercentageAuto {
@@ -289,6 +288,150 @@ fn align_content(v: schema::AlignContent) -> Option<ts::AlignContent> {
     })
 }
 
+/// What the engine reads from a node's layout declarations besides the Taffy style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    /// The node's last `order` (0 when none).
+    pub order: i32,
+    /// The node's last `z-index` (`None` for `auto` or no declaration).
+    pub z_index: Option<i32>,
+    /// Whether the node's last `display` is `contents`.
+    pub contents: bool,
+    /// Whether the node's last `display` is `none`.
+    pub hidden: bool,
+    /// Whether the node establishes a containing block for out-of-flow descendants via
+    /// `transform`, `translate`, `rotate`, `scale`, `perspective`, `filter`, or `backdrop-filter`.
+    pub contains_oof: bool,
+    /// Whether the node's last `position` is `sticky`.
+    pub sticky: bool,
+    /// The declared `overflow` of each axis before the computed-value rule.
+    pub declared_overflow: Point<ts::Overflow>,
+}
+
+/// A node's Taffy layout style together with the declaration facts computed in the same pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutFacts {
+    pub style: ts::Style,
+    pub order: i32,
+    pub z_index: Option<i32>,
+    pub contents: bool,
+    pub hidden: bool,
+    pub contains_oof: bool,
+    pub sticky: bool,
+    pub declared_overflow: Point<ts::Overflow>,
+}
+
+impl LayoutFacts {
+    /// Splits this result into the Taffy style and its declaration [`Facts`].
+    pub fn into_parts(self) -> (ts::Style, Facts) {
+        (
+            self.style,
+            Facts {
+                order: self.order,
+                z_index: self.z_index,
+                contents: self.contents,
+                hidden: self.hidden,
+                contains_oof: self.contains_oof,
+                sticky: self.sticky,
+                declared_overflow: self.declared_overflow,
+            },
+        )
+    }
+}
+
+/// Single-pass accumulator for last-one-wins layout metadata and post-pass inputs.
+struct LayoutAcc {
+    order: i32,
+    z_index: Option<i32>,
+    contents: bool,
+    hidden: bool,
+    inline_level: bool,
+    sticky: bool,
+    /// Bitmask for `transform`, `translate`, `rotate`, `scale`, `perspective`, `filter`,
+    /// `backdrop-filter` (bits 0..7).
+    oof_bits: u8,
+    declared_overflow: Point<ts::Overflow>,
+    border_styles: [Option<schema::LineStyle>; 4],
+    border_widths: [bool; 4],
+    stretch: [bool; 4],
+}
+
+impl LayoutAcc {
+    fn new() -> Self {
+        Self {
+            order: 0,
+            z_index: None,
+            contents: false,
+            hidden: false,
+            inline_level: false,
+            sticky: false,
+            oof_bits: 0,
+            declared_overflow: Point {
+                x: ts::Overflow::Visible,
+                y: ts::Overflow::Visible,
+            },
+            border_styles: [None; 4],
+            border_widths: [false; 4],
+            stretch: [false; 4],
+        }
+    }
+
+    fn set_oof(&mut self, bit: u8, set: bool) {
+        if set {
+            self.oof_bits |= 1 << bit;
+        } else {
+            self.oof_bits &= !(1 << bit);
+        }
+    }
+
+    fn record_wide(&mut self, p: StyleProp) {
+        match p {
+            StyleProp::Display => {
+                self.contents = false;
+                self.hidden = false;
+                self.inline_level = false;
+            }
+            StyleProp::Position => self.sticky = false,
+            StyleProp::Order => self.order = 0,
+            StyleProp::ZIndex => self.z_index = None,
+            StyleProp::OverflowX => self.declared_overflow.x = ts::Overflow::Visible,
+            StyleProp::OverflowY => self.declared_overflow.y = ts::Overflow::Visible,
+            StyleProp::Transform => self.set_oof(0, false),
+            StyleProp::Translate => self.set_oof(1, false),
+            StyleProp::Rotate => self.set_oof(2, false),
+            StyleProp::Scale => self.set_oof(3, false),
+            StyleProp::Perspective => self.set_oof(4, false),
+            StyleProp::Filter => self.set_oof(5, false),
+            StyleProp::BackdropFilter => self.set_oof(6, false),
+            StyleProp::BorderTopStyle => self.border_styles[0] = None,
+            StyleProp::BorderRightStyle => self.border_styles[1] = None,
+            StyleProp::BorderBottomStyle => self.border_styles[2] = None,
+            StyleProp::BorderLeftStyle => self.border_styles[3] = None,
+            StyleProp::BorderTopWidth => self.border_widths[0] = false,
+            StyleProp::BorderRightWidth => self.border_widths[1] = false,
+            StyleProp::BorderBottomWidth => self.border_widths[2] = false,
+            StyleProp::BorderLeftWidth => self.border_widths[3] = false,
+            StyleProp::MinWidth => self.stretch[0] = false,
+            StyleProp::MaxWidth => self.stretch[1] = false,
+            StyleProp::MinHeight => self.stretch[2] = false,
+            StyleProp::MaxHeight => self.stretch[3] = false,
+            _ => {}
+        }
+    }
+
+    fn into_facts(self) -> Facts {
+        Facts {
+            order: self.order,
+            z_index: self.z_index,
+            contents: self.contents,
+            hidden: self.hidden,
+            contains_oof: self.oof_bits != 0,
+            sticky: self.sticky,
+            declared_overflow: self.declared_overflow,
+        }
+    }
+}
+
 /// Applies one declaration. Returns `false` if it can't be mapped (an unknown keyword, a
 /// visual property, a CSS-wide keyword): the style is unchanged. A layout property that Taffy
 /// doesn't read (`order`, `z-index`, `container-*`, `scroll-snap-*`, `border-*-style`) is
@@ -297,6 +440,17 @@ fn align_content(v: schema::AlignContent) -> Option<ts::AlignContent> {
 /// A `calc()` with a percentage adds its expression to `calcs` (a pending handle, see
 /// [`Calcs::take_pending`]).
 pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> bool {
+    let mut acc = LayoutAcc::new();
+    apply_one(s, &mut acc, decl, lens, calcs)
+}
+
+fn apply_one(
+    s: &mut ts::Style,
+    acc: &mut LayoutAcc,
+    decl: &Decl,
+    lens: &Lens,
+    calcs: &mut Calcs,
+) -> bool {
     if !decl.is_known() {
         return false;
     }
@@ -332,10 +486,22 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
                 StyleProp::ColumnGap => s.gap.width = l,
                 StyleProp::Width => s.size.width = d,
                 StyleProp::Height => s.size.height = d,
-                StyleProp::MinWidth => s.min_size.width = a,
-                StyleProp::MinHeight => s.min_size.height = a,
-                StyleProp::MaxWidth => s.max_size.width = a,
-                StyleProp::MaxHeight => s.max_size.height = a,
+                StyleProp::MinWidth => {
+                    acc.stretch[0] = false;
+                    s.min_size.width = a;
+                }
+                StyleProp::MinHeight => {
+                    acc.stretch[2] = false;
+                    s.min_size.height = a;
+                }
+                StyleProp::MaxWidth => {
+                    acc.stretch[1] = false;
+                    s.max_size.width = a;
+                }
+                StyleProp::MaxHeight => {
+                    acc.stretch[3] = false;
+                    s.max_size.height = a;
+                }
                 StyleProp::PaddingTop => s.padding.top = l,
                 StyleProp::PaddingRight => s.padding.right = l,
                 StyleProp::PaddingBottom => s.padding.bottom = l,
@@ -371,30 +537,48 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
             // `fit-content(<calc-sum>)`: never negative (CSS Sizing 3 §3.2 takes a
             // non-negative `<length-percentage>`); with a percentage a handle Taffy resolves
             // against the containing block, without one a length now.
-            let d = if c.has_percent() {
+            let target = match p {
+                StyleProp::Width => &mut s.size.width,
+                StyleProp::Height => &mut s.size.height,
+                StyleProp::FlexBasis => &mut s.flex_basis,
+                // SHORTCUT: a smallest or largest size is `auto` / `none`, as its other sizing
+                // keywords (see `limit`). No calc handle is created for these.
+                StyleProp::MinWidth => {
+                    acc.stretch[0] = false;
+                    s.min_size.width = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MinHeight => {
+                    acc.stretch[2] = false;
+                    s.min_size.height = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MaxWidth => {
+                    acc.stretch[1] = false;
+                    s.max_size.width = LengthPercentageAuto::auto();
+                    return true;
+                }
+                StyleProp::MaxHeight => {
+                    acc.stretch[3] = false;
+                    s.max_size.height = LengthPercentageAuto::auto();
+                    return true;
+                }
+                _ => return false,
+            };
+            *target = if c.has_percent() {
                 let expr = CalcExpr::Max(vec![CalcExpr::Linear(0.0, 0.0), lens.resolve(c)]);
                 Dimension::fit_content_calc(calcs.add(expr))
             } else {
                 Dimension::fit_content_px(lens.eval(c).max(0.0))
             };
-            match p {
-                StyleProp::Width => s.size.width = d,
-                StyleProp::Height => s.size.height = d,
-                StyleProp::FlexBasis => s.flex_basis = d,
-                // SHORTCUT: a smallest or largest size is `auto` / `none`, as its other sizing
-                // keywords (see `limit`).
-                StyleProp::MinWidth => s.min_size.width = LengthPercentageAuto::auto(),
-                StyleProp::MinHeight => s.min_size.height = LengthPercentageAuto::auto(),
-                StyleProp::MaxWidth => s.max_size.width = LengthPercentageAuto::auto(),
-                StyleProp::MaxHeight => s.max_size.height = LengthPercentageAuto::auto(),
-                _ => return false,
-            }
         }
         Decl::Display(v) => {
             s.display = match v {
                 // An inline-level box is a block container, a flex container or a grid
-                // container inside; what it is outside is `layout_style`'s.
-                schema::Display::Block | schema::Display::Inline | schema::Display::InlineBlock => ts::Display::Block,
+                // container inside; what it is outside is `layout_facts`'s.
+                schema::Display::Block | schema::Display::Inline | schema::Display::InlineBlock => {
+                    ts::Display::Block
+                }
                 schema::Display::FlowRoot => ts::Display::FlowRoot,
                 schema::Display::Flex | schema::Display::InlineFlex => ts::Display::Flex,
                 schema::Display::Grid | schema::Display::InlineGrid => ts::Display::Grid,
@@ -403,21 +587,25 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
                 // node out; a block where it can't be `contents` (the engine's element rules).
                 schema::Display::Contents => ts::Display::Block,
                 _ => return false,
-            }
+            };
+            acc.inline_level = v.is_inline_level();
+            acc.contents = *v == schema::Display::Contents;
+            acc.hidden = *v == schema::Display::None;
         }
         Decl::Position(v) => {
             s.position = match v {
                 schema::Position::Static => ts::Position::Static,
                 schema::Position::Relative => ts::Position::Relative,
                 schema::Position::Absolute => ts::Position::Absolute,
-                // In flow, and its insets shift nothing (`layout_style` drops them). Nothing pins
+                // In flow, and its insets shift nothing (`layout_facts` drops them). Nothing pins
                 // it while scrolling yet: the compiler warns (`noeffect::value`).
                 schema::Position::Sticky => ts::Position::Relative,
                 // Out of flow, against the layout root (the viewport) unless an ancestor claims it (Taffy's
                 // `ContainingBlockClaims`).
                 schema::Position::Fixed => ts::Position::Fixed,
                 _ => return false,
-            }
+            };
+            acc.sticky = *v == schema::Position::Sticky;
         }
         Decl::FlexDirection(v) => {
             s.flex_direction = match v {
@@ -466,10 +654,22 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
         Decl::ColumnGap(v) => s.gap.width = lp(*v, lens),
         Decl::Width(v) => s.size.width = dim(*v, lens),
         Decl::Height(v) => s.size.height = dim(*v, lens),
-        Decl::MinWidth(v) => s.min_size.width = limit(*v, lens),
-        Decl::MinHeight(v) => s.min_size.height = limit(*v, lens),
-        Decl::MaxWidth(v) => s.max_size.width = limit(*v, lens),
-        Decl::MaxHeight(v) => s.max_size.height = limit(*v, lens),
+        Decl::MinWidth(v) => {
+            acc.stretch[0] = *v == schema::Dimension::Stretch;
+            s.min_size.width = limit(*v, lens);
+        }
+        Decl::MinHeight(v) => {
+            acc.stretch[2] = *v == schema::Dimension::Stretch;
+            s.min_size.height = limit(*v, lens);
+        }
+        Decl::MaxWidth(v) => {
+            acc.stretch[1] = *v == schema::Dimension::Stretch;
+            s.max_size.width = limit(*v, lens);
+        }
+        Decl::MaxHeight(v) => {
+            acc.stretch[3] = *v == schema::Dimension::Stretch;
+            s.max_size.height = limit(*v, lens);
+        }
         Decl::AspectRatio(v) => s.aspect_ratio = Some(*v),
         Decl::PaddingTop(v) => s.padding.top = lp(*v, lens),
         Decl::PaddingRight(v) => s.padding.right = lp(*v, lens),
@@ -494,8 +694,10 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
             };
             if matches!(decl, Decl::Overflow(_)) {
                 s.overflow.x = o;
+                acc.declared_overflow.x = o;
             } else {
                 s.overflow.y = o;
+                acc.declared_overflow.y = o;
             }
         }
         // Inputs of scroll snapping, read after layout.
@@ -537,7 +739,7 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
         },
         // Taffy has no `order`: the engine gives Taffy the children in order-modified document
         // order ([`crate::order`]).
-        Decl::Order(_) => {}
+        Decl::Order(o) => acc.order = *o,
         Decl::GridAutoFlow(v) => {
             s.grid_auto_flow = match v {
                 schema::GridAutoFlow::Row => ts::GridAutoFlow::Row,
@@ -548,36 +750,126 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
             }
         }
         // Paint order; layout doesn't read it.
-        Decl::ZIndex(_) => {}
+        Decl::ZIndex(z) => acc.z_index = *z,
         // A query container's type and names: the engine reads them (size containment, `cq*`);
         // the Taffy style doesn't take them.
         Decl::ContainerType(_) | Decl::ContainerName(_) => {}
         // A border takes space like a CSS border; its color and the rest are visual.
-        Decl::BorderTopWidth(l) => s.border.top = LengthPercentage::length(len(*l, lens).max(0.0)),
+        Decl::BorderTopWidth(l) => {
+            acc.border_widths[0] = true;
+            s.border.top = LengthPercentage::length(len(*l, lens).max(0.0));
+        }
         Decl::BorderRightWidth(l) => {
+            acc.border_widths[1] = true;
             s.border.right = LengthPercentage::length(len(*l, lens).max(0.0));
         }
         Decl::BorderBottomWidth(l) => {
+            acc.border_widths[2] = true;
             s.border.bottom = LengthPercentage::length(len(*l, lens).max(0.0));
         }
         Decl::BorderLeftWidth(l) => {
+            acc.border_widths[3] = true;
             s.border.left = LengthPercentage::length(len(*l, lens).max(0.0));
         }
-        // A side whose style is `none` or `hidden` has no width: `layout_style` reads the last
+        // A side whose style is `none` or `hidden` has no width: `layout_facts` reads the last
         // style of each side.
-        Decl::BorderTopStyle(_)
-        | Decl::BorderRightStyle(_)
-        | Decl::BorderBottomStyle(_)
-        | Decl::BorderLeftStyle(_) => {}
+        Decl::BorderTopStyle(k) => acc.border_styles[0] = Some(*k),
+        Decl::BorderRightStyle(k) => acc.border_styles[1] = Some(*k),
+        Decl::BorderBottomStyle(k) => acc.border_styles[2] = Some(*k),
+        Decl::BorderLeftStyle(k) => acc.border_styles[3] = Some(*k),
+        // Visual properties that also establish an out-of-flow containing block: not applied to
+        // Taffy style (`false`), tracked in `acc`.
+        Decl::Transform(list) => {
+            acc.set_oof(0, !list.is_empty());
+            return false;
+        }
+        Decl::Transforms(StyleProp::Transform, list) => {
+            acc.set_oof(0, !list.is_empty());
+            return false;
+        }
+        Decl::Transforms(StyleProp::Translate, list) => {
+            acc.set_oof(1, !list.is_empty());
+            return false;
+        }
+        Decl::Transforms(StyleProp::Rotate, list) => {
+            acc.set_oof(2, !list.is_empty());
+            return false;
+        }
+        Decl::Transforms(StyleProp::Scale, list) => {
+            acc.set_oof(3, !list.is_empty());
+            return false;
+        }
+        Decl::Perspective(p) => {
+            acc.set_oof(4, p.is_some());
+            return false;
+        }
+        Decl::Filters(StyleProp::Filter, list) => {
+            acc.set_oof(5, !list.is_empty());
+            return false;
+        }
+        Decl::Filters(StyleProp::BackdropFilter, list) => {
+            acc.set_oof(6, !list.is_empty());
+            return false;
+        }
+        Decl::Wide(p, _) => {
+            acc.record_wide(*p);
+            return false;
+        }
         // `Style` is non-exhaustive, and most of it is visual.
         _ => return false,
     }
     true
 }
 
-/// The Taffy style of a node: `base` (the engine's; see [`css_initial`]) and the node's final
-/// declarations in cascade order, with lengths resolved by `lens`. CSS-wide keywords must have
-/// been resolved by the cascade: one left here is ignored.
+/// Computes the declaration [`Facts`] in one lightweight pass without building a Taffy style.
+pub fn facts(decls: &[Decl]) -> Facts {
+    let mut acc = LayoutAcc::new();
+    for d in decls {
+        if !d.is_known() {
+            continue;
+        }
+        match d {
+            Decl::Display(v) if v.is_known() => {
+                acc.contents = *v == schema::Display::Contents;
+                acc.hidden = *v == schema::Display::None;
+            }
+            Decl::Position(v) if v.is_known() => {
+                acc.sticky = *v == schema::Position::Sticky;
+            }
+            Decl::Order(o) => acc.order = *o,
+            Decl::ZIndex(z) => acc.z_index = *z,
+            Decl::Overflow(v) | Decl::OverflowY(v) => {
+                let o = match v {
+                    schema::Overflow::Visible => ts::Overflow::Visible,
+                    schema::Overflow::Hidden => ts::Overflow::Hidden,
+                    schema::Overflow::Clip => ts::Overflow::Clip,
+                    schema::Overflow::Scroll => ts::Overflow::Scroll,
+                    _ => continue,
+                };
+                if matches!(d, Decl::Overflow(_)) {
+                    acc.declared_overflow.x = o;
+                } else {
+                    acc.declared_overflow.y = o;
+                }
+            }
+            Decl::Transform(list) => acc.set_oof(0, !list.is_empty()),
+            Decl::Transforms(StyleProp::Transform, list) => acc.set_oof(0, !list.is_empty()),
+            Decl::Transforms(StyleProp::Translate, list) => acc.set_oof(1, !list.is_empty()),
+            Decl::Transforms(StyleProp::Rotate, list) => acc.set_oof(2, !list.is_empty()),
+            Decl::Transforms(StyleProp::Scale, list) => acc.set_oof(3, !list.is_empty()),
+            Decl::Perspective(p) => acc.set_oof(4, p.is_some()),
+            Decl::Filters(StyleProp::Filter, list) => acc.set_oof(5, !list.is_empty()),
+            Decl::Filters(StyleProp::BackdropFilter, list) => acc.set_oof(6, !list.is_empty()),
+            Decl::Wide(p, _) => acc.record_wide(*p),
+            _ => {}
+        }
+    }
+    acc.into_facts()
+}
+
+/// The Taffy style and declaration [`Facts`] of a node in one pass: `base` (the engine's; see
+/// [`css_initial`]) and the node's final declarations in cascade order, with lengths resolved by
+/// `lens`. CSS-wide keywords must have been resolved by the cascade: one left here is ignored.
 ///
 /// After the declarations, what CSS computes from several of them:
 /// - `overflow`: with one axis `hidden` or `scroll`, `visible` and `clip` on the other are
@@ -588,10 +880,16 @@ pub fn apply(s: &mut ts::Style, decl: &Decl, lens: &Lens, calcs: &mut Calcs) -> 
 /// - `aspect-ratio`: the preferred size of each axis is clamped by its `min-*`/`max-*` (see
 ///   below).
 /// - `position: sticky`: no insets (the box stays in flow; nothing pins it yet).
-pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Calcs) -> ts::Style {
+pub fn layout_facts(
+    base: ts::Style,
+    decls: &[Decl],
+    lens: &Lens,
+    calcs: &mut Calcs,
+) -> LayoutFacts {
     let mut s = base;
+    let mut acc = LayoutAcc::new();
     for d in decls {
-        apply(&mut s, d, lens, calcs);
+        apply_one(&mut s, &mut acc, d, lens, calcs);
     }
     {
         let scrolls = |o: ts::Overflow| matches!(o, ts::Overflow::Hidden | ts::Overflow::Scroll);
@@ -603,8 +901,7 @@ pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Ca
             }
         }
     }
-    let (styles, widths) = border_decls(decls);
-    let drawn = styles.map(|st| !st.is_none_or(no_border));
+    let drawn = acc.border_styles.map(|st| !st.is_none_or(no_border));
     for ((side, drawn), declared) in [
         &mut s.border.top,
         &mut s.border.right,
@@ -613,7 +910,7 @@ pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Ca
     ]
     .into_iter()
     .zip(drawn)
-    .zip(widths)
+    .zip(acc.border_widths)
     {
         if !drawn {
             *side = LengthPercentage::length(0.0);
@@ -621,7 +918,9 @@ pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Ca
             *side = LengthPercentage::length(MEDIUM);
         }
     }
-    stretch_limits(&mut s, decls, calcs);
+    if acc.stretch.contains(&true) {
+        apply_stretch_limits(&mut s, acc.stretch, calcs);
+    }
     // A ratio transfers the size of an axis after its `min-*` and `max-*` (CSS Sizing 4 §5).
     // Taffy transfers the preferred size before it clamps it, so an item's base size came from
     // `width: 100%` past its `max-width`: the clamp goes into the preferred size, which leaves
@@ -638,17 +937,8 @@ pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Ca
     // flow it is blockified too, and stretches between its insets as a block does.
     // SHORTCUT: there are no line boxes. Two inline-level boxes in a block container stand
     // one under the other, not side by side on a line; put them in a flex row. docs/TAILWIND.md.
-    let inline_level = decls
-        .iter()
-        .rev()
-        .find_map(|d| match d {
-            Decl::Display(v) => Some(v.is_inline_level()),
-            Decl::Wide(StyleProp::Display, _) => Some(false),
-            _ => None,
-        })
-        .unwrap_or(false);
-    s.item_is_table = inline_level && !s.position.is_out_of_flow();
-    if is_sticky(decls) {
+    s.item_is_table = acc.inline_level && !s.position.is_out_of_flow();
+    if acc.sticky {
         s.inset = Rect {
             left: LengthPercentageAuto::auto(),
             right: LengthPercentageAuto::auto(),
@@ -656,35 +946,28 @@ pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Ca
             bottom: LengthPercentageAuto::auto(),
         };
     }
-    s
+    LayoutFacts {
+        style: s,
+        order: acc.order,
+        z_index: acc.z_index,
+        contents: acc.contents,
+        hidden: acc.hidden,
+        contains_oof: acc.oof_bits != 0,
+        sticky: acc.sticky,
+        declared_overflow: acc.declared_overflow,
+    }
+}
+
+/// The Taffy style of a node: thin wrapper over [`layout_facts`].
+pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Calcs) -> ts::Style {
+    layout_facts(base, decls, lens, calcs).style
 }
 
 /// The `overflow` of each axis as the declarations give it, before the computed-value rule
 /// [`layout_style`] applies for the layout (`visible` beside a scrolling axis is `hidden` there):
 /// the last declaration of each axis, `visible` without one.
 pub fn declared_overflow(decls: &[Decl]) -> Point<ts::Overflow> {
-    let mut s = Point {
-        x: ts::Overflow::Visible,
-        y: ts::Overflow::Visible,
-    };
-    for d in decls {
-        let (Decl::Overflow(v) | Decl::OverflowY(v)) = d else {
-            continue;
-        };
-        let o = match v {
-            schema::Overflow::Visible => ts::Overflow::Visible,
-            schema::Overflow::Hidden => ts::Overflow::Hidden,
-            schema::Overflow::Clip => ts::Overflow::Clip,
-            schema::Overflow::Scroll => ts::Overflow::Scroll,
-            _ => continue,
-        };
-        if matches!(d, Decl::Overflow(_)) {
-            s.x = o;
-        } else {
-            s.y = o;
-        }
-    }
-    s
+    facts(decls).declared_overflow
 }
 
 /// Whether the user can't scroll each axis (x, y) of a scroll container whose declared `overflow`
@@ -711,29 +994,7 @@ pub fn scroll_locks(declared: Point<ts::Overflow>) -> (bool, bool) {
 /// containing block's size is indefinite. In the block axis a percentage margin or padding is of
 /// the containing block's width, which no expression of its height can say: the bound stays unset
 /// there (SHORTCUT, a rare combination).
-fn stretch_limits(s: &mut ts::Style, decls: &[Decl], calcs: &mut Calcs) {
-    // The declarations that won: the last of each limit.
-    let mut stretch = [false; 4];
-    for d in decls {
-        let (i, v) = match d {
-            Decl::MinWidth(v) => (0, *v == schema::Dimension::Stretch),
-            Decl::MaxWidth(v) => (1, *v == schema::Dimension::Stretch),
-            Decl::MinHeight(v) => (2, *v == schema::Dimension::Stretch),
-            Decl::MaxHeight(v) => (3, *v == schema::Dimension::Stretch),
-            Decl::Calc(p, _) | Decl::FitContentCalc(p, _) => match p {
-                StyleProp::MinWidth => (0, false),
-                StyleProp::MaxWidth => (1, false),
-                StyleProp::MinHeight => (2, false),
-                StyleProp::MaxHeight => (3, false),
-                _ => continue,
-            },
-            _ => continue,
-        };
-        stretch[i] = v;
-    }
-    if !stretch.contains(&true) {
-        return;
-    }
+fn apply_stretch_limits(s: &mut ts::Style, stretch: [bool; 4], calcs: &mut Calcs) {
     use taffy::CompactLength as C;
     let term = |c: C, calcs: &Calcs| -> Option<CalcExpr> {
         match c.tag() {

@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use css_schema::{Component, CssWide, CustomDecl, PropertyRule};
+use css_schema::{Component, CssWide, CustomDecl, Length, PropertyRule};
 
 use crate::subst::{MAX_DEPTH, Subst, reads_light_dark};
 
@@ -37,7 +37,8 @@ impl Vars {
     /// The computed value of `name`; `None` when it has the guaranteed-invalid value. An
     /// unregistered property's value is its tokens with every `var()` substituted (a platform
     /// role, `var(--label)`, stays) and `light-dark()` as written; a registered one with a
-    /// syntax has `light-dark()` picked too.
+    /// syntax has `light-dark()` picked and (when computed with a length resolver, except for
+    /// values containing `env()`) canonicalized to computed units.
     pub fn get(&self, name: &str) -> Option<&[Component]> {
         self.0.get(name).map(|v| &**v)
     }
@@ -55,9 +56,9 @@ impl Vars {
         self.0.is_empty()
     }
 
-    /// Whether both are the same shared map: a node that declares nothing (and has no
-    /// `inherits: false` registration to reset) shares its parent's. For memoizing work that
-    /// depends on the values only.
+    /// Whether both are the same shared map: a node whose declarations and `inherits: false`
+    /// resets leave the map unchanged shares its parent's. For memoizing work that depends on the
+    /// values only.
     pub fn ptr_eq(&self, other: &Vars) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
@@ -65,6 +66,20 @@ impl Vars {
     pub(crate) fn value(&self, name: &str) -> Option<Rc<[Component]>> {
         self.0.get(name).cloned()
     }
+}
+
+/// The custom properties of a node from its parent's and what it declares.
+///
+/// Same as [`compute_with`] without a length resolver (`len = None`): registered properties are
+/// validated against their `syntax` and `light-dark()` is picked, while relative lengths stay
+/// uncanonicalized.
+pub fn compute<D: Borrow<CustomDecl>>(
+    parent: Option<&Vars>,
+    declared: &[D],
+    registered: &[PropertyRule],
+    dark: bool,
+) -> Vars {
+    compute_with(parent, declared, registered, dark, None)
 }
 
 /// The custom properties of a node from its parent's and what it declares.
@@ -79,14 +94,19 @@ impl Vars {
 /// - `dark`: the node's used color scheme. It picks `light-dark()` in the values of registered
 ///   properties with a syntax (their computed value is the picked color); unregistered values
 ///   keep `light-dark()` as tokens, picked where they are used ([`crate::resolve`]).
+/// - `len`: when `Some`, registered properties with a non-universal `syntax` are canonicalized
+///   on the declaring element via `css_compiler::grammar::computed` (lengths → `px`, angles →
+///   `deg`, times → `ms`, colors → RGBA; CSS Properties and Values API 1 §2.4), so children
+///   inherit the computed value rather than raw tokens.
 ///
 /// Values that read other custom properties are resolved here, as CSS computes them on the
 /// element: a name the node declares resolves on the node, another one is the parent's.
-pub fn compute<D: Borrow<CustomDecl>>(
+pub fn compute_with<D: Borrow<CustomDecl>>(
     parent: Option<&Vars>,
     declared: &[D],
     registered: &[PropertyRule],
     dark: bool,
+    len: Option<&dyn Fn(Length) -> f32>,
 ) -> Vars {
     let trivial =
         registered.is_empty() || (parent.is_some() && registered.iter().all(|p| p.inherits));
@@ -105,7 +125,7 @@ pub fn compute<D: Borrow<CustomDecl>>(
         // The resets change nothing (the parent was reset the same way): its map is shared.
         p.clone()
     } else {
-        let mut map = parent.map(|p| (*p.0).clone()).unwrap_or_default();
+        let mut map = parent.map(|p| clone_map(&p.0)).unwrap_or_default();
         for p in registered {
             if parent.is_none() || !p.inherits {
                 match initial_of(p, dark) {
@@ -124,34 +144,113 @@ pub fn compute<D: Borrow<CustomDecl>>(
         let d = d.borrow();
         own.insert(d.name.as_str(), d);
     }
-    let mut r = Resolver {
-        own: &own,
-        parent,
-        base: &base,
-        registered,
-        dark,
-        done: BTreeMap::new(),
-        stack: Vec::new(),
-    };
-    let names: Vec<&str> = own.keys().copied().collect();
-    let mut map = (*base.0).clone();
-    for name in names {
-        match r.value(name) {
-            Some(v) => map.insert(name.to_owned(), v),
-            None => map.remove(name),
+    let delta: Vec<(&str, Option<Rc<[Component]>>)> = {
+        let mut r = Resolver {
+            own: &own,
+            parent,
+            base: &base,
+            registered,
+            dark,
+            len,
+            done: BTreeMap::new(),
+            stack: Vec::new(),
         };
+        for &name in own.keys() {
+            r.value(name);
+        }
+        r.done
+            .into_iter()
+            .filter(|(name, val)| match (base.0.get(*name), val) {
+                (None, None) => false,
+                (Some(a), Some(b)) => !(Rc::ptr_eq(a, b) || a == b),
+                _ => true,
+            })
+            .collect()
+    };
+    if delta.is_empty() {
+        return base;
+    }
+    let mut map = Rc::try_unwrap(base.0).unwrap_or_else(|rc| clone_map(&rc));
+    for (name, val) in delta {
+        match val {
+            Some(v) => {
+                if let Some(slot) = map.get_mut(name) {
+                    *slot = v;
+                } else {
+                    map.insert(name.to_owned(), v);
+                }
+            }
+            None => {
+                map.remove(name);
+            }
+        }
     }
     Vars(Rc::new(map))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static MAP_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn clone_map(map: &BTreeMap<String, Rc<[Component]>>) -> BTreeMap<String, Rc<[Component]>> {
+    #[cfg(test)]
+    MAP_CLONES.with(|c| c.set(c.get() + 1));
+    map.clone()
+}
+
+#[cfg(test)]
+pub(crate) fn take_map_clones() -> usize {
+    MAP_CLONES.with(|c| c.replace(0))
 }
 
 /// Whether `vars` has a registered property at its initial value (absent when it has none).
 pub(crate) fn holds_initial(vars: &Vars, p: &PropertyRule, dark: bool) -> bool {
     let have = vars.get(&p.name);
-    match p.initial.as_deref() {
-        None => have.is_none(),
-        Some(v) if !reads_light_dark(v) => have == Some(v),
-        Some(_) => have == initial_of(p, dark).as_deref(),
+    let Some(init) = p.initial.as_deref() else {
+        return have.is_none();
+    };
+    let init_rc;
+    let init = if reads_light_dark(init) {
+        init_rc = initial_of(p, dark);
+        match init_rc.as_deref() {
+            Some(v) => v,
+            None => return have.is_none(),
+        }
+    } else {
+        init
+    };
+    if have == Some(init) {
+        return true;
     }
+    if !p.syntax.is_empty()
+        && let Some(have) = have
+    {
+        // Registered `initial-value` is computationally independent (no relative units); compare
+        // canonicalized computed forms when `have` is already in absolute units. Relative units
+        // map to NaN so an uncanonicalized `2em` never falsely equals `2px`.
+        let px = |l: Length| match l.unit {
+            css_schema::LengthUnit::Px => l.value,
+            _ => f32::NAN,
+        };
+        if let (Some(a), Some(b)) = (
+            css_compiler::grammar::computed(&p.syntax, have, &px),
+            css_compiler::grammar::computed(&p.syntax, init, &px),
+        ) {
+            return a == b;
+        }
+    }
+    false
+}
+
+/// Whether `cs` contains a CSS `env(...)` call (at top level or nested inside a function).
+fn reads_env(cs: &[Component]) -> bool {
+    cs.iter().any(|c| match c {
+        Component::Function(name, args) => {
+            name.eq_ignore_ascii_case("env") || args.iter().any(|a| reads_env(a))
+        }
+        _ => false,
+    })
 }
 
 /// A registered property's initial value, its `light-dark()` picked.
@@ -174,6 +273,7 @@ struct Resolver<'d, 'v> {
     base: &'v Vars,
     registered: &'v [PropertyRule],
     dark: bool,
+    len: Option<&'v dyn Fn(Length) -> f32>,
     /// Names resolved so far; `None` is the guaranteed-invalid value.
     done: BTreeMap<&'d str, Option<Rc<[Component]>>>,
     /// The names being resolved, outermost first.
@@ -269,11 +369,19 @@ impl<'d> Resolver<'d, '_> {
             return v.clone();
         }
         let mut v = out.map(Rc::from);
-        if let Some(r) = &reg
-            && v.as_ref()
+        if let Some(r) = &reg {
+            if v.as_ref()
                 .is_none_or(|v| !css_compiler::grammar::fits(&r.syntax, v))
-        {
-            v = self.invalid(name);
+            {
+                v = self.invalid(name);
+            } else if !r.syntax.is_empty()
+                && let Some(len) = self.len
+                && let Some(raw) = v.as_deref()
+                && !reads_env(raw)
+                && let Some(computed) = css_compiler::grammar::computed(&r.syntax, raw, len)
+            {
+                v = Some(Rc::from(computed));
+            }
         }
         self.done.insert(name, v.clone());
         v

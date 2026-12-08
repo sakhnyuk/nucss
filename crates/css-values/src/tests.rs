@@ -593,3 +593,137 @@ fn the_axes_overflow_closes_to_the_user() {
         taffy::geometry::Point { x: O::Hidden, y: O::Scroll }
     );
 }
+
+#[test]
+fn layout_facts_matches_separate_functions_over_corpus() {
+    let corpus: &[&str] = &[
+        "",
+        "display: contents; order: 3; z-index: 5",
+        "display: contents; display: flex; z-index: 5; z-index: auto",
+        "display: none; height: 20px",
+        "display: none; display: inline-flex; position: sticky; top: 10px; left: 5px",
+        "position: sticky; position: relative; top: 10px",
+        "order: 4; order: -2; z-index: auto; z-index: -7",
+        "overflow-x: hidden; overflow-y: visible",
+        "overflow: scroll clip; border: 2px solid; border-left-style: none",
+        "border-style: dashed; border-top-width: 6px; min-width: stretch; max-width: 120px",
+        "min-width: stretch; min-width: calc(50% - 10px); aspect-ratio: 2; width: 100%",
+        "transform: translateX(10px)",
+        "transform: translateX(10px); transform: none",
+        "translate: 5px 10px; rotate: 45deg; translate: none",
+        "scale: 1.5; scale: none; perspective: 400px",
+        "perspective: 400px; perspective: none",
+        "filter: blur(2px); backdrop-filter: blur(4px); filter: none",
+        "filter: blur(2px); filter: none; backdrop-filter: none",
+    ];
+    let l = lens();
+    for text in corpus {
+        let decls = css(text);
+        assert_layout_facts_eq(text, &decls, &l);
+    }
+
+    // Explicit `Wide(Display, _)` and `Wide(ZIndex, _)` cases (as left by `css-vars::resolve`).
+    let mut wide_contents = css("display: contents; z-index: 9");
+    wide_contents.push(Decl::Wide(StyleProp::Display, schema::CssWide::Inherit));
+    let lf = layout_facts(css_initial(), &wide_contents, &l, &mut Calcs::default());
+    assert!(!lf.contents);
+    assert!(!lf.hidden);
+    assert!(!lf.style.item_is_table);
+    assert_eq!(lf.z_index, Some(9));
+    assert_layout_facts_eq("wide_contents", &wide_contents, &l);
+
+    let mut wide_inline = css("display: inline-flex; display: none");
+    wide_inline.push(Decl::Wide(StyleProp::Display, schema::CssWide::Inherit));
+    let lf = layout_facts(css_initial(), &wide_inline, &l, &mut Calcs::default());
+    assert!(!lf.hidden);
+    assert!(!lf.style.item_is_table);
+    assert_layout_facts_eq("wide_inline", &wide_inline, &l);
+
+    let mut wide_border = css("border: 4px solid");
+    wide_border.push(Decl::Wide(StyleProp::BorderTopWidth, schema::CssWide::Initial));
+    wide_border.push(Decl::Wide(StyleProp::BorderLeftStyle, schema::CssWide::Initial));
+    let lf = layout_facts(css_initial(), &wide_border, &l, &mut Calcs::default());
+    assert_eq!(lf.style.border.top, LengthPercentage::length(MEDIUM));
+    assert_eq!(lf.style.border.left, LengthPercentage::length(0.0));
+    assert_eq!(lf.style.border.right, LengthPercentage::length(4.0));
+    assert_layout_facts_eq("wide_border", &wide_border, &l);
+
+    fn assert_layout_facts_eq(label: &str, decls: &[Decl], l: &Lens) {
+        let mut calcs_a = Calcs::default();
+        let mut calcs_b = Calcs::default();
+        let lf = layout_facts(css_initial(), decls, l, &mut calcs_a);
+        let style = layout_style(css_initial(), decls, l, &mut calcs_b);
+        let f = facts(decls);
+        assert_eq!(lf.style, style, "{label}: style");
+        assert_eq!(lf.order, order(decls), "{label}: order");
+        assert_eq!(lf.z_index, z_index(decls), "{label}: z_index");
+        assert_eq!(lf.contents, is_contents(decls), "{label}: contents");
+        assert_eq!(lf.hidden, is_hidden(decls), "{label}: hidden");
+        assert_eq!(
+            lf.contains_oof,
+            contains_out_of_flow(decls),
+            "{label}: contains_oof"
+        );
+        assert_eq!(lf.sticky, is_sticky(decls), "{label}: sticky");
+        assert_eq!(
+            lf.declared_overflow,
+            declared_overflow(decls),
+            "{label}: declared_overflow"
+        );
+        assert_eq!(lf.into_parts().1, f, "{label}: facts");
+    }
+}
+
+#[test]
+fn non_finite_calc_respects_property_range_clamp() {
+    use schema::Calc as C;
+    let l = lens();
+    let calcs = &mut Calcs::default();
+    let decls = [
+        Decl::Calc(StyleProp::Width, C::px(1e38).scale(10.0)),
+        Decl::Calc(StyleProp::Height, C::px(-1e38).scale(10.0)),
+        Decl::Calc(StyleProp::MarginLeft, C::px(-1e38).scale(10.0)),
+    ];
+    let s = layout_style(css_initial(), &decls, &l, calcs);
+    assert_eq!(s.size.width, Dimension::length(f32::MAX));
+    assert_eq!(s.size.height, Dimension::length(0.0));
+    assert_eq!(s.margin.left, LengthPercentageAuto::length(-f32::MAX));
+}
+
+#[test]
+fn fit_content_calc_on_min_max_makes_no_handle() {
+    use schema::Calc as C;
+    let l = lens();
+    let mut calcs = Calcs::default();
+    let decls = [
+        Decl::FitContentCalc(StyleProp::MinWidth, C::Percent(50.0)),
+        Decl::FitContentCalc(StyleProp::MaxHeight, C::Percent(25.0)),
+    ];
+    let s = layout_style(css_initial(), &decls, &l, &mut calcs);
+    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(calcs.live(), 0);
+    assert!(calcs.take_pending().is_empty());
+
+    // Also via compiled CSS `fit-content(calc(...))` on `min-*` / `max-*`.
+    let compiled = css("min-width: fit-content(calc(50% - 4px)); max-height: fit-content(calc(25% + 2px))");
+    let s = layout_style(css_initial(), &compiled, &l, &mut calcs);
+    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(calcs.live(), 0);
+    assert!(calcs.take_pending().is_empty());
+
+    // `width: fit-content(calc(...))` still adds exactly one handle and lays out.
+    let mut tree = Tree::default();
+    let a = node(&mut tree, "width: 100px; height: 10px", &[]);
+    let b = node(&mut tree, "width: 100px; height: 10px", &[]);
+    let mut fit_decls = css("display: flex; flex-wrap: wrap");
+    fit_decls.push(Decl::FitContentCalc(StyleProp::Width, C::Percent(50.0)));
+    let fit_style = layout_style(css_initial(), &fit_decls, &l, &mut tree.calcs);
+    assert_eq!(tree.calcs.live(), 1);
+    let fit = tree.add(fit_style, &[a, b]);
+    let root = node(&mut tree, "width: 300px", &[fit]);
+    tree.compute(root, 390.0, 844.0);
+    // min-content = 100, max-content = 200, limit = 50% of 300 = 150.
+    assert_eq!(tree.frame(fit).2, 150.0);
+}

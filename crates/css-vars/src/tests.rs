@@ -737,3 +737,265 @@ fn style_queries() {
     // A property without a value matches no value.
     assert!(!q("--none", Some(vec![ident("dense")])));
 }
+
+#[test]
+fn compute_clones_map_at_most_once() {
+    use crate::vars::take_map_clones;
+
+    let regs = [
+        reg("--gap", SyntaxType::Length, false, vec![px(4.0)]),
+        reg("--tint", SyntaxType::Color, true, vec![hash("ff0000")]),
+    ];
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    let mid = compute(
+        Some(&root),
+        &[
+            decl("--gap", vec![px(10.0)]),
+            decl("--tint", vec![hash("00ff00")]),
+            decl("--keep", vec![px(1.0)]),
+        ],
+        &regs,
+        false,
+    );
+
+    // Non-trivial reset (`--gap` differs from initial on `mid`) + own declarations:
+    // at most one map clone is needed across the reset and own declarations.
+    let _ = take_map_clones();
+    let child = compute(
+        Some(&mid),
+        &[
+            decl("--gap", vec![px(20.0)]),
+            decl("--extra", vec![px(2.0)]),
+            decl("--keep", vec![ident("initial")]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(take_map_clones(), 1);
+    assert_eq!(get(&child, "--gap"), Some(vec![px(20.0)]));
+    assert_eq!(get(&child, "--tint"), Some(vec![hash("00ff00")]));
+    assert_eq!(get(&child, "--extra"), Some(vec![px(2.0)]));
+    assert_eq!(get(&child, "--keep"), None);
+    // Parent map is unchanged.
+    assert_eq!(get(&mid, "--gap"), Some(vec![px(10.0)]));
+    assert_eq!(get(&mid, "--extra"), None);
+    assert_eq!(get(&mid, "--keep"), Some(vec![px(1.0)]));
+
+    // Own declarations that produce no net change over a shared `base`: 0 clones, shared `Rc`.
+    let _ = take_map_clones();
+    let unchanged = compute(
+        Some(&root),
+        &[
+            decl("--tint", vec![hash("ff0000")]),
+            decl("--gap", vec![ident("red")]), // invalid -> falls back to initial 4px
+            decl("--absent", vec![ident("initial")]),
+        ],
+        &regs,
+        false,
+    );
+    assert_eq!(take_map_clones(), 0);
+    assert!(unchanged.ptr_eq(&root));
+}
+
+#[test]
+fn resolve_matches_naive_retain_on_large_alternating_input() {
+    // Reference implementation matching the original `retain`-based algorithm.
+    fn naive_resolve(decls: &[Style], vars: &Vars, dark: bool) -> (Vec<Style>, Vec<StyleProp>) {
+        let mut out: Vec<Style> = Vec::new();
+        let mut invalid: Vec<StyleProp> = Vec::new();
+        for d in decls {
+            let p = d.prop();
+            invalid.retain(|x| *x != p);
+            match d {
+                Style::Pending { prop, .. } => {
+                    out.retain(|o| o.prop() != *prop);
+                    let single = resolve(std::slice::from_ref(d), vars, dark);
+                    out.extend(single.decls.iter().cloned());
+                    invalid.extend(single.invalid);
+                }
+                Style::Wide(p, k) => {
+                    out.retain(|o| o.prop() != *p);
+                    if matches!(
+                        (k, p.inherits()),
+                        (CssWide::Initial, true) | (CssWide::Inherit, false)
+                    ) {
+                        out.push(d.clone());
+                    }
+                }
+                other => out.push(other.clone()),
+            }
+        }
+        (out, invalid)
+    }
+
+    let vars = compute(
+        None,
+        &[
+            decl("--w", vec![px(12.0)]),
+            decl("--bad", vec![ident("not-a-length")]),
+            decl("--c", vec![hash("112233")]),
+        ],
+        &[],
+        false,
+    );
+    let mut decls = Vec::with_capacity(3000);
+    for i in 0..500u32 {
+        decls.push(width(i as f32));
+        decls.push(Style::Opacity((i % 10) as f32 / 10.0));
+        decls.push(Style::Color(rgba((i % 256) as u8, 0, 0)));
+        match i % 6 {
+            0 => {
+                decls.push(pending(StyleProp::Width, "width", vec![var("--w", None)]));
+                decls.push(pending(StyleProp::Height, "height", vec![var("--bad", None)]));
+            }
+            1 => {
+                decls.push(Style::Wide(StyleProp::Width, CssWide::Inherit));
+                decls.push(Style::Wide(StyleProp::Color, CssWide::Initial));
+                decls.push(Style::Wide(StyleProp::Opacity, CssWide::Unset));
+            }
+            2 => {
+                decls.push(pending(StyleProp::Width, "width", vec![var("--bad", None)]));
+                decls.push(pending(StyleProp::Color, "color", vec![var("--c", None)]));
+            }
+            3 => {
+                decls.push(Style::Height(Dimension::Length(Length::px(i as f32))));
+                decls.push(pending(StyleProp::Opacity, "opacity", vec![var("--bad", None)]));
+            }
+            4 => {
+                decls.push(Style::Wide(StyleProp::Height, CssWide::Initial));
+                decls.push(Style::Wide(StyleProp::Color, CssWide::Inherit));
+                decls.push(pending(StyleProp::PaddingTop, "padding", vec![var("--w", None)]));
+                decls.push(pending(StyleProp::PaddingLeft, "padding", vec![var("--w", None)]));
+            }
+            _ => {
+                decls.push(Style::Wide(StyleProp::Unknown(900), CssWide::Inherit));
+                decls.push(pending(StyleProp::Opacity, "opacity", vec![var("--bad", None)]));
+                decls.push(pending(StyleProp::Height, "height", vec![var("--bad", None)]));
+            }
+        }
+    }
+
+    let got = resolve(&decls, &vars, false);
+    let (expected_decls, expected_invalid) = naive_resolve(&decls, &vars, false);
+    assert_eq!(got.decls.as_ref(), expected_decls.as_slice());
+    assert_eq!(got.invalid, expected_invalid);
+    assert!(!got.invalid.is_empty());
+}
+
+#[test]
+fn build_cache_shares_rc_and_caches_invalid_without_rebuilding() {
+    use std::rc::Rc;
+    use crate::resolve::{build_cached, clear_built_cache, take_build_misses};
+
+    clear_built_cache();
+    let _ = take_build_misses();
+
+    let first = build_cached("padding", vec![px(8.0), px(16.0)]);
+    let second = build_cached("padding", vec![px(8.0), px(16.0)]);
+    assert_eq!(take_build_misses(), 1);
+    assert!(Rc::ptr_eq(first.as_ref().unwrap(), second.as_ref().unwrap()));
+
+    let bad_first = build_cached("width", vec![ident("not-a-width")]);
+    let bad_second = build_cached("width", vec![ident("not-a-width")]);
+    assert!(bad_first.is_none() && bad_second.is_none());
+    assert_eq!(take_build_misses(), 1);
+
+    // Repeating an identical `Pending` across separate `resolve` calls hits the cache too.
+    let vars = compute(
+        None,
+        &[decl("--p", vec![px(8.0), px(16.0)]), decl("--bad", vec![ident("not-a-width")])],
+        &[],
+        false,
+    );
+    let decls = [
+        pending(StyleProp::PaddingTop, "padding", vec![var("--p", None)]),
+        pending(StyleProp::Width, "width", vec![var("--bad", None)]),
+    ];
+    let out = resolve(&decls, &vars, false);
+    assert_eq!(take_build_misses(), 0);
+    assert_eq!(out.invalid, [StyleProp::Width]);
+}
+
+#[test]
+fn registered_properties_compute_on_the_declaring_element() {
+    use crate::{compute_with, style_query_holds};
+
+    let regs = [
+        reg("--gap", SyntaxType::Length, true, vec![px(0.0)]),
+        reg("--turn", SyntaxType::Angle, true, vec![Component::Dimension(0.0, "deg".into())]),
+        reg("--dur", SyntaxType::Time, true, vec![Component::Dimension(0.0, "ms".into())]),
+        reg("--tint", SyntaxType::Color, true, vec![ident("red")]),
+    ];
+    let em_at = |em: f32| {
+        move |l: Length| match l.unit {
+            css_schema::LengthUnit::Em => l.value * em,
+            _ => l.value,
+        }
+    };
+    let parent_len = em_at(10.0);
+    let child_len = em_at(20.0);
+
+    let parent = compute_with(
+        None,
+        &[
+            decl("--gap", vec![Component::Dimension(2.0, "em".into())]),
+            decl("--raw", vec![Component::Dimension(2.0, "em".into())]),
+            decl("--turn", vec![Component::Dimension(0.5, "turn".into())]),
+            decl("--dur", vec![Component::Dimension(1.0, "s".into())]),
+            decl("--tint", vec![ident("red")]),
+        ],
+        &regs,
+        false,
+        Some(&parent_len),
+    );
+    // Registered properties are canonicalized on the declaring element; unregistered stay raw.
+    assert_eq!(get(&parent, "--gap"), Some(vec![px(20.0)]));
+    assert_eq!(get(&parent, "--raw"), Some(vec![Component::Dimension(2.0, "em".into())]));
+    assert_eq!(get(&parent, "--turn"), Some(vec![Component::Dimension(180.0, "deg".into())]));
+    assert_eq!(get(&parent, "--dur"), Some(vec![Component::Dimension(1000.0, "ms".into())]));
+    assert_eq!(get(&parent, "--tint"), Some(vec![hash("ff0000ff")]));
+    // Canonicalized `--tint: red` (`#ff0000ff`) is still recognized as holding its initial value.
+    assert!(!style_query_holds(&parent, "--tint", None, &regs, false, &parent_len));
+
+    // A child with a different `em` inherits `--gap` as `20px` (not `2em` → `40px`).
+    let child = compute_with::<CustomDecl>(Some(&parent), &[], &regs, false, Some(&child_len));
+    assert!(child.ptr_eq(&parent));
+    assert_eq!(get(&child, "--gap"), Some(vec![px(20.0)]));
+}
+
+#[test]
+fn registered_length_with_env_is_not_folded_to_zero() {
+    use crate::compute_with;
+
+    let regs = [reg("--top", SyntaxType::Length, true, vec![px(0.0)])];
+    let env_call = Component::Function(
+        "env".into(),
+        vec![vec![ident("safe-area-inset-top")]],
+    );
+    let len = |l: Length| l.value;
+    let computed = compute_with(
+        None,
+        &[decl("--top", vec![env_call.clone()])],
+        &regs,
+        false,
+        Some(&len),
+    );
+    assert_eq!(get(&computed, "--top"), Some(vec![env_call]));
+}
+
+#[test]
+fn raw_relative_length_is_not_confused_with_px_initial() {
+    let regs = [reg("--gap", SyntaxType::Length, false, vec![px(2.0)])];
+    let root = compute::<CustomDecl>(None, &[], &regs, false);
+    // Without a length resolver (`compute`), `--gap: 2em` stays raw and must NOT be treated as
+    // equal to `2px`, so an `inherits: false` child resets it to `2px`.
+    let parent = compute(
+        Some(&root),
+        &[decl("--gap", vec![Component::Dimension(2.0, "em".into())])],
+        &regs,
+        false,
+    );
+    let child = compute::<CustomDecl>(Some(&parent), &[], &regs, false);
+    assert!(!child.ptr_eq(&parent));
+    assert_eq!(get(&child, "--gap"), Some(vec![px(2.0)]));
+}

@@ -55,7 +55,7 @@ mod vars;
 pub use query::style_query_holds;
 pub use resolve::{Resolved, resolve};
 pub use rollback::{Group, USER_AGENT, rollback, rollback_custom};
-pub use vars::{Vars, compute};
+pub use vars::{Vars, compute, compute_with};
 
 #[cfg(test)]
 mod tests;

@@ -2250,7 +2250,6 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         None => parent_dark,
     };
     let vars = css_vars::compute(Some(&parent.vars), customs_slice, registered, dark);
-    scratch.customs = reuse_refs(customs);
     let resolved = css_vars::resolve(&rolled, &vars, dark);
     crate::trace::lap!(t => crate::trace::Phase::Values);
     // `css-vars` leaves two CSS-wide keywords to the caller: `inherit` on a property that
@@ -2285,6 +2284,62 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     };
     let mut lens = Lens::new(rf, &e.units).with_em(em);
     lens.viewport.container = cq;
+    // Registered custom properties with a syntax compute on the declaring element (CSS Properties
+    // and Values API 1 §2.4): once `lens` (the node's own `em` and container units) is known,
+    // canonicalize registered declarations only when the sheet has typed `@property` rules and
+    // this node declares one.
+    // Shortcut: `font-size` is not recomputed in this second pass, so an `em` in `font-size`
+    // reading a registered property stays relative to the parent's font size.
+    let mut vars = vars;
+    let mut resolved = resolved;
+    if !customs_slice.is_empty()
+        && !registered.is_empty()
+        && customs_slice.iter().any(|c| {
+            registered
+                .iter()
+                .any(|r| !r.syntax.is_empty() && r.name == c.name)
+        })
+    {
+        let computed_vars = css_vars::compute_with(
+            Some(&parent.vars),
+            customs_slice,
+            registered,
+            dark,
+            Some(&|l| css_values::len(l, &lens)),
+        );
+        if computed_vars != vars {
+            // Keep pass-1 `font-size` declarations in `resolved.decls` so painted text size and
+            // `motion_metrics` match `em` / `lens` / children when `font-size` itself referenced a
+            // registered property with `em`.
+            let pass1_font: Vec<Decl> = resolved
+                .decls
+                .iter()
+                .filter(|d| d.prop() == css_schema::StyleProp::FontSize)
+                .cloned()
+                .collect();
+            vars = computed_vars;
+            resolved = css_vars::resolve(&rolled, &vars, dark);
+            if !pass1_font.is_empty()
+                || resolved
+                    .decls
+                    .iter()
+                    .any(|d| d.prop() == css_schema::StyleProp::FontSize)
+            {
+                let decls = resolved.decls.to_mut();
+                decls.retain(|d| d.prop() != css_schema::StyleProp::FontSize);
+                decls.extend(pass1_font);
+            }
+            scratch.wide.clear();
+            scratch.plain.clear();
+            for d in resolved.decls.iter() {
+                match d {
+                    Decl::Wide(p, k) => scratch.wide.push((*p, *k)),
+                    _ => scratch.plain.push(d.clone()),
+                }
+            }
+        }
+    }
+    scratch.customs = reuse_refs(customs);
     // `inherit` takes the parent's own computed value: such a style is the node's own.
     let inherits_from_parent = scratch
         .wide
@@ -2300,16 +2355,17 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         .fold(0u64, |m, b| m | (1u64 << b));
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
-    let computed = if applying.is_empty() && !css_box {
+    let (computed, facts) = if applying.is_empty() && !css_box {
         // Nothing of CSS reaches the node: its `layout` prop style stays as it is.
-        None
+        (None, css_values::facts(&scratch.plain))
     } else {
         let base = if css_box {
             css_values::css_initial()
         } else {
             nitro_default()
         };
-        let mut style = css_values::layout_style(base, &scratch.plain, &lens, &mut e.calcs);
+        let (mut style, facts) =
+            css_values::layout_facts(base, &scratch.plain, &lens, &mut e.calcs).into_parts();
         // The parent element: a scroll view's anonymous content is not one.
         let parent_element = node.layout_parent();
         if !parent_element.is_null() {
@@ -2336,12 +2392,12 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             node.css.inline_mask,
             important_fields,
         );
-        Some(style)
+        (Some(style), facts)
     };
     // A scroll view: the axes its `overflow` closes to the user, from the values as declared (the layout style has
     // `visible` beside a scrolling axis as `hidden`, which the user can scroll and `hidden` not).
     let locks = if node.css.element == Some(css_schema::catalog::component::SCROLL) {
-        let mut declared = css_values::declared_overflow(&scratch.plain);
+        let mut declared = facts.declared_overflow;
         if let Some(style) = &computed {
             // `inherit`: the parent's computed value, as the layout has it.
             for (p, k) in &scratch.wide {
@@ -2409,7 +2465,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         })
     });
     crate::trace::lap!(t => crate::trace::Phase::Values);
-    let mut order = css_values::order(&scratch.plain);
+    let mut order = facts.order;
     if scratch
         .wide
         .iter()
@@ -2424,7 +2480,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             unsafe { node::at(p) }.css.order
         };
     }
-    let mut z_index = css_values::z_index(&scratch.plain);
+    let mut z_index = facts.z_index;
     if scratch
         .wide
         .contains(&(css_schema::StyleProp::ZIndex, css_schema::CssWide::Inherit))
@@ -2618,8 +2674,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         paint_input,
         order,
         z_index,
-        contents: css_values::is_contents(&scratch.plain),
-        contains_oof: css_values::contains_out_of_flow(&scratch.plain),
+        contents: facts.contents,
+        contains_oof: facts.contains_oof,
         locks,
         motion,
         keyframes,
