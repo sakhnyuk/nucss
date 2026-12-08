@@ -4,13 +4,18 @@ import { ScrollView as ScrollViewHybrid, ScrollViewContent as ScrollViewContentH
 import { createElement, type ReactNode } from 'react'
 import { className, layout, style, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
+import type { CSSVars } from './inlineVars'
 
 /**
  * A scroll view with a `className`; its children are what scrolls. The props of NitroUI's `ScrollView` are its own:
  * `onScroll`, the indicators, `contentInsetAdjustmentBehavior`, `isNestedScrollingEnabled`, and a `ref` to NitroUI's
  * native scroll view.
  */
-export type ScrollViewProps = WithCssLayout<NitroScrollViewProps> & { className?: string; children?: ReactNode } & AttributeProps
+export type ScrollViewProps = WithCssLayout<Omit<NitroScrollViewProps, 'style'>> & {
+  style?: NonNullable<NitroScrollViewProps['style']> & CSSVars
+  className?: string
+  children?: ReactNode
+} & AttributeProps
 
 declare module 'nitro-ui-renderer' {
   interface ViewDefinitionMap {

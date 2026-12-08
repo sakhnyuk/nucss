@@ -77,6 +77,11 @@ namespace margelo::nitro::css {
       virtual void setPress(double layoutNodePtr, double id) = 0;
       virtual void setRunInline(double layoutNodePtr, double flags, double color, double fontSize, double fontWeight) = 0;
       virtual void setPressListener(const Callback<void(double /* id */, bool /* gone */)>& listener) = 0;
+      virtual bool setCustomProperty(double layoutNodePtr, const std::string& name, const std::optional<std::string>& value) = 0;
+      virtual std::optional<std::variant<std::string, double>> nodeValue(double layoutNodePtr, const std::string& name) = 0;
+      virtual void watchNodeValue(double layoutNodePtr, const std::string& name) = 0;
+      virtual void unwatchNodeValue(double layoutNodePtr, const std::string& name) = 0;
+      virtual void setNodeValuesListener(const Callback<void(double /* layoutNodePtr */, const std::string& /* name */, bool /* gone */)>& listener) = 0;
 
     protected:
       // Hybrid Setup

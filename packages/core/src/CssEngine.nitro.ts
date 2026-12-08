@@ -159,4 +159,29 @@ export declare class CssEngine extends HybridObject {
    * once the element with that id is gone.
    */
   setPressListener(listener: (id: number, gone: boolean) => void): void
+
+  /**
+   * Sets or removes an inline CSS custom property (`--*`, case-sensitive) on a node (including
+   * {@link documentRoot}). `undefined` or `''` removes it. Returns `false` if the name does not start
+   * with `--` or the value fails CSS syntax parsing (leaving any previous value unchanged).
+   */
+  setCustomProperty(layoutNodePtr: number, name: string, value?: string): boolean
+
+  /**
+   * A live node's computed value of a custom property (`--accent`), typed like {@link rootValue},
+   * using the node's own `em`, `color-scheme`, `currentcolor` and container units.
+   */
+  nodeValue(layoutNodePtr: number, name: string): string | number | undefined
+
+  /** Subscribes to changes of the custom property `name` on the node. */
+  watchNodeValue(layoutNodePtr: number, name: string): void
+
+  /** Unsubscribes from changes of `name` on the node. Safe after the node has been destroyed. */
+  unwatchNodeValue(layoutNodePtr: number, name: string): void
+
+  /**
+   * Sets the one function called when a watched node's custom property changes (`gone: false`) or
+   * when a watched node is destroyed (`gone: true`, `name: ''`).
+   */
+  setNodeValuesListener(listener: (layoutNodePtr: number, name: string, gone: boolean) => void): void
 }

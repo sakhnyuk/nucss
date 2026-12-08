@@ -52,6 +52,7 @@ mod rollback;
 mod subst;
 mod vars;
 
+pub use css_compiler::grammar::parse_components;
 pub use query::style_query_holds;
 pub use resolve::{Resolved, resolve};
 pub use rollback::{Group, USER_AGENT, rollback, rollback_custom};

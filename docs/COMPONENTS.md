@@ -72,7 +72,7 @@ More, with the same rules for another package's views: [Views of other packages]
 | NitroUI's prop | On nucss's component |
 |---|---|
 | `layout` | The same fields, and `display` (`'block'`, `'flex'`, `'grid'`, `'none'`). An inline style: field by field it overrides every rule except an `!important` one ([layout](LAYOUT.md)) |
-| `style` | The same fields. An inline style: each field overrides the CSS properties it stands for (below) |
+| `style` | The same fields, plus CSS custom properties (`--*`, string or number; [JS values](JS-VALUES.md#inline-custom-properties-from-js)). An inline style: each field overrides the CSS properties it stands for (below) |
 | `gestureRecognizers` | Unchanged. On a `View` with `disabled` they are detached until it is enabled again |
 | `isUserInteractionEnabled` | Unchanged |
 | `ref` | The native view (per component, below) |
@@ -106,6 +106,9 @@ writes over it at the next restyle. Use the `style` prop, or leave that property
 | `style.androidBoxShadowRenderer` | Not a prop. It chooses between two shadow renderers of NitroUI's view; nucss's draws its shadows itself. TypeScript rejects it, and a development build warns when it is passed |
 | A flex column that fills by its `layout` | `display: block` |
 | `ref`: NitroUI's container view | nucss's view: every method and property of NitroUI's (`getFrame`, `getFrameInWindow`, `animate`, `animateSpring`, `setBackgroundGradient`, `setBoxShadows`, …). `setBoxShadows` takes the shadows only |
+
+`CSSScope` is a thin wrapper over `View` (taking the same props) that provides its layout node to descendant
+`useCSSVariable` calls without requiring a `ref` ([JS values](JS-VALUES.md#usecssvariable-and-cssscope)).
 
 ## `Text`
 
@@ -143,8 +146,8 @@ const title = useRef<NativeView>(null)
 const lines = (title.current as Label).lineCount
 ```
 
-Inside another `Text`, only `className`, the attributes, `onPress`, `color`, `fontSize` and `fontWeight` apply; the
-other props belong to the outer text.
+Inside another `Text`, only `className`, the attributes, `onPress`, `color`, `fontSize`, `fontWeight` and `--*`
+custom properties in `style` apply; the other props belong to the outer text.
 
 ## `ScrollView`
 

@@ -7,12 +7,13 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_void};
 
 use css_motion::wire::Record;
-use css_paint::StyleValue;
+use css_paint::{Runs, StyleValue};
 use css_schema::StyleProp;
 use nucss_engine::Node;
 use nucss_engine::css_ffi::*;
 use nucss_engine::ffi::*;
 use nucss_engine::motion_ffi::*;
+use nucss_engine::runs_ffi::*;
 
 const VIEW: u16 = 1;
 
@@ -219,4 +220,139 @@ fn a_state_held_while_the_stylesheet_is_replaced_stays() {
         [(StyleProp::Opacity, StyleValue::Number(0.3))]
     );
     assert_eq!(unsafe { nuc_node_states(a) } & 1, 1);
+}
+
+#[test]
+fn a_hot_update_adding_active_on_a_text_run_updates_run_touches() {
+    setup(".r { color: #ff0000; }");
+    let root = NLCreate(1.0);
+    let text = NLCreate(1.0);
+    let run = NLCreate(1.0);
+    unsafe {
+        nuc_node_set_element(text, 2); // Text
+        NLSetFrameCallback(text, 1 as *mut c_void, Some(on_frame));
+        nuc_node_set_element(run, 7); // TextRun
+        nuc_node_set_class_name(run, b"r".as_ptr().cast(), 1);
+        NLAppendChild(text, run);
+        NLAppendChild(root, text);
+        let piece = NUCPiece { start: 0, end: 4, run };
+        nuc_text_set_pieces(text, &piece, 1);
+        NLSolve(root, 300.0, 600.0);
+        NLApplyLayout(root);
+    }
+    let initial: Vec<StyleValue> = painted(&take())
+        .into_iter()
+        .filter(|(p, _)| *p == StyleProp::Runs)
+        .map(|(_, v)| v)
+        .collect();
+    assert!(
+        matches!(initial.last(), Some(StyleValue::Runs(r)) if r.flags == 0),
+        "expected no TOUCHES before hot update: {initial:?}"
+    );
+    // Hot update adds `.r:active` without changing the base `.r` style.
+    load(".r { color: #ff0000; } .r:active { color: #0000ff; }");
+    let updated: Vec<StyleValue> = painted(&take())
+        .into_iter()
+        .filter(|(p, _)| *p == StyleProp::Runs)
+        .map(|(_, v)| v)
+        .collect();
+    assert!(
+        matches!(updated.last(), Some(StyleValue::Runs(r)) if r.flags == Runs::TOUCHES),
+        "expected TOUCHES after hot update: {updated:?}"
+    );
+}
+
+thread_local! {
+    static TRACK_ALLOW: Cell<bool> = const { Cell::new(true) };
+    static TRACKED: RefCell<Vec<(usize, usize, u8)>> = const { RefCell::new(Vec::new()) };
+    static NODE_TRACK_ALLOW: Cell<bool> = const { Cell::new(true) };
+    static NODE_TRACKED: RefCell<Vec<(usize, u8)>> = const { RefCell::new(Vec::new()) };
+}
+
+unsafe extern "C" fn track_owner(owner: *mut c_void, node: *mut Node, states: u8) -> bool {
+    if !TRACK_ALLOW.with(Cell::get) {
+        return false;
+    }
+    TRACKED.with(|t| t.borrow_mut().push((owner as usize, node as usize, states)));
+    true
+}
+
+unsafe extern "C" fn track_node(node: *mut Node, states: u8) -> bool {
+    if !NODE_TRACK_ALLOW.with(Cell::get) {
+        return false;
+    }
+    NODE_TRACKED.with(|t| t.borrow_mut().push((node as usize, states)));
+    true
+}
+
+#[test]
+fn a_hot_update_adding_active_or_hover_tracks_mounted_views_once() {
+    TRACKED.with(|t| t.borrow_mut().clear());
+    TRACK_ALLOW.with(|a| a.set(false));
+    nuc_set_state_tracker(Some(track_owner));
+    setup(".a { opacity: 1; }");
+    let (_root, a) = one("a");
+    assert!(TRACKED.with(|t| t.borrow().is_empty()));
+
+    // Hot update adds :active while host view is unavailable -> held until deliver_held.
+    load(".a { opacity: 1; } .a:active { opacity: 0.5; }");
+    assert!(TRACKED.with(|t| t.borrow().is_empty()));
+
+    // Once host view is available, deliver_held attaches observers once.
+    TRACK_ALLOW.with(|a| a.set(true));
+    nuc_deliver_held();
+    assert_eq!(
+        TRACKED.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        vec![(1, a as usize, 1)]
+    );
+
+    // Subsequent hot update adding :hover must not track the same view again.
+    load(".a { opacity: 1; } .a:active { opacity: 0.3; } .a:hover { opacity: 0.8; }");
+    assert!(TRACKED.with(|t| t.borrow().is_empty()));
+
+    // A new view whose initial `nuc_node_states` already returned PRESSED|HOVER is marked tracked
+    // immediately so the engine does not make a redundant host state-tracker call during solve.
+    let root2 = NLCreate(1.0);
+    let b = NLCreate(1.0);
+    unsafe {
+        NLSetFrameCallback(b, 2 as *mut c_void, Some(on_frame));
+        nuc_node_set_element(b, 1);
+        nuc_node_set_class_name(b, b"a".as_ptr().cast(), 1);
+        assert_eq!(nuc_node_states(b) & 1, 1);
+        NLAppendChild(root2, b);
+        NLSolve(root2, 200.0, 200.0);
+        NLApplyLayout(root2);
+    }
+    assert!(TRACKED.with(|t| t.borrow().is_empty()));
+    unsafe {
+        NLDestroy(b);
+        NLDestroy(root2);
+    }
+    nuc_set_state_tracker(None);
+}
+
+#[test]
+fn a_node_state_tracker_retries_held_nodes_on_deliver_held() {
+    NODE_TRACKED.with(|t| t.borrow_mut().clear());
+    NODE_TRACK_ALLOW.with(|a| a.set(false));
+    nuc_set_node_state_tracker(Some(track_node));
+    setup(".a { opacity: 1; }");
+    let (_root, a) = one("a");
+
+    // Hot update adds :active while the host view isn't registered yet.
+    load(".a { opacity: 1; } .a:active { opacity: 0.5; }");
+    assert!(NODE_TRACKED.with(|t| t.borrow().is_empty()));
+
+    // Once the view attaches, nuc_deliver_held delivers the queued tracking request once.
+    NODE_TRACK_ALLOW.with(|a| a.set(true));
+    nuc_deliver_held();
+    assert_eq!(
+        NODE_TRACKED.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        vec![(a as usize, 1)]
+    );
+
+    // Repeating deliver_held is a no-op because STATE_TRACKED is now set.
+    nuc_deliver_held();
+    assert!(NODE_TRACKED.with(|t| t.borrow().is_empty()));
+    nuc_set_node_state_tracker(None);
 }

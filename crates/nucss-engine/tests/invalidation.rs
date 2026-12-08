@@ -109,6 +109,20 @@ fn stylesheet(r: &mut Rng) -> String {
             i + 1
         ));
     }
+    if r.chance(50) {
+        css.push_str(&format!(
+            "{} {{ {}: var(--v, 3px); }}\n",
+            selector(r),
+            r.pick(PROPS)
+        ));
+    }
+    if r.chance(40) {
+        css.push_str(&format!(
+            "@container style(--v: 11px) {{ {} {{ {}: 17px; }} }}\n",
+            selector(r),
+            r.pick(PROPS)
+        ));
+    }
     css
 }
 
@@ -119,6 +133,7 @@ struct M {
     states: u8,
     flags: u8,
     attrs: Vec<(&'static str, &'static str)>,
+    vars: Vec<(&'static str, &'static str)>,
     children: Vec<M>,
 }
 
@@ -129,6 +144,7 @@ fn tree(r: &mut Rng, depth: u32) -> M {
         states: 0,
         flags: 0,
         attrs: Vec::new(),
+        vars: Vec::new(),
         children: (0..n).map(|_| tree(r, depth + 1)).collect(),
     }
 }
@@ -182,6 +198,15 @@ fn set_attr(n: *mut Node, name: &str, value: Option<&str>) {
     }
 }
 
+fn set_var(n: *mut Node, name: &str, value: Option<&str>) {
+    unsafe {
+        match value {
+            Some(v) => nuc_node_set_var(n, name.as_ptr().cast(), name.len(), v.as_ptr().cast(), v.len()),
+            None => nuc_node_set_var(n, name.as_ptr().cast(), name.len(), std::ptr::null(), 0),
+        };
+    }
+}
+
 fn set_states(e: &E, m: &M) {
     if m.states != 0 {
         unsafe { nuc_node_set_states(e.node, m.states) };
@@ -191,6 +216,9 @@ fn set_states(e: &E, m: &M) {
     }
     for (k, v) in &m.attrs {
         set_attr(e.node, k, Some(v));
+    }
+    for (k, v) in &m.vars {
+        set_var(e.node, k, Some(v));
     }
     for (ce, cm) in e.children.iter().zip(&m.children) {
         set_states(ce, cm);
@@ -241,7 +269,18 @@ fn change(r: &mut Rng, m: &mut M, e: &mut E) -> String {
     let mut all = Vec::new();
     paths(m, &mut Vec::new(), &mut all);
     let p = r.pick(&all).clone();
-    match r.below(6) {
+    match r.below(7) {
+        6 => {
+            let name = *r.pick(&["--v", "--other"]);
+            let value = *r.pick(&[None, Some("7px"), Some("11px"), Some("19px")]);
+            let node = at_mut(m, &p);
+            node.vars.retain(|(k, _)| *k != name);
+            if let Some(v) = value {
+                node.vars.push((name, v));
+            }
+            set_var(at_e(e, &p).node, name, value);
+            format!("var {p:?} {name} = {value:?}")
+        }
         4 => {
             let flags = *r.pick(&[0u8, 1, 3, 2, 8]);
             at_mut(m, &p).flags = flags;
@@ -279,6 +318,7 @@ fn change(r: &mut Rng, m: &mut M, e: &mut E) -> String {
                 states: 0,
                 flags: 0,
                 attrs: Vec::new(),
+                vars: Vec::new(),
                 children: Vec::new(),
             };
             let parent = at_mut(m, &p);

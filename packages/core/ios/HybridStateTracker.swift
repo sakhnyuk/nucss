@@ -14,6 +14,12 @@ private func nuc_set_window(
   _ width: Float, _ height: Float, _ textScale: Float,
   _ top: Float, _ right: Float, _ bottom: Float, _ left: Float)
 
+/// The engine's `nuc_set_state_tracker` (nucss_engine.h): attaches `:active` / `:hover` observers
+/// to already-mounted views when a hot stylesheet update adds rules for them.
+@_silgen_name("nuc_set_state_tracker")
+private func nuc_set_state_tracker(
+  _ track: @convention(c) (UnsafeMutableRawPointer?, OpaquePointer?, UInt8) -> Bool)
+
 private let pressedBit: UInt8 = 1
 private let focusedBit: UInt8 = 2
 private let hoverBit: UInt8 = 16
@@ -25,6 +31,7 @@ private func node(of view: any HybridViewSpec) -> OpaquePointer? {
 }
 
 final class HybridStateTracker: HybridStateTrackerSpec {
+  private static var trackerRegistered = false
   private var focusObservers: [FocusObserver] = []
 
   override init() throws {
@@ -32,6 +39,14 @@ final class HybridStateTracker: HybridStateTrackerSpec {
     PaintBridge.register()
     MotionBridge.register()
     ValuesBridge.register()
+    if !Self.trackerRegistered {
+      Self.trackerRegistered = true
+      nuc_set_state_tracker { owner, target, _ in
+        guard let host = PaintBridge.host(of: owner) else { return false }
+        HybridStateTracker.attachObservers(to: host.view, node: target)
+        return true
+      }
+    }
   }
 
   func trackMinContent(view: any HybridViewSpec) throws {
@@ -39,13 +54,15 @@ final class HybridStateTracker: HybridStateTrackerSpec {
     TextMinContent.track(label, node: node(of: view))
   }
 
-  func track(view: any HybridViewSpec) throws {
-    guard let host = view as? any NitroUIRenderer.View else { return }
-    let uiView: UIView = host.view
+  private static func attachObservers(to uiView: UIView, node target: OpaquePointer?) {
     if uiView.gestureRecognizers?.contains(where: { $0 is PressObserver }) == true { return }
-    let target = node(of: view)
     uiView.addGestureRecognizer(PressObserver(node: target))
     uiView.addGestureRecognizer(HoverObserver(node: target))
+  }
+
+  func track(view: any HybridViewSpec) throws {
+    guard let host = view as? any NitroUIRenderer.View else { return }
+    Self.attachObservers(to: host.view, node: node(of: view))
   }
 
   func observeWindow(view: any HybridViewSpec) throws {

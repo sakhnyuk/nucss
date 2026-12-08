@@ -87,6 +87,10 @@ pub(crate) struct Engine {
     reads: Reads,
     /// The native painter (`nuc_set_painter`).
     pub(crate) painter: Option<Painter>,
+    /// The host's state-tracker hook (`nuc_set_state_tracker` / `nuc_set_node_state_tracker`).
+    state_tracker: Option<StateTracker>,
+    /// Nodes waiting for native `:active` / `:hover` observers to be attached.
+    track_queue: Vec<*mut Node>,
     /// Nodes with paint changes queued by the restyle pass.
     paint_queue: Vec<*mut Node>,
     /// Parents whose views' order (`crate::stacking`) is computed again after the restyle pass.
@@ -118,6 +122,11 @@ pub(crate) struct Engine {
     rem: f32,
     /// The texts with styled runs (`crate::runs`).
     pub(crate) runs: crate::runs::Texts,
+    /// Inline CSS custom properties set from JS (`nuc_node_set_var`), keyed by node address;
+    /// only looked up when `CssNode::INLINE_VARS` is set.
+    inline_vars: HashMap<usize, Vec<CustomDecl>, FxBuild>,
+    /// Per-node custom property watchers (`nuc_node_watch_value`).
+    pub(crate) watchers: crate::values::NodeWatchers,
 }
 
 impl Engine {
@@ -153,6 +162,8 @@ impl Engine {
             roots: Vec::new(),
             reads: Reads::default(),
             painter: None,
+            state_tracker: None,
+            track_queue: Vec::new(),
             paint_queue: Vec::new(),
             stack_dirty: Vec::new(),
             hit_dirty: Vec::new(),
@@ -165,6 +176,8 @@ impl Engine {
             doc_root: None,
             rem: 0.0,
             runs: crate::runs::Texts::default(),
+            inline_vars: HashMap::default(),
+            watchers: crate::values::NodeWatchers::default(),
         }
     }
 
@@ -270,6 +283,39 @@ pub(crate) fn painter() -> Option<Painter> {
     ENGINE.with(|e| e.borrow().painter)
 }
 
+/// The host's state-tracker hook: attaches native `:active` / `:hover` observers to a view whose
+/// node matches state rules (including after a hot stylesheet update).
+#[derive(Clone, Copy)]
+pub(crate) enum StateTracker {
+    /// Addressed by the node's frame owner (iOS); returns `false` when the host view is not
+    /// available yet, keeping the node queued until `nuc_deliver_held` or the next solve.
+    Owner(unsafe extern "C" fn(*mut std::ffi::c_void, *mut Node, u8) -> bool),
+    /// Addressed by the node (Android); returns `false` when the view is not registered yet,
+    /// keeping the node queued until `nuc_deliver_held` or the next solve.
+    Node(unsafe extern "C" fn(*mut Node, u8) -> bool),
+}
+
+pub(crate) fn set_state_tracker(tracker: Option<StateTracker>) {
+    crate::ffi::drain_destroys();
+    let cleared = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.state_tracker = tracker;
+        if tracker.is_none() {
+            std::mem::take(&mut e.track_queue)
+        } else {
+            Vec::new()
+        }
+    });
+    for n in cleared {
+        // SAFETY: every node in `track_queue` is live after `drain_destroys()`.
+        unsafe { node::at(n) }.css.set(node::CssNode::TRACK_QUEUED, false);
+    }
+}
+
+fn state_tracker() -> Option<StateTracker> {
+    ENGINE.with(|e| e.borrow().state_tracker)
+}
+
 thread_local! {
     pub(crate) static ENGINE: RefCell<Engine> = RefCell::new(Engine::new());
     /// The document root (`Engine::doc_root`), for matching without a borrow of the engine: the
@@ -369,6 +415,109 @@ pub(crate) fn is_document_root(n: *mut Node) -> bool {
     DOC.with(std::cell::Cell::get) == n
 }
 
+/// Sets or removes an inline CSS custom property (`--*`, case-sensitive) on node `n` (including
+/// the document root). `None` or `Some("")` removes it; whitespace-only `" "` is a valid empty
+/// token list. Returns `false` if `name` does not start with `--` or `value` fails CSS syntax
+/// parsing (leaving any previous value unchanged).
+///
+/// # Safety
+///
+/// `n` is a live node on this thread, outside a layout.
+pub(crate) unsafe fn set_inline_var(n: *mut Node, name: &str, value: Option<&str>) -> bool {
+    if !name.starts_with("--") {
+        return false;
+    }
+    if crate::ffi::drain_destroys().contains(&(n as usize)) {
+        return false;
+    }
+    ensure_sheet();
+    let changed = match value {
+        None | Some("") => {
+            // SAFETY: the caller's contract.
+            let node = unsafe { node::at(n) };
+            if !node.css.has_inline_vars() {
+                return true;
+            }
+            ENGINE.with(|e| {
+                let mut e = e.borrow_mut();
+                let key = n as usize;
+                let Some(list) = e.inline_vars.get_mut(&key) else {
+                    return false;
+                };
+                let before = list.len();
+                list.retain(|d| d.name != name);
+                if list.len() == before {
+                    return false;
+                }
+                if list.is_empty() {
+                    e.inline_vars.remove(&key);
+                    node.css.set(node::CssNode::INLINE_VARS, false);
+                }
+                true
+            })
+        }
+        Some(text) => {
+            let Ok(components) = css_vars::parse_components(text) else {
+                return false;
+            };
+            // SAFETY: the caller's contract.
+            let node = unsafe { node::at(n) };
+            ENGINE.with(|e| {
+                let mut e = e.borrow_mut();
+                let list = e.inline_vars.entry(n as usize).or_default();
+                if let Some(existing) = list.iter_mut().find(|d| d.name == name) {
+                    if existing.value == components {
+                        return false;
+                    }
+                    existing.value = components;
+                } else {
+                    list.push(CustomDecl {
+                        name: name.to_owned(),
+                        value: components,
+                    });
+                }
+                node.css.set(node::CssNode::INLINE_VARS, true);
+                true
+            })
+        }
+    };
+    if changed {
+        // SAFETY: the caller's contract.
+        unsafe {
+            if is_document_root(n) {
+                document_vars_changed(n);
+            } else {
+                mark(n, false);
+            }
+        }
+    }
+    true
+}
+
+/// An inline custom property on the document root changed: no selector matches differently, so
+/// `MatchCache` and `generation` stay intact. Marking the document root (and solved roots for
+/// multi-root apps) lets `doc_root`'s new `style_id` cascade with cached selector matches.
+///
+/// # Safety
+///
+/// `doc` is the live document root on the UI thread, outside a layout.
+unsafe fn document_vars_changed(doc: *mut Node) {
+    // SAFETY: `doc` is the engine's live document root.
+    unsafe { node::at(doc) }.css.restyle = true;
+    // Mark every solved root so multi-root apps restyle every tree after `doc` settles on the
+    // first root's pass, without clearing `MatchCache` or bumping `generation`.
+    let roots = ENGINE.with(|e| e.borrow().roots.clone());
+    for (r, _, _) in roots {
+        // SAFETY: `set_inline_var` drained destroys, so every entry in `e.roots` is live.
+        let node = unsafe { node::at(r as *mut Node) };
+        node.css.restyle = true;
+        node.css.subtree = true;
+    }
+    // SAFETY: the caller's contract.
+    unsafe { relayout() };
+    crate::values::changed();
+}
+
 /// The document root's classes or attributes changed: every tree is styled and laid out again
 /// (as for a new stylesheet: a theme class on the root reaches anything), and JS's values may
 /// have changed.
@@ -401,6 +550,7 @@ fn install(sheet: Sheet) {
         e.reads_env = false;
         e.bits.clear();
         e.refresh_bits();
+        e.runs.sheet_changed();
         e.generation += 1;
     });
 }
@@ -578,6 +728,12 @@ pub(crate) fn solved(root: *mut Node, width: f32, height: f32) {
     });
 }
 
+/// Whether `n` is a solved tree root currently known to the engine.
+pub(crate) fn is_root(n: *mut Node) -> bool {
+    let key = n as usize;
+    ENGINE.with(|e| e.borrow().roots.iter().any(|(r, _, _)| *r == key))
+}
+
 /// Lays out again every root solved so far that is still a root, in the viewport it was last
 /// solved in, and delivers the frames: what changes of the stylesheet or the environment need,
 /// which NitroUI's renderer does not know of (its `requestLayout` is internal to it).
@@ -678,7 +834,7 @@ pub(crate) fn viewport_hint(root: *mut Node, width: f32, height: f32) {
 /// The sizes of the engine's registries of nodes on this thread — roots, size-query containers,
 /// paint and text queues, sibling indexes, motion's holding and animating lists — for tests that
 /// check none keeps a node that is gone.
-pub(crate) fn registry_sizes() -> [usize; 7] {
+pub(crate) fn registry_sizes() -> [usize; 11] {
     ENGINE.with(|e| {
         let e = e.borrow();
         [
@@ -689,6 +845,10 @@ pub(crate) fn registry_sizes() -> [usize; 7] {
             e.siblings.len(),
             e.motion.holding_len(),
             e.motion.animating.len(),
+            e.track_queue.len(),
+            e.inline_vars.len(),
+            e.watchers.watched_nodes(),
+            e.watchers.dirty_len(),
         ]
     })
 }
@@ -696,7 +856,11 @@ pub(crate) fn registry_sizes() -> [usize; 7] {
 pub(crate) unsafe fn forget(n: *mut Node) {
     // What the engine keeps for a text with runs or for a run: only such a node has any (read before its flags go).
     // SAFETY: the caller's contract.
-    let runs = unsafe { node::at(n) }.css.bits & (node::CssNode::RUN | node::CssNode::RUNS) != 0;
+    let bits = unsafe { node::at(n) }.css.bits;
+    let runs = bits & (node::CssNode::RUN | node::CssNode::RUNS) != 0;
+    let has_inline_vars = bits & node::CssNode::INLINE_VARS != 0;
+    let watched = bits & node::CssNode::WATCHED_VARS != 0;
+    let track_queued = bits & node::CssNode::TRACK_QUEUED != 0;
     // SAFETY: the caller's contract.
     unsafe { node::at(n) }.css.forget_flags();
     // SAFETY: the caller's contract.
@@ -713,6 +877,15 @@ pub(crate) unsafe fn forget(n: *mut Node) {
         e.containers.retain(|c| *c != n);
         e.paint_queue.retain(|q| *q != n);
         e.text_queue.retain(|q| *q != n);
+        if track_queued {
+            e.track_queue.retain(|q| *q != n);
+        }
+        if has_inline_vars {
+            e.inline_vars.remove(&(n as usize));
+        }
+        if watched {
+            e.watchers.forget(n);
+        }
         // Nearly always empty: a destroyed node pays nothing for them.
         if !e.stack_dirty.is_empty() {
             e.stack_dirty.retain(|q| *q != n);
@@ -1420,8 +1593,16 @@ impl Reads {
 /// `n` is live, on this thread.
 pub(crate) unsafe fn node_states(n: *mut Node) -> u16 {
     // SAFETY: the caller's contract.
-    let css = &unsafe { node::at(n) }.css;
-    ENGINE.with(|e| node_states_in(&mut e.borrow_mut(), css))
+    let node = unsafe { node::at(n) };
+    let states = ENGINE.with(|e| node_states_in(&mut e.borrow_mut(), &node.css));
+    // JS attaches native `:active` / `:hover` observers immediately when this mask has those bits
+    // on a `View` (`BOX`), so mark the node tracked to avoid queueing a duplicate host call.
+    if node.css.element == Some(css_schema::catalog::component::BOX)
+        && states & (State::PRESSED | State::HOVER) != 0
+    {
+        node.css.set(node::CssNode::STATE_TRACKED, true);
+    }
+    states
 }
 
 /// [`node_states`] with the engine at hand.
@@ -1626,10 +1807,10 @@ struct Inherited {
 /// `root` and every node below it are live, on this thread, with no other references.
 pub(crate) unsafe fn restyle(root: *mut Node) {
     crate::trace::span!(crate::trace::Phase::Restyle);
-    ENGINE.with(|e| {
+    let (has_tracked, has_paint) = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         if e.sheet.is_none() {
-            return;
+            return (!e.track_queue.is_empty(), !e.paint_queue.is_empty());
         }
         let e = &mut *e;
         e.share.clear();
@@ -1704,10 +1885,16 @@ pub(crate) unsafe fn restyle(root: *mut Node) {
             crate::stacking::flush_hits(e);
             crate::runs::flush(e);
         }
+        (!e.track_queue.is_empty(), !e.paint_queue.is_empty())
     });
     // SAFETY: the caller's contract.
     unsafe {
-        deliver_queued();
+        if has_tracked {
+            deliver_tracked();
+        }
+        if has_paint {
+            deliver_queued();
+        }
         crate::motion::reschedule();
     }
 }
@@ -1770,6 +1957,17 @@ unsafe fn walk(e: &mut Engine, n: *mut Node, parent: &Inherited, force: Force) {
             unsafe { crate::stacking::inputs_changed(e, n, stack_before) };
         }
         vars_changed |= vars_before.is_some_and(|v| v != node.css.vars);
+        if e.state_tracker.is_some()
+            && e.reads.states & (State::PRESSED | State::HOVER) != 0
+            && !node.css.state_tracked()
+            && !node.css.track_queued()
+            && !node.css.values_only()
+            && node.css.element == Some(css_schema::catalog::component::BOX)
+            && node_states_in(e, &node.css) & (State::PRESSED | State::HOVER) != 0
+        {
+            node.css.set(node::CssNode::TRACK_QUEUED, true);
+            e.track_queue.push(n);
+        }
         // SAFETY: as above.
         if unsafe { readers_changed(e, n) } && !stale {
             reached = true;
@@ -2055,12 +2253,14 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     } else {
         Vec::new()
     };
+    let has_inline_vars = node.css.has_inline_vars();
     let own = !node.css.inline_paint.is_empty()
         || node.layout_prop
         || !overrides.is_empty()
         || !metrics.is_empty()
-        || !run_inline.is_empty();
-    let key = (unreached || !own).then(|| ShareKey {
+        || !run_inline.is_empty()
+        || has_inline_vars;
+    let key = (!has_inline_vars && (unreached || !own)).then(|| ShareKey {
         parent: parent.id,
         element: node.css.element,
         css_box,
@@ -2135,12 +2335,35 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // an author's layer in layer order. Kept only when the stylesheet has one of them.
     let rolls_back = e.reads.rolls_back;
     let group = |i: u32| -> css_vars::Group { 1 + u64::from(sheet.cascade_key(i).0) };
-    // Custom properties cascade as every property: the normal ones, then the important ones.
+    // Custom properties cascade as every property: the normal ones, inline ones, then the important ones.
+    let inline_customs: &[CustomDecl] = if has_inline_vars {
+        e.inline_vars.get(&(n as usize)).map_or(&[], Vec::as_slice)
+    } else {
+        &[]
+    };
+    let inline_rolls_back = inline_customs.iter().any(|c| {
+        matches!(
+            c.value.as_slice(),
+            [css_schema::Component::Ident(k)]
+                if k.eq_ignore_ascii_case("revert") || k.eq_ignore_ascii_case("revert-layer")
+        )
+    });
     let mut customs: Vec<&CustomDecl> = reuse_refs(std::mem::take(&mut scratch.customs));
     scratch.custom_groups.clear();
     let customs_rolled: Vec<&CustomDecl>;
-    let customs_slice: &[&CustomDecl] = if rolls_back {
-        for &i in scratch.normal.iter().chain(scratch.important.iter()) {
+    let customs_slice: &[&CustomDecl] = if rolls_back || inline_rolls_back {
+        for &i in &scratch.normal {
+            let g = group(i);
+            for c in &rules[i as usize].custom {
+                customs.push(c);
+                scratch.custom_groups.push(g);
+            }
+        }
+        for c in inline_customs {
+            customs.push(c);
+            scratch.custom_groups.push(css_vars::Group::MAX);
+        }
+        for &i in &scratch.important {
             let g = group(i);
             for c in &rules[i as usize].custom {
                 customs.push(c);
@@ -2154,7 +2377,11 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             &customs_rolled
         }
     } else {
-        for &i in scratch.normal.iter().chain(scratch.important.iter()) {
+        for &i in &scratch.normal {
+            customs.extend(rules[i as usize].custom.iter());
+        }
+        customs.extend(inline_customs.iter());
+        for &i in &scratch.important {
             customs.extend(rules[i as usize].custom.iter());
         }
         &customs
@@ -3091,6 +3318,9 @@ unsafe fn take_style(
             }
         }
     }
+    if node.css.watched_vars() {
+        e.watchers.mark_dirty(n);
+    }
     inherited_changed
 }
 
@@ -3551,10 +3781,76 @@ pub(crate) unsafe fn deliver(n: *mut Node) {
 ///
 /// On the UI thread, outside a layout.
 pub(crate) unsafe fn deliver_held() {
+    crate::ffi::drain_destroys();
     // SAFETY: the caller's contract.
     unsafe {
+        deliver_tracked();
         deliver_queued();
         crate::motion::reschedule();
+        crate::values::flush_watchers();
+    }
+}
+
+/// Attaches native `:active` / `:hover` observers to queued views whose nodes match state rules.
+///
+/// # Safety
+///
+/// Every queued node is live (nodes are forgotten on destroy), on this thread, outside an engine
+/// borrow.
+unsafe fn deliver_tracked() {
+    let Some(tracker) = state_tracker() else {
+        return;
+    };
+    let queued = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().track_queue));
+    if queued.is_empty() {
+        return;
+    }
+    let mut held: Vec<*mut Node> = Vec::new();
+    for n in queued {
+        // SAFETY: the caller's contract.
+        let node = unsafe { node::at(n) };
+        node.css.set(node::CssNode::TRACK_QUEUED, false);
+        if node.css.state_tracked() {
+            continue;
+        }
+        let states = ENGINE.with(|e| {
+            let states = node_states_in(&mut e.borrow_mut(), &node.css);
+            u8::try_from(states & (State::PRESSED | State::HOVER)).unwrap_or(0)
+        });
+        if states == 0 {
+            continue;
+        }
+        let ok = match tracker {
+            StateTracker::Owner(f) => match node.sink {
+                Some(sink) => {
+                    // SAFETY: `sink.context` is the node's owner, `n` is live on this thread.
+                    unsafe { f(sink.context, n, states) }
+                }
+                None => false,
+            },
+            StateTracker::Node(f) => {
+                // SAFETY: `n` is live on this thread.
+                unsafe { f(n, states) }
+            }
+        };
+        if ok {
+            node.css.set(node::CssNode::STATE_TRACKED, true);
+        } else {
+            held.push(n);
+        }
+    }
+    if !held.is_empty() {
+        ENGINE.with(|e| {
+            let mut e = e.borrow_mut();
+            for n in held {
+                // SAFETY: `n` is live on this thread.
+                let node = unsafe { node::at(n) };
+                if !node.css.state_tracked() && !node.css.track_queued() {
+                    node.css.set(node::CssNode::TRACK_QUEUED, true);
+                    e.track_queue.push(n);
+                }
+            }
+        });
     }
 }
 
@@ -4177,8 +4473,48 @@ pub(crate) unsafe fn containers_moved(root: *mut Node) -> bool {
         node.css.container_box = Some(content);
         // SAFETY: as above.
         any |= unsafe { mark_container_readers(c) };
+        ENGINE.with(|e| {
+            let mut e = e.borrow_mut();
+            if !e.watchers.is_empty() {
+                e.watchers.mark_all_dirty();
+            }
+        });
     }
     any
+}
+
+/// The engine's current style generation.
+pub(crate) fn generation() -> u64 {
+    ENGINE.with(|e| e.borrow().generation)
+}
+
+/// What lengths on node `n` resolve against: its own `em`, `rem`, viewport, and container units.
+///
+/// # Safety
+///
+/// `n` and its ancestors are live, on this thread.
+pub(crate) unsafe fn node_lens(n: *mut Node) -> Lens {
+    // SAFETY: the caller's contract.
+    let em = unsafe { node::at(n) }.css.em;
+    let cq = ENGINE.with(|e| !e.borrow().containers.is_empty());
+    let container = if cq {
+        // SAFETY: the caller's contract.
+        unsafe { container_units(n) }
+    } else {
+        (None, None)
+    };
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        let rf = if e.doc_root == Some(n as usize) {
+            e.rf()
+        } else {
+            e.rem()
+        };
+        let em = if em > 0.0 { em } else { rf };
+        let mut lens = Lens::new(rf, &e.units).with_em(em);
+        lens.viewport.container = container;
+        lens
+    })
 }
 
 /// A stylesheet is loaded.
@@ -4189,14 +4525,6 @@ pub(crate) fn has_stylesheet() -> bool {
 /// The preferred color scheme (`prefers-color-scheme`).
 pub(crate) fn dark() -> bool {
     ENGINE.with(|e| e.borrow().media.dark)
-}
-
-/// What lengths at a root resolve against: the root font size and the window.
-pub(crate) fn root_lens() -> Lens {
-    ENGINE.with(|e| {
-        let e = e.borrow();
-        Lens::new(e.rf(), &e.units).with_em(e.rf())
-    })
 }
 
 /// The window as `@media` and the units read it: size, root font size, safe area. What the values

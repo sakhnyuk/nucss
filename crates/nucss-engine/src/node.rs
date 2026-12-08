@@ -243,6 +243,15 @@ impl CssNode {
     /// The engine's own document root of the values JS reads (`crate::values`), and a run: styled as any element,
     /// never painted, never animated (it has no view).
     pub(crate) const VALUES_ONLY: u16 = 1024;
+    /// Native `:active` / `:hover` observers have been attached to this node's view through the
+    /// engine's state tracker (`nuc_set_state_tracker` / `nuc_set_node_state_tracker`).
+    pub(crate) const STATE_TRACKED: u16 = 2048;
+    /// This node has one or more inline CSS custom properties in `Engine::inline_vars`.
+    pub(crate) const INLINE_VARS: u16 = 4096;
+    /// One or more custom properties on this node are watched via `nuc_node_watch_value`.
+    pub(crate) const WATCHED_VARS: u16 = 8192;
+    /// This node is queued in `Engine::track_queue` awaiting native state-tracker attachment.
+    pub(crate) const TRACK_QUEUED: u16 = 16384;
 
     pub(crate) fn has_z(&self) -> bool {
         self.bits & Self::HAS_Z != 0
@@ -270,6 +279,18 @@ impl CssNode {
     }
     pub(crate) fn values_only(&self) -> bool {
         self.bits & Self::VALUES_ONLY != 0
+    }
+    pub(crate) fn state_tracked(&self) -> bool {
+        self.bits & Self::STATE_TRACKED != 0
+    }
+    pub(crate) fn has_inline_vars(&self) -> bool {
+        self.bits & Self::INLINE_VARS != 0
+    }
+    pub(crate) fn watched_vars(&self) -> bool {
+        self.bits & Self::WATCHED_VARS != 0
+    }
+    pub(crate) fn track_queued(&self) -> bool {
+        self.bits & Self::TRACK_QUEUED != 0
     }
     /// Whether the user can't scroll its x and y axes (a scroll view of the package's; `false` for every other node).
     pub(crate) fn locks(&self) -> (bool, bool) {

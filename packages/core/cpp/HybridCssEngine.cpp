@@ -42,6 +42,13 @@ struct NLNode* nuc_document_root(void);
 void nuc_node_set_press(struct NLNode* node, uint32_t id);
 void nuc_run_set_inline(struct NLNode* run, uint8_t flags, uint32_t rgba, float font_size, uint16_t font_weight);
 void nuc_set_press_listener(void (*pressed)(uint32_t id, bool gone));
+bool nuc_node_set_var(struct NLNode* node, const char* name, size_t name_length, const char* value,
+                      size_t value_length);
+int32_t nuc_node_value(struct NLNode* node, const char* name, size_t length, uint32_t* rgba, double* number,
+                       const char** text, size_t* text_length);
+void nuc_node_watch_value(struct NLNode* node, const char* name, size_t length);
+void nuc_node_unwatch_value(struct NLNode* node, const char* name, size_t length);
+void nuc_set_node_values_listener(void (*changed)(struct NLNode* node, const char* name, size_t length, bool gone));
 }
 
 namespace margelo::nitro::css {
@@ -108,10 +115,45 @@ namespace {
     }
   }
 
-  // nuc_root_value's kinds (nucss_engine.h).
+  // The JS function told when a watched node's custom property changed or the node was destroyed.
+  using NodeValuesListener = Callback<void(double, const std::string&, bool)>;
+  std::optional<NodeValuesListener>& nodeValuesListener() {
+    static std::optional<NodeValuesListener> listener;
+    return listener;
+  }
+
+  // Called by the engine outside any layout. Nothing may be thrown back through it.
+  void onNodeValuesChanged(NLNode* n, const char* name, size_t length, bool gone) {
+    auto& listener = nodeValuesListener();
+    if (!listener.has_value()) return;
+    try {
+      listener->callSync(std::bit_cast<double>(n), name != nullptr ? std::string(name, length) : std::string(), gone);
+    } catch (...) {
+      // A listener that throws has no caller to tell.
+    }
+  }
+
+  // nuc_root_value / nuc_node_value's kinds (nucss_engine.h).
   constexpr int32_t kValueColor = 1;
   constexpr int32_t kValueNumber = 2;
   constexpr int32_t kValueText = 3;
+
+  std::optional<std::variant<std::string, double>> decodeValue(int32_t kind, uint32_t rgba, double number,
+                                                               const char* text, size_t length) {
+    switch (kind) {
+      case kValueColor: {
+        char hex[10];
+        std::snprintf(hex, sizeof(hex), "#%08x", rgba);
+        return std::string(hex);
+      }
+      case kValueNumber:
+        return number;
+      case kValueText:
+        return std::string(text, length);
+      default:
+        return std::nullopt;
+    }
+  }
 
 } // namespace
 
@@ -230,19 +272,8 @@ std::optional<std::variant<std::string, double>> HybridCssEngine::rootValue(cons
   double number = 0;
   const char* text = nullptr;
   size_t length = 0;
-  switch (nuc_root_value(name.data(), name.size(), &rgba, &number, &text, &length)) {
-    case kValueColor: {
-      char hex[10];
-      std::snprintf(hex, sizeof(hex), "#%08x", rgba);
-      return std::string(hex);
-    }
-    case kValueNumber:
-      return number;
-    case kValueText:
-      return std::string(text, length);
-    default:
-      return std::nullopt;
-  }
+  const int32_t kind = nuc_root_value(name.data(), name.size(), &rgba, &number, &text, &length);
+  return decodeValue(kind, rgba, number, text, length);
 }
 
 bool HybridCssEngine::isDark() {
@@ -252,6 +283,38 @@ bool HybridCssEngine::isDark() {
 void HybridCssEngine::setValuesListener(const Callback<void()>& listener) {
   valuesListener() = listener;
   nuc_set_values_listener(onValuesChanged);
+}
+
+bool HybridCssEngine::setCustomProperty(double layoutNodePtr, const std::string& name,
+                                        const std::optional<std::string>& value) {
+  if (value.has_value()) {
+    return nuc_node_set_var(node(layoutNodePtr), name.data(), name.size(), value->data(), value->size());
+  }
+  return nuc_node_set_var(node(layoutNodePtr), name.data(), name.size(), nullptr, 0);
+}
+
+std::optional<std::variant<std::string, double>> HybridCssEngine::nodeValue(double layoutNodePtr,
+                                                                            const std::string& name) {
+  uint32_t rgba = 0;
+  double number = 0;
+  const char* text = nullptr;
+  size_t length = 0;
+  const int32_t kind = nuc_node_value(node(layoutNodePtr), name.data(), name.size(), &rgba, &number, &text, &length);
+  return decodeValue(kind, rgba, number, text, length);
+}
+
+void HybridCssEngine::watchNodeValue(double layoutNodePtr, const std::string& name) {
+  nuc_node_watch_value(node(layoutNodePtr), name.data(), name.size());
+}
+
+void HybridCssEngine::unwatchNodeValue(double layoutNodePtr, const std::string& name) {
+  nuc_node_unwatch_value(node(layoutNodePtr), name.data(), name.size());
+}
+
+void HybridCssEngine::setNodeValuesListener(
+    const Callback<void(double, const std::string&, bool)>& listener) {
+  nodeValuesListener() = listener;
+  nuc_set_node_values_listener(onNodeValuesChanged);
 }
 
 } // namespace margelo::nitro::css
