@@ -1288,4 +1288,197 @@ fn display_is_never_sent_to_a_painter() {
     }
     assert!(!StyleProp::Display.is_visual());
 }
+
+#[test]
+fn wire_encoding_without_intermediates_matches_direct_forms() {
+    // Transform3Fn::write_args matches args().
+    let ops = [
+        Transform3Fn::Translate(1.0, 2.0, 3.0),
+        Transform3Fn::Scale(4.0, 5.0, 6.0),
+        Transform3Fn::Rotate(0.0, 1.0, 0.0, 45.0),
+        Transform3Fn::Skew(10.0, 20.0),
+        Transform3Fn::Perspective(300.0),
+        Transform3Fn::Matrix([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        Transform3Fn::Matrix3d(std::array::from_fn(|i| i as f32)),
+    ];
+    for op in ops {
+        let mut buf = Vec::new();
+        op.write_args(&mut buf);
+        let expected: Vec<u8> = op
+            .args()
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        assert_eq!(buf, expected);
+    }
+
+    // Nested Records/Runs are dropped while encoding without losing sibling records.
+    let nested = StyleValue::Records(Arc::from([
+        (StyleProp::Opacity, StyleValue::Number(0.5)),
+        (StyleProp::Placeholder, StyleValue::Records(Arc::from([]))),
+        (StyleProp::Color, StyleValue::ColorRole(ColorRole::Label)),
+    ]));
+    let bytes = encode(&[(StyleProp::Placeholder, nested)]);
+    assert_eq!(
+        decode(&bytes).unwrap(),
+        vec![(
+            StyleProp::Placeholder,
+            StyleValue::Records(Arc::from([
+                (StyleProp::Opacity, StyleValue::Number(0.5)),
+                (StyleProp::Color, StyleValue::ColorRole(ColorRole::Label)),
+            ]))
+        )]
+    );
+}
+
+#[test]
+fn wire_decoder_rejects_out_of_range_channel_and_unknown_color_model() {
+    let origin = HostColor::Role(ColorRole::Accent);
+
+    // Channel(4) is out of the 0..=3 range: rejected as Unknown (skip record), not Corrupt.
+    let bad_channel = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Rgb,
+        origin: origin.clone(),
+        channels: [
+            vec![ChannelOp::Channel(4)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_channel)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+
+    // ColorModel::Color(ColorSpace::Unknown(_)) is rejected as Unknown, not Corrupt.
+    let bad_space = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Color(ColorSpace::Unknown(99)),
+        origin: origin.clone(),
+        channels: [
+            vec![ChannelOp::Channel(0)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_space)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+
+    // ColorModel::Unknown(_) is also rejected as Unknown.
+    let bad_model = StyleValue::From(Arc::new(ColorFrom {
+        model: ColorModel::Unknown(9),
+        origin,
+        channels: [
+            vec![ChannelOp::Channel(0)],
+            vec![ChannelOp::Channel(1)],
+            vec![ChannelOp::Channel(2)],
+            vec![ChannelOp::Channel(3)],
+        ],
+    }));
+    let bytes = encode(&[(StyleProp::Color, bad_model)]);
+    assert_eq!(decode(&bytes), Err(DecodeError::Unknown { offset: 2 }));
+}
+
+#[test]
+fn families_encode_caps_at_max_families_and_short_lists_round_trip() {
+    let nine: Vec<Family> = (0..9)
+        .map(|i| Family::Named(format!("Font{i}").into()))
+        .collect();
+    let bytes = encode(&[(StyleProp::FontFamily, StyleValue::Families(Arc::from(nine.clone())))]);
+    assert_eq!(
+        decode(&bytes).unwrap(),
+        vec![(
+            StyleProp::FontFamily,
+            StyleValue::Families(Arc::from(&nine[..css_schema::Limits::MAX_FAMILIES]))
+        )]
+    );
+
+    // Lists of <= MAX_FAMILIES round-trip unchanged.
+    for len in 0..=css_schema::Limits::MAX_FAMILIES {
+        let val = StyleValue::Families(Arc::from(&nine[..len]));
+        let bytes = encode(&[(StyleProp::FontFamily, val.clone())]);
+        assert_eq!(decode(&bytes).unwrap(), vec![(StyleProp::FontFamily, val)]);
+    }
+}
+
+#[test]
+fn huge_percentage_border_radius_on_huge_box_is_finite() {
+    let decls = css("border-radius: 1e38%");
+    let lens = css_values::Lens::rf(RF);
+    let (after, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &Inherited::root(RF),
+        &env(lens),
+        &Paint {
+            geom: geom(f32::MAX, 10.0),
+            images: &[],
+        },
+    );
+    for (p, v) in after {
+        if p.is_radius() {
+            match v {
+                StyleValue::Number(r) => assert!(r.is_finite(), "{p:?}: {r}"),
+                StyleValue::Pair(x, y) => assert!(x.is_finite() && y.is_finite(), "{p:?}: ({x}, {y})"),
+                other => panic!("{p:?}: unexpected {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn with_radii_for_size_merges_and_replaces_in_sorted_code_order() {
+    let decls = css("background-color: red; border-top-left-radius: 50%; border-bottom-right-radius: 10px; box-shadow: 0 2px 4px black");
+    let lens = css_values::Lens::rf(RF);
+    let root = Inherited::root(RF);
+    let (before, _) = compute(NodeKind::Box, &decls, &root, &env(lens));
+    let merged = with_radii_for_size(&before, &decls, &root, &env(lens), (100.0, 40.0));
+    let (in_box, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &root,
+        &env(lens),
+        &Paint {
+            geom: geom(100.0, 40.0),
+            images: &[],
+        },
+    );
+    assert_eq!(merged, in_box);
+    assert!(merged.windows(2).all(|w| w[0].0.code() < w[1].0.code()));
+
+    // Replacing existing radii in `before` with a new box size keeps sorted order and no duplicates.
+    let resized = with_radii_for_size(&merged, &decls, &root, &env(lens), (20.0, 20.0));
+    let (in_small, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &root,
+        &env(lens),
+        &Paint {
+            geom: geom(20.0, 20.0),
+            images: &[],
+        },
+    );
+    assert_eq!(resized, in_small);
+    assert!(resized.windows(2).all(|w| w[0].0.code() < w[1].0.code()));
+}
+
+#[test]
+fn mask_clip_no_clip_emits_border_box_clip_code() {
+    let decls = css("mask-image: linear-gradient(black, transparent); mask-clip: no-clip");
+    let lens = css_values::Lens::rf(RF);
+    let (after, _) = compute_in_box(
+        NodeKind::Box,
+        &decls,
+        &Inherited::root(RF),
+        &env(lens),
+        &Paint {
+            geom: geom(100.0, 50.0),
+            images: &[],
+        },
+    );
+    let StyleValue::Layers(layers) = get(&after, StyleProp::MaskImage) else {
+        panic!("expected MaskImage layers, got {after:?}");
+    };
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].clip, Layer::CLIP_BORDER);
+}
 mod vectors;

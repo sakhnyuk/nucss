@@ -97,9 +97,10 @@ pub const RUN: &[StyleProp] = &[
 ];
 
 impl NodeKind {
-    /// The styles a node of this kind takes, given its computed `styles` (a control the author
-    /// draws, `appearance: none`, takes its custom list).
-    pub fn accepted(self, styles: &[(StyleProp, StyleValue)]) -> &'static [StyleProp] {
+    fn accepted_by<'a>(
+        self,
+        get: impl Fn(StyleProp) -> Option<&'a StyleValue>,
+    ) -> &'static [StyleProp] {
         match self {
             NodeKind::Box => styles::BOX,
             NodeKind::Scroll => styles::SCROLL,
@@ -108,19 +109,26 @@ impl NodeKind {
             NodeKind::Run => RUN,
             NodeKind::TextField => {
                 let none = StyleValue::Keyword(schema::Appearance::None.code());
-                let custom = |p: &StyleProp| {
-                    styles::TEXT_FIELD_CUSTOM.contains(p) && !styles::TEXT_FIELD.contains(p)
-                };
-                if styles.iter().any(|(p, v)| {
-                    (*p == StyleProp::Appearance && *v == none)
-                        || (custom(p) && *v != StyleValue::Null)
-                }) {
+                if get(StyleProp::Appearance) == Some(&none)
+                    || styles::TEXT_FIELD_CUSTOM.iter().any(|p| {
+                        styles::TEXT_FIELD
+                            .binary_search_by_key(&p.code(), |q| q.code())
+                            .is_err()
+                            && get(*p).is_some_and(|v| *v != StyleValue::Null)
+                    })
+                {
                     styles::TEXT_FIELD_CUSTOM
                 } else {
                     styles::TEXT_FIELD
                 }
             }
         }
+    }
+
+    /// The styles a node of this kind takes, given its computed `styles` (a control the author
+    /// draws, `appearance: none`, takes its custom list).
+    pub fn accepted(self, styles: &[(StyleProp, StyleValue)]) -> &'static [StyleProp] {
+        self.accepted_by(|p| styles.iter().find(|(q, _)| *q == p).map(|(_, v)| v))
     }
 }
 
@@ -171,13 +179,19 @@ impl Inherited {
             _ => self
                 .text
                 .as_ref()
-                .and_then(|t| t.0.iter().find(|(p, _)| *p == prop))
-                .map_or(StyleValue::Null, |(_, v)| v.clone()),
+                .and_then(|t| {
+                    let code = prop.code();
+                    t.0.binary_search_by_key(&code, |(p, _)| p.code())
+                        .ok()
+                        .map(|i| t.0[i].1.clone())
+                })
+                .unwrap_or(StyleValue::Null),
         }
     }
 }
 
-/// The inherited text styles beyond the first five, in the order of [`TextInherited`]'s values.
+/// The inherited text styles beyond the first five, in ascending [`StyleProp::code`] order (the
+/// order of [`TextInherited`]'s values).
 pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::LineHeight,
     StyleProp::LetterSpacing,
@@ -190,15 +204,13 @@ pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::WordBreak,
     StyleProp::Hyphens,
     StyleProp::TextTransform,
-    StyleProp::WhiteSpaceCollapse,
     StyleProp::TextWrapMode,
+    StyleProp::WhiteSpaceCollapse,
     StyleProp::TextWrapStyle,
     StyleProp::TextIndent,
     StyleProp::TextUnderlineOffset,
-    StyleProp::TextUnderlinePosition,
-    StyleProp::TabSize,
-    StyleProp::WordSpacing,
     StyleProp::TextDecorationThickness,
+    StyleProp::TextUnderlinePosition,
     // Fonts.
     StyleProp::FontVariantNumeric,
     StyleProp::FontVariantCaps,
@@ -209,17 +221,14 @@ pub(crate) const TEXT_PROPS: [StyleProp; 29] = [
     StyleProp::FontWidth,
     StyleProp::FontOpticalSizing,
     StyleProp::FontKerning,
+    StyleProp::TabSize,
+    StyleProp::WordSpacing,
 ];
 
 /// The computed values of [`TEXT_PROPS`] that aren't their initial value (`Null`), in the order
 /// of their codes: most texts set few of them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextInherited(pub Vec<(StyleProp, StyleValue)>);
-
-/// Whether a property is one of [`TEXT_PROPS`].
-fn is_text_prop(p: StyleProp) -> bool {
-    TEXT_PROPS.contains(&p)
-}
 
 impl Inherited {
     /// What the root node inherits: nothing declared — every inherited property at the
@@ -232,9 +241,11 @@ impl Inherited {
 
     /// Whether the node's computed `text-wrap-mode` is `nowrap` (`white-space: nowrap`): its text is one line.
     pub fn nowrap(&self) -> bool {
-        self.text
-            .as_ref()
-            .is_some_and(|t| t.0.iter().any(|(p, v)| *p == StyleProp::TextWrapMode && *v != StyleValue::Null))
+        self.text.as_ref().is_some_and(|t| {
+            let code = StyleProp::TextWrapMode.code();
+            t.0.binary_search_by_key(&code, |(p, _)| p.code())
+                .is_ok_and(|i| t.0[i].1 != StyleValue::Null)
+        })
     }
 
     /// Whether the node's computed `pointer-events` is `none`.
@@ -363,33 +374,51 @@ fn substitute_inherit<'a>(decls: &'a [Decl], parent: &Inherited) -> std::borrow:
         return std::borrow::Cow::Borrowed(decls);
     }
     let from = parent.own.as_deref().unwrap_or(&[]);
-    std::borrow::Cow::Owned(
-        decls
-            .iter()
-            .filter_map(|d| match d {
-                Decl::Wide(p, schema::CssWide::Inherit) => {
-                    from.iter().rev().find(|x| x.prop() == *p).cloned()
+    let mut out = Vec::with_capacity(decls.len());
+    for d in decls {
+        match d {
+            Decl::Wide(p, schema::CssWide::Inherit) => {
+                if let Some(x) = from.iter().rev().find(|x| x.prop() == *p) {
+                    out.push(x.clone());
                 }
-                d => Some(d.clone()),
-            })
-            .collect(),
-    )
+            }
+            d => out.push(d.clone()),
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// The node's last declaration of each visual property that doesn't inherit, its `em`
 /// lengths in px of `em` (a computed value is absolute).
 fn own_for_children(decls: &[Decl], em: f32) -> Option<Arc<[Decl]>> {
+    let mut seen = [0u64; 4];
     let mut out: Vec<Decl> = Vec::new();
-    for d in decls.iter().rev() {
-        if kept_for_children(d) && !out.iter().any(|x| x.prop() == d.prop()) {
-            let mut d = d.clone();
-            d.lengths_mut(&mut |l| {
-                if l.unit == schema::LengthUnit::Em {
-                    *l = schema::Length::px(l.value * em);
-                }
-            });
-            out.push(d);
+    for (idx, d) in decls.iter().rev().enumerate() {
+        if !kept_for_children(d) {
+            continue;
         }
+        let p = d.prop();
+        let code = usize::from(p.code());
+        if code < 256 {
+            let word = &mut seen[code >> 6];
+            let mask = 1u64 << (code & 63);
+            if *word & mask != 0 {
+                continue;
+            }
+            *word |= mask;
+        } else if out.iter().any(|x| x.prop() == p) {
+            continue;
+        }
+        if out.is_empty() {
+            out.reserve((decls.len() - idx).min(VALUE_SLOTS));
+        }
+        let mut d = d.clone();
+        d.lengths_mut(&mut |l| {
+            if l.unit == schema::LengthUnit::Em {
+                *l = schema::Length::px(l.value * em);
+            }
+        });
+        out.push(d);
     }
     if out.is_empty() {
         return None;
@@ -737,14 +766,15 @@ fn visual_value(d: &Decl, rf: Units) -> Option<(StyleProp, StyleValue)> {
         }
         Decl::TextIndentCalc(c, hanging, each) => {
             let flag = |b: bool| if b { 1.0 } else { 0.0 };
-            let mut n = vec![0.0, flag(*hanging), flag(*each)];
+            let mut n = vec![0.0, flag(*hanging), flag(*each), 0.0];
             if c.has_percent() {
-                // Of the content box's width, after layout: the expression travels.
-                n.push(2.0);
+                // Of the content box's width, after layout: evaluated in Rust (`eval_encoded`)
+                // into a 3-number wire value `[v, hanging, each]`, so the prefix form stays local.
+                n[3] = 2.0;
                 encode_calc(c, rf, &mut n);
             } else {
-                n[0] = calc_at(c, rf, 0.0);
-                n.push(0.0);
+                let v = calc_at(c, rf, 0.0);
+                n[0] = if v.is_finite() { v } else { 0.0 };
             }
             StyleValue::Numbers(std::sync::Arc::from(n))
         }
@@ -924,8 +954,12 @@ fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Opti
             f = f.min(side / sum);
         }
     }
-    // Clean numbers: a scaled radius is not sent again for a difference in the last bits.
-    let clean = |v: f32| (v * f * 1024.0).round() / 1024.0;
+    // Clean numbers: a scaled radius is not sent again for a difference in the last bits;
+    // any non-finite intermediate (e.g. huge percentage on a huge box) becomes 0.
+    let clean = |v: f32| {
+        let r = (v * f * 1024.0).round() / 1024.0;
+        if r.is_finite() { r } else { 0.0 }
+    };
     let mut out = [None, None, None, None];
     for (i, s) in spec.iter().enumerate() {
         if s.is_some() {
@@ -947,21 +981,126 @@ const BORDER_STYLES: [StyleProp; 4] = [
     StyleProp::BorderLeftStyle,
 ];
 
+/// Dense index size covering all known [`StyleProp`] codes (`0..=195`, up to [`StyleProp::Runs`]).
+const VALUE_SLOTS: usize = 196;
+
+/// Computed visual values indexed by [`StyleProp::code`]: `at[code]` holds `position + 1` in
+/// `list`, or `0` when absent. Codes `>= VALUE_SLOTS` (only `Unknown`) fall back to a linear scan.
+struct Values {
+    list: Vec<(StyleProp, StyleValue)>,
+    at: [u16; VALUE_SLOTS],
+}
+
+impl Values {
+    #[cfg(test)]
+    fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            list: Vec::with_capacity(cap),
+            at: [0; VALUE_SLOTS],
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    #[inline]
+    fn get(&self, p: StyleProp) -> Option<&StyleValue> {
+        let code = usize::from(p.code());
+        if let Some(&slot) = self.at.get(code) {
+            if slot == 0 {
+                None
+            } else {
+                Some(&self.list[usize::from(slot - 1)].1)
+            }
+        } else {
+            self.list.iter().find(|(q, _)| *q == p).map(|(_, v)| v)
+        }
+    }
+
+    /// Replaces `p` in place when present; a missing `Null` creates no entry (every reader takes a
+    /// missing entry as `Null`, so shorthands that reset many longhands stay cheap).
+    #[inline]
+    fn set(&mut self, p: StyleProp, v: StyleValue) {
+        let code = usize::from(p.code());
+        if let Some(slot) = self.at.get_mut(code) {
+            if *slot != 0 {
+                self.list[usize::from(*slot - 1)].1 = v;
+            } else if !matches!(v, StyleValue::Null) {
+                debug_assert!(
+                    !self.list.iter().any(|(q, _)| *q == p),
+                    "duplicate style prop {p:?}"
+                );
+                let idx = self.list.len();
+                self.list.push((p, v));
+                *slot = u16::try_from(idx + 1).expect("computed values fit in u16");
+            }
+        } else {
+            match self.list.iter_mut().find(|(q, _)| *q == p) {
+                Some(slot) => slot.1 = v,
+                None if matches!(v, StyleValue::Null) => {}
+                None => self.list.push((p, v)),
+            }
+        }
+    }
+
+    #[inline]
+    fn take(&mut self, p: StyleProp) -> Option<StyleValue> {
+        let code = usize::from(p.code());
+        let pos = if let Some(slot) = self.at.get_mut(code) {
+            let pos = usize::from(*slot).checked_sub(1)?;
+            *slot = 0;
+            pos
+        } else {
+            self.list.iter().position(|(q, _)| *q == p)?
+        };
+        let (_, v) = self.list.swap_remove(pos);
+        if let Some((moved, _)) = self.list.get(pos) {
+            let mc = usize::from(moved.code());
+            if let Some(mslot) = self.at.get_mut(mc) {
+                *mslot = u16::try_from(pos + 1).expect("computed values fit in u16");
+            }
+        }
+        Some(v)
+    }
+
+    #[cfg(test)]
+    fn retain(&mut self, mut keep: impl FnMut(&(StyleProp, StyleValue)) -> bool) {
+        let mut write = 0;
+        for read in 0..self.list.len() {
+            if keep(&self.list[read]) {
+                if write != read {
+                    self.list.swap(write, read);
+                    let code = usize::from(self.list[write].0.code());
+                    if let Some(slot) = self.at.get_mut(code) {
+                        *slot = u16::try_from(write + 1).expect("computed values fit in u16");
+                    }
+                }
+                write += 1;
+            } else {
+                let code = usize::from(self.list[read].0.code());
+                if let Some(slot) = self.at.get_mut(code) {
+                    *slot = 0;
+                }
+            }
+        }
+        self.list.truncate(write);
+    }
+}
+
 /// The computed outline of a node from its declared values.
-fn outline(computed: &mut Vec<(StyleProp, StyleValue)>, own_color: &StyleValue) {
+fn outline(computed: &mut Values, own_color: &StyleValue) {
     use schema::LineStyle as L;
-    let get = |computed: &[(StyleProp, StyleValue)], p: StyleProp| {
-        computed
-            .iter()
-            .find(|(q, _)| *q == p)
-            .map(|(_, v)| v.clone())
-    };
-    let style = match get(computed, StyleProp::OutlineStyle) {
-        Some(StyleValue::Keyword(k)) => L::from_code(k),
+    let style = match computed.get(StyleProp::OutlineStyle) {
+        Some(StyleValue::Keyword(k)) => L::from_code(*k),
         _ => L::None,
     };
-    let width = match get(computed, StyleProp::OutlineWidth) {
-        Some(StyleValue::Number(w)) => w,
+    let width = match computed.get(StyleProp::OutlineWidth) {
+        Some(StyleValue::Number(w)) => *w,
         _ => MEDIUM,
     };
     let props = [
@@ -973,27 +1112,23 @@ fn outline(computed: &mut Vec<(StyleProp, StyleValue)>, own_color: &StyleValue) 
     // An outline with a style and no width draws nothing, and is still sent: its width may
     // animate from there (a transition, key frames), and the host needs its style and color.
     if no_border(style) || !style.is_known() {
-        computed.retain(|(p, _)| !props.contains(p));
+        for p in props {
+            computed.take(p);
+        }
         return;
     }
-    let put =
-        |computed: &mut Vec<(StyleProp, StyleValue)>, p: StyleProp, v: StyleValue| match computed
-            .iter_mut()
-            .find(|(q, _)| *q == p)
-        {
-            Some(slot) => slot.1 = v,
-            None => computed.push((p, v)),
-        };
-    put(computed, StyleProp::OutlineWidth, StyleValue::Number(width));
-    let auto = get(computed, StyleProp::OutlineColor).is_none_or(|c| c == StyleValue::Null);
+    computed.set(StyleProp::OutlineWidth, StyleValue::Number(width));
+    let auto = computed
+        .get(StyleProp::OutlineColor)
+        .is_none_or(|c| *c == StyleValue::Null);
     if auto {
-        computed.retain(|(p, _)| *p != StyleProp::OutlineColor);
+        computed.take(StyleProp::OutlineColor);
         if style != L::Auto {
-            put(computed, StyleProp::OutlineColor, own_color.clone());
+            computed.set(StyleProp::OutlineColor, own_color.clone());
         }
     }
-    if matches!(get(computed, StyleProp::OutlineOffset), Some(StyleValue::Number(o)) if o == 0.0) {
-        computed.retain(|(p, _)| *p != StyleProp::OutlineOffset);
+    if matches!(computed.get(StyleProp::OutlineOffset), Some(StyleValue::Number(o)) if *o == 0.0) {
+        computed.take(StyleProp::OutlineOffset);
     }
 }
 
@@ -1075,11 +1210,21 @@ pub(crate) fn with_scheme(
     parent: &Inherited,
     own: &Inherited,
 ) {
-    styles.retain(|(p, _)| *p != StyleProp::ColorScheme);
+    let code = StyleProp::ColorScheme.code();
+    let at = styles.partition_point(|(p, _)| p.code() < code);
+    let has = styles
+        .get(at)
+        .is_some_and(|(p, _)| *p == StyleProp::ColorScheme);
     let view = own.scheme.view();
     if view != parent.scheme.view() {
-        styles.push((StyleProp::ColorScheme, StyleValue::Keyword(view.code())));
-        styles.sort_by_key(|(p, _)| p.code());
+        let val = StyleValue::Keyword(view.code());
+        if has {
+            styles[at].1 = val;
+        } else {
+            styles.insert(at, (StyleProp::ColorScheme, val));
+        }
+    } else if has {
+        styles.remove(at);
     }
 }
 
@@ -1096,7 +1241,7 @@ pub(crate) fn compute_visual(
 ) -> (Vec<(StyleProp, StyleValue)>, Inherited) {
     let decls = substitute_inherit(decls, parent);
     let decls: &[Decl] = &decls;
-    let mut computed: Vec<(StyleProp, StyleValue)> = Vec::new();
+    let mut computed = Values::with_capacity(decls.len().min(VALUE_SLOTS));
     // The background's longhands and the transform properties: most nodes declare none, so
     // their state is made at the first.
     let mut ext: Option<Box<Extras<'_>>> = None;
@@ -1110,37 +1255,17 @@ pub(crate) fn compute_visual(
         em: parent.em,
         ..units
     };
-    // A `Null` with nothing to replace isn't kept: every reader of `computed` takes a missing
-    // value as `Null`, and the shorthands' resets — `font` sets eleven longhands — stay cheap.
-    #[inline(always)]
-    fn set(computed: &mut Vec<(StyleProp, StyleValue)>, p: StyleProp, v: StyleValue) {
-        match computed.iter_mut().find(|(q, _)| *q == p) {
-            Some(slot) => slot.1 = v,
-            None if matches!(v, StyleValue::Null) => {}
-            None => computed.push((p, v)),
-        }
-    }
-    set(&mut computed, StyleProp::Color, parent.color.clone());
-    set(&mut computed, StyleProp::FontSize, parent.font_size.clone());
-    set(
-        &mut computed,
-        StyleProp::FontWeight,
-        parent.font_weight.clone(),
-    );
-    set(
-        &mut computed,
-        StyleProp::TextAlign,
-        parent.text_align.clone(),
-    );
+    computed.set(StyleProp::Color, parent.color.clone());
+    computed.set(StyleProp::FontSize, parent.font_size.clone());
+    computed.set(StyleProp::FontWeight, parent.font_weight.clone());
+    computed.set(StyleProp::TextAlign, parent.text_align.clone());
     if parent.accent_color != StyleValue::Null {
-        set(
-            &mut computed,
-            StyleProp::AccentColor,
-            parent.accent_color.clone(),
-        );
+        computed.set(StyleProp::AccentColor, parent.accent_color.clone());
     }
     if let Some(text) = &parent.text {
-        computed.extend(text.0.iter().cloned());
+        for (p, v) in &text.0 {
+            computed.set(*p, v.clone());
+        }
     }
     // Whether the node itself declares one of the text styles, a decoration line, its color.
     let (mut text_set, mut line_set, mut line_color_set) = (false, false, false);
@@ -1335,7 +1460,7 @@ pub(crate) fn compute_visual(
         if let Decl::Wide(p, schema::CssWide::Initial) = d
             && p.inherits()
         {
-            set(&mut computed, *p, initial_inherited(*p));
+            computed.set(*p, initial_inherited(*p));
             text_set |= p.code() >= StyleProp::LineHeight.code();
             line_set |= *p == StyleProp::TextDecorationLine;
             line_color_set |= *p == StyleProp::TextDecorationColor;
@@ -1349,28 +1474,23 @@ pub(crate) fn compute_visual(
             shadow_decl = Some(ShadowSrc::Calc(list));
         } else if let Decl::FontSize(schema::FontSize::Length(l)) = d {
             let pt = len(*l, parent_units).max(0.0);
-            set(&mut computed, StyleProp::FontSize, StyleValue::Number(pt));
+            computed.set(StyleProp::FontSize, StyleValue::Number(pt));
         } else if let Decl::Calc(StyleProp::FontSize, c) = d {
             let pt = font_size_calc(c, parent_units);
-            set(&mut computed, StyleProp::FontSize, StyleValue::Number(pt));
+            computed.set(StyleProp::FontSize, StyleValue::Number(pt));
         } else if let Decl::FontWeight(
             w @ (schema::FontWeight::Bolder | schema::FontWeight::Lighter),
         ) = d
         {
             let weight = relative_weight(weight_of(&parent.font_weight), *w);
-            set(
-                &mut computed,
-                StyleProp::FontWeight,
-                StyleValue::Number(weight),
-            );
+            computed.set(StyleProp::FontWeight, StyleValue::Number(weight));
         } else if let Some((p, v)) = visual_value(d, units) {
             if p.takes_color() {
                 waiting.retain(|(q, _)| *q != p);
                 if let Some(c) = waiting_color(d) {
                     if p == StyleProp::Color {
                         // `currentcolor` in `color` is the inherited color.
-                        set(
-                            &mut computed,
+                        computed.set(
                             p,
                             crate::colors::resolve(c, &current_of(&parent.color)),
                         );
@@ -1382,7 +1502,7 @@ pub(crate) fn compute_visual(
             text_set |= p.code() >= StyleProp::LineHeight.code() && p.inherits();
             line_set |= p == StyleProp::TextDecorationLine;
             line_color_set |= p == StyleProp::TextDecorationColor;
-            set(&mut computed, p, v);
+            computed.set(p, v);
         }
     }
     if let Some(paint) = paint
@@ -1390,34 +1510,31 @@ pub(crate) fn compute_visual(
     {
         for (p, v) in CORNERS.into_iter().zip(used_radii(&radii, paint.geom.size)) {
             if let Some(v) = v {
-                set(&mut computed, p, v);
+                computed.set(p, v);
             }
         }
     }
-    let get = |computed: &[(StyleProp, StyleValue)], p: StyleProp| {
-        computed
-            .iter()
-            .find(|(q, _)| *q == p)
-            .map(|(_, v)| v.clone())
-    };
-    let own_color = get(&computed, StyleProp::Color).unwrap_or_else(|| parent.color.clone());
+    let own_color = computed
+        .get(StyleProp::Color)
+        .cloned()
+        .unwrap_or_else(|| parent.color.clone());
     // What `currentcolor` is: the node's color, or the initial one when no ancestor declares
     // one — the platform's label color.
     let current = current_of(&own_color);
     for (p, c) in waiting {
-        set(&mut computed, p, crate::colors::resolve(&c, &current));
+        computed.set(p, crate::colors::resolve(&c, &current));
     }
     if let Some(list) = shadow_decl
         && let Some(v) = shadows(list, units, &current)
     {
-        set(&mut computed, StyleProp::BoxShadow, v);
+        computed.set(StyleProp::BoxShadow, v);
     }
     for (p, list) in [
         (StyleProp::Filter, filter_decl),
         (StyleProp::BackdropFilter, backdrop_decl),
     ] {
         if let Some(list) = list {
-            set(&mut computed, p, filters(list, units, &current));
+            computed.set(p, filters(list, units, &current));
         }
     }
     // `text-shadow` inherits as declared, its `currentcolor` the color of each element.
@@ -1456,7 +1573,7 @@ pub(crate) fn compute_visual(
             })
             .collect();
         if let Some(v) = StyleValue::shadows(&computed_list) {
-            set(&mut computed, StyleProp::TextShadow, v);
+            computed.set(StyleProp::TextShadow, v);
         }
     }
     // `visibility`, `pointer-events`, `cursor` inherit; the host gets each view's used value.
@@ -1489,22 +1606,18 @@ pub(crate) fn compute_visual(
     .zip(behaviour)
     {
         if code != 0 {
-            set(&mut computed, p, StyleValue::Keyword(code));
+            computed.set(p, StyleValue::Keyword(code));
         }
     }
     // `clip-path`: a path after layout.
     if clip_set && let (Some(c), Some(paint)) = (clip_decl, paint) {
-        let radius = |p: StyleProp| match get(&computed, p) {
-            Some(StyleValue::Number(r)) => (r, r),
-            Some(StyleValue::Pair(h, v)) => (h, v),
+        let radius = |p: StyleProp| match computed.get(p) {
+            Some(StyleValue::Number(r)) => (*r, *r),
+            Some(StyleValue::Pair(h, v)) => (*h, *v),
             _ => (0.0, 0.0),
         };
         let path = crate::paint::clip_path(c, &paint.geom, CORNERS.map(radius), units);
-        set(
-            &mut computed,
-            StyleProp::ClipPath,
-            StyleValue::Path(std::sync::Arc::new(path)),
-        );
+        computed.set(StyleProp::ClipPath, StyleValue::Path(std::sync::Arc::new(path)));
     }
     // Transforms: against the reference box; `preserve-3d` is `flat` on a view whose
     // content is flattened — an `opacity` below 1, a `clip-path`, a clipping `overflow`.
@@ -1514,24 +1627,21 @@ pub(crate) fn compute_visual(
             || isolated
             || filter_decl.is_some_and(|f| !f.is_empty())
             || ext.mask.has_images()
-            || computed.iter().any(|(p, v)| match p {
-                StyleProp::Opacity => matches!(v, StyleValue::Number(o) if *o < 1.0),
-                StyleProp::MixBlendMode => *v != StyleValue::Null,
-                _ => false,
-            });
+            || matches!(computed.get(StyleProp::Opacity), Some(StyleValue::Number(o)) if *o < 1.0)
+            || matches!(computed.get(StyleProp::MixBlendMode), Some(v) if *v != StyleValue::Null);
         for (p, v) in ext.tf.values(units, paint, grouping) {
-            set(&mut computed, p, v);
+            computed.set(p, v);
         }
         // The background's layers: after layout; a color that paints into a box other
         // than the border box is the bottom layer.
         let bg = &ext.bg;
         let clip = bg.color_clip();
         let color = (clip != schema::BgBox::BorderBox)
-            .then(|| get(&computed, StyleProp::BackgroundColor))
+            .then(|| computed.get(StyleProp::BackgroundColor).cloned())
             .flatten()
             .filter(|c| !matches!(c, StyleValue::Null | StyleValue::Rgba { a: 0, .. }));
         if color.is_some() {
-            computed.retain(|(p, _)| *p != StyleProp::BackgroundColor);
+            computed.take(StyleProp::BackgroundColor);
         }
         if (bg.has_images() || color.is_some())
             && let Some(paint) = paint
@@ -1544,11 +1654,7 @@ pub(crate) fn compute_visual(
                 color.map(crate::paint::color_value),
             )
         {
-            set(
-                &mut computed,
-                StyleProp::BackgroundImage,
-                crate::paint::value(Some(layers)),
-            );
+            computed.set(StyleProp::BackgroundImage, crate::paint::value(Some(layers)));
         }
         // The mask's layers: after layout, in the border box.
         if ext.mask.has_images()
@@ -1556,11 +1662,7 @@ pub(crate) fn compute_visual(
             && let Some(layers) =
                 crate::paint::layers(&ext.mask, units, paint, &current, false, None)
         {
-            set(
-                &mut computed,
-                StyleProp::MaskImage,
-                crate::paint::value(Some(layers)),
-            );
+            computed.set(StyleProp::MaskImage, crate::paint::value(Some(layers)));
         }
     }
     // `border-style: none` is the initial value: a side without a style has no width,
@@ -1570,23 +1672,25 @@ pub(crate) fn compute_visual(
             break;
         }
         let style = BORDER_STYLES[i];
-        let st = match get(&computed, style) {
-            Some(StyleValue::Keyword(k)) => schema::LineStyle::from_code(k),
+        let st = match computed.get(style) {
+            Some(StyleValue::Keyword(k)) => schema::LineStyle::from_code(*k),
             _ => schema::LineStyle::None,
         };
         if no_border(st) {
-            computed.retain(|(p, _)| *p != width && *p != style);
+            computed.take(width);
+            computed.take(style);
         } else {
             if st == schema::LineStyle::Solid {
-                computed.retain(|(p, _)| *p != style);
+                computed.take(style);
             }
-            if !matches!(get(&computed, width), Some(StyleValue::Number(_))) {
-                set(&mut computed, width, StyleValue::Number(MEDIUM));
+            if !matches!(computed.get(width), Some(StyleValue::Number(_))) {
+                computed.set(width, StyleValue::Number(MEDIUM));
             }
         }
         // A width of 0 is the host's own too (`null`).
-        if !matches!(get(&computed, width), Some(StyleValue::Number(w)) if w > 0.0) {
-            computed.retain(|(p, _)| *p != style && *p != width);
+        if !matches!(computed.get(width), Some(StyleValue::Number(w)) if *w > 0.0) {
+            computed.take(style);
+            computed.take(width);
         }
     }
     // An outline: nothing without a style; `medium` without a width; a color of `auto`
@@ -1596,52 +1700,67 @@ pub(crate) fn compute_visual(
     }
     // A border color goes only with a non-zero width; unset, it is `currentcolor`.
     for (width, side_color) in SIDES {
-        let drawn = matches!(get(&computed, width), Some(StyleValue::Number(w)) if w > 0.0);
+        let drawn = matches!(computed.get(width), Some(StyleValue::Number(w)) if *w > 0.0);
         if drawn {
-            if get(&computed, side_color).is_none() {
-                set(&mut computed, side_color, current.clone());
+            if computed.get(side_color).is_none() {
+                computed.set(side_color, current.clone());
             }
         } else {
-            computed.retain(|(p, _)| *p != side_color);
+            computed.take(side_color);
         }
     }
     // A decoration's color and style go with a line. The color a line is
     // declared with — the node's own text color when it gives none — is what the texts below
     // inherit, as a browser draws a box's decoration through its descendants in the box's
     // color.
-    let line = get(&computed, StyleProp::TextDecorationLine).unwrap_or(StyleValue::Null);
+    let line = computed
+        .get(StyleProp::TextDecorationLine)
+        .cloned()
+        .unwrap_or(StyleValue::Null);
     if line == StyleValue::Null {
         let before = computed.len();
-        computed.retain(|(p, _)| {
-            !matches!(
-                p,
-                StyleProp::TextDecorationColor
-                    | StyleProp::TextDecorationStyle
-                    | StyleProp::TextDecorationThickness
-            )
-        });
+        computed.take(StyleProp::TextDecorationColor);
+        computed.take(StyleProp::TextDecorationStyle);
+        computed.take(StyleProp::TextDecorationThickness);
         text_set |= computed.len() != before;
     } else {
-        let color = get(&computed, StyleProp::TextDecorationColor).unwrap_or(StyleValue::Null);
+        let color = computed
+            .get(StyleProp::TextDecorationColor)
+            .cloned()
+            .unwrap_or(StyleValue::Null);
         if !line_color_set && (line_set || color == StyleValue::Null) && color != current {
-            set(
-                &mut computed,
-                StyleProp::TextDecorationColor,
-                current.clone(),
-            );
+            computed.set(StyleProp::TextDecorationColor, current.clone());
             text_set = true;
         }
     }
     let text = if text_set {
-        let mut values: Vec<(StyleProp, StyleValue)> = computed
-            .iter()
-            .filter(|(p, v)| *v != StyleValue::Null && is_text_prop(*p))
-            .cloned()
-            .collect();
-        values.sort_by_key(|(p, _)| p.code());
-        if parent.text.as_ref().is_some_and(|t| t.0 == values) {
+        let unchanged = {
+            let expected = parent.text.as_deref().map_or(&[][..], |t| t.0.as_slice());
+            let mut iter = expected.iter();
+            let mut same = true;
+            for &p in &TEXT_PROPS {
+                if let Some(v) = computed.get(p)
+                    && *v != StyleValue::Null
+                {
+                    if iter.next().is_none_or(|(ep, ev)| *ep != p || ev != v) {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            same && iter.next().is_none()
+        };
+        if unchanged {
             parent.text.clone()
         } else {
+            let mut values: Vec<(StyleProp, StyleValue)> = Vec::new();
+            for &p in &TEXT_PROPS {
+                if let Some(v) = computed.get(p)
+                    && *v != StyleValue::Null
+                {
+                    values.push((p, v.clone()));
+                }
+            }
             (!values.is_empty()).then(|| Arc::new(TextInherited(values)))
         }
     } else {
@@ -1653,29 +1772,46 @@ pub(crate) fn compute_visual(
         scheme,
         interpolate_keywords,
         color: own_color,
-        font_size: get(&computed, StyleProp::FontSize).unwrap_or_else(|| parent.font_size.clone()),
-        font_weight: get(&computed, StyleProp::FontWeight)
+        font_size: computed
+            .get(StyleProp::FontSize)
+            .cloned()
+            .unwrap_or_else(|| parent.font_size.clone()),
+        font_weight: computed
+            .get(StyleProp::FontWeight)
+            .cloned()
             .unwrap_or_else(|| parent.font_weight.clone()),
-        text_align: get(&computed, StyleProp::TextAlign)
+        text_align: computed
+            .get(StyleProp::TextAlign)
+            .cloned()
             .unwrap_or_else(|| parent.text_align.clone()),
-        accent_color: get(&computed, StyleProp::AccentColor)
+        accent_color: computed
+            .get(StyleProp::AccentColor)
+            .cloned()
             .unwrap_or_else(|| parent.accent_color.clone()),
         text_shadow,
         behaviour,
         em: units.em,
         own,
     };
-    let accepted = kind.accepted(&computed);
-    let mut out: Vec<(StyleProp, StyleValue)> = computed
-        .into_iter()
-        .filter(|(p, v)| *v != StyleValue::Null && accepted.contains(p))
-        .filter_map(|(p, v)| match (p, v) {
+    let accepted = kind.accepted_by(|p| computed.get(p));
+    let mut out: Vec<(StyleProp, StyleValue)> = Vec::with_capacity(computed.len());
+    for &p in accepted {
+        if computed.len() == 0 {
+            break;
+        }
+        let Some(v) = computed.take(p) else {
+            continue;
+        };
+        if v == StyleValue::Null {
+            continue;
+        }
+        let v = match (p, v) {
             // Only `break-spaces` goes to the host: the other values don't change a `Text` yet
             // (the compiler warns).
             (StyleProp::WhiteSpaceCollapse, v)
                 if v != StyleValue::Keyword(schema::WhiteSpaceCollapse::BreakSpaces.code()) =>
             {
-                None
+                continue;
             }
             // An indent: pt, `hanging`, `each-line`; a percentage is of the content box's width,
             // after layout.
@@ -1683,7 +1819,10 @@ pub(crate) fn compute_visual(
                 let v = if n[3] == 0.0 {
                     n[0]
                 } else {
-                    let g = paint?.geom;
+                    let Some(paint) = paint else {
+                        continue;
+                    };
+                    let g = paint.geom;
                     let w = g.size.0 - g.border[1] - g.border[3] - g.padding[1] - g.padding[3];
                     let w = w.max(0.0);
                     if n[3] == 2.0 {
@@ -1694,13 +1833,16 @@ pub(crate) fn compute_visual(
                         w * n[0] / 100.0
                     }
                 };
-                Some((p, StyleValue::Numbers(Arc::from([v, n[1], n[2]]))))
+                StyleValue::Numbers(Arc::from([v, n[1], n[2]]))
             }
-            pv => Some(pv),
-        })
-        .collect();
-    out.sort_by_key(|(p, _)| p.code());
-    if accepted.contains(&StyleProp::ColorScheme) {
+            (_, v) => v,
+        };
+        out.push((p, v));
+    }
+    if accepted
+        .binary_search_by_key(&StyleProp::ColorScheme.code(), |p| p.code())
+        .is_ok()
+    {
         with_scheme(&mut out, parent, &inherited);
     }
     (out, inherited)
@@ -1715,4 +1857,291 @@ pub(crate) fn radii_for_size(
 ) -> [(StyleProp, Option<StyleValue>); 4] {
     let decls = substitute_inherit(decls, parent);
     radii_of(decls.iter(), env.lens, size)
+}
+
+#[cfg(test)]
+mod values_tests {
+    use super::*;
+
+    #[test]
+    fn value_slots_cover_all_known_style_props() {
+        for p in StyleProp::ALL {
+            assert!(
+                usize::from(p.code()) < VALUE_SLOTS,
+                "StyleProp::{p:?} code {} exceeds VALUE_SLOTS ({VALUE_SLOTS})",
+                p.code()
+            );
+        }
+    }
+
+    #[test]
+    fn values_index_preserves_set_take_retain_and_unknown_fallback() {
+        let mut v = Values::new();
+        // Missing Null does not create an entry.
+        v.set(StyleProp::Opacity, StyleValue::Null);
+        assert_eq!(v.len(), 0);
+        assert_eq!(v.get(StyleProp::Opacity), None);
+
+        // Set and replace in place (including replacing with Null).
+        v.set(StyleProp::Opacity, StyleValue::Number(0.5));
+        v.set(StyleProp::Color, StyleValue::Rgba { r: 1, g: 2, b: 3, a: 255 });
+        v.set(StyleProp::BorderTopWidth, StyleValue::Number(2.0));
+        assert_eq!(v.len(), 3);
+        v.set(StyleProp::Opacity, StyleValue::Null);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v.get(StyleProp::Opacity), Some(&StyleValue::Null));
+
+        // Take compacts with swap_remove and keeps the moved entry's slot valid.
+        assert_eq!(v.take(StyleProp::Opacity), Some(StyleValue::Null));
+        assert_eq!(v.get(StyleProp::Opacity), None);
+        assert_eq!(
+            v.get(StyleProp::BorderTopWidth),
+            Some(&StyleValue::Number(2.0))
+        );
+        assert_eq!(
+            v.get(StyleProp::Color),
+            Some(&StyleValue::Rgba { r: 1, g: 2, b: 3, a: 255 })
+        );
+
+        // Unknown prop (>= 196) falls back to linear scan.
+        let unk = StyleProp::Unknown(300);
+        v.set(unk, StyleValue::Null);
+        assert_eq!(v.get(unk), None);
+        v.set(unk, StyleValue::Int(7));
+        assert_eq!(v.get(unk), Some(&StyleValue::Int(7)));
+        v.set(unk, StyleValue::Int(9));
+        assert_eq!(v.get(unk), Some(&StyleValue::Int(9)));
+
+        // Retain compacts and rewrites affected slots.
+        v.retain(|(p, _)| *p != StyleProp::Color);
+        assert_eq!(v.get(StyleProp::Color), None);
+        assert_eq!(
+            v.get(StyleProp::BorderTopWidth),
+            Some(&StyleValue::Number(2.0))
+        );
+        assert_eq!(v.get(unk), Some(&StyleValue::Int(9)));
+        assert_eq!(v.take(unk), Some(StyleValue::Int(9)));
+        assert_eq!(v.get(unk), None);
+        assert_eq!(v.len(), 1);
+    }
+
+    #[test]
+    fn run_styles_are_sorted_by_code() {
+        assert!(
+            RUN.windows(2).all(|w| w[0].code() < w[1].code()),
+            "RUN must be strictly sorted by property code"
+        );
+    }
+
+    #[test]
+    fn with_scheme_inserts_replaces_and_removes_in_order() {
+        let light = Inherited {
+            scheme: schema::SchemeAllow::Light,
+            ..Inherited::root(16.0)
+        };
+        let dark = Inherited {
+            scheme: schema::SchemeAllow::Dark,
+            ..Inherited::root(16.0)
+        };
+        let mut styles = vec![
+            (StyleProp::Color, StyleValue::Rgba { r: 0, g: 0, b: 0, a: 255 }),
+            (StyleProp::Visibility, StyleValue::Keyword(1)),
+        ];
+        with_scheme(&mut styles, &light, &dark);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::ColorScheme, StyleProp::Visibility]
+        );
+        assert_eq!(
+            styles[1].1,
+            StyleValue::Keyword(schema::SchemeAllow::Dark.view().code())
+        );
+
+        // Replacing an existing entry keeps sorted order and updates value.
+        let follow = Inherited::root(16.0);
+        with_scheme(&mut styles, &light, &follow);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::ColorScheme, StyleProp::Visibility]
+        );
+        assert_eq!(
+            styles[1].1,
+            StyleValue::Keyword(schema::SchemeAllow::LightDark.view().code())
+        );
+
+        // Matching parent removes the entry.
+        with_scheme(&mut styles, &dark, &dark);
+        assert_eq!(
+            styles.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![StyleProp::Color, StyleProp::Visibility]
+        );
+    }
+
+    #[test]
+    fn own_for_children_dedups_repeated_properties_in_cascade_last_order() {
+        let decls = vec![
+            Decl::BackgroundColor(schema::Color::rgb(1, 0, 0)),
+            Decl::BorderTopWidth(schema::Length {
+                value: 1.0,
+                unit: schema::LengthUnit::Em,
+            }),
+            Decl::Color(schema::Color::rgb(9, 9, 9)), // inherited: excluded
+            Decl::BackgroundColor(schema::Color::rgb(2, 0, 0)),
+            Decl::Opacity(0.5),
+            Decl::BorderTopWidth(schema::Length {
+                value: 2.0,
+                unit: schema::LengthUnit::Em,
+            }),
+            Decl::BorderLeftColor(schema::Color::rgb(0, 3, 0)),
+            Decl::Opacity(0.8),
+        ];
+        let own = own_for_children(&decls, 10.0).expect("kept declarations");
+        assert_eq!(
+            own.as_ref(),
+            &[
+                Decl::BackgroundColor(schema::Color::rgb(2, 0, 0)),
+                Decl::BorderTopWidth(schema::Length::px(20.0)),
+                Decl::BorderLeftColor(schema::Color::rgb(0, 3, 0)),
+                Decl::Opacity(0.8),
+            ]
+        );
+        // Layout-only declarations produce None.
+        assert!(own_for_children(&[Decl::Width(schema::Dimension::Auto)], 16.0).is_none());
+    }
+
+    #[test]
+    fn text_props_are_sorted_by_code() {
+        assert!(
+            TEXT_PROPS.windows(2).all(|w| w[0].code() < w[1].code()),
+            "TEXT_PROPS must be strictly sorted by property code"
+        );
+    }
+
+    #[test]
+    fn inherited_text_reuses_parent_arc_and_supports_binary_search() {
+        let env = PaintEnv {
+            lens: css_values::Lens::rf(16.0),
+        };
+        let parent_decls = vec![
+            Decl::LineHeight(schema::LineHeight::Number(1.5)),
+            Decl::LetterSpacing(Some(schema::Length::px(2.0))),
+            Decl::TextWrapMode(schema::TextWrapMode::Nowrap),
+            Decl::TabSize(schema::TabSize::Spaces(4.0)),
+            Decl::WordSpacing(Some(schema::Length::px(3.0))),
+        ];
+        let (_, parent_inh) =
+            compute_visual(NodeKind::Box, &parent_decls, &Inherited::root(16.0), &env, None);
+        assert!(parent_inh.nowrap());
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::LineHeight),
+            StyleValue::Em(1.5)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::LetterSpacing),
+            StyleValue::Number(2.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::WordSpacing),
+            StyleValue::Number(3.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::FontSize),
+            StyleValue::Number(16.0)
+        );
+        assert_eq!(
+            parent_inh.text_metric(StyleProp::Hyphens),
+            StyleValue::Null
+        );
+
+        // Child re-declaring identical text property reuses parent's Arc and equals parent Inherited.
+        let same_child_decls = vec![Decl::LineHeight(schema::LineHeight::Number(1.5))];
+        let (_, child_same) =
+            compute_visual(NodeKind::Box, &same_child_decls, &parent_inh, &env, None);
+        assert_eq!(child_same, parent_inh);
+        assert!(Arc::ptr_eq(
+            parent_inh.text.as_ref().unwrap(),
+            child_same.text.as_ref().unwrap()
+        ));
+
+        // Child resetting text-wrap-mode to wrap clears nowrap and produces distinct Inherited.
+        let wrap_decls = vec![Decl::TextWrapMode(schema::TextWrapMode::Wrap)];
+        let (_, child_wrap) =
+            compute_visual(NodeKind::Box, &wrap_decls, &parent_inh, &env, None);
+        assert!(!child_wrap.nowrap());
+        assert_ne!(child_wrap, parent_inh);
+        assert_eq!(
+            child_wrap.text_metric(StyleProp::LineHeight),
+            StyleValue::Em(1.5)
+        );
+    }
+
+    #[test]
+    fn used_radii_stays_finite_on_extreme_percentages_and_sizes() {
+        let huge_pct = schema::LengthPercentage::Percent(1e38);
+        let decls = vec![
+            Decl::Radius(StyleProp::BorderTopLeftRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderTopRightRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderBottomRightRadius, huge_pct, huge_pct),
+            Decl::Radius(StyleProp::BorderBottomLeftRadius, huge_pct, huge_pct),
+        ];
+        let units = css_values::Lens::rf(16.0);
+        for (_, v) in radii_of(decls.iter(), units, (f32::MAX, 10.0)) {
+            match v.expect("declared corner") {
+                StyleValue::Number(r) => assert!(r.is_finite(), "non-finite radius {r}"),
+                StyleValue::Pair(x, y) => {
+                    assert!(x.is_finite() && y.is_finite(), "non-finite pair ({x}, {y})")
+                }
+                other => panic!("unexpected radius value {other:?}"),
+            }
+        }
+        // Single huge finite corner that overflows `* 1024.0` also stays finite.
+        let half = schema::LengthPercentage::Percent(50.0);
+        let one = vec![Decl::Radius(StyleProp::BorderTopLeftRadius, half, half)];
+        for (_, v) in radii_of(one.iter(), units, (f32::MAX, 10.0)) {
+            if let Some(v) = v {
+                match v {
+                    StyleValue::Number(r) => assert!(r.is_finite()),
+                    StyleValue::Pair(x, y) => assert!(x.is_finite() && y.is_finite()),
+                    other => panic!("unexpected radius value {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oversized_text_indent_calc_evaluates_percent_against_box_width() {
+        // ~200 terms exceed MAX_LIST numbers in prefix form, which stays in Rust and resolves
+        // against the content box width into a 3-number wire value.
+        let mut terms: Vec<schema::Calc> = (0..200)
+            .map(|_| schema::Calc::Length(schema::Length::px(1.0)))
+            .collect();
+        terms.push(schema::Calc::Percent(10.0));
+        let calc = schema::Calc::Sum(terms);
+        let decl = Decl::TextIndentCalc(calc, true, false);
+        let env = PaintEnv {
+            lens: css_values::Lens::rf(16.0),
+        };
+        let parent = Inherited::root(16.0);
+        let paint = crate::paint::Paint {
+            geom: crate::paint::Geom {
+                size: (500.0, 100.0),
+                border: [0.0; 4],
+                padding: [0.0; 4],
+                margin: [0.0; 4],
+                clips: false,
+                scale: 1.0,
+            },
+            images: &[],
+        };
+        let (styles, _) = compute_visual(NodeKind::Text, &[decl], &parent, &env, Some(&paint));
+        let val = styles
+            .iter()
+            .find(|(p, _)| *p == StyleProp::TextIndent)
+            .map(|(_, v)| v)
+            .expect("text-indent style");
+        let StyleValue::Numbers(n) = val else {
+            panic!("expected Numbers, got {val:?}");
+        };
+        assert_eq!(&n[..], &[250.0, 1.0, 0.0]);
+    }
 }

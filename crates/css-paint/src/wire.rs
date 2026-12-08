@@ -232,17 +232,23 @@ fn write_color_value(out: &mut Vec<u8>, color: &ColorValue) {
 }
 
 fn write_color_set(out: &mut Vec<u8>, set: &ColorSet) {
-    let entries = set.entries();
     put_u8(out, style_tag::COLOR_SET);
-    put_u8(out, u8::try_from(entries.len()).unwrap_or(0));
-    for (scheme, contrast, color) in entries {
+    let count_at = out.len();
+    put_u8(out, 0);
+    let mut count = 0u8;
+    set.for_each_entry(|scheme, contrast, color| {
+        count += 1;
         put_u8(out, scheme);
         put_u8(out, contrast);
-        write_color(out, &color);
-    }
+        write_color(out, color);
+    });
+    out[count_at] = count;
 }
 
 /// A `u8` count of a list, the list cut at [`MAX_LIST`].
+///
+/// `text-indent` expressions are bounded when computed; the cut remains so any other
+/// caller-built expression or list longer than `MAX_LIST` stays within the wire's `u8` count.
 fn put_count(out: &mut Vec<u8>, n: usize) -> usize {
     let n = n.min(MAX_LIST);
     put_u8(out, u8::try_from(n).unwrap_or(u8::MAX));
@@ -341,9 +347,7 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
             let n = put_count(out, fns.len());
             for f in &fns[..n] {
                 put_u8(out, f.code());
-                for a in f.args() {
-                    put_f32(out, a);
-                }
+                f.write_args(out);
             }
         }
         StyleValue::Numbers(vs) => {
@@ -400,12 +404,11 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
         StyleValue::Records(rs) => {
             put_u8(out, style_tag::RECORDS);
             // A record inside a part is never a part's: a nested one is left out.
-            let flat: Vec<&(StyleProp, StyleValue)> = rs
-                .iter()
-                .filter(|(_, v)| !matches!(v, StyleValue::Records(_) | StyleValue::Runs(_)))
-                .collect();
-            let n = put_count(out, flat.len());
-            for (p, v) in &flat[..n] {
+            let is_flat = |(_, v): &&(StyleProp, StyleValue)| {
+                !matches!(v, StyleValue::Records(_) | StyleValue::Runs(_))
+            };
+            let n = put_count(out, rs.iter().filter(is_flat).count());
+            for (p, v) in rs.iter().filter(is_flat).take(n) {
                 put_u16(out, p.code());
                 write_style_value(out, v);
             }
@@ -424,13 +427,11 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
                 put_u32(out, span.start);
                 put_u32(out, span.end);
                 // A run's record is never a part's or a list of runs: such a one is left out.
-                let flat: Vec<&(StyleProp, StyleValue)> = span
-                    .styles
-                    .iter()
-                    .filter(|(_, v)| !matches!(v, StyleValue::Records(_) | StyleValue::Runs(_)))
-                    .collect();
-                let n = put_count(out, flat.len());
-                for (p, v) in &flat[..n] {
+                let is_flat = |(_, v): &&(StyleProp, StyleValue)| {
+                    !matches!(v, StyleValue::Records(_) | StyleValue::Runs(_))
+                };
+                let n = put_count(out, span.styles.iter().filter(is_flat).count());
+                for (p, v) in span.styles.iter().filter(is_flat).take(n) {
                     put_u16(out, p.code());
                     write_style_value(out, v);
                 }
@@ -473,8 +474,9 @@ pub fn write_style_value(out: &mut Vec<u8>, v: &StyleValue) {
         }
         StyleValue::Families(families) => {
             put_u8(out, style_tag::FAMILIES);
-            put_u8(out, u8::try_from(families.len()).unwrap_or(u8::MAX));
-            for f in families.iter() {
+            let n = families.len().min(css_schema::Limits::MAX_FAMILIES);
+            put_u8(out, u8::try_from(n).unwrap_or(u8::MAX));
+            for f in &families[..n] {
                 match f {
                     Family::Generic(g) => {
                         put_u8(out, Family::GENERIC);
@@ -860,13 +862,22 @@ fn read_color_after(
         }
         style_tag::FROM => {
             let model = ColorModel::from_code(c.u8(short)?);
+            if !model.is_known() {
+                return Err(ValueProblem::UnknownTag);
+            }
             let origin = read_color(c, short, depth + 1)?;
             let mut channels: [Vec<ChannelOp>; 4] = Default::default();
             for program in &mut channels {
                 let len = read_u8_count(c, short, 1)?;
                 for _ in 0..len {
                     program.push(match c.u8(short)? {
-                        0 => ChannelOp::Channel(c.u8(short)?),
+                        0 => {
+                            let i = c.u8(short)?;
+                            if i >= 4 {
+                                return Err(ValueProblem::UnknownTag);
+                            }
+                            ChannelOp::Channel(i)
+                        }
                         1 => ChannelOp::Number(css_schema::Num(c.f32(short)?)),
                         code => ChannelOp::Apply(
                             ChannelFn::from_code(code).ok_or(ValueProblem::UnknownTag)?,
@@ -1033,6 +1044,7 @@ pub fn encode(changes: &[(StyleProp, StyleValue)]) -> Vec<u8> {
 
 /// [`encode`] appending to `out`, whose allocation a caller reuses.
 pub fn encode_into(changes: &[(StyleProp, StyleValue)], out: &mut Vec<u8>) {
+    out.reserve(changes.len().saturating_mul(8));
     for (p, v) in changes {
         put_u16(out, p.code());
         write_style_value(out, v);
