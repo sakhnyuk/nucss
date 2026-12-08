@@ -6,7 +6,7 @@ use crate::compute::common::aspect_ratio::transfer_aspect_ratio;
 use crate::geometry::{Line, Point, Rect, Size};
 use crate::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Contain,
-    JustifyContent, LengthPercentageAuto, Overflow, Position,
+    JustifyContent, Overflow, Position,
 };
 use crate::style::{CoreStyle, FlexDirection, FlexboxContainerStyle, FlexboxItemStyle};
 use crate::style_helpers::{TaffyMaxContent, TaffyMinContent};
@@ -28,50 +28,149 @@ use super::common::scrollable_overflow::{
 };
 use super::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
 
+/// Bitflags packed into a `u16` on [`FlexItem`] to replace 13 separate `bool` fields.
+#[derive(Copy, Clone, Default)]
+struct FlexItemFlags(u16);
+
+impl FlexItemFlags {
+    const DEFINITE_W: u16 = 1 << 0;
+    const DEFINITE_H: u16 = 1 << 1;
+    const AR_MIN_W: u16 = 1 << 2;
+    const AR_MIN_H: u16 = 1 << 3;
+    const CONTENT_BASED_W: u16 = 1 << 4;
+    const CONTENT_BASED_H: u16 = 1 << 5;
+    const MARGIN_AUTO_L: u16 = 1 << 6;
+    const MARGIN_AUTO_R: u16 = 1 << 7;
+    const MARGIN_AUTO_T: u16 = 1 << 8;
+    const MARGIN_AUTO_B: u16 = 1 << 9;
+    const FLEX_BASIS_DEFINITE: u16 = 1 << 10;
+    const FROZEN: u16 = 1 << 11;
+    const IS_CONTENT_BOX: u16 = 1 << 12;
+
+    #[inline(always)]
+    fn has(self, bit: u16) -> bool {
+        (self.0 & bit) != 0
+    }
+
+    #[inline(always)]
+    fn set(&mut self, bit: u16, value: bool) {
+        if value {
+            self.0 |= bit;
+        } else {
+            self.0 &= !bit;
+        }
+    }
+
+    #[inline(always)]
+    fn definite_size(self) -> Size<bool> {
+        Size { width: self.has(Self::DEFINITE_W), height: self.has(Self::DEFINITE_H) }
+    }
+
+    #[inline(always)]
+    fn ar_min_main(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::AR_MIN_W } else { Self::AR_MIN_H })
+    }
+
+    #[inline(always)]
+    fn ar_min_cross(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::AR_MIN_H } else { Self::AR_MIN_W })
+    }
+
+    #[inline(always)]
+    fn content_based_main(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::CONTENT_BASED_W } else { Self::CONTENT_BASED_H })
+    }
+
+    #[inline(always)]
+    fn content_based_cross(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::CONTENT_BASED_H } else { Self::CONTENT_BASED_W })
+    }
+
+    #[inline(always)]
+    fn margin_auto_main_start(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::MARGIN_AUTO_L } else { Self::MARGIN_AUTO_T })
+    }
+
+    #[inline(always)]
+    fn margin_auto_main_end(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::MARGIN_AUTO_R } else { Self::MARGIN_AUTO_B })
+    }
+
+    #[inline(always)]
+    fn margin_auto_cross_start(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::MARGIN_AUTO_T } else { Self::MARGIN_AUTO_L })
+    }
+
+    #[inline(always)]
+    fn margin_auto_cross_end(self, dir: FlexDirection) -> bool {
+        self.has(if dir.is_row() { Self::MARGIN_AUTO_B } else { Self::MARGIN_AUTO_R })
+    }
+
+    #[inline(always)]
+    fn has_cross_auto_margin(self, dir: FlexDirection) -> bool {
+        let mask = if dir.is_row() {
+            Self::MARGIN_AUTO_T | Self::MARGIN_AUTO_B
+        } else {
+            Self::MARGIN_AUTO_L | Self::MARGIN_AUTO_R
+        };
+        (self.0 & mask) != 0
+    }
+
+    #[inline(always)]
+    fn flex_basis_is_definite(self) -> bool {
+        self.has(Self::FLEX_BASIS_DEFINITE)
+    }
+
+    #[inline(always)]
+    fn set_flex_basis_definite(&mut self, value: bool) {
+        self.set(Self::FLEX_BASIS_DEFINITE, value);
+    }
+
+    #[inline(always)]
+    fn is_frozen(self) -> bool {
+        self.has(Self::FROZEN)
+    }
+
+    #[inline(always)]
+    fn set_frozen(&mut self, value: bool) {
+        self.set(Self::FROZEN, value);
+    }
+
+    #[inline(always)]
+    fn is_content_box(self) -> bool {
+        self.has(Self::IS_CONTENT_BOX)
+    }
+}
+
 /// The intermediate results of a flexbox calculation for a single item
 struct FlexItem {
+    /// Out-of-flow candidates bubbled out of this item's subtree. Anchors are relative to the
+    /// container's border box (translated when the item's final layout is computed).
+    oof_candidates: OofCandidates,
+
     /// The identifier for the associated node
     node: NodeId,
-
-    /// The order of the node relative to it's siblings
-    order: u32,
-
-    /// The base size of this item
-    size: Size<Option<f32>>,
     /// The raw size style of this item. Used to detect and resolve sizing
     /// keywords (`min-content`, `max-content`, `fit-content`, `fit-content(...)`, and `stretch`)
     size_style: Size<Dimension>,
-    /// Whether the item has a definite size of its own in each axis, before any transfer through
-    /// its aspect ratio: an axis with one takes no min / max size from the other axis through the
-    /// ratio
-    definite_size: Size<bool>,
+
+    /// The base size of this item
+    size: Size<Option<f32>>,
     /// The minimum allowable size of this item
     min_size: Size<Option<f32>>,
     /// The maximum allowable size of this item
     max_size: Size<Option<f32>>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
-    /// Whether the item's size in each axis is transferred from the other axis through its aspect ratio into an axis
-    /// that has an automatic minimum (css-sizing-4 §5.1): the item's content in that axis floors it
-    size_has_aspect_ratio_minimum: Size<bool>,
-    /// Whether the item's size in each axis is a `calc()` that sizes it from its content (`calc-size(auto, …)`): not
-    /// a definite size, as `auto` isn't (no specified size suggestion, no definite flex basis)
-    size_is_content_based: Size<bool>,
-    /// The cross-alignment of this item
-    align_self: AlignSelf,
 
-    /// The overflow style of the item
-    overflow: Point<Overflow>,
-    /// The contain style of the item
-    contain: Contain,
+    /// The order of the node relative to it's siblings
+    order: u32,
     /// The width of the scrollbars (if it has any)
     scrollbar_width: f32,
     /// The flex shrink style of the item
     flex_shrink: f32,
     /// The flex grow style of the item
     flex_grow: f32,
-    /// Whether the item's used flex basis is definite (rather than derived from the item's content)
-    flex_basis_is_definite: bool,
 
     /// The minimum size of the item. This differs from min_size above because it also
     /// takes into account content based automatic minimum sizes
@@ -82,8 +181,6 @@ struct FlexItem {
     relative_inset: Size<f32>,
     /// The margin of this item
     margin: Rect<f32>,
-    /// Whether each margin is an auto margin or not
-    margin_is_auto: Rect<bool>,
     /// The padding of this item
     padding: Rect<f32>,
     /// The border of this item
@@ -95,12 +192,6 @@ struct FlexItem {
     inner_flex_basis: f32,
     /// The amount by which this item has deviated from its target size
     violation: f32,
-    /// Is the size of this item locked
-    frozen: bool,
-
-    /// Either the max- or min- content flex fraction
-    /// See https://www.w3.org/TR/css-flexbox-1/#intrinsic-main-sizes
-    content_flex_fraction: f32,
 
     /// The proposed inner size of this item
     hypothetical_inner_size: Size<f32>,
@@ -125,18 +216,26 @@ struct FlexItem {
     /// relative position values, alignment, and justification. Does not include margin/padding/border.
     offset_cross: f32,
 
-    /// Out-of-flow candidates bubbled out of this item's subtree. Anchors are relative to the
-    /// container's border box (translated when the item's final layout is computed).
-    oof_candidates: OofCandidates,
+    /// Packed boolean flags (`definite_size`, `size_has_aspect_ratio_minimum`,
+    /// `size_is_content_based`, `margin_is_auto`, `flex_basis_is_definite`, `frozen`, `is_content_box`)
+    flags: FlexItemFlags,
+    /// The cross-alignment of this item
+    align_self: AlignSelf,
+    /// The overflow style of the item
+    overflow: Point<Overflow>,
+    /// The contain style of the item
+    contain: Contain,
 }
 
 impl FlexItem {
     /// The size that the item's size styles exclude: padding + border for `box-sizing: content-box`, otherwise zero
-    fn box_sizing_adjustment(&self, style: &impl CoreStyle) -> Size<f32> {
-        if style.box_sizing() == BoxSizing::ContentBox { (self.padding + self.border).sum_axes() } else { Size::ZERO }
+    #[inline(always)]
+    fn box_sizing_adjustment(&self) -> Size<f32> {
+        if self.flags.is_content_box() { (self.padding + self.border).sum_axes() } else { Size::ZERO }
     }
 
     /// Returns true if the item is a <https://www.w3.org/TR/css-overflow-3/#scroll-container>
+    #[inline(always)]
     fn is_scroll_container(&self) -> bool {
         self.overflow.x.is_scroll_container() | self.overflow.y.is_scroll_container()
     }
@@ -146,18 +245,16 @@ impl FlexItem {
     #[inline(always)]
     fn is_stretched(&self, dir: FlexDirection) -> bool {
         let cross_size = self.size_style.cross(dir);
-        !self.margin_is_auto.cross_start(dir)
-            && !self.margin_is_auto.cross_end(dir)
+        !self.flags.has_cross_auto_margin(dir)
             && (cross_size.is_stretch() || (self.align_self == AlignSelf::STRETCH && cross_size.is_auto()))
     }
 
     /// Returns true if the item participates in baseline alignment: it has `align-self: baseline`
     /// and neither of its cross-axis margins are `auto`.
     /// See <https://www.w3.org/TR/css-flexbox-1/#baseline-participation>
+    #[inline(always)]
     fn participates_in_baseline_alignment(&self, dir: FlexDirection) -> bool {
-        self.align_self == AlignSelf::BASELINE
-            && !self.margin_is_auto.cross_start(dir)
-            && !self.margin_is_auto.cross_end(dir)
+        self.align_self == AlignSelf::BASELINE && !self.flags.has_cross_auto_margin(dir)
     }
 }
 
@@ -1067,24 +1164,53 @@ fn generate_anonymous_flex_items(
         let border = child_style
             .border()
             .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis));
-        let box_sizing_adjustment = if child_style.box_sizing() == BoxSizing::ContentBox {
-            (padding + border).sum_axes()
-        } else {
-            Size::ZERO
-        };
-        let style_size =
-            child_style.size().maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis));
-        let size_has_aspect_ratio_minimum = transfer_aspect_ratio(&child_style, style_size, aspect_ratio)
-            .automatic_minimum
-            .map(|size| size.is_some());
+        let is_content_box = child_style.box_sizing() == BoxSizing::ContentBox;
+        let box_sizing_adjustment = if is_content_box { (padding + border).sum_axes() } else { Size::ZERO };
+        let raw_size = child_style.size();
+        let style_size = raw_size.maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis));
+        let size_has_ar_min = transfer_aspect_ratio(&child_style, style_size, aspect_ratio).automatic_minimum;
+        let raw_margin = child_style.margin();
+
+        let mut flags = FlexItemFlags::default();
+        if style_size.width.is_some() {
+            flags.0 |= FlexItemFlags::DEFINITE_W;
+        }
+        if style_size.height.is_some() {
+            flags.0 |= FlexItemFlags::DEFINITE_H;
+        }
+        if size_has_ar_min.width.is_some() {
+            flags.0 |= FlexItemFlags::AR_MIN_W;
+        }
+        if size_has_ar_min.height.is_some() {
+            flags.0 |= FlexItemFlags::AR_MIN_H;
+        }
+        if tree.is_content_based_calc(raw_size.width) {
+            flags.0 |= FlexItemFlags::CONTENT_BASED_W;
+        }
+        if tree.is_content_based_calc(raw_size.height) {
+            flags.0 |= FlexItemFlags::CONTENT_BASED_H;
+        }
+        if raw_margin.left.is_auto() {
+            flags.0 |= FlexItemFlags::MARGIN_AUTO_L;
+        }
+        if raw_margin.right.is_auto() {
+            flags.0 |= FlexItemFlags::MARGIN_AUTO_R;
+        }
+        if raw_margin.top.is_auto() {
+            flags.0 |= FlexItemFlags::MARGIN_AUTO_T;
+        }
+        if raw_margin.bottom.is_auto() {
+            flags.0 |= FlexItemFlags::MARGIN_AUTO_B;
+        }
+        if is_content_box {
+            flags.0 |= FlexItemFlags::IS_CONTENT_BOX;
+        }
+
         let item = FlexItem {
+            oof_candidates: OofCandidates::NONE,
             node: child,
-            order: index as u32,
+            size_style: raw_size,
             size: style_size.maybe_apply_aspect_ratio(aspect_ratio).maybe_add(box_sizing_adjustment),
-            definite_size: style_size.map(|v| v.is_some()),
-            size_has_aspect_ratio_minimum,
-            size_is_content_based: child_style.size().map(|size| tree.is_content_based_calc(size)),
-            size_style: child_style.size(),
             min_size: child_style
                 .min_size()
                 .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
@@ -1094,7 +1220,11 @@ fn generate_anonymous_flex_items(
                 .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
                 .maybe_add(box_sizing_adjustment),
             aspect_ratio,
-
+            order: index as u32,
+            scrollbar_width: child_style.scrollbar_width(),
+            flex_shrink: child_style.flex_shrink(),
+            flex_grow: child_style.flex_grow(),
+            resolved_minimum_main_size: 0.0,
             relative_inset: if child_style.position() == Position::Relative {
                 let inset = child_style.inset().zip_size(constants.node_inner_size, |p, s| {
                     p.maybe_resolve(s, |val, basis| tree.calc(val, basis))
@@ -1103,38 +1233,24 @@ fn generate_anonymous_flex_items(
             } else {
                 Size::ZERO
             },
-            margin: child_style
-                .margin()
-                .resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis)),
-            margin_is_auto: child_style.margin().map(LengthPercentageAuto::is_auto),
+            margin: raw_margin.resolve_or_zero(constants.node_inner_size.width, |val, basis| tree.calc(val, basis)),
             padding,
             border,
-            align_self: resolve_normal_alignment(child_style.align_self().unwrap_or(constants.align_items))
-                .resolve_self_relative(child_style.direction(), constants.layout_direction, constants.is_column),
-            overflow: child_style.overflow(),
-            contain: child_style.contain(),
-            scrollbar_width: child_style.scrollbar_width(),
-            flex_grow: child_style.flex_grow(),
-            flex_shrink: child_style.flex_shrink(),
-            flex_basis_is_definite: false,
             flex_basis: 0.0,
             inner_flex_basis: 0.0,
             violation: 0.0,
-            frozen: false,
-
-            resolved_minimum_main_size: 0.0,
             hypothetical_inner_size: Size::zero(),
             hypothetical_outer_size: Size::zero(),
             target_size: Size::zero(),
             outer_target_size: Size::zero(),
-            content_flex_fraction: 0.0,
-
             baseline: 0.0,
-
             offset_main: 0.0,
             offset_cross: 0.0,
-
-            oof_candidates: OofCandidates::NONE,
+            flags,
+            align_self: resolve_normal_alignment(child_style.align_self().unwrap_or(constants.align_items))
+                .resolve_self_relative(child_style.direction(), constants.layout_direction, constants.is_column),
+            overflow: child_style.overflow(),
+            contain: child_style.contain(),
         };
         if flex_items.0.is_empty() && flex_items.0.capacity() < child_count {
             flex_items.0.reserve(child_count);
@@ -1227,10 +1343,11 @@ fn determine_flex_base_size(
         // Available space for child sizing (excluding the child's margins)
         // Min/max sizes transferred through the aspect ratio are taken into account here
         // https://github.com/w3c/csswg-drafts/issues/10997
+        let definite_size = child.flags.definite_size();
         let transferred_min_size =
-            child.min_size.maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, child.definite_size);
+            child.min_size.maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, definite_size);
         let transferred_max_size =
-            child.max_size.maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, child.definite_size);
+            child.max_size.maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, definite_size);
         let child_min_cross = transferred_min_size.cross(dir);
         let child_max_cross = transferred_max_size.cross(dir);
 
@@ -1285,8 +1402,7 @@ fn determine_flex_base_size(
                 ckd.cross(dir).maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
             );
             if child.align_self == AlignSelf::STRETCH
-                && !child.margin_is_auto.cross_start(constants.dir)
-                && !child.margin_is_auto.cross_end(constants.dir)
+                && !child.flags.has_cross_auto_margin(constants.dir)
                 && ckd.cross(dir).is_none()
                 && cross_keyword.is_none()
             {
@@ -1299,7 +1415,7 @@ fn determine_flex_base_size(
             ckd
         };
 
-        let box_sizing_adjustments = child.box_sizing_adjustment(&child_style);
+        let box_sizing_adjustments = child.box_sizing_adjustment();
         let box_sizing_adjustment = box_sizing_adjustments.main(dir);
         // Percentage flex basis values resolve against the container's inner main size, but only
         // if that size is definite. A known main size which is derived from the container's own
@@ -1343,7 +1459,7 @@ fn determine_flex_base_size(
                     |val, basis| tree.calc(val, basis),
                 ) {
                     Some(SizingKeywordResolution::Exact(size)) => {
-                        child.flex_basis_is_definite = true;
+                        child.flags.set_flex_basis_definite(true);
                         break 'flex_basis size;
                     }
                     Some(SizingKeywordResolution::Measure(available)) => Some(available),
@@ -1352,8 +1468,9 @@ fn determine_flex_base_size(
             } else {
                 if let Some(flex_basis) = flex_basis.or(main_size.filter(|_| flex_basis_style.is_auto())) {
                     // A main size that sizes the item from its content is no definite flex basis
-                    child.flex_basis_is_definite =
-                        !(flex_basis_style.is_auto() && child.size_is_content_based.main(dir));
+                    child
+                        .flags
+                        .set_flex_basis_definite(!(flex_basis_style.is_auto() && child.flags.content_based_main(dir)));
                     break 'flex_basis flex_basis;
                 };
 
@@ -1367,7 +1484,7 @@ fn determine_flex_base_size(
                         |val, basis| tree.calc(val, basis),
                     ) {
                         Some(SizingKeywordResolution::Exact(size)) => {
-                            child.flex_basis_is_definite = true;
+                            child.flags.set_flex_basis_definite(true);
                             break 'flex_basis size;
                         }
                         Some(SizingKeywordResolution::Measure(available)) => Some(available),
@@ -1400,7 +1517,7 @@ fn determine_flex_base_size(
             // above), and is therefore definite.
             if child_cross_size_is_definite {
                 if let (Some(ratio), Some(cross)) = (child.aspect_ratio, child_known_dimensions.cross(dir)) {
-                    child.flex_basis_is_definite = true;
+                    child.flags.set_flex_basis_definite(true);
                     break 'flex_basis if dir.is_row() { cross * ratio } else { cross / ratio };
                 }
             }
@@ -1516,7 +1633,7 @@ fn determine_flex_base_size(
             let specified_main_size = child
                 .size
                 .main(dir)
-                .filter(|_| !child.size_has_aspect_ratio_minimum.main(dir) && !child.size_is_content_based.main(dir));
+                .filter(|_| !child.flags.ar_min_main(dir) && !child.flags.content_based_main(dir));
             let clamped_min_content_size = min_content_main_size
                 .maybe_max(ratio_main_size)
                 .maybe_min(specified_main_size)
@@ -1750,17 +1867,17 @@ fn collect_balanced_flex_lines<'a>(
 fn item_known_dimension_definiteness(constants: &AlgoConstants, item: &FlexItem) -> Size<bool> {
     let dir = constants.dir;
     let height_is_definite = if dir.is_row() {
-        let has_cross_auto_margins = item.margin_is_auto.cross_start(dir) || item.margin_is_auto.cross_end(dir);
+        let has_cross_auto_margins = item.flags.has_cross_auto_margin(dir);
         let cross_size = item.size_style.cross(dir);
         // A cross size that sizes the item from its content (`calc-size(auto, …)`) is definite where `auto` is: when
         // the item is stretched
-        let content_based = item.size_is_content_based.cross(dir);
+        let content_based = item.flags.content_based_cross(dir);
         let is_stretched = !has_cross_auto_margins
             && (cross_size.is_stretch()
                 || (item.align_self == AlignSelf::STRETCH && (cross_size.is_auto() || content_based)));
         is_stretched || (item.size.cross(dir).is_some() && !content_based)
     } else {
-        constants.has_definite_main_size || item.flex_basis_is_definite
+        constants.has_definite_main_size || item.flags.flex_basis_is_definite()
     };
 
     Size { width: true, height: height_is_definite }
@@ -1894,7 +2011,12 @@ fn determine_container_main_size(
                 //   "The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line."
                 let mut main_size = 0.0;
 
+                let floor_by_largest_item = constants.is_wrap && constants.is_row;
+
                 for line in lines.iter_mut() {
+                    let mut largest_item_size = 0.0f32;
+                    let mut item_main_size_sum = 0.0f32;
+
                     for item in line.items.iter_mut() {
                         let style_min = item.min_size.main(constants.dir);
                         let margin_sum = item.margin.main_axis_sum(constants.dir);
@@ -1980,14 +2102,13 @@ fn determine_container_main_size(
                                     // Clamp the definite cross size by the cross min/max sizes, as
                                     // `determine_flex_base_size` does: an item measured wider than its
                                     // max-width wraps onto fewer lines and under-reports its height.
-                                    let transferred_min_size = item.min_size.maybe_apply_aspect_ratio_into_indefinite(
-                                        item.aspect_ratio,
-                                        item.definite_size,
-                                    );
-                                    let transferred_max_size = item.max_size.maybe_apply_aspect_ratio_into_indefinite(
-                                        item.aspect_ratio,
-                                        item.definite_size,
-                                    );
+                                    let definite_size = item.flags.definite_size();
+                                    let transferred_min_size = item
+                                        .min_size
+                                        .maybe_apply_aspect_ratio_into_indefinite(item.aspect_ratio, definite_size);
+                                    let transferred_max_size = item
+                                        .max_size
+                                        .maybe_apply_aspect_ratio_into_indefinite(item.aspect_ratio, definite_size);
                                     ckd.set_cross(
                                         dir,
                                         ckd.cross(dir).maybe_clamp(
@@ -2027,63 +2148,31 @@ fn determine_container_main_size(
                                 (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
                             }
                         };
-                        item.content_flex_fraction = {
-                            let diff = content_contribution - margin_sum - item.flex_basis;
-                            if diff > 0.0 {
-                                diff / f32_max(1.0, item.flex_grow)
-                            } else if diff < 0.0 {
-                                let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
-                                diff / scaled_shrink_factor
-                            } else {
-                                // We are assuming that diff is 0.0 here and that we haven't accidentally introduced a NaN
-                                0.0
-                            }
+                        let diff = content_contribution - margin_sum - item.flex_basis;
+                        let flex_fraction = if diff > 0.0 {
+                            diff / f32_max(1.0, item.flex_grow)
+                        } else if diff < 0.0 {
+                            let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
+                            diff / scaled_shrink_factor
+                        } else {
+                            // We are assuming that diff is 0.0 here and that we haven't accidentally introduced a NaN
+                            0.0
                         };
+
+                        let flex_contribution = if flex_fraction > 0.0 {
+                            f32_max(1.0, item.flex_grow) * flex_fraction
+                        } else if flex_fraction < 0.0 {
+                            let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
+                            if scaled_shrink_factor == 0.0 { 0.0 } else { scaled_shrink_factor * flex_fraction }
+                        } else {
+                            0.0
+                        };
+                        let size = item.flex_basis + flex_contribution + margin_sum;
+                        if floor_by_largest_item {
+                            largest_item_size = f32_max(largest_item_size, size);
+                        }
+                        item_main_size_sum += size;
                     }
-
-                    // TODO Spec says to scale everything by the line's max flex fraction. But neither Chrome nor firefox implement this
-                    // so we don't either. But if we did want to, we'd need this computation here (and to use it below):
-                    //
-                    // Within each line, find the largest max-content flex fraction among all the flex items.
-                    // let line_flex_fraction = line
-                    //     .items
-                    //     .iter()
-                    //     .map(|item| item.content_flex_fraction)
-                    //     .max_by(|a, b| a.total_cmp(b))
-                    //     .unwrap_or(0.0); // Unwrap case never gets hit because there is always at least one item a line
-
-                    // Add each item’s flex base size to the product of:
-                    //   - its flex grow factor (or scaled flex shrink factor,if the chosen max-content flex fraction was negative)
-                    //   - the chosen max-content flex fraction
-                    // then clamp that result by the max main size floored by the min main size.
-                    //
-                    // The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line.
-                    // A wrapping row container is at least as large as its largest item (which matters when another item
-                    // has a negative margin). This matches Chrome. Firefox does not apply this floor.
-                    let floor_by_largest_item = constants.is_wrap && constants.is_row;
-                    let mut largest_item_size = 0.0f32;
-                    let item_main_size_sum = line
-                        .items
-                        .iter_mut()
-                        .map(|item| {
-                            let flex_fraction = item.content_flex_fraction;
-                            // let flex_fraction = line_flex_fraction;
-
-                            let flex_contribution = if item.content_flex_fraction > 0.0 {
-                                f32_max(1.0, item.flex_grow) * flex_fraction
-                            } else if item.content_flex_fraction < 0.0 {
-                                let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
-                                if scaled_shrink_factor == 0.0 { 0.0 } else { scaled_shrink_factor * flex_fraction }
-                            } else {
-                                0.0
-                            };
-                            let size = item.flex_basis + flex_contribution + item.margin.main_axis_sum(constants.dir);
-                            if floor_by_largest_item {
-                                largest_item_size = f32_max(largest_item_size, size);
-                            }
-                            size
-                        })
-                        .sum::<f32>();
 
                     let gap_sum = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
                     main_size = f32_max(main_size, f32_max(largest_item_size, item_main_size_sum + gap_sum))
@@ -2149,7 +2238,7 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
             || (growing && child.flex_basis > child.hypothetical_inner_size.main(constants.dir))
             || (shrinking && child.flex_basis < child.hypothetical_inner_size.main(constants.dir))
         {
-            child.frozen = true;
+            child.flags.set_frozen(true);
             let outer_target_size = inner_target_size + child.margin.main_axis_sum(constants.dir);
             child.outer_target_size.set_main(constants.dir, outer_target_size);
         }
@@ -2168,7 +2257,7 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
             .items
             .iter()
             .map(|child| {
-                if child.frozen {
+                if child.flags.is_frozen() {
                     child.outer_target_size.main(constants.dir)
                 } else {
                     child.flex_basis + child.margin.main_axis_sum(constants.dir)
@@ -2191,7 +2280,7 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
         let mut sum_flex_grow: f32 = 0.0;
         let mut sum_flex_shrink: f32 = 0.0;
         for child in line.items.iter() {
-            if child.frozen {
+            if child.flags.is_frozen() {
                 items_space += child.outer_target_size.main(constants.dir);
             } else {
                 all_frozen = false;
@@ -2244,7 +2333,7 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
 
         if free_space.is_normal() {
             if growing && sum_flex_grow > 0.0 {
-                for child in line.items.iter_mut().filter(|child| !child.frozen) {
+                for child in line.items.iter_mut().filter(|child| !child.flags.is_frozen()) {
                     child
                         .target_size
                         .set_main(constants.dir, child.flex_basis + free_space * (child.flex_grow / sum_flex_grow));
@@ -2253,12 +2342,12 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
                 let sum_scaled_shrink_factor: f32 = line
                     .items
                     .iter()
-                    .filter(|child| !child.frozen)
+                    .filter(|child| !child.flags.is_frozen())
                     .map(|child| child.inner_flex_basis * child.flex_shrink)
                     .sum();
 
                 if sum_scaled_shrink_factor > 0.0 {
-                    for child in line.items.iter_mut().filter(|child| !child.frozen) {
+                    for child in line.items.iter_mut().filter(|child| !child.flags.is_frozen()) {
                         let scaled_shrink_factor = child.inner_flex_basis * child.flex_shrink;
                         child.target_size.set_main(
                             constants.dir,
@@ -2274,19 +2363,20 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
         //    item’s target main size was made smaller by this, it’s a max violation.
         //    If the item’s target main size was made larger by this, it’s a min violation.
 
-        let total_violation = line.items.iter_mut().filter(|child| !child.frozen).fold(0.0, |acc, child| -> f32 {
-            let resolved_min_main: Option<f32> = child.resolved_minimum_main_size.into();
-            let max_main = child.max_size.main(constants.dir);
-            let clamped = child.target_size.main(constants.dir).maybe_clamp(resolved_min_main, max_main).max(0.0);
-            child.violation = clamped - child.target_size.main(constants.dir);
-            child.target_size.set_main(constants.dir, clamped);
-            child.outer_target_size.set_main(
-                constants.dir,
-                child.target_size.main(constants.dir) + child.margin.main_axis_sum(constants.dir),
-            );
+        let total_violation =
+            line.items.iter_mut().filter(|child| !child.flags.is_frozen()).fold(0.0, |acc, child| -> f32 {
+                let resolved_min_main: Option<f32> = child.resolved_minimum_main_size.into();
+                let max_main = child.max_size.main(constants.dir);
+                let clamped = child.target_size.main(constants.dir).maybe_clamp(resolved_min_main, max_main).max(0.0);
+                child.violation = clamped - child.target_size.main(constants.dir);
+                child.target_size.set_main(constants.dir, clamped);
+                child.outer_target_size.set_main(
+                    constants.dir,
+                    child.target_size.main(constants.dir) + child.margin.main_axis_sum(constants.dir),
+                );
 
-            acc + child.violation
-        });
+                acc + child.violation
+            });
 
         // e. Freeze over-flexed items. The total violation is the sum of the adjustments
         //    from the previous step ∑(clamped size - unclamped size). If the total violation is:
@@ -2297,11 +2387,11 @@ fn resolve_flexible_lengths(line: &mut FlexLine, constants: &AlgoConstants) {
         //    - Negative
         //        Freeze all the items with max violations.
 
-        for child in line.items.iter_mut().filter(|child| !child.frozen) {
+        for child in line.items.iter_mut().filter(|child| !child.flags.is_frozen()) {
             match total_violation {
-                v if v > 0.0 => child.frozen = child.violation > 0.0,
-                v if v < 0.0 => child.frozen = child.violation < 0.0,
-                _ => child.frozen = true,
+                v if v > 0.0 => child.flags.set_frozen(child.violation > 0.0),
+                v if v < 0.0 => child.flags.set_frozen(child.violation < 0.0),
+                _ => child.flags.set_frozen(true),
             }
         }
 
@@ -2346,13 +2436,14 @@ fn determine_hypothetical_cross_size(
 
         // Sizes transferred through the aspect ratio clamp the hypothetical cross size
         // https://github.com/w3c/csswg-drafts/issues/10997
+        let definite_size = child.flags.definite_size();
         let transferred_min_cross = child
             .min_size
-            .maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, child.definite_size)
+            .maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, definite_size)
             .cross(constants.dir);
         let transferred_max_cross = child
             .max_size
-            .maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, child.definite_size)
+            .maybe_apply_aspect_ratio_into_indefinite(child.aspect_ratio, definite_size)
             .cross(constants.dir);
 
         let child_cross = child
@@ -2393,7 +2484,7 @@ fn determine_hypothetical_cross_size(
         // minimum is floored by the item's content (css-sizing-4 §5.1), so the item is measured too. In a row the
         // height is transferred from the used width below; in a column the width from the height, which is not flexed
         // yet.
-        let ratio_minimum_cross = child_cross.filter(|_| child.size_has_aspect_ratio_minimum.cross(constants.dir));
+        let ratio_minimum_cross = child_cross.filter(|_| child.flags.ar_min_cross(constants.dir));
         let child_cross = if ratio_minimum_cross.is_some() { None } else { child_cross };
         let ratio_minimum_cross = ratio_minimum_cross.filter(|_| !constants.is_row);
 
@@ -2405,7 +2496,7 @@ fn determine_hypothetical_cross_size(
         // Gentest: aspect_ratio_flex_row_grow_auto_height.html, aspect_ratio_flex_column_grow_auto_width.html
         let ratio_cross = match (child_cross, child.aspect_ratio) {
             (None, Some(ratio)) if constants.is_row && !child.size_style.cross(constants.dir).is_sizing_keyword() => {
-                let box_sizing_adjustment = child.box_sizing_adjustment(&tree.get_flexbox_child_style(child.node));
+                let box_sizing_adjustment = child.box_sizing_adjustment();
                 let main = (child.target_size.main(constants.dir) - box_sizing_adjustment.main(constants.dir)).max(0.0);
                 Some(main / ratio + box_sizing_adjustment.cross(constants.dir))
             }
@@ -2677,7 +2768,7 @@ fn determine_used_cross_size(
                         child.max_size.cross(constants.dir)
                     } else {
                         let child_style = tree.get_flexbox_child_style(child.node);
-                        let box_sizing_adjustment = child.box_sizing_adjustment(&child_style);
+                        let box_sizing_adjustment = child.box_sizing_adjustment();
                         child_style
                             .max_size()
                             .cross(constants.dir)
@@ -2726,10 +2817,10 @@ fn distribute_remaining_free_space(flex_lines: &mut [FlexLine], constants: &Algo
         let mut num_auto_margins = 0;
 
         for child in line.items.iter_mut() {
-            if child.margin_is_auto.main_start(constants.dir) {
+            if child.flags.margin_auto_main_start(constants.dir) {
                 num_auto_margins += 1;
             }
-            if child.margin_is_auto.main_end(constants.dir) {
+            if child.flags.margin_auto_main_end(constants.dir) {
                 num_auto_margins += 1;
             }
         }
@@ -2738,14 +2829,14 @@ fn distribute_remaining_free_space(flex_lines: &mut [FlexLine], constants: &Algo
             let margin = free_space / num_auto_margins as f32;
 
             for child in line.items.iter_mut() {
-                if child.margin_is_auto.main_start(constants.dir) {
+                if child.flags.margin_auto_main_start(constants.dir) {
                     if constants.is_row {
                         child.margin.left = margin;
                     } else {
                         child.margin.top = margin;
                     }
                 }
-                if child.margin_is_auto.main_end(constants.dir) {
+                if child.flags.margin_auto_main_end(constants.dir) {
                     if constants.is_row {
                         child.margin.right = margin;
                     } else {
@@ -2803,7 +2894,9 @@ fn resolve_cross_axis_auto_margins(flex_lines: &mut [FlexLine], constants: &Algo
         for child in line.items.iter_mut() {
             let free_space = line_cross_size - child.outer_target_size.cross(constants.dir);
 
-            if child.margin_is_auto.cross_start(constants.dir) && child.margin_is_auto.cross_end(constants.dir) {
+            let auto_start = child.flags.margin_auto_cross_start(constants.dir);
+            let auto_end = child.flags.margin_auto_cross_end(constants.dir);
+            if auto_start && auto_end {
                 if constants.is_row {
                     child.margin.top = free_space / 2.0;
                     child.margin.bottom = free_space / 2.0;
@@ -2811,13 +2904,13 @@ fn resolve_cross_axis_auto_margins(flex_lines: &mut [FlexLine], constants: &Algo
                     child.margin.left = free_space / 2.0;
                     child.margin.right = free_space / 2.0;
                 }
-            } else if child.margin_is_auto.cross_start(constants.dir) {
+            } else if auto_start {
                 if constants.is_row {
                     child.margin.top = free_space;
                 } else {
                     child.margin.left = free_space;
                 }
-            } else if child.margin_is_auto.cross_end(constants.dir) {
+            } else if auto_end {
                 if constants.is_row {
                     child.margin.bottom = free_space;
                 } else {
@@ -3969,5 +4062,16 @@ impl AlgoConstants {
         let cross = self.is_wrap_reverse;
         let (x, y) = if self.is_column { (cross, main) } else { (main, cross) };
         Point { x: x ^ self.layout_direction.is_rtl(), y }
+    }
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod layout_size_tests {
+    use super::FlexItem;
+
+    #[test]
+    fn flex_item_size_stays_compact() {
+        let size = core::mem::size_of::<FlexItem>();
+        assert!(size <= 232, "FlexItem grew to {size} bytes");
     }
 }
