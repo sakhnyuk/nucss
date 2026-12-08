@@ -183,6 +183,23 @@ pub(crate) fn drain_destroys() -> Vec<usize> {
     drain_pending()
 }
 
+/// Whether `n` was passed to [`NLDestroy`] on another thread and is waiting to be freed on its
+/// owner thread. Does not free anything, so it is safe to call while walking node lists.
+#[inline]
+pub(crate) fn is_pending_destroy(n: *mut Node) -> bool {
+    if !ANY_PENDING.load(std::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    is_pending_destroy_slow(n as usize)
+}
+
+#[cold]
+#[inline(never)]
+fn is_pending_destroy_slow(addr: usize) -> bool {
+    let pending = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pending.iter().any(|&(_, a)| a == addr)
+}
+
 #[cold]
 #[inline(never)]
 fn drain_pending() -> Vec<usize> {

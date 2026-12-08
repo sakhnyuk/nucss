@@ -15,10 +15,11 @@ pub(crate) mod grid;
 pub(crate) mod props;
 pub(crate) mod shape;
 pub(crate) mod text;
+pub(crate) mod tokenize;
 pub(crate) mod transform;
 pub(crate) mod value;
 
-
+pub use tokenize::parse_components;
 pub use value::{T as Component, Tok as Token};
 
 /// The wire form of components: what travels for a custom property and for a

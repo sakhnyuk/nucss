@@ -3,12 +3,14 @@ import {
   viewPropsSetters,
   type BoxShadow,
   type LinearGradientBackground,
+  type SharedStyleProps,
   type SharedViewProps,
   type StyleProps,
 } from 'nitro-ui-renderer'
 import type { CssBoxShadow, CssView } from './CssView.nitro'
 import { warnOnce } from './dev'
 import { engine } from './engine'
+import { applyInlineVars, isCustomProp, type CSSVars } from './inlineVars'
 import { paintMask } from './paintMask'
 
 /**
@@ -19,7 +21,11 @@ import { paintMask } from './paintMask'
  * repeated (`containerStylePropSetters` in `nitro-ui-renderer/src/StylePropSetters.ts`, not exported): a gradient
  * equal to the last one is not sent again, nor a shadow list with the same values.
  */
-export function viewStyle(view: CssView, next: StyleProps | undefined, previous: StyleProps | undefined): void {
+export function viewStyle(
+  view: CssView,
+  next: (StyleProps & CSSVars) | undefined,
+  previous: (StyleProps & CSSVars) | undefined,
+): void {
   if (next === previous) return
   if (next?.androidBoxShadowRenderer !== undefined) {
     warnOnce(
@@ -29,7 +35,10 @@ export function viewStyle(view: CssView, next: StyleProps | undefined, previous:
   }
   const gradient = isGradient(next?.background) ? next!.background : undefined
   const previousGradient = isGradient(previous?.background) ? previous!.background : undefined
-  viewPropsSetters.style?.(view, shared(next), shared(previous))
+  const nextShared = shared(next)
+  const prevShared = shared(previous)
+  if (nextShared !== prevShared) viewPropsSetters.style?.(view, nextShared, prevShared)
+  applyInlineVars(view.layoutNodePtr, next, previous)
   if (gradient !== undefined) {
     if (previousGradient === undefined || !sameGradient(gradient, previousGradient)) {
       view.setBackgroundGradient({ ...gradient, colors: gradient.colors.map(processColor) })
@@ -45,11 +54,20 @@ export function viewStyle(view: CssView, next: StyleProps | undefined, previous:
   setPaintMask(view, { style: paintMask(next) })
 }
 
-/** The style without what NitroUI's shared setters can't take: a gradient background and the shadows. */
-function shared(style: StyleProps | undefined) {
+/**
+ * The style without what NitroUI's shared setters can't take: a gradient background, box shadows,
+ * and CSS custom properties (`--*`). Returns `undefined` with 0 allocations when nothing remains.
+ */
+function shared(style: (StyleProps & CSSVars) | undefined): SharedStyleProps | undefined {
   if (style === undefined) return undefined
-  const { boxShadow: _shadows, androidBoxShadowRenderer: _renderer, background, ...rest } = style
-  return isGradient(background) ? rest : { ...rest, background }
+  let out: Record<string, unknown> | undefined
+  for (const key in style) {
+    if (key === 'boxShadow' || key === 'androidBoxShadowRenderer' || isCustomProp(key)) continue
+    const value = (style as Record<string, unknown>)[key]
+    if (key === 'background' && isGradient(value as StyleProps['background'])) continue
+    ;(out ??= {})[key] = value
+  }
+  return out as SharedStyleProps | undefined
 }
 
 function isGradient(value: StyleProps['background']): value is LinearGradientBackground {

@@ -7,8 +7,9 @@
 use std::cell::RefCell;
 use std::ffi::c_char;
 
-use crate::values::{self, Value};
 use crate::css;
+use crate::node::Node;
+use crate::values::{self, Value};
 
 thread_local! {
     /// The text of the last `nuc_root_value` that gave text: valid until the next call.
@@ -29,23 +30,14 @@ pub const NUC_VALUE_TEXT: i32 = 3;
 /// - `NUC_VALUE_NONE`: it has no value, or no stylesheet is loaded.
 ///
 /// Out pointers may be NULL.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nuc_root_value(
-    name: *const c_char,
-    length: usize,
+fn write_value(
+    val: Option<Value>,
     rgba: *mut u32,
     number: *mut f64,
     text: *mut *const c_char,
     text_length: *mut usize,
 ) -> i32 {
-    let name = if name.is_null() || length == 0 {
-        String::new()
-    } else {
-        // SAFETY: the caller gives `length` readable bytes.
-        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name.cast::<u8>(), length) }).into_owned()
-    };
-    // SAFETY: on the UI thread, outside a layout (the contract of every function here).
-    match unsafe { values::value(&name) } {
+    match val {
         None => NUC_VALUE_NONE,
         Some(Value::Color(c)) => {
             if !rgba.is_null() {
@@ -79,6 +71,29 @@ pub unsafe extern "C" fn nuc_root_value(
             NUC_VALUE_TEXT
         }
     }
+}
+
+fn read_name(name: *const c_char, length: usize) -> String {
+    if name.is_null() || length == 0 {
+        String::new()
+    } else {
+        // SAFETY: the caller gives `length` readable bytes.
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name.cast::<u8>(), length) }).into_owned()
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_root_value(
+    name: *const c_char,
+    length: usize,
+    rgba: *mut u32,
+    number: *mut f64,
+    text: *mut *const c_char,
+    text_length: *mut usize,
+) -> i32 {
+    let name = read_name(name, length);
+    // SAFETY: on the UI thread, outside a layout (the contract of every function here).
+    write_value(unsafe { values::value(&name) }, rgba, number, text, text_length)
 }
 
 /// `prefers-color-scheme: dark` as the engine has it.
@@ -123,4 +138,46 @@ pub extern "C" fn nuc_set_contrast(contrast: u8) {
     if css::contrast() != before {
         values::changed();
     }
+}
+
+/// A live node's computed value of the custom property `name` (UTF-8, `length` bytes), using that
+/// node's own `em`, `color-scheme`, `currentcolor` and container units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_node_value(
+    node: *mut Node,
+    name: *const c_char,
+    length: usize,
+    rgba: *mut u32,
+    number: *mut f64,
+    text: *mut *const c_char,
+    text_length: *mut usize,
+) -> i32 {
+    let name = read_name(name, length);
+    // SAFETY: on the UI thread, outside a layout (the contract of every function here).
+    write_value(unsafe { values::value_of(node, &name) }, rgba, number, text, text_length)
+}
+
+/// Subscribes to changes of the custom property `name` on `node`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_node_watch_value(node: *mut Node, name: *const c_char, length: usize) {
+    let name = read_name(name, length);
+    // SAFETY: on the UI thread, outside a layout.
+    unsafe { values::watch(node, &name) };
+}
+
+/// Unsubscribes from changes of `name` on `node`. Safe after `node` has been destroyed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_node_unwatch_value(node: *mut Node, name: *const c_char, length: usize) {
+    let name = read_name(name, length);
+    // SAFETY: on the UI thread, outside a layout.
+    unsafe { values::unwatch(node, &name) };
+}
+
+/// Registers the callback notified when a watched node's custom property changes (`gone = false`)
+/// or when a watched node is destroyed (`gone = true`, `name` empty). NULL removes it.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_set_node_values_listener(
+    listener: Option<unsafe extern "C" fn(*mut Node, *const c_char, usize, bool)>,
+) {
+    values::set_node_listener(listener);
 }

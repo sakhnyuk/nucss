@@ -167,4 +167,17 @@ internal object NucNative {
     val argb = Colors.color(v, Colors.traits(context, dark)) ?: return 0
     return (argb shl 8) or (argb ushr 24)
   }
+
+  /**
+   * The engine asks that `:active` / `:hover` observers be attached to a node's view (e.g. after a hot CSS update).
+   * Returns `false` when the view is not registered yet, holding the node until [viewAttached] or the next solve.
+   */
+  @JvmStatic
+  @DoNotStrip
+  @Keep
+  fun trackStates(node: Long, @Suppress("UNUSED_PARAMETER") states: Int): Boolean {
+    val view = NodeViews.view(node) ?: return held()
+    StateObservers.track(view, node)
+    return true
+  }
 }

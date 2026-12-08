@@ -55,6 +55,11 @@ namespace margelo::nitro::css {
       clazz.registerHybridMethod("setPress", &HybridCssEngineSpec::setPress);
       clazz.registerHybridMethod("setRunInline", &HybridCssEngineSpec::setRunInline);
       clazz.registerHybridMethod("setPressListener", &HybridCssEngineSpec::setPressListener);
+      clazz.registerHybridMethod("setCustomProperty", &HybridCssEngineSpec::setCustomProperty);
+      clazz.registerHybridMethod("nodeValue", &HybridCssEngineSpec::nodeValue);
+      clazz.registerHybridMethod("watchNodeValue", &HybridCssEngineSpec::watchNodeValue);
+      clazz.registerHybridMethod("unwatchNodeValue", &HybridCssEngineSpec::unwatchNodeValue);
+      clazz.registerHybridMethod("setNodeValuesListener", &HybridCssEngineSpec::setNodeValuesListener);
       clazz.registerHybridConstructor(&HybridCssEngineSpecBindings::constructor);
     });
     return hybridClass;

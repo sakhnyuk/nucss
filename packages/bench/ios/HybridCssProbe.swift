@@ -360,6 +360,9 @@ private func describe(_ v: UIView) -> [String: Any] {
     "layer": describe(layer: v.layer, deep: false),
   ]
   if let bg = v.backgroundColor { out["backgroundColor"] = color(bg.cgColor) }
+  if let grs = v.gestureRecognizers, !grs.isEmpty {
+    out["gestureRecognizers"] = grs.map { String(describing: type(of: $0)) }
+  }
   if let label = v as? UILabel {
     let font = label.font!
     let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]

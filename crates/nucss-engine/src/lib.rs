@@ -25,9 +25,10 @@ pub mod values_ffi;
 pub use node::Node;
 
 /// The sizes of the engine's registries of nodes on this thread (roots, containers, paint and
-/// text queues, sibling indexes, motion's holding and animating nodes): for tests.
+/// text queues, sibling indexes, motion's holding and animating nodes, state-tracker queue,
+/// inline custom properties, watched nodes and dirty watchers): for tests.
 #[doc(hidden)]
-pub fn registry_sizes() -> [usize; 7] {
+pub fn registry_sizes() -> [usize; 11] {
     css::registry_sizes()
 }
 

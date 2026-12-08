@@ -25,6 +25,7 @@ jmethodID textChangedMethod = nullptr;
 jmethodID motionMethod = nullptr;
 jmethodID scheduleMethod = nullptr;
 jmethodID resolveColorMethod = nullptr;
+jmethodID trackStatesMethod = nullptr;
 
 JNIEnv* env() {
   JNIEnv* e = nullptr;
@@ -135,6 +136,16 @@ uint32_t resolveColor(const uint8_t* value, size_t length, bool dark) {
   return cleared(e) ? static_cast<uint32_t>(rgba) : 0;
 }
 
+// The host's state tracker addressed by node (nuc_set_node_state_tracker): Kotlin finds the view
+// (NodeViews) and attaches :active / :hover observers; false keeps the node queued until attached.
+bool trackStates(NLNode* node, uint8_t states) {
+  JNIEnv* e = env();
+  if (e == nullptr) return false;
+  const jboolean found =
+      e->CallStaticBooleanMethod(nativeClass, trackStatesMethod, handle(node), static_cast<jint>(states));
+  return cleared(e) ? found == JNI_TRUE : true;
+}
+
 } // namespace
 
 extern "C" {
@@ -153,6 +164,8 @@ JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_installNative(JNIEnv
   nuc_set_node_animator(now, motion, schedule, nullptr);
   resolveColorMethod = e->GetStaticMethodID(nativeClass, "resolveColor", "(Ljava/nio/ByteBuffer;Z)I");
   nuc_set_color_resolver(resolveColor);
+  trackStatesMethod = e->GetStaticMethodID(nativeClass, "trackStates", "(JI)Z");
+  nuc_set_node_state_tracker(trackStates);
 }
 
 JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_valuesChanged(JNIEnv*, jclass) {

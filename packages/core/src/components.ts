@@ -11,6 +11,7 @@ import { CssView } from './CssView.nitro'
 import { createElement, useContext, type ReactNode, type RefAttributes } from 'react'
 import { warnOnce } from './dev'
 import { Element, engine, followEnvironment } from './engine'
+import { applyInlineVars, stripVars, type CSSVars } from './inlineVars'
 import { layoutMask } from './layoutMask'
 import { motionEventSetters, type MotionEventProps } from './motionEvents'
 import { paintMask } from './paintMask'
@@ -43,7 +44,7 @@ export type WithCssLayout<P> = Omit<P, 'layout'> & { layout?: CssLayoutProps }
  * The `style` prop of nucss's `View`: NitroUI's, without `androidBoxShadowRenderer`. That one picks between the two
  * shadow renderers of NitroUI's own container view; this view draws its shadows itself, one way.
  */
-export type ViewStyleProps = Omit<StyleProps, 'androidBoxShadowRenderer'>
+export type ViewStyleProps = Omit<StyleProps, 'androidBoxShadowRenderer'> & CSSVars
 
 /**
  * A view, a CSS box (`display: block` unless its CSS or `layout` say otherwise), its classes matched by the app's
@@ -64,7 +65,8 @@ export type ViewProps = WithCssLayout<Omit<SharedViewProps, 'style'>> & { style?
  * Its `ref` is a native view: NitroUI's label, or nucss's own label when the text has nested texts, or a run when it
  * is nested itself. What all three share is typed; a label's own members (`lineCount`, …) need a cast.
  */
-export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children' | 'iosRenderer' | 'numberOfLines'> & {
+export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children' | 'iosRenderer' | 'numberOfLines' | 'style'> & {
+  style?: NonNullable<NitroTextProps['style']> & CSSVars
   className?: string
   children?: ReactNode
   /** Maximum number of lines; zero allows any number. It overrides CSS's `line-clamp`. */
@@ -145,10 +147,37 @@ function observe(view: ContainerView, states: number): void {
   }
 }
 
-/** The `style` prop: NitroUI's setter, then the properties it sets, which CSS leaves to it. */
-export const style: NonNullable<typeof viewPropsSetters.style> = (view, next, previous) => {
-  viewPropsSetters.style?.(view, next, previous)
-  engine.setInlinePaint(view.layoutNodePtr, paintMask(next))
+/** The `style` prop: NitroUI's setter (with `--*` filtered out), inline custom properties, then paint mask. */
+export const style = (
+  view: Parameters<NonNullable<typeof viewPropsSetters.style>>[0],
+  next: (Parameters<NonNullable<typeof viewPropsSetters.style>>[1] & CSSVars) | undefined,
+  previous?: (Parameters<NonNullable<typeof viewPropsSetters.style>>[1] & CSSVars) | undefined,
+): void => {
+  if (next === previous) return
+  const nextClean = stripVars(next)
+  const prevClean = stripVars(previous)
+  if (nextClean !== prevClean) {
+    viewPropsSetters.style?.(view, nextClean, prevClean)
+    engine.setInlinePaint(view.layoutNodePtr, paintMask(nextClean))
+  }
+  if (nextClean !== next || prevClean !== previous) {
+    applyInlineVars(view.layoutNodePtr, next, previous)
+  }
+}
+
+/** The `style` prop for `Text`: `inlinePaint` is computed by {@link Text}, so only NitroUI style and `--*` run here. */
+const textStyle = (
+  view: Parameters<NonNullable<typeof viewPropsSetters.style>>[0],
+  next: (Parameters<NonNullable<typeof viewPropsSetters.style>>[1] & CSSVars) | undefined,
+  previous?: (Parameters<NonNullable<typeof viewPropsSetters.style>>[1] & CSSVars) | undefined,
+): void => {
+  if (next === previous) return
+  const nextClean = stripVars(next)
+  const prevClean = stripVars(previous)
+  if (nextClean !== prevClean) viewPropsSetters.style?.(view, nextClean, prevClean)
+  if (nextClean !== next || prevClean !== previous) {
+    applyInlineVars(view.layoutNodePtr, next, previous)
+  }
 }
 
 /** Hands a view's `className` to the engine. */
@@ -214,6 +243,7 @@ const CssText = registerView(
   withAttributes({
     ...viewPropsSetters,
     layout,
+    style: textStyle,
     className,
     ...motionEventSetters,
     // The text's inline paint: its `style` prop and its own text props (computed by `Text`).
@@ -264,6 +294,7 @@ const CssRichTextHost = registerView(
   withAttributes({
     ...viewPropsSetters,
     layout,
+    style: textStyle,
     className,
     ...motionEventSetters,
     inlinePaint: (view: CssRichText, names: string | undefined) => {

@@ -96,6 +96,15 @@ impl Texts {
         }
     }
 
+    /// The stylesheet changed: every live text with runs recomposes its value so `Runs::TOUCHES`
+    /// reflects `:active` rules added or removed on its runs even when base styles did not change.
+    pub(crate) fn sheet_changed(&mut self) {
+        if self.by_node.is_empty() {
+            return;
+        }
+        self.due.extend(self.by_node.keys().map(|&k| k as *mut Node));
+    }
+
     /// How many entries the engine keeps for texts and runs (texts, inline styles, dropped lists, press ids): for
     /// tests.
     pub(crate) fn sizes(&self) -> [usize; 4] {
@@ -234,6 +243,9 @@ pub(crate) unsafe fn unlinked(parent: *mut Node) {
 pub(crate) unsafe fn set_pieces(t: *mut Node, pieces: &[Piece]) {
     let changed = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
+        if pieces.is_empty() && !e.runs.by_node.contains_key(&(t as usize)) {
+            return false;
+        }
         let text = e.runs.by_node.entry(t as usize).or_default();
         if text.pieces == pieces {
             return false;

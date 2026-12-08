@@ -274,6 +274,45 @@ bool nuc_text_touch(struct NLNode* text, int32_t utf16_offset, uint8_t phase);
 // nuc_text_touch, never from a layout or a node's destruction. NULL removes it.
 void nuc_set_press_listener(void (*pressed)(uint32_t id, bool gone));
 
+// ---- State trackers (resynchronization on hot CSS updates and live nodes) --------------------
+
+// Registers the host's state tracker addressed by frame owner (iOS): called outside a layout when
+// a View matches :active or :hover rules and has not been tracked yet. Returns false when the
+// host view is not available yet, keeping the node queued until nuc_deliver_held or the next
+// solve. NULL removes it.
+void nuc_set_state_tracker(bool (*track)(void* owner, struct NLNode* node, uint8_t states));
+// Registers the host's state tracker addressed by node (Android): returns false when the view is
+// not registered yet, keeping the node queued until nuc_deliver_held or the next solve. NULL
+// removes it.
+void nuc_set_node_state_tracker(bool (*track)(struct NLNode* node, uint8_t states));
+
+// ---- Inline custom properties and per-node computed values -----------------------------------
+
+// Sets or removes an inline custom property (`--*`, case-sensitive) on a node (including
+// nuc_document_root()). NULL or length 0 removes the property. Returns true on success (including
+// removal), false if the name does not start with `--` or the value fails CSS syntax parsing
+// (leaving any previous value unchanged).
+bool nuc_node_set_var(struct NLNode* node, const char* name, size_t name_length, const char* value,
+                      size_t value_length);
+
+// A live node's computed value of the custom property `name` (UTF-8, `length` bytes), using that
+// node's own em, color-scheme, currentcolor and container units. Return codes and out pointers as
+// nuc_root_value.
+int32_t nuc_node_value(struct NLNode* node, const char* name, size_t length, uint32_t* rgba, double* number,
+                       const char** text, size_t* text_length);
+
+// Subscribes to changes of the custom property `name` on `node`. The listener registered with
+// nuc_set_node_values_listener is notified only when the computed value actually changes, or with
+// `gone = true` when the node is destroyed.
+void nuc_node_watch_value(struct NLNode* node, const char* name, size_t length);
+
+// Unsubscribes from changes of `name` on `node`. Safe to call after `node` has been destroyed.
+void nuc_node_unwatch_value(struct NLNode* node, const char* name, size_t length);
+
+// Registers the callback notified when a watched node's custom property changes (`gone = false`)
+// or when a watched node is destroyed (`gone = true`, `name` empty). NULL removes it.
+void nuc_set_node_values_listener(void (*changed)(struct NLNode* node, const char* name, size_t length, bool gone));
+
 #ifdef __cplusplus
 }
 #endif

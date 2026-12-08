@@ -4,10 +4,15 @@ import { ImageView as ImageViewHybrid } from 'nitro-ui-renderer/hybrids'
 import { createElement, type RefAttributes } from 'react'
 import { className, layout, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
+import { applyInlineVars, stripVars, type CSSVars } from './inlineVars'
 import { paintMask } from './paintMask'
 
 /** An image with a `className`. Its `ref` is NitroUI's native image view. */
-export type ImageProps = WithCssLayout<NitroImageProps> & { className?: string } & AttributeProps & RefAttributes<ImageView>
+export type ImageProps = WithCssLayout<Omit<NitroImageProps, 'style'>> & {
+  style?: NonNullable<NitroImageProps['style']> & CSSVars
+  className?: string
+} & AttributeProps &
+  RefAttributes<ImageView>
 
 /** The host props of {@link Image}: the inline paint it computes from its props. */
 type CssImageProps = ImageProps & { inlinePaint?: string }
@@ -27,7 +32,13 @@ declare module 'nitro-ui-renderer' {
  * Copyright (c) 2026 Margelo, MIT: the licence is in this package's THIRD-PARTY-NOTICES.md).
  */
 function imageStyle(view: ImageView, next: ImageStyle | undefined, previous: ImageStyle | undefined): void {
-  viewPropsSetters.style?.(view, next, previous)
+  if (next === previous) return
+  const nextClean = stripVars(next)
+  const prevClean = stripVars(previous)
+  if (nextClean !== prevClean) viewPropsSetters.style?.(view, nextClean, prevClean)
+  if (nextClean !== next || prevClean !== previous) {
+    applyInlineVars(view.layoutNodePtr, next, previous)
+  }
   if (next?.tintColor !== previous?.tintColor) {
     view.setTintColor(next?.tintColor === undefined ? undefined : processColor(next.tintColor))
   }

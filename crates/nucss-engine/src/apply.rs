@@ -20,6 +20,8 @@ use crate::node::{self, Node, id};
 /// `root` and every node below it are live, on this thread, with no other references.
 pub(crate) unsafe fn apply(root: *mut Node) {
     if crate::ffi::drain_destroys().contains(&(root as usize)) {
+        // SAFETY: outside a layout, no engine borrow held.
+        unsafe { crate::values::flush_watchers() };
         return;
     }
     let mut bases = Bases::default();
@@ -28,6 +30,8 @@ pub(crate) unsafe fn apply(root: *mut Node) {
         visit(root, root, (0.0, 0.0), &mut bases, false);
         // Paint that waited for the box may hold a value for later (a discrete transition).
         crate::motion::reschedule();
+        // Per-node custom property watchers run after layout finishes (never mid-`NLSolve`).
+        crate::values::flush_watchers();
     }
 }
 

@@ -1,4 +1,18 @@
 import { engine } from './engine'
+import { isCustomProp, setCustomProperty } from './inlineVars'
+
+/**
+ * Inline custom properties on the document root, as the web's `document.documentElement.style`
+ * (custom properties `--*` only; other property names are ignored).
+ */
+export interface DocumentStyle {
+  /** Sets a custom property (`--*`, case-sensitive). `null` or `''` removes it; other names are ignored. */
+  setProperty(name: string, value: string | number | null): void
+  /** Removes a custom property and returns its previous inline value (or `''`). */
+  removeProperty(name: string): string
+  /** Returns the inline value currently set on `documentElement.style` for `name`, or `''`. */
+  getPropertyValue(name: string): string
+}
 
 /**
  * The document root's class list, as the web's `DOMTokenList` of `document.documentElement.classList`.
@@ -34,6 +48,8 @@ export interface DocumentClassList {
  */
 export interface DocumentElement {
   readonly classList: DocumentClassList
+  /** Inline CSS custom properties on `:root` (`setProperty` / `removeProperty` / `getPropertyValue`). */
+  readonly style: DocumentStyle
   /** The classes, space separated; setting it replaces them all. */
   className: string
   /** Sets a `data-*` or `aria-*` attribute (other names are ignored, as on our components). */
@@ -48,6 +64,7 @@ export interface DocumentElement {
 
 let classes: string[] = []
 const attributes = new Map<string, string>()
+const inlineVars = new Map<string, string>()
 let rootPtr: number | undefined
 
 const root = (): number => (rootPtr ??= engine.documentRoot())
@@ -97,8 +114,33 @@ const classList: DocumentClassList = {
   toString: () => classes.join(' '),
 }
 
+const style: DocumentStyle = {
+  setProperty(name, value) {
+    if (!isCustomProp(name)) return
+    if (value === null || value === '') {
+      style.removeProperty(name)
+      return
+    }
+    const text = typeof value === 'number' ? (Number.isFinite(value) ? String(value) : undefined) : value
+    if (text !== undefined && inlineVars.get(name) === text) return
+    if (setCustomProperty(root(), name, value) && text !== undefined) {
+      inlineVars.set(name, text)
+    }
+  },
+  removeProperty(name) {
+    if (!isCustomProp(name)) return ''
+    const previous = inlineVars.get(name) ?? ''
+    if (inlineVars.delete(name)) {
+      engine.setCustomProperty(root(), name, undefined)
+    }
+    return previous
+  },
+  getPropertyValue: (name) => inlineVars.get(name) ?? '',
+}
+
 export const documentElement: DocumentElement = {
   classList,
+  style,
   get className() {
     return classes.join(' ')
   },

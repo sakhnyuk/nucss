@@ -2,11 +2,16 @@ import { Flag, attributeValue, isAttribute, type AttributeProps, type DisabledPr
 import { createElement, useLayoutEffect, useRef } from 'react'
 import { TextInput as NitroTextInput, type TextInputProps as NitroTextInputProps, type TextInputRef } from 'nitro-ui-renderer'
 import { Element, engine } from './engine'
+import { extractVars, setCustomProperty, stripVars, type CSSVars } from './inlineVars'
 import { paintMask } from './paintMask'
 import { tracker } from './tracker'
 
 /** NitroUI's `TextInput` with a `className`; `:focus` follows its editing. */
-export type TextInputProps = NitroTextInputProps & { className?: string } & AttributeProps & DisabledProps & {
+export type TextInputProps = Omit<NitroTextInputProps, 'style'> & {
+  style?: NonNullable<NitroTextInputProps['style']> & CSSVars
+  className?: string
+} & AttributeProps &
+  DisabledProps & {
   /** Read-only, as the web's `readonly`: focus and selection stay, edits don't, no keyboard. `:read-only` matches. */
   readOnly?: boolean
   /** React Native's name for the opposite of {@link readOnly}: `editable={false}` is read-only. */
@@ -44,6 +49,10 @@ export function TextInput({
       if (text !== undefined) attributes[key.toLowerCase()] = text
     }
   }
+  const rawVars = extractVars(rest.style)
+  if (rest.style !== undefined) {
+    props.style = stripVars(rest.style)
+  }
   const readOnlyNow = readOnly === true || editable === false
   const flags =
     Flag.Control | (disabled === true ? Flag.Disabled : 0) | (readOnlyNow ? Flag.ReadOnly : 0) | (inert === true ? Flag.Inert : 0)
@@ -65,6 +74,34 @@ export function TextInput({
     engine.setInlinePaint(view.layoutNodePtr, inlinePaint)
     engine.relayout()
   }, [inlinePaint])
+  const sentVars = useRef<Record<string, unknown> | undefined>(undefined)
+  useLayoutEffect(() => {
+    const view = input.current
+    if (view === null) return
+    const before = sentVars.current
+    if (before === undefined && rawVars === undefined) return
+    let changed = false
+    if (before !== undefined) {
+      for (const name in before) {
+        if (rawVars === undefined || !(name in rawVars)) {
+          const old = before[name]
+          if (old !== undefined && old !== null && old !== '') {
+            engine.setCustomProperty(view.layoutNodePtr, name, undefined)
+            changed = true
+          }
+        }
+      }
+    }
+    if (rawVars !== undefined) {
+      for (const name in rawVars) {
+        if (!Object.is(before?.[name], rawVars[name])) {
+          if (setCustomProperty(view.layoutNodePtr, name, rawVars[name])) changed = true
+        }
+      }
+    }
+    sentVars.current = rawVars
+    if (changed) engine.relayout()
+  })
   useLayoutEffect(() => {
     const view = input.current
     if (view === null) return

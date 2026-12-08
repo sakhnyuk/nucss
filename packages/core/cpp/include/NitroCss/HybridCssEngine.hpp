@@ -36,6 +36,15 @@ public:
   std::optional<std::variant<std::string, double>> rootValue(const std::string& name) override;
   bool isDark() override;
   void setValuesListener(const Callback<void()>& listener) override;
+  bool setCustomProperty(double layoutNodePtr, const std::string& name,
+                         const std::optional<std::string>& value) override;
+  std::optional<std::variant<std::string, double>> nodeValue(double layoutNodePtr,
+                                                             const std::string& name) override;
+  void watchNodeValue(double layoutNodePtr, const std::string& name) override;
+  void unwatchNodeValue(double layoutNodePtr, const std::string& name) override;
+  void setNodeValuesListener(
+      const Callback<void(double /* layoutNodePtr */, const std::string& /* name */,
+                          bool /* gone */)>& listener) override;
 };
 
 } // namespace margelo::nitro::css

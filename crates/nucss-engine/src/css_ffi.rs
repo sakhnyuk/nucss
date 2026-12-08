@@ -157,6 +157,58 @@ pub extern "C" fn nuc_set_node_painter(
 unsafe extern "C" fn unused_owner_paint(_: *mut std::ffi::c_void, _: *const u8, _: usize) {}
 unsafe extern "C" fn unused_owner_hook(_: *mut std::ffi::c_void) {}
 
+/// Registers the host's state tracker addressed by frame owner (iOS): called outside a layout
+/// when a View matches `:active` or `:hover` rules and has not been tracked yet. Returns `false`
+/// when the host view is not available yet, keeping the node queued until `nuc_deliver_held` or
+/// the next solve. NULL removes it.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_set_state_tracker(
+    track: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *mut Node, u8) -> bool>,
+) {
+    css::set_state_tracker(track.map(css::StateTracker::Owner));
+}
+
+/// Registers the host's state tracker addressed by node (Android): returns `false` when the view
+/// is not registered yet, keeping the node queued until `nuc_deliver_held` or the next solve.
+/// NULL removes it.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_set_node_state_tracker(
+    track: Option<unsafe extern "C" fn(*mut Node, u8) -> bool>,
+) {
+    css::set_state_tracker(track.map(css::StateTracker::Node));
+}
+
+/// Sets or removes an inline custom property (`--*`, case-sensitive) on `n` (including
+/// `nuc_document_root()`). NULL or `value_len == 0` removes it. Returns `false` if `name` does
+/// not start with `--` or `value` is not valid CSS value syntax.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_node_set_var(
+    n: *mut Node,
+    name: *const c_char,
+    name_len: usize,
+    value: *const c_char,
+    value_len: usize,
+) -> bool {
+    if n.is_null() || name.is_null() || name_len == 0 {
+        return false;
+    }
+    // SAFETY: the caller gives `name_len` readable bytes.
+    let Ok(name) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) }) else {
+        return false;
+    };
+    let val = if value.is_null() || value_len == 0 {
+        None
+    } else {
+        // SAFETY: the caller gives `value_len` readable bytes.
+        match std::str::from_utf8(unsafe { std::slice::from_raw_parts(value.cast::<u8>(), value_len) }) {
+            Ok(s) => Some(s),
+            Err(_) => return false,
+        }
+    };
+    // SAFETY: the caller's contract (a live node on the UI thread).
+    unsafe { css::set_inline_var(n, name, val) }
+}
+
 /// Every state bit (`NUCState`) the stylesheet's selectors name anywhere: a view needs native
 /// observers only for these.
 #[unsafe(no_mangle)]

@@ -275,9 +275,11 @@ src/engine.ts
 src/fonts.ts
 src/images.ts
 src/index.ts
+src/inlineVars.ts
 src/layoutMask.ts
 src/motionEvents.ts
 src/paintMask.ts
+src/scope.ts
 src/sheet.ts
 src/textRuns.ts
 src/tracker.ts

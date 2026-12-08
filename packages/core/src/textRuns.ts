@@ -4,6 +4,7 @@ import { withAttributes } from './attributes'
 import { CssRichText } from './CssRichText.nitro'
 import { CssTextRun } from './CssTextRun.nitro'
 import { Element, engine, followEnvironment } from './engine'
+import { applyInlineVars, type CSSVars } from './inlineVars'
 import { tracker } from './tracker'
 
 /**
@@ -197,6 +198,7 @@ export function runInline(
 
 type RunHostProps = {
   className?: string
+  style?: Record<string, unknown> & CSSVars
   content?: string[]
   slot?: number
   onPress?: () => void
@@ -222,6 +224,9 @@ export const TextRunHost = registerView(
     {
       className(view: CssTextRun, value: string | undefined) {
         engine.setClassName(view.layoutNodePtr, value ?? '')
+      },
+      style(view: CssTextRun, next: (Record<string, unknown> & CSSVars) | undefined, previous?: Record<string, unknown> & CSSVars) {
+        applyInlineVars(view.layoutNodePtr, next, previous)
       },
       content(view: CssTextRun, value: string[] | undefined) {
         view.content = value ?? []

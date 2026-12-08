@@ -1,0 +1,51 @@
+/* Probe stylesheet for bench/harness/vars-js.harness.tsx */
+:root {
+  --vj-root: #112233;
+  --vj-accent: #0055ff;
+  --vj-other: 10px;
+}
+
+.vj-root {
+  width: 320px;
+  padding: 12px;
+  gap: 8px;
+}
+
+.vj-bar {
+  width: calc(40px + var(--p, 0) * 100px);
+  height: 24px;
+  transform: translateX(calc(var(--p, 0) * 40px));
+  background-image: linear-gradient(90deg, #ff0000 calc(var(--p, 0) * 100%), #0000ff 0);
+}
+
+.vj-ring {
+  width: 60px;
+  height: 60px;
+  background-image: conic-gradient(from 0deg, #00ff00 calc(var(--p, 0) * 360deg), #ff0000 0);
+}
+
+.vj-root-swatch {
+  width: 40px;
+  height: 40px;
+  background-color: var(--vj-root);
+}
+
+.vj-theme-ocean {
+  --vj-accent: #00aacc;
+}
+
+.vj-theme-sunset {
+  --vj-accent: #ff6600;
+}
+
+.vj-card {
+  width: 100px;
+  height: 40px;
+  background-color: var(--vj-accent);
+}
+
+.vj-hmr-btn {
+  width: 80px;
+  height: 80px;
+  background-color: #ff0000;
+}

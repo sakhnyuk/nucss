@@ -170,6 +170,11 @@ pub struct Inherited {
 }
 
 impl Inherited {
+    /// The node's computed `color`, for resolving `currentcolor`.
+    pub fn color(&self) -> &StyleValue {
+        &self.color
+    }
+
     /// The computed value of a text style that sizes a text and inherits, for motion (the
     /// engine steps these itself): `font-size` as a number in pt, `line-height` and
     /// `letter-spacing` as the painter gets them (`Null`: `normal`).

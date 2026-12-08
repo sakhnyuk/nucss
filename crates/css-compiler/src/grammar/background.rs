@@ -393,6 +393,7 @@ fn conic_head(ts: &[&T], _t: &T) -> Result<GradientKind, Problem> {
 }
 
 fn stop_pos(t: &T, conic: bool) -> Result<StopPos, Problem> {
+    let t = &*value::folded(t);
     match &t.tok {
         Tok::Pct(p) => Ok(StopPos::Percent(*p)),
         Tok::Number(n) if *n == 0.0 => Ok(if conic {
@@ -1165,5 +1166,31 @@ mod tests {
         assert!(b.contains("background-clip"), "{b}");
         let r = longhand(P::BackgroundRepeat, &ts("repeat-z")).unwrap_err();
         assert!(r.help.unwrap().contains("repeat-x"));
+    }
+
+    #[test]
+    fn foldable_calc_in_gradient_stops() {
+        let lin = img("linear-gradient(90deg, red calc(0.2 * 100%), blue 0)").unwrap();
+        let Image::Gradient(g) = lin else {
+            panic!("expected gradient");
+        };
+        assert_eq!(
+            g.stops[0],
+            StopItem::Color {
+                color: css_schema::Color::rgb(255, 0, 0),
+                at: Some(StopPos::Percent(20.0)),
+            }
+        );
+        let conic = img("conic-gradient(from 0deg, #00ff00 calc(0.2 * 360deg), #ff0000 0)").unwrap();
+        let Image::Gradient(c) = conic else {
+            panic!("expected conic gradient");
+        };
+        assert_eq!(
+            c.stops[0],
+            StopItem::Color {
+                color: css_schema::Color::rgb(0, 255, 0),
+                at: Some(StopPos::Angle(72.0)),
+            }
+        );
     }
 }
