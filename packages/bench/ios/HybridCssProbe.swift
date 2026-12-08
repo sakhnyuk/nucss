@@ -432,6 +432,11 @@ private func describe(_ v: UIView) -> [String: Any] {
   if let label = v as? UILabel {
     let font = label.font!
     let traits = font.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any]
+    let paraDir =
+      (label.attributedText?.length ?? 0) > 0
+      ? ((label.attributedText?.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?
+        .baseWritingDirection.rawValue ?? NSWritingDirection.natural.rawValue)
+      : NSWritingDirection.natural.rawValue
     out["text"] = [
       "string": label.text ?? "",
       "pointSize": Double(font.pointSize),
@@ -440,6 +445,8 @@ private func describe(_ v: UIView) -> [String: Any] {
       "family": font.familyName,
       "color": color(label.textColor.cgColor),
       "alignment": label.textAlignment.rawValue,
+      "baseWritingDirection": paraDir,
+      "semanticContentAttribute": label.semanticContentAttribute.rawValue,
       "lines": label.numberOfLines,
       "runs": textRuns(label),
     ]

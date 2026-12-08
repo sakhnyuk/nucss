@@ -232,4 +232,18 @@ private func vectorLines() throws -> [VectorLine] {
         return e.count == 4 && e[0].color == .rgba(r: 0, g: 0, b: 0, a: 255) && e[1].scheme == 1
     })
 }
+
+@Test func directionRecordRoundTrips() {
+    var w = Bytes()
+    w.record(CssPaint.SID.direction, .keyword(CssPaint.CssDirection.rtl.rawValue))
+    w.record(CssPaint.SID.direction, .keyword(CssPaint.CssDirection.ltr.rawValue))
+    w.record(CssPaint.SID.direction, .null)
+    let out = read(w.b)
+    #expect(out.error == nil)
+    #expect(out.records == [
+        CssPaint.StyleRecord(id: 196, value: .keyword(1)),
+        CssPaint.StyleRecord(id: 196, value: .keyword(0)),
+        CssPaint.StyleRecord(id: 196, value: .null),
+    ])
+}
 #endif

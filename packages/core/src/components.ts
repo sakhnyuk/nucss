@@ -16,7 +16,8 @@ import { layoutMask } from './layoutMask'
 import { motionEventSetters, type MotionEventProps } from './motionEvents'
 import { paintMask } from './paintMask'
 import { accessibility, hasLive, notifyLiveTextChanged } from './accessibility'
-import { controlSetters, withAttributes, type AttributeProps, type DisabledProps } from './attributes'
+import { controlSetters, Flag, setViewFlags, withAttributes, type AttributeProps, type DisabledProps } from './attributes'
+import { firstStrongRtl, textDirAutoRtl } from './dir'
 import { tracker } from './tracker'
 import { layoutPaintMask, setPaintMask, viewStyle } from './viewStyle'
 import type { CssRichText } from './CssRichText.nitro'
@@ -85,12 +86,13 @@ export type TextProps = Omit<WithCssLayout<NitroTextProps>, 'children' | 'iosRen
 type TextHostProps = Omit<TextProps, 'children' | 'ref' | 'key'>
 
 /** The host props of {@link Text}: the inline paint it computes from its props, and its text. */
-type CssTextProps = TextHostProps & { inlinePaint?: string; text?: string }
+type CssTextProps = TextHostProps & { inlinePaint?: string; text?: string; autoDirRtl?: boolean }
 
 /** The host props of a text with nested texts: its strings as `content`, its nested texts as children. */
 type CssRichTextProps = Omit<TextHostProps, 'text'> & {
   inlinePaint?: string
   content?: string[]
+  autoDirRtl?: boolean
   children?: ReactNode
 }
 
@@ -254,6 +256,9 @@ const CssText = registerView(
     inlinePaint: (view, names) => {
       engine.setInlinePaint(view.layoutNodePtr, names ?? '')
     },
+    autoDirRtl: (view, value) => {
+      setViewFlags(engine, view, Flag.AutoDirRtl, value === true)
+    },
     text: (view, newText) => {
       view.text = newText
       if (hasLive) notifyLiveTextChanged(view)
@@ -305,6 +310,9 @@ const CssRichTextHost = registerView(
     inlinePaint: (view: CssRichText, names: string | undefined) => {
       engine.setInlinePaint(view.layoutNodePtr, names ?? '')
     },
+    autoDirRtl: (view: CssRichText, value: boolean | undefined) => {
+      setViewFlags(engine, view, Flag.AutoDirRtl, value === true)
+    },
     ...richTextSetters,
   }, engine, accessibility),
 )
@@ -335,17 +343,26 @@ export function Text({ children, ...given }: TextProps) {
   }
   // The `ref` goes on to whichever host this text is: each has a native class of its own.
   const props = given as TextHostProps
+  const isAutoDir = typeof props.dir === 'string' && props.dir.toLowerCase() === 'auto'
   if (slot !== undefined) {
     const { color, fontSize, fontWeight, text, ...run } = props
     const { content, elements } = split(children ?? text)
-    return createElement(TextRunHost, { ...run, content, slot, inline: runInline(color, fontSize, fontWeight) }, ...elements)
+    const autoDirRtl = isAutoDir && textDirAutoRtl(children, text)
+    return createElement(
+      TextRunHost,
+      { ...run, content, slot, inline: runInline(color, fontSize, fontWeight), ...(autoDirRtl ? { autoDirRtl: true } : null) },
+      ...elements,
+    )
   }
   const { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode } = props
   const own = { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode }
   const inlinePaint = paintMask(props.style, own)
   if (!hasElement(children)) {
-    return createElement(CssText, { ...props, text: joined(children) ?? props.text, inlinePaint })
+    const plain = joined(children) ?? props.text
+    const autoDirRtl = isAutoDir && firstStrongRtl(plain ?? '')
+    return createElement(CssText, { ...props, text: plain, inlinePaint, ...(autoDirRtl ? { autoDirRtl: true } : null) })
   }
   const { content, elements } = split(children)
-  return createElement(CssRichTextHost, { ...props, content, inlinePaint }, ...elements)
+  const autoDirRtl = isAutoDir && textDirAutoRtl(children, props.text)
+  return createElement(CssRichTextHost, { ...props, content, inlinePaint, ...(autoDirRtl ? { autoDirRtl: true } : null) }, ...elements)
 }

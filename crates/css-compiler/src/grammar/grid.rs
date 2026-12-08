@@ -670,8 +670,8 @@ pub(crate) fn justify_items(t: &T, items: bool) -> Result<Option<AlignItems>, Pr
         "normal" => Some(AlignItems::Normal),
         "legacy" if items => None,
         "auto" if !items => None,
-        "left" | "self-start" => Some(AlignItems::Start),
-        "right" | "self-end" => Some(AlignItems::End),
+        "left" => Some(AlignItems::Start),
+        "right" => Some(AlignItems::End),
         _ => Some(AlignItems::from_name(i).ok_or_else(|| {
             t.problem(format!("`{i}` is not a value of `{name}`"))
                 .maybe_help(crate::suggest::did_you_mean(

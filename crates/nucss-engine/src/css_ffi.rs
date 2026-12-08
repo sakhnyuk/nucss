@@ -394,10 +394,10 @@ pub unsafe extern "C" fn nuc_node_set_flags(n: *mut Node, flags: u8) {
     unsafe { css::flags_changed(n, old) };
 }
 
-/// Sets one of a node's attributes: `name` (`name_len` bytes of UTF-8, a `data-*`, `aria-*`, or
-/// `role` name; ASCII case doesn't matter) to `value` (`value_len` bytes of UTF-8); a NULL `value`
-/// removes it. Other names are ignored: the other attributes CSS can read are the node's flags and
-/// classes.
+/// Sets one of a node's attributes: `name` (`name_len` bytes of UTF-8, a `data-*`, `aria-*`,
+/// `role`, or `dir` name; ASCII case doesn't matter) to `value` (`value_len` bytes of UTF-8); a
+/// NULL `value` removes it. Other names are ignored: the other attributes CSS can read are the
+/// node's flags and classes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nuc_node_set_attribute(
     n: *mut Node,
@@ -412,7 +412,10 @@ pub unsafe extern "C" fn nuc_node_set_attribute(
     // SAFETY: the caller gives `name_len` readable bytes, and `value_len` when `value` isn't NULL.
     let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) })
         .to_ascii_lowercase();
-    if !(name.starts_with("data-") || name.starts_with("aria-") || name == "role") {
+    if !(name.starts_with("data-")
+        || name.starts_with("aria-")
+        || matches!(name.as_str(), "role" | "dir"))
+    {
         return;
     }
     let value = (!value.is_null()).then(|| {
@@ -442,8 +445,15 @@ pub unsafe extern "C" fn nuc_node_set_attribute(
         (None, None) => false,
     };
     let names_changed = list.len() != before;
+    let added_dir = name == "dir" && list.len() > before;
+    let removed_dir = name == "dir" && list.len() < before;
     if list.is_empty() {
         css.attrs = None;
+    }
+    if added_dir {
+        css::dir_attr_count(true);
+    } else if removed_dir {
+        css::dir_attr_count(false);
     }
     if names_changed {
         css::refresh_own_bloom(css);

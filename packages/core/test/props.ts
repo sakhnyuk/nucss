@@ -30,7 +30,7 @@ import type {
 import type { AriaRole, ComponentProps } from 'react'
 import type { CssRichText } from '../src/CssRichText.nitro'
 import type { CssView } from '../src/CssView.nitro'
-import type { Image, ImageProps, ScrollView, ScrollViewProps, Text, TextInput, TextProps, View, ViewProps } from '../src/index'
+import type { Dir, Image, ImageProps, ScrollView, ScrollViewProps, Text, TextInput, TextProps, View, ViewProps } from '../src/index'
 
 /** What nucss's component does with a prop of NitroUI's. */
 export type Handling =
@@ -284,10 +284,15 @@ export type Checks = [
   Expect<Equal<Exclude<keyof NitroViewRef, keyof CssView>, never>>,
   // The label behind a `Text` with nested texts has every member of NitroUI's label but these.
   Expect<Equal<Exclude<keyof LabelHybrid, keyof CssRichText>, 'text' | 'iosRenderer'>>,
-  // Every nucss component accepts `role?: AriaRole`.
+  // Every nucss component accepts `role?: AriaRole` and `dir?: Dir`.
   Expect<Equal<ComponentProps<typeof View>['role'], AriaRole | undefined>>,
   Expect<Equal<ComponentProps<typeof Text>['role'], AriaRole | undefined>>,
   Expect<Equal<ComponentProps<typeof ScrollView>['role'], AriaRole | undefined>>,
   Expect<Equal<ComponentProps<typeof Image>['role'], AriaRole | undefined>>,
   Expect<Equal<ComponentProps<typeof TextInput>['role'], AriaRole | undefined>>,
+  Expect<Equal<ComponentProps<typeof View>['dir'], Dir | undefined>>,
+  Expect<Equal<ComponentProps<typeof Text>['dir'], Dir | undefined>>,
+  Expect<Equal<ComponentProps<typeof ScrollView>['dir'], Dir | undefined>>,
+  Expect<Equal<ComponentProps<typeof Image>['dir'], Dir | undefined>>,
+  Expect<Equal<ComponentProps<typeof TextInput>['dir'], Dir | undefined>>,
 ]

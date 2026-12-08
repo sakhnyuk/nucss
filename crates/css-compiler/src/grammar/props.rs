@@ -4,9 +4,9 @@ use std::borrow::Cow;
 
 use css_schema::{
     AlignContent, AlignItems, AlignSelf, Appearance, BoxShadow, BoxSizing, Color, CornerShape,
-    Dimension, Display, FlexDirection, FlexWrap, FontFamilyName, FontSize, FontStyle, FontWeight,
-    GridAutoFlow, Hyphens, Length, LengthPercentage, Limits, LineHeight, OverflowWrap, Position,
-    Style, StyleProp, TextAlign, TextDecorationLine, TextDecorationStyle, TextTransform,
+    Dimension, Direction, Display, FlexDirection, FlexWrap, FontFamilyName, FontSize, FontStyle,
+    FontWeight, GridAutoFlow, Hyphens, Length, LengthPercentage, Limits, LineHeight, OverflowWrap,
+    Position, Style, StyleProp, TextAlign, TextDecorationLine, TextDecorationStyle, TextTransform,
     TransitionTarget, WordBreak,
 };
 
@@ -58,14 +58,10 @@ pub(crate) const SHORTHANDS: &[&str] = &[
     "view-timeline",
     "padding-inline",
     "padding-block",
-    "padding-inline-start",
-    "padding-inline-end",
     "padding-block-start",
     "padding-block-end",
     "margin-inline",
     "margin-block",
-    "margin-inline-start",
-    "margin-inline-end",
     "margin-block-start",
     "margin-block-end",
     "inset-inline",
@@ -102,17 +98,11 @@ pub(crate) const SHORTHANDS: &[&str] = &[
 ];
 
 /// CSS properties the compiler knows but leaves out, with why.
-const DEFERRED: &[(&str, &str)] = &[
-    (
-        "direction",
-        "`direction` isn't supported yet: layout is left to right",
-    ),
-    (
-        "view-transition-class",
-        "`view-transition-class` is not in this version: shared elements are named with \
-         `view-transition-name` and zoom on navigation",
-    ),
-];
+const DEFERRED: &[(&str, &str)] = &[(
+    "view-transition-class",
+    "`view-transition-class` is not in this version: shared elements are named with \
+     `view-transition-name` and zoom on navigation",
+)];
 
 /// React Native names with no camelCase twin in CSS.
 const RN: &[(&str, &str)] = &[
@@ -181,14 +171,10 @@ fn shorthand_name(name: &str) -> Option<&'static str> {
         "view-timeline" => "view-timeline",
         "padding-inline" => "padding-inline",
         "padding-block" => "padding-block",
-        "padding-inline-start" => "padding-inline-start",
-        "padding-inline-end" => "padding-inline-end",
         "padding-block-start" => "padding-block-start",
         "padding-block-end" => "padding-block-end",
         "margin-inline" => "margin-inline",
         "margin-block" => "margin-block",
-        "margin-inline-start" => "margin-inline-start",
-        "margin-inline-end" => "margin-inline-end",
         "margin-block-start" => "margin-block-start",
         "margin-block-end" => "margin-block-end",
         "inset-inline" => "inset-inline",
@@ -226,11 +212,11 @@ fn shorthand_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A flow-relative longhand as the physical one it is here. nucss lays out left to right
-/// and top to bottom only (there is no `direction` or `writing-mode`), so the inline axis is
-/// the horizontal one and starts at the left, the block axis the vertical one from the top
-/// (CSS Logical Properties 1 §2). The two-sided shorthands (`border-inline-color`,
-/// `margin-inline`) are with the other shorthands.
+/// A flow-relative longhand that does not depend on `direction` (only on `writing-mode`,
+/// which is always `horizontal-tb` here): the inline size is width, the block axis is
+/// vertical from top to bottom (CSS Logical Properties 1 §2). Inline-start/end and corner
+/// logical longhands stay logical [`StyleProp`]s and resolve in the cascade by computed
+/// `direction`.
 fn logical(name: &str) -> Option<StyleProp> {
     use StyleProp as P;
     Some(match name {
@@ -240,33 +226,16 @@ fn logical(name: &str) -> Option<StyleProp> {
         "max-inline-size" => P::MaxWidth,
         "min-block-size" => P::MinHeight,
         "max-block-size" => P::MaxHeight,
-        "inset-inline-start" => P::Left,
-        "inset-inline-end" => P::Right,
         "inset-block-start" => P::Top,
         "inset-block-end" => P::Bottom,
-        "border-inline-start-color" => P::BorderLeftColor,
-        "border-inline-end-color" => P::BorderRightColor,
         "border-block-start-color" => P::BorderTopColor,
         "border-block-end-color" => P::BorderBottomColor,
-        "border-inline-start-width" => P::BorderLeftWidth,
-        "border-inline-end-width" => P::BorderRightWidth,
         "border-block-start-width" => P::BorderTopWidth,
         "border-block-end-width" => P::BorderBottomWidth,
-        "border-inline-start-style" => P::BorderLeftStyle,
-        "border-inline-end-style" => P::BorderRightStyle,
         "border-block-start-style" => P::BorderTopStyle,
         "border-block-end-style" => P::BorderBottomStyle,
-        // The corners are named block side first, then inline side.
-        "border-start-start-radius" => P::BorderTopLeftRadius,
-        "border-start-end-radius" => P::BorderTopRightRadius,
-        "border-end-start-radius" => P::BorderBottomLeftRadius,
-        "border-end-end-radius" => P::BorderBottomRightRadius,
-        "scroll-margin-inline-start" => P::ScrollMarginLeft,
-        "scroll-margin-inline-end" => P::ScrollMarginRight,
         "scroll-margin-block-start" => P::ScrollMarginTop,
         "scroll-margin-block-end" => P::ScrollMarginBottom,
-        "scroll-padding-inline-start" => P::ScrollPaddingLeft,
-        "scroll-padding-inline-end" => P::ScrollPaddingRight,
         "scroll-padding-block-start" => P::ScrollPaddingTop,
         "scroll-padding-block-end" => P::ScrollPaddingBottom,
         _ => return None,
@@ -371,14 +340,18 @@ macro_rules! kw {
     };
 }
 
-fn lp(p: StyleProp, t: &T, make: fn(LengthPercentage) -> Style) -> Result<Style, Problem> {
+fn lp(
+    p: StyleProp,
+    t: &T,
+    make: impl FnOnce(LengthPercentage) -> Style,
+) -> Result<Style, Problem> {
     Ok(match value::length_percentage(t)? {
         Ok(v) => make(v),
         Err(c) => Style::Calc(p, c),
     })
 }
 
-fn dim(p: StyleProp, t: &T, make: fn(Dimension) -> Style) -> Result<Style, Problem> {
+fn dim(p: StyleProp, t: &T, make: impl FnOnce(Dimension) -> Style) -> Result<Style, Problem> {
     let none_ok = matches!(p, StyleProp::MaxWidth | StyleProp::MaxHeight);
     Ok(match value::dimension(t, none_ok)? {
         Ok(v) => make(v),
@@ -518,7 +491,8 @@ fn corner(
                 StyleProp::BorderTopLeftRadius => Style::BorderTopLeftRadius(l),
                 StyleProp::BorderTopRightRadius => Style::BorderTopRightRadius(l),
                 StyleProp::BorderBottomRightRadius => Style::BorderBottomRightRadius(l),
-                _ => Style::BorderBottomLeftRadius(l),
+                StyleProp::BorderBottomLeftRadius => Style::BorderBottomLeftRadius(l),
+                p => Style::LogicalLength(p, l),
             },
             _ => Style::Radius(p, h, v),
         },
@@ -912,7 +886,7 @@ pub(crate) fn longhands_of(prop: Prop) -> Longhands {
             P::ScrollPaddingBottom,
             P::ScrollPaddingLeft,
         ],
-        "scroll-padding-inline" => &[P::ScrollPaddingLeft, P::ScrollPaddingRight],
+        "scroll-padding-inline" => &[P::ScrollPaddingInlineStart, P::ScrollPaddingInlineEnd],
         "scroll-padding-block" => &[P::ScrollPaddingTop, P::ScrollPaddingBottom],
         "scroll-margin" => &[
             P::ScrollMarginTop,
@@ -920,7 +894,7 @@ pub(crate) fn longhands_of(prop: Prop) -> Longhands {
             P::ScrollMarginBottom,
             P::ScrollMarginLeft,
         ],
-        "scroll-margin-inline" => &[P::ScrollMarginLeft, P::ScrollMarginRight],
+        "scroll-margin-inline" => &[P::ScrollMarginInlineStart, P::ScrollMarginInlineEnd],
         "scroll-margin-block" => &[P::ScrollMarginTop, P::ScrollMarginBottom],
         "grid-row" => &[P::GridRowStart, P::GridRowEnd],
         "grid-column" => &[P::GridColumnStart, P::GridColumnEnd],
@@ -946,29 +920,37 @@ pub(crate) fn longhands_of(prop: Prop) -> Longhands {
         "place-items" => &[P::AlignItems, P::JustifyItems],
         "place-self" => &[P::AlignSelf, P::JustifySelf],
         "place-content" => &[P::AlignContent, P::JustifyContent],
-        "padding-inline" => &[P::PaddingLeft, P::PaddingRight],
+        "padding-inline" => &[P::PaddingInlineStart, P::PaddingInlineEnd],
         "padding-block" => &[P::PaddingTop, P::PaddingBottom],
-        "margin-inline" => &[P::MarginLeft, P::MarginRight],
+        "margin-inline" => &[P::MarginInlineStart, P::MarginInlineEnd],
         "margin-block" => &[P::MarginTop, P::MarginBottom],
-        "inset-inline" => &[P::Left, P::Right],
+        "inset-inline" => &[P::InsetInlineStart, P::InsetInlineEnd],
         "inset-block" => &[P::Top, P::Bottom],
-        "border-inline-color" => &[P::BorderLeftColor, P::BorderRightColor],
+        "border-inline-color" => &[P::BorderInlineStartColor, P::BorderInlineEndColor],
         "border-block-color" => &[P::BorderTopColor, P::BorderBottomColor],
-        "border-inline-width" => &[P::BorderLeftWidth, P::BorderRightWidth],
+        "border-inline-width" => &[P::BorderInlineStartWidth, P::BorderInlineEndWidth],
         "border-block-width" => &[P::BorderTopWidth, P::BorderBottomWidth],
-        "border-inline-style" => &[P::BorderLeftStyle, P::BorderRightStyle],
+        "border-inline-style" => &[P::BorderInlineStartStyle, P::BorderInlineEndStyle],
         "border-block-style" => &[P::BorderTopStyle, P::BorderBottomStyle],
-        "border-inline-start" => &[P::BorderLeftWidth, P::BorderLeftStyle, P::BorderLeftColor],
-        "border-inline-end" => &[P::BorderRightWidth, P::BorderRightStyle, P::BorderRightColor],
+        "border-inline-start" => &[
+            P::BorderInlineStartWidth,
+            P::BorderInlineStartStyle,
+            P::BorderInlineStartColor,
+        ],
+        "border-inline-end" => &[
+            P::BorderInlineEndWidth,
+            P::BorderInlineEndStyle,
+            P::BorderInlineEndColor,
+        ],
         "border-block-start" => &[P::BorderTopWidth, P::BorderTopStyle, P::BorderTopColor],
         "border-block-end" => &[P::BorderBottomWidth, P::BorderBottomStyle, P::BorderBottomColor],
         "border-inline" => &[
-            P::BorderLeftWidth,
-            P::BorderLeftStyle,
-            P::BorderLeftColor,
-            P::BorderRightWidth,
-            P::BorderRightStyle,
-            P::BorderRightColor,
+            P::BorderInlineStartWidth,
+            P::BorderInlineStartStyle,
+            P::BorderInlineStartColor,
+            P::BorderInlineEndWidth,
+            P::BorderInlineEndStyle,
+            P::BorderInlineEndColor,
         ],
         "border-block" => &[
             P::BorderTopWidth,
@@ -978,12 +960,8 @@ pub(crate) fn longhands_of(prop: Prop) -> Longhands {
             P::BorderBottomStyle,
             P::BorderBottomColor,
         ],
-        "padding-inline-start" => &[P::PaddingLeft],
-        "padding-inline-end" => &[P::PaddingRight],
         "padding-block-start" => &[P::PaddingTop],
         "padding-block-end" => &[P::PaddingBottom],
-        "margin-inline-start" => &[P::MarginLeft],
-        "margin-inline-end" => &[P::MarginRight],
         "margin-block-start" => &[P::MarginTop],
         "margin-block-end" => &[P::MarginBottom],
         "flex" => &[P::FlexGrow, P::FlexShrink, P::FlexBasis],
@@ -1181,6 +1159,9 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::PaddingRight => lp(p, one()?, Style::PaddingRight)?,
         P::PaddingBottom => lp(p, one()?, Style::PaddingBottom)?,
         P::PaddingLeft => lp(p, one()?, Style::PaddingLeft)?,
+        P::PaddingInlineStart | P::PaddingInlineEnd => {
+            lp(p, one()?, |v| Style::LogicalLengthPercentage(p, v))?
+        }
         P::MarginTop => dim(p, one()?, Style::MarginTop)?,
         P::MarginRight => dim(p, one()?, Style::MarginRight)?,
         P::MarginBottom => dim(p, one()?, Style::MarginBottom)?,
@@ -1189,6 +1170,10 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::Right => dim(p, one()?, Style::Right)?,
         P::Bottom => dim(p, one()?, Style::Bottom)?,
         P::Left => dim(p, one()?, Style::Left)?,
+        P::MarginInlineStart
+        | P::MarginInlineEnd
+        | P::InsetInlineStart
+        | P::InsetInlineEnd => dim(p, one()?, |v| Style::LogicalDimension(p, v))?,
         P::GridTemplateColumns => Style::GridTemplateColumns(grid::template(ts)?),
         P::GridTemplateRows => Style::GridTemplateRows(grid::template(ts)?),
         P::GridColumnStart => Style::GridColumnStart(grid::line(ts)?),
@@ -1216,6 +1201,9 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::BorderRightColor => Style::BorderRightColor(value::color(one()?)?),
         P::BorderBottomColor => Style::BorderBottomColor(value::color(one()?)?),
         P::BorderLeftColor => Style::BorderLeftColor(value::color(one()?)?),
+        P::BorderInlineStartColor | P::BorderInlineEndColor => {
+            Style::LogicalColor(p, value::color(one()?)?)
+        }
         P::AccentColor => {
             let t = one()?;
             if t.ident() == Some("auto") {
@@ -1239,6 +1227,9 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::BorderRightStyle => Style::BorderRightStyle(line_style(one()?, false)?),
         P::BorderBottomStyle => Style::BorderBottomStyle(line_style(one()?, false)?),
         P::BorderLeftStyle => Style::BorderLeftStyle(line_style(one()?, false)?),
+        P::BorderInlineStartStyle | P::BorderInlineEndStyle => {
+            Style::LogicalLineStyle(p, line_style(one()?, false)?)
+        }
         P::OutlineWidth => Style::OutlineWidth(border_width(one()?)?),
         P::OutlineStyle => Style::OutlineStyle(line_style(one()?, true)?),
         P::OutlineColor => {
@@ -1256,6 +1247,9 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::BorderRightWidth => Style::BorderRightWidth(border_width(one()?)?),
         P::BorderBottomWidth => Style::BorderBottomWidth(border_width(one()?)?),
         P::BorderLeftWidth => Style::BorderLeftWidth(border_width(one()?)?),
+        P::BorderInlineStartWidth | P::BorderInlineEndWidth => {
+            Style::LogicalLength(p, border_width(one()?)?)
+        }
         // One radius, or the horizontal and the vertical one: `40px 20px`, `50%`.
         _ if p.is_radius() => match ts {
             [h] => corner(p, radius(h)?, None),
@@ -1323,6 +1317,7 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         P::TextDecorationColor => Style::TextDecorationColor(value::color(one()?)?),
         P::TextDecorationStyle => Style::TextDecorationStyle(decoration_style(one()?)?),
         P::OverflowWrap => Style::OverflowWrap(kw!(one()?, name, OverflowWrap)?),
+        P::Direction => Style::Direction(kw!(one()?, name, Direction)?),
         P::OverflowX
         | P::OverflowY
         | P::Visibility
@@ -1337,10 +1332,14 @@ fn longhand(p: StyleProp, ts: &[T]) -> Result<Vec<Style>, Problem> {
         | P::ScrollPaddingRight
         | P::ScrollPaddingBottom
         | P::ScrollPaddingLeft
+        | P::ScrollPaddingInlineStart
+        | P::ScrollPaddingInlineEnd
         | P::ScrollMarginTop
         | P::ScrollMarginRight
         | P::ScrollMarginBottom
-        | P::ScrollMarginLeft => behaviour::longhand(p, ts)?,
+        | P::ScrollMarginLeft
+        | P::ScrollMarginInlineStart
+        | P::ScrollMarginInlineEnd => behaviour::longhand(p, ts)?,
         P::WhiteSpaceCollapse
         | P::TextWrapMode
         | P::TextWrapStyle
@@ -1653,13 +1652,18 @@ fn border_side(ts: &[T], width: StyleProp, color: StyleProp) -> Result<Vec<Style
             StyleProp::BorderTopWidth => Style::BorderTopWidth(w),
             StyleProp::BorderRightWidth => Style::BorderRightWidth(w),
             StyleProp::BorderBottomWidth => Style::BorderBottomWidth(w),
-            _ => Style::BorderLeftWidth(w),
+            StyleProp::BorderLeftWidth => Style::BorderLeftWidth(w),
+            p => Style::LogicalLength(p, w),
         },
         match width {
             StyleProp::BorderTopWidth => Style::BorderTopStyle(st),
             StyleProp::BorderRightWidth => Style::BorderRightStyle(st),
             StyleProp::BorderBottomWidth => Style::BorderBottomStyle(st),
-            _ => Style::BorderLeftStyle(st),
+            StyleProp::BorderLeftWidth => Style::BorderLeftStyle(st),
+            StyleProp::BorderInlineStartWidth => {
+                Style::LogicalLineStyle(StyleProp::BorderInlineStartStyle, st)
+            }
+            _ => Style::LogicalLineStyle(StyleProp::BorderInlineEndStyle, st),
         },
         color_of(color, c.unwrap_or(Color::Current)),
     ])
@@ -1700,7 +1704,8 @@ fn color_of(p: StyleProp, c: Color) -> Style {
         StyleProp::BorderTopColor => Style::BorderTopColor(c),
         StyleProp::BorderRightColor => Style::BorderRightColor(c),
         StyleProp::BorderBottomColor => Style::BorderBottomColor(c),
-        _ => Style::BorderLeftColor(c),
+        StyleProp::BorderLeftColor => Style::BorderLeftColor(c),
+        p => Style::LogicalColor(p, c),
     }
 }
 
@@ -1762,26 +1767,32 @@ fn shorthand(s: &str, ts: &[T]) -> Result<Vec<Style>, Problem> {
         "margin" => each(MARGIN, sides(ts, s)?),
         "inset" => each(INSET, sides(ts, s)?),
         "gap" => two([P::RowGap, P::ColumnGap]),
-        "padding-inline" => two([P::PaddingLeft, P::PaddingRight]),
+        "padding-inline" => two([P::PaddingInlineStart, P::PaddingInlineEnd]),
         "padding-block" => two([P::PaddingTop, P::PaddingBottom]),
-        "margin-inline" => two([P::MarginLeft, P::MarginRight]),
+        "margin-inline" => two([P::MarginInlineStart, P::MarginInlineEnd]),
         "margin-block" => two([P::MarginTop, P::MarginBottom]),
-        "inset-inline" => two([P::Left, P::Right]),
+        "inset-inline" => two([P::InsetInlineStart, P::InsetInlineEnd]),
         "inset-block" => two([P::Top, P::Bottom]),
-        "border-inline-color" => two([P::BorderLeftColor, P::BorderRightColor]),
+        "border-inline-color" => two([P::BorderInlineStartColor, P::BorderInlineEndColor]),
         "border-block-color" => two([P::BorderTopColor, P::BorderBottomColor]),
-        "border-inline-width" => two([P::BorderLeftWidth, P::BorderRightWidth]),
+        "border-inline-width" => two([P::BorderInlineStartWidth, P::BorderInlineEndWidth]),
         "border-block-width" => two([P::BorderTopWidth, P::BorderBottomWidth]),
-        "border-inline-style" => two([P::BorderLeftStyle, P::BorderRightStyle]),
+        "border-inline-style" => two([P::BorderInlineStartStyle, P::BorderInlineEndStyle]),
         "border-block-style" => two([P::BorderTopStyle, P::BorderBottomStyle]),
-        "border-inline-start" => border_side(ts, P::BorderLeftWidth, P::BorderLeftColor),
-        "border-inline-end" => border_side(ts, P::BorderRightWidth, P::BorderRightColor),
+        "border-inline-start" => {
+            border_side(ts, P::BorderInlineStartWidth, P::BorderInlineStartColor)
+        }
+        "border-inline-end" => border_side(ts, P::BorderInlineEndWidth, P::BorderInlineEndColor),
         "border-block-start" => border_side(ts, P::BorderTopWidth, P::BorderTopColor),
         "border-block-end" => border_side(ts, P::BorderBottomWidth, P::BorderBottomColor),
         // One value for both sides of the axis.
         "border-inline" => {
-            let mut out = border_side(ts, P::BorderLeftWidth, P::BorderLeftColor)?;
-            out.extend(border_side(ts, P::BorderRightWidth, P::BorderRightColor)?);
+            let mut out = border_side(ts, P::BorderInlineStartWidth, P::BorderInlineStartColor)?;
+            out.extend(border_side(
+                ts,
+                P::BorderInlineEndWidth,
+                P::BorderInlineEndColor,
+            )?);
             Ok(out)
         }
         "border-block" => {
@@ -1789,12 +1800,8 @@ fn shorthand(s: &str, ts: &[T]) -> Result<Vec<Style>, Problem> {
             out.extend(border_side(ts, P::BorderBottomWidth, P::BorderBottomColor)?);
             Ok(out)
         }
-        "padding-inline-start" => one(P::PaddingLeft),
-        "padding-inline-end" => one(P::PaddingRight),
         "padding-block-start" => one(P::PaddingTop),
         "padding-block-end" => one(P::PaddingBottom),
-        "margin-inline-start" => one(P::MarginLeft),
-        "margin-inline-end" => one(P::MarginRight),
         "margin-block-start" => one(P::MarginTop),
         "margin-block-end" => one(P::MarginBottom),
         "flex" => {

@@ -6,12 +6,6 @@ and has no dates.
 For one property, selector or function, see [CSS support](docs/CSS-SUPPORT.md). If something is missing,
 [open an issue](https://github.com/sakhnyuk/nucss/issues/new/choose) with the CSS you wanted to write.
 
-## Next
-
-| Planned | Current behavior |
-|---|---|
-| **Right-to-left layout**, with Tailwind's `rtl:` and presses on nested text | Layout is left to right. `direction` warns. Logical properties (`margin-inline-start`, …) mean left and right |
-
 ## Scrolling
 
 Scrolling belongs to NitroUI; nucss styles its `ScrollView` ([scrolling](docs/SCROLL.md)).

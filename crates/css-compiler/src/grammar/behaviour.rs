@@ -134,17 +134,35 @@ fn spread<'a>(ts: &'a [T], what: &str) -> Result<[&'a T; 4], Problem> {
 /// The shorthands of scroll padding and margin: `scroll-padding`, `-inline`, `-block` and
 /// `scroll-margin`'s; `None` for another name.
 pub(crate) fn shorthand(name: &str, ts: &[T]) -> Option<Result<Vec<Style>, Problem>> {
-    let (props, sides): ([StyleProp; 4], &[usize]) = match name {
-        "scroll-padding" => (PADDING, &[0, 1, 2, 3]),
-        "scroll-padding-inline" => (PADDING, &[3, 1]),
-        "scroll-padding-block" => (PADDING, &[0, 2]),
-        "scroll-margin" => (MARGIN, &[0, 1, 2, 3]),
-        "scroll-margin-inline" => (MARGIN, &[3, 1]),
-        "scroll-margin-block" => (MARGIN, &[0, 2]),
+    let (is_padding, targets): (bool, &[StyleProp]) = match name {
+        "scroll-padding" => (true, &PADDING),
+        "scroll-padding-inline" => (
+            true,
+            &[
+                StyleProp::ScrollPaddingInlineStart,
+                StyleProp::ScrollPaddingInlineEnd,
+            ],
+        ),
+        "scroll-padding-block" => (
+            true,
+            &[StyleProp::ScrollPaddingTop, StyleProp::ScrollPaddingBottom],
+        ),
+        "scroll-margin" => (false, &MARGIN),
+        "scroll-margin-inline" => (
+            false,
+            &[
+                StyleProp::ScrollMarginInlineStart,
+                StyleProp::ScrollMarginInlineEnd,
+            ],
+        ),
+        "scroll-margin-block" => (
+            false,
+            &[StyleProp::ScrollMarginTop, StyleProp::ScrollMarginBottom],
+        ),
         _ => return None,
     };
     Some((|| {
-        let values: Vec<&T> = if sides.len() == 4 {
+        let values: Vec<&T> = if targets.len() == 4 {
             spread(ts, name)?.to_vec()
         } else {
             match ts {
@@ -154,9 +172,8 @@ pub(crate) fn shorthand(name: &str, ts: &[T]) -> Option<Result<Vec<Style>, Probl
             }
         };
         let mut out = Vec::new();
-        for (&side, t) in sides.iter().zip(values) {
-            let p = props[side];
-            out.push(if props == PADDING {
+        for (&p, t) in targets.iter().zip(values) {
+            out.push(if is_padding {
                 Style::ScrollPadding(p, padding(t)?)
             } else {
                 Style::ScrollMargin(p, margin(t)?)
@@ -249,8 +266,19 @@ pub(crate) fn longhand(p: StyleProp, ts: &[T]) -> Result<Style, Problem> {
                 _ => return Err(t.problem("`scroll-snap-stop` is `normal` or `always`")),
             })
         }
-        _ if PADDING.contains(&p) => Style::ScrollPadding(p, padding(one(ts, name)?)?),
-        _ if MARGIN.contains(&p) => Style::ScrollMargin(p, margin(one(ts, name)?)?),
+        _ if PADDING.contains(&p)
+            || matches!(
+                p,
+                P::ScrollPaddingInlineStart | P::ScrollPaddingInlineEnd
+            ) =>
+        {
+            Style::ScrollPadding(p, padding(one(ts, name)?)?)
+        }
+        _ if MARGIN.contains(&p)
+            || matches!(p, P::ScrollMarginInlineStart | P::ScrollMarginInlineEnd) =>
+        {
+            Style::ScrollMargin(p, margin(one(ts, name)?)?)
+        }
         _ => return Err(whole(ts, format!("`{name}` is not a behaviour property"))),
     })
 }
@@ -322,11 +350,11 @@ mod tests {
                 .unwrap(),
             [
                 Style::ScrollPadding(
-                    StyleProp::ScrollPaddingLeft,
+                    StyleProp::ScrollPaddingInlineStart,
                     Some(LengthPercentage::Length(Length::px(16.0)))
                 ),
                 Style::ScrollPadding(
-                    StyleProp::ScrollPaddingRight,
+                    StyleProp::ScrollPaddingInlineEnd,
                     Some(LengthPercentage::Length(Length::px(8.0)))
                 ),
             ]

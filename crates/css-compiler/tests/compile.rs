@@ -1318,7 +1318,7 @@ fn css_without_a_use_here_is_a_warning_and_what_is_not_css_an_error() {
 @media print, (min-width: 100px) { .h { color: red; } }
 @page { margin: 1cm; }
 .i { color: var(--nowhere); margin: 2px; }
-.j { direction: rtl; cursor: zoom-in; }
+.j { view-transition-class: card; cursor: zoom-in; }
 #main { color: red; }
 "#;
     let c = compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}"));
@@ -1344,7 +1344,7 @@ fn css_without_a_use_here_is_a_warning_and_what_is_not_css_an_error() {
     says(7, "no answer to the media feature `forced-colors`");
     says(9, "`@page` has no effect");
     says(10, "`--nowhere` is declared nowhere and has no fallback");
-    says(11, "`direction` isn't supported yet");
+    says(11, "`view-transition-class` is not in this version");
     says(12, "`#main` selects nothing here");
     // What is dropped is dropped alone: the rest of each rule is there, and a declaration
     // before an unsupported one of the same property stays (`.b` is `display: block`). A rule
@@ -1545,36 +1545,77 @@ fn math_of_constants_where_a_plain_value_is_taken() {
     }
 }
 
-/// Flow-relative properties are the physical ones of a left-to-right, top-to-bottom layout,
-/// the only one nucss has (CSS Logical Properties 1): how Tailwind writes `border-x-*`,
-/// `start-*`, `rounded-s-*`.
+/// Flow-relative properties that depend only on `writing-mode` fold to physical properties at
+/// compile time, while inline-start/end and corner logical properties stay logical for cascade
+/// resolution by computed `direction` (CSS Logical Properties 1).
 #[test]
-fn flow_relative_properties_are_the_physical_ones() {
-    let logical = ".a { inline-size: 10px; block-size: 20px; min-inline-size: 1px; max-inline-size: 2px; min-block-size: 3px; max-block-size: 4px; }
-.b { inset-inline-start: 1px; inset-inline-end: 2px; inset-block-start: 3px; inset-block-end: 4px; }
-.c { border-inline-start-color: red; border-inline-end-color: lime; border-block-start-color: blue; border-block-end-color: black; }
-.d { border-inline-color: red lime; border-block-color: blue; border-inline-width: 1px 2px; border-block-style: dashed dotted; }
-.e { border-inline-start-width: 1px; border-inline-end-style: dashed; border-block-start-width: 2px; border-block-end-style: dotted; }
-.f { border-start-start-radius: 1px; border-start-end-radius: 2px; border-end-start-radius: 3px; border-end-end-radius: 4px; }
-.g { border-inline: 2px dashed red; border-block-start: 3px solid blue; }
-.h { scroll-margin-inline-start: 1px; scroll-padding-block-end: 2px; }
+fn flow_relative_properties_preserve_inline_direction() {
+    let block_only = ".a { inline-size: 10px; block-size: 20px; min-inline-size: 1px; max-inline-size: 2px; min-block-size: 3px; max-block-size: 4px; }
+.b { inset-block-start: 3px; inset-block-end: 4px; }
+.c { border-block-start-color: blue; border-block-end-color: black; }
+.d { border-block-color: blue; border-block-style: dashed dotted; }
+.e { border-block-start-width: 2px; border-block-end-style: dotted; }
+.g { border-block-start: 3px solid blue; }
+.h { scroll-padding-block-end: 2px; }
 ";
     let physical = ".a { width: 10px; height: 20px; min-width: 1px; max-width: 2px; min-height: 3px; max-height: 4px; }
-.b { left: 1px; right: 2px; top: 3px; bottom: 4px; }
-.c { border-left-color: red; border-right-color: lime; border-top-color: blue; border-bottom-color: black; }
-.d { border-left-color: red; border-right-color: lime; border-top-color: blue; border-bottom-color: blue; border-left-width: 1px; border-right-width: 2px; border-top-style: dashed; border-bottom-style: dotted; }
-.e { border-left-width: 1px; border-right-style: dashed; border-top-width: 2px; border-bottom-style: dotted; }
-.f { border-top-left-radius: 1px; border-top-right-radius: 2px; border-bottom-left-radius: 3px; border-bottom-right-radius: 4px; }
-.g { border-left: 2px dashed red; border-right: 2px dashed red; border-top: 3px solid blue; }
-.h { scroll-margin-left: 1px; scroll-padding-bottom: 2px; }
+.b { top: 3px; bottom: 4px; }
+.c { border-top-color: blue; border-bottom-color: black; }
+.d { border-top-color: blue; border-bottom-color: blue; border-top-style: dashed; border-bottom-style: dotted; }
+.e { border-top-width: 2px; border-bottom-style: dotted; }
+.g { border-top: 3px solid blue; }
+.h { scroll-padding-bottom: 2px; }
 ";
     let sheet = |css: &str| text(&compile(&[("app.css", css)]).unwrap_or_else(|e| panic!("{e:?}")).sheet);
-    assert_eq!(sheet(logical), sheet(physical));
-    // A value through a custom property is built for the same property.
-    let through = compile(&[("app.css", ":root { --w: 2px; } .a { border-inline-end-width: var(--w); inset-inline-start: var(--w); }")])
-        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(sheet(block_only), sheet(physical));
+
+    // Direction-dependent inline logical properties stay logical in the compiled sheet.
+    let inline = ".a { direction: rtl; padding-inline-start: 10px; padding-inline: 4px 8px; margin-inline: auto 12px; }
+.b { inset-inline-start: 1px; inset-inline-end: calc(10% + 2px); inset-inline: 3px 4px; }
+.c { border-inline-start: 2px solid red; border-inline-end-color: lime; border-inline-width: 1px 2px; border-inline-style: dashed dotted; }
+.d { border-start-start-radius: 4px; border-start-end-radius: 50%; border-end-start-radius: calc(4px + 2px); border-end-end-radius: 8px; }
+.e { padding-inline-start: initial; margin-inline-end: revert; }
+";
+    let c = compile(&[("app.css", inline)]).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let built = text(&c.sheet);
+    for expected in [
+        "Direction(Rtl)",
+        "LogicalLengthPercentage(PaddingInlineStart",
+        "LogicalLengthPercentage(PaddingInlineEnd",
+        "LogicalDimension(MarginInlineStart",
+        "LogicalDimension(MarginInlineEnd",
+        "LogicalDimension(InsetInlineStart",
+        "Calc(InsetInlineEnd",
+        "LogicalLength(BorderInlineStartWidth",
+        "LogicalLineStyle(BorderInlineStartStyle",
+        "LogicalColor(BorderInlineStartColor",
+        "LogicalColor(BorderInlineEndColor",
+        "LogicalLength(BorderStartStartRadius",
+        "Radius(BorderStartEndRadius",
+        "LogicalLength(BorderEndEndRadius",
+        "Wide(PaddingInlineStart, Initial)",
+        "Wide(MarginInlineEnd, Revert)",
+    ] {
+        assert!(built.contains(expected), "`{expected}` missing from:\n{built}");
+    }
+    // Invalid `direction` value is a parse error.
+    assert!(compile(&[("app.css", ".x { direction: up; }")]).is_err());
+
+    // A value through a custom property preserves the logical target property.
+    let through = compile(&[(
+        "app.css",
+        ":root { --w: 2px; } .a { border-inline-end-width: var(--w); inset-inline-start: var(--w); padding-inline: var(--w); }",
+    )])
+    .unwrap_or_else(|e| panic!("{e:?}"));
     let built = text(&through.sheet);
-    assert!(built.contains("BorderRightWidth") && built.contains("Left"), "{built}");
+    assert!(
+        built.contains("BorderInlineEndWidth")
+            && built.contains("InsetInlineStart")
+            && built.contains("PaddingInlineStart")
+            && built.contains("PaddingInlineEnd"),
+        "{built}"
+    );
     assert!(through.warnings.is_empty(), "{:?}", through.warnings);
 }
 
@@ -1992,16 +2033,16 @@ fn container_style_imports_image_limit_and_descriptor_nesting() {
 /// the stack.
 #[test]
 fn dir_specificity_host_args_and_depth_limits() {
-    // 1. `.a:dir(ltr)` has specificity (2, 0), while `.a:dir(rtl)` still warns and matches nothing.
+    // 1. `.a:dir(ltr)` and `.a:dir(rtl)` both compile cleanly with specificity (2, 0).
     let c = compile(&[("app.css", ".a:dir(ltr) { color: red; }\n.a { color: blue; }\n")])
         .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(c.warnings.is_empty(), "{:?}", c.warnings);
     assert_eq!(c.sheet.rules[0].selector.specificity(), (2, 0));
     assert_eq!(c.sheet.rules[1].selector.specificity(), (1, 0));
 
-    let rtl = compile(&[("app.css", ".a:dir(rtl) { color: red; }")]).unwrap();
-    assert_eq!(rtl.warnings.len(), 1);
-    assert!(rtl.warnings[0].message.contains("`:dir(rtl)`"));
+    let rtl = compile(&[("app.css", ".a:dir(rtl) { color: red; }\n[dir=\"rtl\"] .a { color: blue; }")]).unwrap();
+    assert!(rtl.warnings.is_empty(), "{:?}", rtl.warnings);
+    assert_eq!(rtl.sheet.rules[0].selector.specificity(), (2, 0));
 
     // 2. `:host(.x)` is valid CSS and produces a warning, not an error.
     let host = compile(&[("app.css", ":host(.x) { color: red; }")])

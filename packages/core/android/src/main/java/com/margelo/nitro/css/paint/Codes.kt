@@ -99,6 +99,17 @@ internal object SID {
   const val PLACEHOLDER = 194
   /** The engine's: a text's styled runs (nested texts), a `Runs` value. */
   const val RUNS = 195
+  /** Writing direction (`direction: ltr | rtl`). */
+  const val DIRECTION = 196
+}
+
+/** `u16` codes. */
+internal enum class CssDirection(val code: Int) {
+  LTR(0), RTL(1);
+
+  companion object {
+    fun fromCode(code: Int): CssDirection? = entries.firstOrNull { it.code == code }
+  }
 }
 
 /** `u16` codes. */

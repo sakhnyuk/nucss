@@ -47,3 +47,17 @@ Only the `ScrollView` component scrolls. `overflow: auto` or `scroll` on a `View
 ## Order of painting
 
 `z-index` orders a parent's children only: [stacking](STACKING.md).
+
+## Right-to-left (RTL)
+
+Set `dir="rtl"` (or `dir="ltr"` / `dir="auto"`) on any component, set `documentElement.dir = 'rtl'` for the whole app,
+or declare `direction: rtl` in CSS. Flexbox, grid, block, positioned boxes, and horizontal `ScrollView`s follow the
+resolved direction, and logical inline/corner properties (`padding-inline-start`, `margin-inline-end`,
+`inset-inline-start`, `border-inline-start`, `border-start-start-radius`, …) resolve against it in declaration order
+alongside their physical counterparts.
+
+`:dir(rtl)`, `:dir(ltr)`, and Tailwind's `rtl:` / `ltr:` variants match the element's HTML directionality (inherited
+from `dir` attributes and `documentElement.dir`, including `dir="auto"` on `Text` and `TextInput`), while
+`[dir="rtl"]` matches the `dir` attribute directly; CSS's `direction` property updates layout, logical properties, and
+text direction without changing `:dir()`. Changing `dir` or `documentElement.dir` updates layout, logical properties,
+text alignment, and matching rules in place.

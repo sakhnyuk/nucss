@@ -17,7 +17,7 @@ the result.
 | unobserved | The fixture looks the same in Chrome with and without the class: nothing to compare |
 | warning | nucss compiled the class with a warning that it has no effect. Counted in the other columns too |
 
-- Versions: Tailwind CSS 4.3.5, Chrome/158.0.8127.88, NitroUI 2d2f0b0d660b.
+- Versions: Tailwind CSS 4.3.5, Chrome/158.0.8127.108, NitroUI 2d2f0b0d660b.
 - Tolerance: 0.05 px for frames and lengths, 1 / 255 for a color channel.
 - Pointer: Chrome's page has `hover: none` and `pointer: coarse`; the engine has `hover: none` and `pointer: coarse`.
 - 2127 arbitrary-value probes are left out: Chrome does not accept the value for the property.
@@ -26,9 +26,9 @@ the result.
 
 | | classes | compile error | layout differs | paint differs | uncompared | equal | unobserved | warning |
 |---|---|---|---|---|---|---|---|---|
-| classes of Tailwind's list | 24623 | 1 | 77 | 532 | 7250 | 11260 | 5503 | 3600 |
+| classes of Tailwind's list | 24623 | 1 | 77 | 20 | 7762 | 11260 | 5503 | 3600 |
 | arbitrary values and modifiers | 545 | 1 | 2 | 10 | 3 | 357 | 172 | 98 |
-| variants (one probe each form) | 352 | 0 | 0 | 7 | 0 | 159 | 186 | 124 |
+| variants (one probe each form) | 352 | 0 | 0 | 7 | 0 | 159 | 186 | 112 |
 
 ## Utilities by category
 
@@ -37,7 +37,7 @@ the result.
 | Accessibility | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 2 |
 | Backgrounds | 1472 | 0 | 0 | 4 | 977 | 292 | 199 | 70 |
 | Borders | 4431 | 0 | 0 | 0 | 0 | 4031 | 400 | 1 |
-| Effects | 8818 | 1 | 0 | 512 | 6272 | 1836 | 197 | 9 |
+| Effects | 8818 | 1 | 0 | 0 | 6784 | 1836 | 197 | 9 |
 | Filters | 377 | 0 | 0 | 0 | 0 | 348 | 29 | 0 |
 | Flexbox & Grid | 568 | 1 | 23 | 0 | 0 | 477 | 67 | 27 |
 | Interactivity | 2573 | 0 | 0 | 0 | 0 | 0 | 2573 | 2563 |
@@ -49,7 +49,7 @@ the result.
 | Transforms | 696 | 0 | 0 | 1 | 0 | 631 | 64 | 6 |
 | Transitions & Animation | 40 | 0 | 0 | 1 | 0 | 0 | 39 | 0 |
 | Typography | 1247 | 0 | 0 | 1 | 3 | 453 | 790 | 33 |
-| all utilities | 25168 | 2 | 79 | 542 | 7253 | 11617 | 5675 | 3698 |
+| all utilities | 25168 | 2 | 79 | 30 | 7765 | 11617 | 5675 | 3698 |
 
 ## By family
 
@@ -321,26 +321,26 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | list | Typography | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 3 | `list-decimal`: `list-style-type` has no effect: nucss doesn't support the property |
 | list-image | Typography | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `list-image-none`: `list-style-image` has no effect: nucss doesn't support the property |
 | m | Spacing | 74 | 0 | 0 | 0 | 0 | 72 | 2 | 0 |  |
-| mask-b-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-b-from-0.5`: [box] mask-image of fx-box mask-b-from-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
-| mask-b-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-b-to-0.5`: [box] mask-image of fx-box mask-b-to-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
+| mask-b-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-b-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
 | mask-conic | Effects | 18 | 0 | 0 | 0 | 0 | 0 | 18 | 0 |  |
 | mask-conic-from | Effects | 372 | 0 | 0 | 0 | 338 | 0 | 34 | 0 |  |
 | mask-conic-to | Effects | 372 | 0 | 0 | 0 | 338 | 0 | 34 | 0 |  |
-| mask-l-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-l-from-0.5`: [box] mask-image of fx-box mask-l-from-0.5: Chrome linear-gradient(to left, rgb(0, 0, 0) 2px, rgba(0, 0, 0, 0) 100%), linear-gra..., engine initial |
-| mask-l-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-l-to-0.5`: [box] mask-image of fx-box mask-l-to-0.5: Chrome linear-gradient(to left, rgb(0, 0, 0) 0%, rgba(0, 0, 0, 0) 2px), linear-gradi..., engine initial |
+| mask-l-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-l-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
 | mask-linear | Effects | 18 | 0 | 0 | 0 | 0 | 0 | 18 | 0 |  |
-| mask-linear-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-linear-from-0.5`: [box] mask-image of fx-box mask-linear-from-0.5: Chrome linear-gradient(0deg, rgb(0, 0, 0) 2px, rgba(0, 0, 0, 0) 100%), linear-gradie..., engine initial |
-| mask-linear-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-linear-to-0.5`: [box] mask-image of fx-box mask-linear-to-0.5: Chrome linear-gradient(0deg, rgb(0, 0, 0) 0%, rgba(0, 0, 0, 0) 2px), linear-gradient..., engine initial |
-| mask-r-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-r-from-0.5`: [box] mask-image of fx-box mask-r-from-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(to r..., engine initial |
-| mask-r-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-r-to-0.5`: [box] mask-image of fx-box mask-r-to-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(to r..., engine initial |
-| mask-radial-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-radial-from-0.5`: [box] mask-image of fx-box mask-radial-from-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), radial-gradient(rgb(..., engine initial |
-| mask-radial-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-radial-to-0.5`: [box] mask-image of fx-box mask-radial-to-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), radial-gradient(rgb(..., engine initial |
-| mask-t-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-t-from-0.5`: [box] mask-image of fx-box mask-t-from-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
-| mask-t-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-t-to-0.5`: [box] mask-image of fx-box mask-t-to-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
-| mask-x-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-x-from-0.5`: [box] mask-image of fx-box mask-x-from-0.5: Chrome linear-gradient(to left, rgb(0, 0, 0) 2px, rgba(0, 0, 0, 0) 100%), linear-gra..., engine initial |
-| mask-x-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-x-to-0.5`: [box] mask-image of fx-box mask-x-to-0.5: Chrome linear-gradient(to left, rgb(0, 0, 0) 0%, rgba(0, 0, 0, 0) 2px), linear-gradi..., engine initial |
-| mask-y-from | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-y-from-0.5`: [box] mask-image of fx-box mask-y-from-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
-| mask-y-to | Effects | 372 | 0 | 0 | 32 | 340 | 0 | 0 | 0 | `mask-y-to-0.5`: [box] mask-image of fx-box mask-y-to-0.5: Chrome linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255)), linear-gradient(rgb(..., engine initial |
+| mask-linear-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-linear-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-r-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-r-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-radial-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-radial-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-t-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-t-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-x-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-x-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-y-from | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
+| mask-y-to | Effects | 372 | 0 | 0 | 0 | 372 | 0 | 0 | 0 |  |
 | max-block | Sizing | 63 | 0 | 0 | 0 | 0 | 30 | 33 | 0 |  |
 | max-h | Sizing | 63 | 0 | 0 | 0 | 0 | 30 | 33 | 0 |  |
 | max-inline | Sizing | 76 | 0 | 0 | 0 | 0 | 33 | 43 | 0 |  |
@@ -493,10 +493,10 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | variant focus-visible | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant focus-within | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant forced-colors | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `forced-colors:bg-red-500`: nucss has no answer to the media feature `forced-colors`: this query is false here |
-| variant group | Variants | 37 | 0 | 0 | 0 | 0 | 13 | 24 | 18 | `group-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state, so this rule has no effect |
-| variant has | Variants | 37 | 0 | 0 | 0 | 0 | 12 | 25 | 18 | `has-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state |
+| variant group | Variants | 37 | 0 | 0 | 0 | 0 | 13 | 24 | 16 | `group-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state, so this rule has no effect |
+| variant has | Variants | 37 | 0 | 0 | 0 | 0 | 12 | 25 | 16 | `has-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state |
 | variant hover | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  |
-| variant in | Variants | 37 | 0 | 0 | 3 | 0 | 14 | 20 | 18 | `in-even:bg-red-500`: [variant, 800x600 light] background-color of fx-kid in-even:bg-red-500: Chrome srgb(0.983 0.172 0.213 / 1), engine initial |
+| variant in | Variants | 37 | 0 | 0 | 3 | 0 | 14 | 20 | 16 | `in-even:bg-red-500`: [variant, 800x600 light] background-color of fx-kid in-even:bg-red-500: Chrome srgb(0.983 0.172 0.213 / 1), engine initial |
 | variant in-range | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `in-range:bg-red-500`: `:in-range` selects nothing here: no element of nucss is in that state, so this rule has no effect |
 | variant indeterminate | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `indeterminate:bg-red-500`: `:indeterminate` selects nothing here: no element of nucss is in that state, so this rule has no effect |
 | variant inert | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
@@ -507,7 +507,7 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | variant last | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant last-of-type | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant lg | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
-| variant ltr | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | `ltr:bg-red-500`: `[dir]` selects nothing here: no element has the attribute `dir` |
+| variant ltr | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant marker | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `marker:bg-red-500`: `::marker` selects nothing here: there are no list items, so this rule has no effect |
 | variant max | Variants | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0 |  |
 | variant md | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
@@ -515,7 +515,7 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | variant motion-reduce | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant motion-safe | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant noscript | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `noscript:bg-red-500`: nucss has no answer to the media feature `scripting`: this query is false here |
-| variant not | Variants | 61 | 0 | 0 | 4 | 0 | 51 | 6 | 21 | `not-forced-colors:bg-red-500`: [variant, 800x600 light] background-color of fx-kid not-forced-colors:bg-red-500: Chrome srgb(0.983 0.172 0.213 / 1), engine initial |
+| variant not | Variants | 61 | 0 | 0 | 4 | 0 | 51 | 6 | 19 | `not-forced-colors:bg-red-500`: [variant, 800x600 light] background-color of fx-kid not-forced-colors:bg-red-500: Chrome srgb(0.983 0.172 0.213 / 1), engine initial |
 | variant nth | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant nth-last | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant nth-last-of-type | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
@@ -526,7 +526,7 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | variant open | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `open:bg-red-500`: `[open]` selects nothing here: no element has the attribute `open`, so this rule has no effect |
 | variant optional | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `optional:bg-red-500`: `:optional` selects nothing here: no element of nucss is in that state, so this rule has no effect |
 | variant out-of-range | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `out-of-range:bg-red-500`: `:out-of-range` selects nothing here: no element of nucss is in that state, so this rule has no effect |
-| variant peer | Variants | 37 | 0 | 0 | 0 | 0 | 11 | 26 | 18 | `peer-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state, so this rule has no effect |
+| variant peer | Variants | 37 | 0 | 0 | 0 | 0 | 11 | 26 | 16 | `peer-visited:bg-red-500`: `:visited` selects nothing here: no element of nucss is in that state, so this rule has no effect |
 | variant placeholder | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `placeholder:bg-red-500`: `::placeholder` takes the styles of its text: `background-color` has no effect on it |
 | variant placeholder-shown | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `placeholder-shown:bg-red-500`: `:placeholder-shown` selects nothing here: no element of nucss is in that state, so this rule has no effect |
 | variant pointer-coarse | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
@@ -536,7 +536,7 @@ A family is Tailwind's utility root (`bg`, `border-x`). For a static utility it 
 | variant print | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  |
 | variant read-only | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant required | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `required:bg-red-500`: `:required` selects nothing here: no element of nucss is in that state, so this rule has no effect |
-| variant rtl | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `rtl:bg-red-500`: `:dir(rtl)` selects nothing here: nucss lays out left to right only, so this rule has no effect |
+| variant rtl | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  |
 | variant selection | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | `selection:bg-red-500`: `::selection` isn't drawn yet: this selector has no effect |
 | variant sm | Variants | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |  |
 | variant starting | Variants | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  |

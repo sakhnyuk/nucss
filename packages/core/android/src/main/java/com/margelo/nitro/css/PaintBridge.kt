@@ -5,6 +5,7 @@ import android.view.View
 import android.view.ViewGroup
 import java.util.WeakHashMap
 import android.widget.TextView
+import com.margelo.nitro.css.paint.CssDirection
 import com.margelo.nitro.css.paint.CssObjectFit
 import com.margelo.nitro.css.paint.CssTextAlign
 import com.margelo.nitro.renderer.HybridImageViewSpec
@@ -77,21 +78,85 @@ internal object PaintBridge {
       if (v.clipBounds != want) v.clipBounds = want
     }
 
+  private fun mapLabelAlign(kw: CssTextAlign, cssRtl: Boolean, viewRtl: Boolean): TextAlignment =
+    when (kw) {
+      CssTextAlign.START -> if (cssRtl == viewRtl) TextAlignment.START else TextAlignment.END
+      CssTextAlign.END -> if (cssRtl == viewRtl) TextAlignment.END else TextAlignment.START
+      CssTextAlign.LEFT -> if (viewRtl) TextAlignment.END else TextAlignment.START
+      CssTextAlign.RIGHT -> if (viewRtl) TextAlignment.START else TextAlignment.END
+      CssTextAlign.CENTER -> TextAlignment.CENTER
+      CssTextAlign.JUSTIFY -> TextAlignment.JUSTIFY
+    }
+
+  private fun mapRichAlign(kw: CssTextAlign, cssRtl: Boolean, viewRtl: Boolean): CssTextAlignment =
+    when (kw) {
+      CssTextAlign.START -> if (cssRtl == viewRtl) CssTextAlignment.START else CssTextAlignment.END
+      CssTextAlign.END -> if (cssRtl == viewRtl) CssTextAlignment.END else CssTextAlignment.START
+      CssTextAlign.LEFT -> if (viewRtl) CssTextAlignment.END else CssTextAlignment.START
+      CssTextAlign.RIGHT -> if (viewRtl) CssTextAlignment.START else CssTextAlignment.END
+      CssTextAlign.CENTER -> CssTextAlignment.CENTER
+      CssTextAlign.JUSTIFY -> CssTextAlignment.JUSTIFY
+    }
+
   private fun syncTextAlign(view: View, state: ViewState, paint: ViewPaint) {
     val label = view as? TextView ?: return
     val text = paint.text ?: return
-    if (!text.alignTouched) return
+    if (!text.alignTouched && !text.directionTouched) return
+    val cssRtl = text.direction == CssDirection.RTL.code
+    val viewRtl = label.layoutDirection == View.LAYOUT_DIRECTION_RTL
+    val explicitAlign = text.align?.let { CssTextAlign.fromCode(it) }
+    val needDirStart = text.direction != null && cssRtl != viewRtl
+
+    val rich = state.owner as? HybridCssRichText
+    if (rich != null) {
+      val want =
+        if (explicitAlign != null) {
+          text.syncedAlignForDirection = false
+          mapRichAlign(explicitAlign, cssRtl, viewRtl)
+        } else if (text.alignTouched) {
+          if (needDirStart) {
+            text.syncedAlignForDirection = true
+            mapRichAlign(CssTextAlign.START, cssRtl, viewRtl)
+          } else {
+            text.syncedAlignForDirection = false
+            null
+          }
+        } else {
+          if (rich.textAlign != null && !text.syncedAlignForDirection) return
+          if (needDirStart) {
+            text.syncedAlignForDirection = true
+            mapRichAlign(CssTextAlign.START, cssRtl, viewRtl)
+          } else {
+            text.syncedAlignForDirection = false
+            null
+          }
+        }
+      if (rich.textAlign != want) rich.textAlign = want
+      return
+    }
+
     val spec = state.owner as? HybridLabelSpec ?: return
-    val rtl = label.layoutDirection == View.LAYOUT_DIRECTION_RTL
     val want =
-      when (text.align?.let { a -> CssTextAlign.entries.firstOrNull { it.code == a } }) {
-        CssTextAlign.START -> TextAlignment.START
-        CssTextAlign.END -> TextAlignment.END
-        CssTextAlign.LEFT -> if (rtl) TextAlignment.END else TextAlignment.START
-        CssTextAlign.RIGHT -> if (rtl) TextAlignment.START else TextAlignment.END
-        CssTextAlign.CENTER -> TextAlignment.CENTER
-        CssTextAlign.JUSTIFY -> TextAlignment.JUSTIFY
-        null -> null
+      if (explicitAlign != null) {
+        text.syncedAlignForDirection = false
+        mapLabelAlign(explicitAlign, cssRtl, viewRtl)
+      } else if (text.alignTouched) {
+        if (needDirStart) {
+          text.syncedAlignForDirection = true
+          mapLabelAlign(CssTextAlign.START, cssRtl, viewRtl)
+        } else {
+          text.syncedAlignForDirection = false
+          null
+        }
+      } else {
+        if (spec.textAlign != null && !text.syncedAlignForDirection) return
+        if (needDirStart) {
+          text.syncedAlignForDirection = true
+          mapLabelAlign(CssTextAlign.START, cssRtl, viewRtl)
+        } else {
+          text.syncedAlignForDirection = false
+          null
+        }
       }
     if (spec.textAlign != want) spec.textAlign = want
   }

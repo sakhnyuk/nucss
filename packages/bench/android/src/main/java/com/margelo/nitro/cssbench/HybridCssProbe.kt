@@ -479,6 +479,7 @@ class HybridCssProbe : HybridCssProbeSpec() {
     CssPaint.existing(v)?.transformOrigin?.takeIf { it.isNotEmpty() }?.let { o -> android.put("origin", JSONArray(o.map { it.toDouble() })) }
     out.put("android", android)
     if (v is TextView) {
+      val textLayout = v.layout ?: run { if (v.width > 0) v.onPreDraw(); v.layout }
       out.put(
         "text",
         JSONObject()
@@ -489,6 +490,8 @@ class HybridCssProbe : HybridCssProbeSpec() {
           .put("italic", v.typeface?.isItalic ?: false)
           .put("color", color(v.currentTextColor))
           .put("alignment", v.textAlignment)
+          .put("textDirection", v.textDirection)
+          .put("paragraphDirection", textLayout?.getParagraphDirection(0) ?: 0)
           // The spans of the text shown (0: a plain string; nucss's own text carries its marker span).
           .put("spans", (v.text as? Spanned)?.let { it.getSpans(0, it.length, Any::class.java).size } ?: 0)
           .put("runs", textRuns(v, density)),

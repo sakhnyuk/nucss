@@ -272,14 +272,35 @@ export async function openEngine(options: { paint?: boolean } = {}): Promise<Eng
       const root = refs.get(nodes[0].id)!
       s.NLSolve(P(root), width, height)
       s.NLApplyLayout(P(root))
+      const rtlScrollShift = new Map<string, number>()
+      if (options.paint === true && contents.size > 0) {
+        const scrollBuffers = painted.filter((b) => contents.has(b.id))
+        if (scrollBuffers.length > 0) {
+          const dumped = enginePaint(scrollBuffers)
+          for (const [id, content] of contents) {
+            const styles = dumped[id]
+            const dir = styles?.direction
+            if (typeof dir === 'object' && dir !== null && dir.keyword === 'rtl') {
+              const p = native.getFrame(refs.get(id)!)
+              const c = native.getFrame(content)
+              const br = typeof styles['border-right-width'] === 'number' ? styles['border-right-width'] : 0
+              const padW = Math.max(0, p[2] - c[0] - br)
+              const overflowX = Math.max(0, c[2] - padW)
+              if (overflowX > 0) rtlScrollShift.set(id, overflowX)
+            }
+          }
+        }
+      }
       const frames: Record<string, Frame> = {}
       for (const n of nodes) {
         const f = native.getFrame(refs.get(n.id)!)
         const content = n.parent === null ? undefined : contents.get(n.parent)
         if (content !== undefined) {
           // Relative to the scroll view, as Chrome reports it (the content is at its border, not scrolled).
+          // In RTL with horizontal overflow, the engine shifts children right by `overflowX` into `[0 .. contentWidth]`
+          // while the native scroller starts at `scrollX = overflowX` (`ScrollBox`), matching Chrome's `scrollLeft = 0`.
           const c = native.getFrame(content)
-          f[0] += c[0]
+          f[0] += c[0] - (rtlScrollShift.get(n.parent!) ?? 0)
           f[1] += c[1]
         }
         frames[n.id] = f
@@ -306,7 +327,8 @@ export async function runEngine(scenarios: CssScenario[], buildDir: string): Pro
   mkdirSync(cssDir, { recursive: true })
   // Scenarios with hit points read what the engine paints (ranks, hit modes): every node then gets a view's owner. One
   // session: the provider's measure callback is the dylib's one.
-  const engine = await openEngine({ paint: scenarios.some((s) => s.hits !== undefined) })
+  const hasScroll = (n: CNode): boolean => n.scroll === true || (n.children?.some(hasScroll) ?? false)
+  const engine = await openEngine({ paint: scenarios.some((s) => s.hits !== undefined || hasScroll(s.root)) })
 
   const results: Record<string, EngineResult> = {}
   for (const sc of scenarios) {

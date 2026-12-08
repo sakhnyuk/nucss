@@ -256,6 +256,14 @@ code_enum! {
 }
 
 code_enum! {
+    /// `direction` (CSS Writing Modes 3): the inline base direction. Inherited.
+    pub enum Direction: u16 {
+        Ltr = 0 => "ltr",
+        Rtl = 1 => "rtl",
+    }
+}
+
+code_enum! {
     /// A color space: of `color-mix()`, of a gradient's interpolation, of `color()`.
     pub enum ColorSpace: u8 {
         Srgb = 0 => "srgb",
