@@ -13,6 +13,9 @@
 .dy-scroll { flex: 1; min-height: 0; }
 .dy-source { padding: 8px 16px 112px; }
 .dy { display: flex; flex-direction: column; gap: 14px; padding: 12px 0 24px; color: var(--dy-ink); }
+@media (min-width: 680px) {
+  .dy, .dy-source { max-width: 600px; width: 100%; margin-inline: auto; }
+}
 
 /* The hues; an element sets --dy-hue with one of them. */
 .dy-h-blue { --dy-hue: oklch(0.6 0.15 250); }

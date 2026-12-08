@@ -31,6 +31,7 @@ import com.margelo.nitro.css.BoxDrawable
 import com.margelo.nitro.css.CssPaint
 import com.margelo.nitro.css.paint.CssLineStyle
 import com.margelo.nitro.css.view.CssHitTarget
+import com.margelo.nitro.css.view.CssViewGroup
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.renderer.NativeView
@@ -451,6 +452,14 @@ class HybridCssProbe : HybridCssProbeSpec() {
     }
     if (v is ViewGroup && v.childCount > 0) {
       out.put("children", JSONArray((0 until v.childCount).map { describe(v.getChildAt(it), density) }))
+    }
+    if (v is CssViewGroup) {
+      v.dropShadowDrawer?.takeIf { it.active }?.let { d ->
+        out.put("dropShadowPath", d.lastPath)
+        out.put("dropShadowAnalyticalDraws", d.analyticalDraws)
+        out.put("dropShadowAnalyticalBlurs", d.analyticalBlurs)
+        out.put("dropShadowDynamicDraws", d.dynamicDraws)
+      }
     }
     return out
   }

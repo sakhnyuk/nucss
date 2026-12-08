@@ -1,6 +1,6 @@
 package com.margelo.nitro.css
 
-import android.content.ComponentCallbacks
+import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.view.View
 import androidx.fragment.app.FragmentActivity
@@ -20,7 +20,7 @@ import androidx.core.view.WindowInsetsCompat
  * they are.
  */
 internal class WindowProbe private constructor(private val decor: View) :
-  View.OnLayoutChangeListener, ComponentCallbacks {
+  View.OnLayoutChangeListener, ComponentCallbacks2 {
   private var last = FloatArray(0)
 
   companion object {
@@ -97,8 +97,27 @@ internal class WindowProbe private constructor(private val decor: View) :
     }
   }
 
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    if (
+      level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+      level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+      level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+    ) {
+      clearCaches()
+    }
+  }
+
   @Deprecated("Deprecated in Java")
-  override fun onLowMemory() {}
+  override fun onLowMemory() = clearCaches()
+
+  private fun clearCaches() {
+    ShadowMaskCache.clear()
+    GradientCache.clear()
+    MaskBitmapCache.clear()
+    DropShadowCache.clear()
+    ConicRepeatShader.clear()
+  }
 
   fun report() {
     // A window being taken down (its activity made again) has no insets any more: what it would report is not the

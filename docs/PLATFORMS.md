@@ -15,7 +15,7 @@ variants.
 | `text-decoration-style` other than `solid` | Drawn; `wavy` is drawn solid | Only with a thickness, an offset or an overline |
 | `::placeholder` of a multiline `TextInput` | Color only | Applied |
 | Animations while the UI thread is busy ([motion](MOTION.md)) | Those that Core Animation plays keep running | Drop frames: a 50 ms commit drops three frames of every running animation |
-| A `drop-shadow()` or a mask over a subtree that animates ([motion](MOTION.md)) | The layer's shadow and mask keep the animation's pace | Blurred and masked again at every frame: the screen can drop below the display's rate ([Android performance](internals/ANDROID-PERF.md)) |
+| A `drop-shadow()` or a mask over a subtree that animates ([motion](MOTION.md)) | The layer's shadow and mask keep the animation's pace | A `mask-image` and an invariant `drop-shadow()` silhouette are cached as `ALPHA_8` bitmaps; a `drop-shadow()` whose own silhouette changes blurs at `1/k` resolution on API 31+ ([Android performance](internals/ANDROID-PERF.md)) |
 | Platform color roles (`var(--label)`) and CSS system colors (`Canvas`) ([values in JS](JS-VALUES.md)) | UIKit's system colors | Material 3 colors |
 | `@media (prefers-contrast: more)` | Follows Increase Contrast | Never matches |
 | A press on a nested `Text` in a pressable view ([nested text](TEXT.md)) | Only the text's `onPress` runs | The outer view's tap recognizer runs too |

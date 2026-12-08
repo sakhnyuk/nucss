@@ -87,7 +87,7 @@ The Kotlin painter follows the iOS one (`packages/core/ios/Paint`) part by part,
 | Radius and clipping | A uniform circular radius goes to NitroUI's `cornerRadius` prop, `overflow` to `clipsToBounds`. |
 | Text | `TextView` properties where they exist; line height as a span with CSS's half-leading. |
 | Opacity, transform | `View.alpha`; the transform properties as one matrix through `View.setAnimationMatrix` (API 29+). |
-| Filter | `opacity()` multiplies the alpha; one `drop-shadow()` is a render effect (API 31). |
+| Filter | `opacity()` multiplies the alpha; one `drop-shadow()` is a cached ALPHA_8 silhouette or downscaled `RenderNode` / render effect (API 31 for arbitrary subtrees). |
 
 Details that are easy to get wrong:
 
@@ -100,10 +100,30 @@ Details that are easy to get wrong:
   the same bitmap in its color, so a moving shadow is not blurred again. An inset shadow, a
   `corner-shape: squircle` corner and a mask over the budget keep the path: a `RenderNode` with a blur
   `RenderEffect` on API 31 and later, a `BlurMaskFilter` before.
-- **A `drop-shadow()` is a render effect on the view** (API 31 and later): Android blurs the view's content again
-  whenever it changes, so an animation inside the subtree costs a blur at every frame, and a `mask-image` around
-  one is drawn again too. The showcase's Boarding pass draws a `box-shadow` and leaves out its notches instead
-  ([Android performance](ANDROID-PERF.md)).
+- **A `repeating-conic-gradient` is drawn in one pass** (`ConicRepeatShader.kt`, `GradientCache.kt`,
+  `paint/GradientCacheKey.kt`): on Android 13 (API 33) and later a cached AGSL `RuntimeShader` evaluates a single
+  period with 4-sample angular anti-aliasing; before API 33 or above 32 stops per period its wedges are rasterized
+  once across the full integer `ceil(w) × ceil(h)` tile into an `ARGB_8888` cache and remembered on the layer draw.
+  Flat spans of equal stops are not densified in Oklab/OKLCH, and a box with `background-blend-mode` or multi-layer
+  repeating gradients bakes its background stack once into the same display-scaled LRU cache (8–24 MB, single-entry
+  cap `budget / 4`, cleared on `TRIM_MEMORY_RUNNING_LOW`, `TRIM_MEMORY_RUNNING_CRITICAL`, and
+  `>= TRIM_MEMORY_UI_HIDDEN`). Baking waits for `CacheStabilityGate` (≥ 2 draws or ≥ 120 ms unchanged) and is skipped
+  while the view is scaled above 1× so animated keys do not thrash the LRU and hard stripes stay sharp under zoom.
+- **A `mask-image` is cached in an `ALPHA_8` bitmap** (`MaskMasks.kt`, `paint/MaskKey.kt`, `MaskDrawable.kt`): all
+  mask layers (`mask-composite`, `mask-mode: alpha | luminance`, loaded images) are rasterized once after
+  `CacheStabilityGate` settles into a shared 4 MB `ALPHA_8` LRU and composited into the view's hardware layer in one
+  `DST_IN` draw, without per-frame nested `saveLayer` passes. Masks backed by `Bitmap.Config.HARDWARE` drawables,
+  pending async images, animating keys, or software canvases fall back to direct `saveLayer`.
+- **A `drop-shadow()` avoids re-blurring invariant subtrees** (`DropShadowDrawer.kt`, `paint/DropShadowPlan.kt`,
+  `Effects.kt`): on a `CssViewGroup` with `alpha == 1` and `!clipToOutline`, when the visible subtree is made of
+  opaque clipping barriers (itself, or its direct visible children when the host paints no CSS background/border/shadow
+  and only carries NitroUI's empty `GradientDrawable`, including masked children reusing `MaskBitmapCache`), once
+  `CacheStabilityGate` settles the silhouette is rasterized analytically at downscale `k` (`1` for `σ < 4`, `2` for
+  `4 ≤ σ < 12`, `4` for `σ ≥ 12`), blurred once into a shared 4 MB `ALPHA_8` LRU, and tinted/offset at draw time;
+  `onDescendantInvalidated` skips invalidation for changes strictly inside an opaque clipping barrier. Arbitrary,
+  dynamic, or warming-up `CssViewGroup` subtrees draw through a `1/k`-scaled `RenderNode` blur on API 31+ (including
+  `k = 1` for tight shadows), while leaf views and views with `alpha < 1` or `clipToOutline` keep
+  `view.setRenderEffect(...)` ([Android performance](ANDROID-PERF.md)).
 - **Radius and clipping go through NitroUI's props** because NitroUI applies its own again after every prop
   change. Radii that differ, are elliptical or round only some corners are drawn by the box drawable, and
   `cornerRadius` stays 0.

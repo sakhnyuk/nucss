@@ -11,7 +11,7 @@ export function Screen({ children }: { children: ReactNode }) {
   return (
     <View className="flex min-h-0 flex-1 flex-col bg-background" layout={{ paddingTop: insets.top }}>
       <ScrollView className="min-h-0 flex-1">
-        <View className="flex flex-col gap-8 px-4 pt-4 pb-24">{children}</View>
+        <View className="flex flex-col gap-8 px-4 pt-4 pb-24 md:mx-auto md:w-full md:max-w-[720px] md:px-6">{children}</View>
       </ScrollView>
     </View>
   )

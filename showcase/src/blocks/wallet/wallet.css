@@ -1,6 +1,4 @@
-/* The wallet screen (Wallet.tsx). Its own palette, light and dark. The cards' materials are gradients only. The
-   repeating textures (the titanium's fan, the weave's hatchings, the guilloche's rings) are left out until Android
-   draws a repeating gradient without a cost at every frame (docs/internals/ANDROID-PERF.md). */
+/* The wallet screen (Wallet.tsx). Its own palette, light and dark. The cards' materials are gradients only. */
 
 .wl-screen, .wl {
   --wl-page: light-dark(oklch(0.972 0.005 250), oklch(0.145 0.01 262));
@@ -107,17 +105,19 @@
   background-color: oklch(0.86 0.09 88);
 }
 
-/* Materials. Titanium: a sheen across a silver ground. Its fan of hairlines was a repeating conic gradient, left
-   out until Android can draw one once (docs/internals/ANDROID-PERF.md). */
+/* Materials. Brushed titanium: a fan of hairlines from a point beyond the right edge, a sheen across. */
 .wl-card-titanium {
   color: oklch(0.25 0.01 262);
   background-image:
     radial-gradient(ellipse 80% 60% at 20% 0%, oklch(1 0 0 / 0.55), transparent 70%),
+    repeating-conic-gradient(from 0deg at 130% 50%, oklch(0.8 0.005 250) 0 0.5deg, oklch(0.72 0.006 250) 0.5deg 1deg),
     linear-gradient(135deg, oklch(0.84 0.005 250), oklch(0.64 0.01 250));
 }
-/* Midnight: a deep blue with a light from the top-right corner. */
+/* Midnight weave: two crossed hatchings over a deep blue. */
 .wl-card-weave {
   background-image:
+    repeating-linear-gradient(45deg, oklch(1 0 0 / 0.06) 0 2px, transparent 2px 6px),
+    repeating-linear-gradient(-45deg, oklch(1 0 0 / 0.06) 0 2px, transparent 2px 6px),
     radial-gradient(ellipse 90% 70% at 100% 0%, oklch(0.45 0.12 265 / 0.7), transparent 70%),
     linear-gradient(160deg, oklch(0.3 0.06 265), oklch(0.16 0.03 265));
 }
@@ -129,10 +129,13 @@
     radial-gradient(circle at 62% 72%, oklch(0.7 0.17 230 / 0.85), transparent 60%),
     linear-gradient(135deg, oklch(0.32 0.09 285), oklch(0.2 0.05 265));
 }
-/* Coral, darker toward its bottom-right corner. */
+/* Guilloche: rings from two corners, blended into a coral ground. */
 .wl-card-guilloche {
   background-image:
+    repeating-radial-gradient(circle at 0% 100%, oklch(1 0 0 / 0.5) 0 1px, transparent 1px 7px),
+    repeating-radial-gradient(circle at 100% 0%, oklch(1 0 0 / 0.5) 0 1px, transparent 1px 7px),
     linear-gradient(135deg, oklch(0.74 0.15 45), oklch(0.6 0.2 18));
+  background-blend-mode: soft-light, soft-light, normal;
 }
 
 /* This month: one bar of every category's share, and its legend. */
@@ -175,3 +178,10 @@
 .wl-tx-detail { font-size: 12px; color: var(--wl-muted); }
 .wl-tx-amount { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .wl-tx-amount[data-in] { color: var(--wl-up); }
+
+/* Tablet layout: keep cards and sections at comfortable reading proportions while phones stay full-bleed. */
+@media (min-width: 680px) {
+  .wl, .wl-source { max-width: 480px; width: 100%; margin-inline: auto; }
+  .wl { padding: 28px 24px 36px; }
+  .wl-source { padding: 0 24px 112px; }
+}

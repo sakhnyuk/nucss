@@ -51,10 +51,12 @@ import com.margelo.nitro.css.paint.GradientRamp
 import com.margelo.nitro.css.paint.CssLineStyle
 import com.margelo.nitro.css.paint.CssOverflow
 import com.margelo.nitro.css.paint.Layer
+import com.margelo.nitro.css.paint.LayerImage
 import com.margelo.nitro.css.paint.SID
 import com.margelo.nitro.css.paint.Shadow
 import com.margelo.nitro.css.paint.StyleValue
 import com.margelo.nitro.css.paint.BoxPaths
+import com.margelo.nitro.css.paint.BoxSpec
 import com.margelo.nitro.css.view.CssViewGroup
 import com.margelo.nitro.renderer.ViewState
 import com.margelo.nitro.css.paint.BoxGeometry as Geometry
@@ -354,6 +356,7 @@ internal class BoxStyle {
       continuous = squircle,
       layers = maskLayers,
       layerStops = maskLayers.map { layer -> layer.stops.map { GradientRamp.Stop(it.position.toDouble(), stopColor(it.color, traits)) } },
+      imageGenerations = maskLayers.mapNotNull { (it.image as? LayerImage.Image)?.let { img -> CssImages.loadedGeneration(img.index.toInt()) } },
     )
 
   /** The mask as the view's foreground, over the outline; the view draws into a hardware layer of its own. */
@@ -427,6 +430,7 @@ internal class BoxStyle {
       shadowColors = IntArray(shadows.size) { Colors.color(shadows[it].color, traits) ?: Color.BLACK },
       layers = layers,
       layerStops = layers.map { layer -> layer.stops.map { GradientRamp.Stop(it.position.toDouble(), stopColor(it.color, traits)) } },
+      imageGenerations = layers.mapNotNull { (it.image as? LayerImage.Image)?.let { img -> CssImages.loadedGeneration(img.index.toInt()) } },
     )
   }
 

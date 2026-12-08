@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
+import com.margelo.nitro.css.DropShadowDrawer
 import com.margelo.nitro.css.NodeViews
 import com.margelo.nitro.css.NucNative
 import com.margelo.nitro.renderer.NitroViewGroup
@@ -41,8 +42,32 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
     NucNative.viewAttached()
   }
 
+  /** `filter: drop-shadow()` drawer when drawn without per-frame RenderEffect blur; `null`: none. */
+  internal var dropShadowDrawer: DropShadowDrawer? = null
+
+  override fun draw(canvas: Canvas) {
+    dropShadowDrawer?.drawBefore(canvas) { super.draw(it) }
+    super.draw(canvas)
+  }
+
+  override fun onDescendantInvalidated(child: View, target: View) {
+    dropShadowDrawer?.onDescendantInvalidated(target)
+    super.onDescendantInvalidated(child, target)
+  }
+
+  override fun onViewAdded(child: View?) {
+    super.onViewAdded(child)
+    dropShadowDrawer?.markDirty()
+  }
+
+  override fun onViewRemoved(child: View?) {
+    super.onViewRemoved(child)
+    dropShadowDrawer?.markDirty()
+  }
+
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
+    dropShadowDrawer?.markDirty()
     resized?.invoke()
   }
 

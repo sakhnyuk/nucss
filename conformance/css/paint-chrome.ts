@@ -423,6 +423,109 @@ const CHECKS: Check[] = [
     expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
   },
   {
+    name: 'gradients/repeating-conic-nondiv',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-conic-nondiv"></div>',
+    // 22deg period with from 35deg: mid red (40.5deg), mid blue (51.5deg), red near end of turn (31deg = 356deg), blue before it (21.5deg = 346.5deg).
+    pixels: { selector: '.np-rep-conic-nondiv', points: [[152, 39], [163, 50], [141, 31], [129, 26]] },
+    expect: [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff],
+  },
+  {
+    name: 'gradients/repeating-conic-oklab-smooth',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-conic-oklab-smooth"></div>',
+    // Smooth 30deg period in Oklab: 5deg, 15deg (period 0), 45deg (period 1, same as 15deg), 25deg.
+    pixels: { selector: '.np-rep-conic-oklab-smooth', points: [[107, 20], [121, 23], [157, 43], [134, 27]] },
+    expect: [0xffd58685, 0xffa996b4, 0xffaa96b3, 0xff75a0de],
+  },
+  {
+    name: 'gradients/repeating-conic-alpha',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-conic-alpha"></div>',
+    // 50% red over green = #808000, transparent over green = #00ff00, across opposite quadrants.
+    pixels: { selector: '.np-rep-conic-alpha', points: [[110, 21], [131, 26], [90, 179], [69, 174]] },
+    expect: [0xff808000, 0xff00ff00, 0xff808000, 0xff00ff00],
+  },
+  {
+    name: 'gradients/repeating-conic-titanium',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-rep-conic-titanium"></div>',
+    // 720 bands (0.5deg each) from (455, 110): at x = 50 (r = 405), alternating light and dark bands.
+    pixels: { selector: '.np-rep-conic-titanium', points: [[50, 108], [50, 105], [50, 101], [50, 98]] },
+    expect: [0xffbbbec1, 0xffa2a5a8, 0xffbbbec1, 0xffa1a4a8],
+  },
+  {
+    name: 'mask/notches-intersect',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-mask-stage"><div class="np-mask-notches"></div></div>',
+    // Left notch (5, 50) white, right notch (115, 50) white, center (60, 50) red, top-left (10, 10) red.
+    pixels: { selector: '.np-mask-stage', points: [[5, 50], [115, 50], [60, 50], [10, 10]] },
+    expect: [0xffffffff, 0xffffffff, 0xffff0000, 0xffff0000],
+  },
+  {
+    name: 'mask/composite-subtract',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-mask-stage"><div class="np-mask-subtract"></div></div>',
+    // CSS Masking 1: first layer (left 0..60) minus second layer (top 0..60): top-left (30, 30) cut (white), bottom-left (30, 80) blue, top-right (80, 30) white, bottom-right (80, 80) white.
+    pixels: { selector: '.np-mask-stage', points: [[30, 30], [30, 80], [80, 30], [80, 80]] },
+    expect: [0xffffffff, 0xff0000ff, 0xffffffff, 0xffffffff],
+  },
+  {
+    name: 'mask/composite-exclude',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-mask-stage"><div class="np-mask-exclude"></div></div>',
+    // XOR of left 0..60 and top 0..60: overlap (30, 30) white, left-only (30, 80) green, top-only (80, 30) green, outside (80, 80) white.
+    pixels: { selector: '.np-mask-stage', points: [[30, 30], [30, 80], [80, 30], [80, 80]] },
+    expect: [0xffffffff, 0xff008000, 0xff008000, 0xffffffff],
+  },
+  {
+    name: 'mask/mode-luminance',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-mask-stage"><div class="np-mask-luminance"></div></div>',
+    // White band (15, 20) keeps red, black band (50, 20) clears to white, transparent band (85, 20) clears to white.
+    pixels: { selector: '.np-mask-stage', points: [[15, 20], [50, 20], [85, 20]] },
+    expect: [0xffff0000, 0xffffffff, 0xffffffff],
+  },
+  {
+    name: 'drop-shadow/masked-notches',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-ds-stage"><div class="np-ds-wrap"><div class="np-ds-card"></div></div></div>',
+    // Stage padding is (20, 20); card is (20..120, 20..100); shadow is shifted down 12px to (20..120, 32..112).
+    // (24, 60) is inside left notch (r=16 at (20,60)): card is cut out, and shadow from y=48 is ALSO inside the notch (dist=12.6 < 16) -> white!
+    // (24, 52): inside left notch (dist=8.9 < 16), shadow samples card at (24, 40) which is dist=20.4 > 17 -> BLACK shadow visible inside the notch!
+    // (70, 106): 6px below bottom of card -> BLACK shadow!
+    // (70, 125): below shadow -> WHITE!
+    pixels: { selector: '.np-ds-stage', points: [[24, 60], [24, 52], [70, 106], [70, 125]] },
+    expect: [0xffffffff, 0xff000000, 0xff000000, 0xffffffff],
+  },
+  {
+    name: 'drop-shadow/same-element-mask',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-ds-stage"><div class="np-ds-same-mask"></div></div>',
+    // Mask covers only x=0..50 of the 100x80 box (stage x=20..70, y=20..100). Mask clips BOTH the element and its drop-shadow!
+    pixels: { selector: '.np-ds-stage', points: [[40, 50], [90, 50], [40, 106], [90, 106]] },
+    expect: [0xffff0000, 0xffffffff, 0xffffffff, 0xffffffff],
+  },
+  {
+    name: 'drop-shadow/transform-and-scheme',
+    engine: 'bench/harness/paint.harness.tsx',
+    css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),
+    body: '<div class="np-ds-stage"><div class="np-ds-scheme np-ds-scheme-dark"></div></div>',
+    // Box shifted up by 6px -> (20..100, 14..74); green dark-scheme shadow at (20..100, 28..88).
+    pixels: { selector: '.np-ds-stage', points: [[50, 40], [50, 80], [50, 100]] },
+    expect: [0xffff0000, 0xff00ff00, 0xffffffff],
+  },
+  {
     name: 'overflow/clip-padding-box',
     engine: 'bench/harness/paint.harness.tsx',
     css: readFileSync(resolve(import.meta.dir, '../../bench/harness/paint-probe.css'), 'utf8'),

@@ -85,3 +85,76 @@
    they are. */
 .np-redraw { width: 60px; height: 40px; background-image: repeating-conic-gradient(rgb(255, 0, 0) 0 1deg, rgb(0, 0, 255) 1deg 2deg); transition: transform 100ms linear; }
 .np-redraw-on { transform: rotate(5deg); }
+/* Repeating conic gradients exercising AGSL RuntimeShader + tile cache: non-dividing 22deg period with `from 35deg`,
+   smooth Oklab transition, semi-transparent bands over green, and 720-band brushed titanium fan. */
+.np-rep-conic-nondiv { width: 200px; height: 200px; background-image: repeating-conic-gradient(from 35deg, rgb(255, 0, 0) 0 11deg, rgb(0, 0, 255) 11deg 22deg); }
+.np-rep-conic-oklab-smooth { width: 200px; height: 200px; background-image: repeating-conic-gradient(in oklab, oklch(0.7 0.14 30) 0deg, oklch(0.7 0.14 250) 30deg); }
+.np-rep-conic-alpha { width: 200px; height: 200px; background-color: rgb(0, 255, 0); background-image: repeating-conic-gradient(rgb(255 0 0 / 0.5) 0 15deg, transparent 15deg 30deg); }
+.np-rep-conic-titanium { width: 350px; height: 220px; background-image: repeating-conic-gradient(from 0deg at 130% 50%, oklch(0.8 0.005 250) 0 0.5deg, oklch(0.72 0.006 250) 0.5deg 1deg); }
+/* Cached ALPHA_8 mask-image cases: two-layer intersect notches, subtract, exclude, luminance mode, and live resize/class update. */
+.np-mask-stage { background-color: rgb(255, 255, 255); width: 140px; height: 100px; }
+.np-mask-notches {
+  width: 120px; height: 100px; background-color: rgb(255, 0, 0);
+  mask-image:
+    radial-gradient(circle at left 0 top 50px, transparent 16px, #000 17px, #000),
+    radial-gradient(circle at right 0 top 50px, transparent 16px, #000 17px, #000);
+  mask-composite: intersect;
+}
+.np-mask-subtract {
+  width: 100px; height: 100px; background-color: rgb(0, 0, 255);
+  mask-image:
+    linear-gradient(to right, #000 0 60px, transparent 60px),
+    linear-gradient(to bottom, #000 0 60px, transparent 60px);
+  mask-composite: subtract;
+}
+.np-mask-exclude {
+  width: 100px; height: 100px; background-color: rgb(0, 128, 0);
+  mask-image:
+    linear-gradient(to right, #000 0 60px, transparent 60px),
+    linear-gradient(to bottom, #000 0 60px, transparent 60px);
+  mask-composite: exclude;
+}
+.np-mask-luminance {
+  width: 100px; height: 40px; background-color: rgb(255, 0, 0);
+  mask-image: linear-gradient(to right, rgb(255, 255, 255) 0 33%, rgb(0, 0, 0) 33% 66%, transparent 66%);
+  mask-mode: luminance;
+}
+.np-mask-alt {
+  mask-image: linear-gradient(to right, transparent 0 50%, #000 50%);
+  mask-composite: add;
+}
+.np-mask-child { width: 30px; height: 30px; background-color: rgb(0, 0, 255); }
+.np-mask-child-moved { transform: translateX(40px); }
+/* Cached / downscaled filter: drop-shadow() cases:
+   1) wrapper with drop-shadow around a masked opaque notched card (Boarding pass geometry);
+   2) opaque-clipped barrier with animated/changed child inside;
+   3) negative test (no stale shadow): overflow: visible container whose child moves or fades out;
+   4) drop-shadow + mask-image on the same element (mask cuts shadow as in Chrome);
+   5) drop-shadow with transform + light-dark() color-scheme switch. */
+.np-ds-stage { position: relative; width: 180px; height: 150px; padding: 20px; background-color: rgb(255, 255, 255); }
+.np-ds-wrap { filter: drop-shadow(0 12px 0 rgb(0, 0, 0)); }
+.np-ds-wrap-blur { filter: drop-shadow(0 12px 8px rgb(0 0 0 / 0.6)); }
+.np-ds-card {
+  width: 100px; height: 80px; overflow: hidden; border-radius: 10px; background-color: rgb(255, 0, 0);
+  mask-image:
+    radial-gradient(circle at left 0 top 40px, transparent 16px, #000 17px, #000),
+    radial-gradient(circle at right 0 top 40px, transparent 16px, #000 17px, #000);
+  mask-composite: intersect;
+}
+.np-ds-inner { width: 24px; height: 24px; background-color: rgb(0, 0, 255); }
+.np-ds-inner-alt { transform: translateX(40px); background-color: rgb(0, 255, 0); }
+.np-ds-dyn-wrap { width: 120px; height: 80px; filter: drop-shadow(0 16px 0 rgb(0, 0, 0)); }
+.np-ds-dyn-child { width: 40px; height: 40px; background-color: rgb(255, 0, 0); }
+.np-ds-dyn-child-moved { transform: translateX(60px); }
+.np-ds-dyn-child-hidden { opacity: 0; }
+.np-ds-same-mask {
+  width: 100px; height: 80px; background-color: rgb(255, 0, 0);
+  filter: drop-shadow(0 12px 0 rgb(0, 0, 0));
+  mask-image: linear-gradient(to right, #000 0 50px, transparent 50px);
+}
+.np-ds-scheme {
+  width: 80px; height: 60px; background-color: rgb(255, 0, 0);
+  filter: drop-shadow(0 14px 0 light-dark(rgb(0, 0, 255), rgb(0, 255, 0)));
+  transform: translateY(-6px);
+}
+.np-ds-scheme-dark { color-scheme: dark; }

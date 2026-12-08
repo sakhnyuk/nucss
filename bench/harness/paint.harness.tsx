@@ -166,8 +166,9 @@ it('images in CSS: a mask of an SVG shipped with the app (the kit’s icon) and 
     </View>,
   )
   await waitFor(() => expect(icon).toBeDefined())
-  // The image loads asynchronously: wait until the check's stroke shows.
+  // The images load asynchronously: wait until both the mask SVG and background-image SVG have arrived.
   await waitFor(() => expect(probe.sample(icon as never, 24, 45) >>> 24).toBeGreaterThan(200), { timeout: 3000 })
+  await waitFor(() => expect(samePixel(probe.sample(bg as never, 6, 6) >>> 0, 0xffff9f0a)).toBe(true), { timeout: 3000 })
   // Chrome 158, the same CSS (conformance/css/paint-chrome.ts images/*).
   const cases: [unknown, [number, number][], number[]][] = [
     [icon, [[24, 45], [38, 30], [5, 5], [60, 60]], [0xffff0000, 0xffff0000, 0xffffffff, 0xffffffff]],
@@ -370,6 +371,201 @@ it('a repeating conic gradient that interpolates in Oklab draws every thin band 
   const got = points.map(([x, y]) => probe.sample(ticks as never, x, y) >>> 0)
   console.log(`many periods ticks-oklab ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
   expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+})
+
+it('repeating conic gradients match Chrome across non-dividing periods, smooth Oklab, premultiplied alpha and 720 bands (pixels)', async () => {
+  let nondiv: unknown
+  let smooth: unknown
+  let alpha: unknown
+  let titanium: unknown
+  await render(
+    <View>
+      <View className="np-rep-conic-nondiv" ref={(r: unknown) => { nondiv = r }} />
+      <View className="np-rep-conic-oklab-smooth" ref={(r: unknown) => { smooth = r }} />
+      <View className="np-rep-conic-alpha" ref={(r: unknown) => { alpha = r }} />
+      <View className="np-rep-conic-titanium" ref={(r: unknown) => { titanium = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(titanium).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158 (conformance/css/paint-chrome.ts gradients/repeating-conic-*).
+  const cases: [string, unknown, [number, number][], number[]][] = [
+    ['nondiv', nondiv, [[152, 39], [163, 50], [141, 31], [129, 26]], [0xffff0000, 0xff0000ff, 0xffff0000, 0xff0000ff]],
+    ['oklab-smooth', smooth, [[107, 20], [121, 23], [157, 43], [134, 27]], [0xffd58685, 0xffa996b4, 0xffaa96b3, 0xff75a0de]],
+    ['alpha', alpha, [[110, 21], [131, 26], [90, 179], [69, 174]], [0xff808000, 0xff00ff00, 0xff808000, 0xff00ff00]],
+    ['titanium', titanium, [[50, 108], [50, 105], [50, 101], [50, 98]], [0xffbbbec1, 0xffa2a5a8, 0xffbbbec1, 0xffa1a4a8]],
+  ]
+  const results = cases.map(([name, view, points, chrome]) => {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`repeating-conic ${name} ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    return [name, got.map((c, i) => samePixel(c, chrome[i]!))]
+  })
+  expect(results).toEqual(cases.map(([name, , , chrome]) => [name, chrome.map(() => true)]))
+})
+
+it('mask-image compositing (intersect, subtract, exclude), luminance mode and live updates match Chrome (pixels)', async () => {
+  let notches: unknown
+  let subtract: unknown
+  let exclude: unknown
+  let luminance: unknown
+  let update: (s: { moved: boolean; alt: boolean }) => void = () => {}
+  function LiveMask() {
+    const [state, setState] = useState({ moved: false, alt: false })
+    update = setState
+    return (
+      <View>
+        <View className="np-mask-stage" ref={(r: unknown) => { notches = r }}>
+          <View className={state.alt ? 'np-mask-notches np-mask-alt' : 'np-mask-notches'}>
+            <View className={state.moved ? 'np-mask-child np-mask-child-moved' : 'np-mask-child'} />
+          </View>
+        </View>
+        <View className="np-mask-stage" ref={(r: unknown) => { subtract = r }}>
+          <View className="np-mask-subtract" />
+        </View>
+        <View className="np-mask-stage" ref={(r: unknown) => { exclude = r }}>
+          <View className="np-mask-exclude" />
+        </View>
+        <View className="np-mask-stage" ref={(r: unknown) => { luminance = r }}>
+          <View className="np-mask-luminance" />
+        </View>
+      </View>
+    )
+  }
+  await render(<LiveMask />)
+  await waitFor(() => expect(luminance).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+  // Chrome 158 (conformance/css/paint-chrome.ts mask/*).
+  const cases: [string, unknown, [number, number][], number[]][] = [
+    ['notches', notches, [[5, 50], [115, 50], [60, 50], [15, 15]], [0xffffffff, 0xffffffff, 0xffff0000, 0xff0000ff]],
+    ['subtract', subtract, [[30, 30], [30, 80], [80, 30], [80, 80]], [0xffffffff, 0xff0000ff, 0xffffffff, 0xffffffff]],
+    ['exclude', exclude, [[30, 30], [30, 80], [80, 30], [80, 80]], [0xffffffff, 0xff008000, 0xff008000, 0xffffffff]],
+    ['luminance', luminance, [[15, 20], [50, 20], [85, 20]], [0xffff0000, 0xffffffff, 0xffffffff]],
+  ]
+  for (const [name, view, points, chrome] of cases) {
+    const got = points.map(([x, y]) => probe.sample(view as never, x, y) >>> 0)
+    console.log(`mask ${name} ${got.map((c) => c.toString(16)).join(' ')} (Chrome ${chrome.map((c) => c.toString(16)).join(' ')})`)
+    expect(got.map((c, i) => samePixel(c, chrome[i]!))).toEqual(chrome.map(() => true))
+  }
+  // Child moves inside masked container: notches remain intact, child appears at its new x.
+  update({ moved: true, alt: false })
+  await new Promise((r) => setTimeout(r, 200))
+  const afterMove = ([[5, 50], [115, 50], [15, 15], [55, 15]] as [number, number][]).map(([x, y]) => probe.sample(notches as never, x, y) >>> 0)
+  expect(afterMove.map((c, i) => samePixel(c, [0xffffffff, 0xffffffff, 0xffff0000, 0xff0000ff][i]!))).toEqual([true, true, true, true])
+  // Switching the mask class invalidates the cached mask immediately: left half cleared, right half red.
+  update({ moved: true, alt: true })
+  await new Promise((r) => setTimeout(r, 200))
+  const afterAlt = ([[20, 50], [100, 50]] as [number, number][]).map(([x, y]) => probe.sample(notches as never, x, y) >>> 0)
+  expect(afterAlt.map((c, i) => samePixel(c, [0xffffffff, 0xffff0000][i]!))).toEqual([true, true])
+})
+
+it('filter: drop-shadow() matches Chrome on masked notches, updates dynamically without stale silhouettes, respects same-element masks and scheme changes (pixels)', async () => {
+  let maskedStage: unknown
+  let dynStage: unknown
+  let sameMaskStage: unknown
+  let schemeStage: unknown
+  let setInnerMoved: (v: boolean) => void = () => {}
+  let setDynMode: (m: 'start' | 'moved' | 'hidden') => void = () => {}
+  let setDark: (v: boolean) => void = () => {}
+
+  function DropShadowTests() {
+    const [innerMoved, _setInnerMoved] = useState(false)
+    const [dynMode, _setDynMode] = useState<'start' | 'moved' | 'hidden'>('start')
+    const [dark, _setDark] = useState(false)
+    setInnerMoved = _setInnerMoved
+    setDynMode = _setDynMode
+    setDark = _setDark
+    const dynClass = dynMode === 'moved'
+      ? 'np-ds-dyn-child np-ds-dyn-child-moved'
+      : dynMode === 'hidden'
+        ? 'np-ds-dyn-child np-ds-dyn-child-hidden'
+        : 'np-ds-dyn-child'
+    return (
+      <View>
+        <View className="np-ds-stage" ref={(r: unknown) => { maskedStage = r }}>
+          <View className="np-ds-wrap">
+            <View className="np-ds-card">
+              <View className={innerMoved ? 'np-ds-inner np-ds-inner-alt' : 'np-ds-inner'} />
+            </View>
+          </View>
+        </View>
+        <View className="np-ds-stage" ref={(r: unknown) => { dynStage = r }}>
+          <View className="np-ds-dyn-wrap">
+            <View className={dynClass} />
+          </View>
+        </View>
+        <View className="np-ds-stage" ref={(r: unknown) => { sameMaskStage = r }}>
+          <View className="np-ds-same-mask" />
+        </View>
+        <View className="np-ds-stage" ref={(r: unknown) => { schemeStage = r }}>
+          <View className={dark ? 'np-ds-scheme np-ds-scheme-dark' : 'np-ds-scheme'} />
+        </View>
+      </View>
+    )
+  }
+
+  await render(<DropShadowTests />)
+  await waitFor(() => expect(schemeStage).toBeDefined())
+  await new Promise((r) => setTimeout(r, 200))
+
+  // 1. Masked notches under drop-shadow match Chrome (and stay identical when an inner child inside the opaque barrier changes).
+  const notchPts: [number, number][] = [[24, 60], [24, 52], [70, 106], [70, 125]]
+  const notchChrome = [0xffffffff, 0xff000000, 0xff000000, 0xffffffff]
+  const notch1 = notchPts.map(([x, y]) => probe.sample(maskedStage as never, x, y) >>> 0)
+  expect(notch1.map((c, i) => samePixel(c, notchChrome[i]!))).toEqual([true, true, true, true])
+  type DropShadowInfo = {
+    dropShadowPath?: string
+    dropShadowAnalyticalDraws?: number
+    dropShadowAnalyticalBlurs?: number
+    dropShadowDynamicDraws?: number
+  }
+  const wrapBefore = read(maskedStage).children![0]! as unknown as DropShadowInfo
+  if (Platform.OS === 'android') {
+    expect(wrapBefore.dropShadowPath).toBe('analytical')
+    expect(wrapBefore.dropShadowAnalyticalDraws).toBeGreaterThan(0)
+    expect(wrapBefore.dropShadowAnalyticalBlurs).toBe(1)
+  }
+  setInnerMoved(true)
+  await new Promise((r) => setTimeout(r, 150))
+  const notch2 = notchPts.map(([x, y]) => probe.sample(maskedStage as never, x, y) >>> 0)
+  expect(notch2.map((c, i) => samePixel(c, notchChrome[i]!))).toEqual([true, true, true, true])
+  if (Platform.OS === 'android') {
+    const wrapAfter = read(maskedStage).children![0]! as unknown as DropShadowInfo
+    expect(wrapAfter.dropShadowPath).toBe('analytical')
+    expect(wrapAfter.dropShadowAnalyticalBlurs).toBe(wrapBefore.dropShadowAnalyticalBlurs)
+  }
+
+  // 2. Negative test (no stale shadow silhouette): unclipped child moves right by 60px, then hides (opacity: 0).
+  // Child initially at (20..60, 20..60); shadow at (20..60, 36..76) -> (40, 68) is black, (100, 68) is white.
+  const dynRead = () => ([[40, 68], [100, 68]] as [number, number][]).map(([x, y]) => probe.sample(dynStage as never, x, y) >>> 0)
+  expect(dynRead().map((c, i) => samePixel(c, [0xff000000, 0xffffffff][i]!))).toEqual([true, true])
+  if (Platform.OS === 'android') {
+    const dynInfo = read(dynStage).children![0]! as unknown as DropShadowInfo
+    expect(dynInfo.dropShadowPath).toBe('dynamic')
+    expect(dynInfo.dropShadowDynamicDraws).toBeGreaterThan(0)
+  }
+  setDynMode('moved')
+  await new Promise((r) => setTimeout(r, 200))
+  // After moving right by 60px, old shadow at (40, 68) MUST be gone (white), new shadow at (100, 68) MUST be black.
+  expect(dynRead().map((c, i) => samePixel(c, [0xffffffff, 0xff000000][i]!))).toEqual([true, true])
+  setDynMode('hidden')
+  await new Promise((r) => setTimeout(r, 200))
+  // After hiding child, shadow MUST disappear completely (both white).
+  expect(dynRead().map((c, i) => samePixel(c, [0xffffffff, 0xffffffff][i]!))).toEqual([true, true])
+
+  // 3. Same-element drop-shadow + mask-image: mask clips both box and shadow (Chrome: drop-shadow/same-element-mask).
+  const samePts: [number, number][] = [[40, 50], [90, 50], [40, 106], [90, 106]]
+  const sameChrome = [0xffff0000, 0xffffffff, 0xffffffff, 0xffffffff]
+  const sameGot = samePts.map(([x, y]) => probe.sample(sameMaskStage as never, x, y) >>> 0)
+  expect(sameGot.map((c, i) => samePixel(c, sameChrome[i]!))).toEqual([true, true, true, true])
+
+  // 4. Transform + color-scheme switch: shadow moves with transform and switches from blue (light) to green (dark).
+  const schemePts: [number, number][] = [[50, 40], [50, 80], [50, 100]]
+  const lightGot = schemePts.map(([x, y]) => probe.sample(schemeStage as never, x, y) >>> 0)
+  expect(lightGot.map((c, i) => samePixel(c, [0xffff0000, 0xff0000ff, 0xffffffff][i]!))).toEqual([true, true, true])
+  setDark(true)
+  await new Promise((r) => setTimeout(r, 200))
+  const darkGot = schemePts.map(([x, y]) => probe.sample(schemeStage as never, x, y) >>> 0)
+  expect(darkGot.map((c, i) => samePixel(c, [0xffff0000, 0xff00ff00, 0xffffffff][i]!))).toEqual([true, true, true])
 })
 
 it('overflow: hidden clips the children to the padding box with the inner radii: a child never covers the border', async () => {
