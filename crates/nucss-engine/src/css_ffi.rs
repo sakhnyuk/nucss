@@ -306,7 +306,10 @@ pub unsafe extern "C" fn nuc_node_set_element(n: *mut Node, element_code: u16) {
         css::ensure_sheet();
     }
     // SAFETY: the caller's contract.
-    let css = &mut unsafe { node::at(n) }.css;
+    let node = unsafe { node::at(n) };
+    let was_css = node.follows_css();
+    let attached = !node.parent.is_null();
+    let css = &mut node.css;
     if css.element != e || css.anonymous != anonymous || css.run() != run {
         css.element = e;
         css.anonymous = anonymous;
@@ -314,6 +317,17 @@ pub unsafe extern "C" fn nuc_node_set_element(n: *mut Node, element_code: u16) {
             // A run is styled as any element and has no view: never painted, never animated.
             css.set(node::CssNode::RUN, run);
             css.set(node::CssNode::VALUES_ONLY, run);
+        }
+        let is_css = node.follows_css();
+        if attached && was_css != is_css {
+            if is_css {
+                node::dec_non_css_attached();
+            } else {
+                node::inc_non_css_attached();
+            }
+            // Invalidate ancestors' layout caches so `parent.fit` is recomputed on the next solve.
+            // SAFETY: as above.
+            unsafe { node::mark_dirty(n) };
         }
         // SAFETY: as above.
         unsafe { changed(n) };

@@ -248,7 +248,13 @@ unsafe fn destroy_now(n: NLNodeRef) {
     unsafe {
         node::detach(n);
         for child in std::mem::take(&mut node::at(n).children) {
-            node::at(child).parent = ptr::null_mut();
+            let c = node::at(child);
+            if !c.parent.is_null() {
+                c.parent = ptr::null_mut();
+                if !c.follows_css() {
+                    node::dec_non_css_attached();
+                }
+            }
         }
         crate::css::forget(n);
         drop(Box::from_raw(n.cast::<node::Owned>()));

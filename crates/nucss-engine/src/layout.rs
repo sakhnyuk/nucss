@@ -129,12 +129,11 @@ impl Run {
     /// its max-content instead, so a long text in a row overflows where NitroUI's providers wrap
     /// it. Both NitroUI providers agree here, so a node without CSS follows them.
     fn fit_to_parent(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
-        if n == self.root {
+        if n == self.root || self.node(n).follows_css() {
             return inputs;
         }
         let parent = self.node(n).layout_parent();
-        // A node with a `className` sizes itself as CSS says.
-        if parent.is_null() || self.node(n).follows_css() {
+        if parent.is_null() {
             return inputs;
         }
         let pid = id(parent);
@@ -235,7 +234,11 @@ impl Run {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, n);
         }
-        let inputs = self.fit_to_parent(n, inputs);
+        let inputs = if node::any_non_css_attached() {
+            self.fit_to_parent(n, inputs)
+        } else {
+            inputs
+        };
         crate::trace::log_event!(crate::trace::Event::Enter {
             node: usize::from(n),
             asked,
@@ -275,7 +278,7 @@ impl Run {
                     (_, false) => P::Leaf,
                 });
             }
-            if has_children {
+            if has_children && display == Display::Flex && node::any_non_css_attached() {
                 run.record_fit(n, &inputs);
             }
             crate::trace::kind_of!(k = run.node(n));
@@ -310,8 +313,15 @@ impl Run {
                     run.measure_leaf(n, inputs)
                 }
             };
-            if inputs.run_mode == RunMode::PerformLayout {
-                crate::trace::span_if!(run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()), crate::trace::Phase::OutOfFlow, k);
+            if inputs.run_mode == RunMode::PerformLayout
+                && (!output.oof_candidates.is_empty()
+                    || run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()))
+            {
+                crate::trace::span_if!(
+                    run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()),
+                    crate::trace::Phase::OutOfFlow,
+                    k
+                );
                 taffy::compute_oof_layout(run, n, &mut output);
             }
             output
