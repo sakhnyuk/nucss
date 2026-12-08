@@ -1,5 +1,6 @@
 import type { AriaAttributes, AriaRole } from 'react'
 import { A11yKey, a11yKey, type AccessibilitySink } from './accessibility'
+import type { Dir } from './dir'
 
 /** A `data-*` attribute, as React DOM takes it: a string, a number or a boolean (written `"true"` / `"false"`). */
 export type DataAttributes = {
@@ -8,12 +9,14 @@ export type DataAttributes = {
 
 /**
  * The attributes CSS can read on every component, as on the web: `data-*`, `aria-*` (React's own types),
- * `role`, and `inert`. Supported `aria-*`, `role`, `disabled`, and `inert` also bridge to VoiceOver (iOS)
+ * `role`, `dir`, and `inert`. Supported `aria-*`, `role`, `disabled`, and `inert` also bridge to VoiceOver (iOS)
  * and TalkBack (Android).
  */
 export type AttributeProps = DataAttributes &
   AriaAttributes & {
     role?: AriaRole
+    /** Writing direction (`"ltr"`, `"rtl"`, or `"auto"`): sets inherited direction and matches `:dir()` / `[dir=]`. */
+    dir?: Dir
     /** `[inert]` and Tailwind's `inert:` match it; hides the subtree from screen readers and blocks touches and focus. */
     inert?: boolean
   }
@@ -33,6 +36,8 @@ export const Flag = {
   Disabled: 2,
   ReadOnly: 4,
   Inert: 8,
+  /** `dir="auto"` resolved to RTL by first strong character (UAX #9 P2/P3). */
+  AutoDirRtl: 16,
 } as const
 
 /** Where attributes and flags go: the engine (`CssEngine`), or a test's stand-in. */
@@ -41,9 +46,9 @@ export interface AttributeSink {
   setFlags(layoutNodePtr: number, flags: number): void
 }
 
-/** Whether a prop is an attribute CSS reads (`role`, `data-*`, `aria-*`). */
+/** Whether a prop is an attribute CSS reads (`dir`, `role`, `data-*`, `aria-*`). */
 export function isAttribute(name: string): boolean {
-  return name === 'role' || name.startsWith('data-') || name.startsWith('aria-')
+  return name === 'dir' || name === 'role' || name.startsWith('data-') || name.startsWith('aria-')
 }
 
 /**

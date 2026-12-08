@@ -153,6 +153,7 @@ pub mod styles {
         Stack,
         Hit,
         Runs,
+        Direction,
     ];
     /// `core.text-field` drawn by the platform, and `appearance`.
     pub const TEXT_FIELD: &[StyleProp] = &[
@@ -202,6 +203,7 @@ pub mod styles {
         Stack,
         Hit,
         Placeholder,
+        Direction,
     ];
     /// `core.image`: tint of template images, background, borders.
     pub const IMAGE: &[StyleProp] = &[
@@ -358,6 +360,7 @@ pub mod styles {
         Cursor,
         Stack,
         Hit,
+        Direction,
     ];
     /// `core.text-field` with `appearance: none`: a box the author draws, with the field's
     /// text styles; input, caret, selection and the keyboard stay the platform's.
@@ -432,6 +435,7 @@ pub mod styles {
         Stack,
         Hit,
         Placeholder,
+        Direction,
     ];
 }
 

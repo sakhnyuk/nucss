@@ -5,7 +5,7 @@ restyles. Every selector nucss applies is listed in [CSS support](CSS-SUPPORT.md
 
 ## Attributes
 
-Every component takes `role`, `data-*` and `aria-*` props and `inert`, written as on the web:
+Every component takes `dir`, `role`, `data-*` and `aria-*` props and `inert`, written as on the web:
 
 ```tsx
 <View className="item" data-state={open ? 'open' : 'closed'} aria-checked={checked} />
@@ -30,14 +30,18 @@ An element has these attributes:
 
 | Attribute | Value |
 |---|---|
-| `data-*`, `aria-*`, `role` | The element's props |
+| `data-*`, `aria-*`, `role`, `dir` | The element's props |
 | `class` | Its classes joined by single spaces, in the author's order. Absent on a view without classes |
 | `disabled` | Present on a `View` or `TextInput` whose `disabled` prop is true |
 | `readonly` | Present on a read-only `TextInput` |
 | `inert` | Present while the `inert` prop is true |
 
-A selector that names any other attribute (`[type]`, `[href]`, `[hidden]`, `[dir]`, `[open]`) selects nothing and
+A selector that names any other attribute (`[type]`, `[href]`, `[hidden]`, `[open]`) selects nothing and
 gives a warning. `:not([hidden])` then matches everything.
+
+`:dir(ltr)` and `:dir(rtl)` match the element's HTML directionality (inherited from `dir` attributes and
+`documentElement.dir`, including `dir="auto"` on `Text` and `TextInput`), as in Selectors 4 — CSS's `direction`
+property changes layout and text direction without changing `:dir()`.
 
 Supported `aria-*` attributes and `role` also reach VoiceOver and TalkBack, and `inert` hides the subtree from screen
 readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)).
@@ -70,7 +74,6 @@ and `ScrollView` take no `disabled`.
 |---|---|---|
 | The `s` flag, `[a=b s]` | Taken, as in Selectors 4 and Firefox | An invalid selector: the rule is dropped |
 | `[class=…]` | Compares the classes joined by single spaces | Compares the attribute's text |
-| `:dir(rtl)`, `[dir]`, Tailwind's `rtl:` | Select nothing: layout is left to right only | Follow the direction |
 
 ## What a change restyles
 

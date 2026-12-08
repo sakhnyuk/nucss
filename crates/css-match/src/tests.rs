@@ -101,6 +101,22 @@ impl MatchTree for Tree {
     fn has_text(&self, n: usize) -> bool {
         self.nodes[n].has_text
     }
+    fn is_rtl(&self, mut n: usize) -> bool {
+        loop {
+            if let Some((_, v)) = self.nodes[n].attrs.iter().find(|(k, _)| &**k == "dir") {
+                if v.eq_ignore_ascii_case("rtl") {
+                    return true;
+                }
+                if v.eq_ignore_ascii_case("ltr") {
+                    return false;
+                }
+            }
+            match self.nodes[n].parent {
+                Some(p) => n = p,
+                None => return false,
+            }
+        }
+    }
     fn steps(&self, n: usize) {
         self.steps.set(self.steps.get() + n as u64);
     }
@@ -1292,4 +1308,44 @@ fn role_attribute_matches_and_indexes_ancestors() {
     let lone_tab = t.view(root, "");
     t.set_attr(lone_tab, "role", "tab");
     assert_eq!(applied(&s, &t, lone_tab), Vec::<u32>::new());
+}
+
+#[test]
+fn dir_pseudo_inherits_overrides_and_invalidates() {
+    let s = css("
+        .x:dir(ltr) { opacity: 0.01 }
+        .x:dir(rtl) { opacity: 0.02 }
+        .tw:where(:dir(rtl), [dir=\"rtl\"], [dir=\"rtl\"] *) { opacity: 0.03 }
+        .a:dir(rtl) + .b { opacity: 0.04 }
+        .host:has(:dir(rtl)) { opacity: 0.05 }
+    ");
+    assert!(s.attribute_read_by_others("dir"));
+    assert!(!s.invalidation().attribute("dir").is_empty());
+
+    let (mut t, root) = Tree::root("");
+    let rtl_wrap = t.view(root, "x tw");
+    t.set_attr(rtl_wrap, "dir", "rtl");
+    let inherited = t.view(rtl_wrap, "x tw");
+    let ltr_override = t.view(inherited, "x tw");
+    t.set_attr(ltr_override, "dir", "ltr");
+    let nested_rtl = t.view(ltr_override, "x");
+    t.set_attr(nested_rtl, "dir", "rtl");
+
+    // `:where()` adds 0 specificity, so `.tw:where(...)` (1,0) comes before `.x:dir(...)` (2,0).
+    assert_eq!(applied(&s, &t, rtl_wrap), [3, 2]);
+    assert_eq!(applied(&s, &t, inherited), [3, 2]);
+    // Inside a `[dir="rtl"]` ancestor, `:dir(rtl)` is false on `ltr_override`, while Tailwind's
+    // `[dir="rtl"] *` still matches it (just as in Chrome!).
+    assert_eq!(applied(&s, &t, ltr_override), [3, 1]);
+    assert_eq!(applied(&s, &t, nested_rtl), [2]);
+
+    // Sibling `.a:dir(rtl) + .b` and `:has(:dir(rtl))`.
+    let host = t.view(root, "host");
+    let a = t.view(host, "a");
+    let b = t.view(host, "b");
+    assert_eq!(applied(&s, &t, b), Vec::<u32>::new());
+    assert_eq!(applied(&s, &t, host), Vec::<u32>::new());
+    t.set_attr(a, "dir", "rtl");
+    assert_eq!(applied(&s, &t, b), [4]);
+    assert_eq!(applied(&s, &t, host), [5]);
 }

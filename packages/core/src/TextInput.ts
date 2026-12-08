@@ -1,5 +1,6 @@
 import { A11yKey, a11yKey, accessibility } from './accessibility'
 import { Flag, attributeValue, isAttribute, type AttributeProps, type DisabledProps } from './attributes'
+import { firstStrongRtl } from './dir'
 import { createElement, useLayoutEffect, useRef } from 'react'
 import { TextInput as NitroTextInput, type TextInputProps as NitroTextInputProps, type TextInputRef } from 'nitro-ui-renderer'
 import { Element, engine } from './engine'
@@ -56,6 +57,9 @@ export function TextInput({
   const readOnlyNow = readOnly === true || editable === false
   const flags =
     Flag.Control | (disabled === true ? Flag.Disabled : 0) | (readOnlyNow ? Flag.ReadOnly : 0) | (inert === true ? Flag.Inert : 0)
+  const isAutoDir = attributes.dir?.toLowerCase() === 'auto'
+  const baseFlagsRef = useRef(flags)
+  const autoDirRtlRef = useRef(false)
   const sent = useRef<Record<string, string>>({})
   const sentA11yFlags = useRef(0)
   const prevPlaceholder = useRef(rest.placeholder)
@@ -138,12 +142,35 @@ export function TextInput({
       if ((diff & Flag.Inert) !== 0) accessibility.set(view, A11yKey.Inert, (a11yFlags & Flag.Inert) !== 0 ? 'true' : undefined)
       sentA11yFlags.current = a11yFlags
     }
-    engine.setFlags(view.layoutNodePtr, flags)
+    baseFlagsRef.current = flags
+    const autoRtl = isAutoDir && firstStrongRtl(typeof view.text === 'string' ? view.text : (rest.defaultValue ?? ''))
+    autoDirRtlRef.current = autoRtl
+    engine.setFlags(view.layoutNodePtr, flags | (autoRtl ? Flag.AutoDirRtl : 0))
     tracker.setReadOnly(view, readOnlyNow)
     engine.relayout()
     // `attributes` is read through its text, `attributeKey`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attributeKey, flags])
+  useLayoutEffect(() => {
+    if (!isAutoDir) return
+    const view = input.current
+    if (view === null) return
+    const syncAutoDir = (text: string) => {
+      const rtl = firstStrongRtl(text)
+      if (rtl === autoDirRtlRef.current) return
+      autoDirRtlRef.current = rtl
+      engine.setFlags(view.layoutNodePtr, baseFlagsRef.current | (rtl ? Flag.AutoDirRtl : 0))
+      engine.relayout()
+    }
+    const subText = view.addOnTextChangedListener((change) => syncAutoDir(change.text))
+    const subLayout = view.addOnLayoutInvalidatedListener(() => {
+      if (typeof view.text === 'string') syncAutoDir(view.text)
+    })
+    return () => {
+      subText.remove()
+      subLayout.remove()
+    }
+  }, [isAutoDir])
   // NitroUI's iOS MultilineTextInputView writes `accessibilityLabel = placeholder` when `placeholder` changes:
   // re-apply an active `aria-label` so it keeps winning over `placeholder`.
   useLayoutEffect(() => {

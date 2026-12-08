@@ -51,6 +51,12 @@ pub trait MatchTree {
         false
     }
 
+    /// Whether the node's HTML/tree directionality (from its own or nearest ancestor's `dir`
+    /// attribute, never from CSS `direction`) is right-to-left, for `:dir(rtl)` / `:dir(ltr)`.
+    fn is_rtl(&self, _n: Self::Key) -> bool {
+        false
+    }
+
     /// Counts siblings looked at (tests).
     fn steps(&self, _n: usize) {}
 

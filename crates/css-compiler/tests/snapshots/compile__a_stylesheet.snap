@@ -10,7 +10,7 @@ expression: text(&c.sheet)
 .title { FontSize(Role(Headline)); FontWeight(Role(Headline)); FontStyle(Normal); LineHeight(Normal); FontVariantCaps(Normal); FontVariantNumeric(0); FontVariantLigatures(0); FontVariantPosition(Normal); FontWidth(100.0); FontKerning(Auto); FontOpticalSizing(Auto); Pending { prop: Color, from: "color", value: [Function("light-dark", [[Hash("111")], [Hash("eee")]])] } }
 View.primary { Appearance(None); Pending { prop: BackgroundColor, from: "background-color", value: [Function("var", [[Ident("--brand")]])] }; Color(Rgba { r: 255, g: 255, b: 255, a: 255 }) }
 View.primary:pressed { Opacity(0.7) }
-.feed @all(MinWidth(Length { value: 600.0, unit: Px }), ReducedMotion(false)) { PaddingLeft(Length(Length { value: 32.0, unit: Px })); PaddingRight(Length(Length { value: 32.0, unit: Px })) }
+.feed @all(MinWidth(Length { value: 600.0, unit: Px }), ReducedMotion(false)) { LogicalLengthPercentage(PaddingInlineStart, Length(Length { value: 32.0, unit: Px })); LogicalLengthPercentage(PaddingInlineEnd, Length(Length { value: 32.0, unit: Px })) }
 .card @Platform(Android) { BorderTopLeftRadius(Length { value: 16.0, unit: Px }); BorderTopRightRadius(Length { value: 16.0, unit: Px }); BorderBottomRightRadius(Length { value: 16.0, unit: Px }); BorderBottomLeftRadius(Length { value: 16.0, unit: Px }) }
 .details { TransitionProperty([Prop(Opacity), Prop(Display)]); TransitionDuration([200.0, 200.0]); TransitionTimingFunction([Ease, Ease]); TransitionDelay([0.0, 0.0]); TransitionBehavior([false, true]) }
 .details @starting-style { Opacity(0.0) }

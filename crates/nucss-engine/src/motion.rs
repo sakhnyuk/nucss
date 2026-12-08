@@ -1240,6 +1240,7 @@ impl Keyframes {
         base: Option<&taffy::Style>,
         calcs: &mut css_values::Calcs,
         keywords: bool,
+        rtl: bool,
     ) -> Keyframes {
         let holds = |m: u16| bits.get(usize::from(m)).copied().unwrap_or(false);
         // The node's declarations as its layout style is made of them.
@@ -1278,8 +1279,11 @@ impl Keyframes {
                                 .flat_map(|(_, d)| d.iter()),
                         )
                         .filter_map(|d| d.known().cloned())
+                        .map(|d| d.resolve_logical(rtl))
                         .collect();
-                    let own = css_vars::resolve(&own, vars, dark).decls.into_owned();
+                    let own = css_vars::resolve_with_dir(&own, vars, dark, rtl)
+                        .decls
+                        .into_owned();
                     let easing = own.iter().rev().find_map(|d| match d {
                         Decl::AnimationTimingFunction(list) => list.first().cloned(),
                         _ => None,

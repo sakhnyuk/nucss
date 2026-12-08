@@ -183,6 +183,7 @@ fn report() -> (String, Vec<u8>) {
         VerticalAlign,
         Cursor,
         Material,
+        Direction,
         ColorSpace,
         HueMethod,
         BgRepeat,

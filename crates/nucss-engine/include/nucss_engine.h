@@ -187,12 +187,14 @@ enum {
   // A read-only TextInput (readOnly, editable={false}).
   NUCFlagReadOnly = 4,
   NUCFlagInert = 8,
+  // Resolved `dir="auto"` directionality on a Text or TextInput (1 = RTL, 0 = LTR).
+  NUCFlagAutoRtl = 16,
 };
-// Sets the node's flags: they decide :disabled, :enabled, :read-write / :read-only and the attributes
-// [disabled], [readonly], [inert].
+// Sets the node's flags: they decide :disabled, :enabled, :read-write / :read-only, the attributes
+// [disabled], [readonly], [inert], and `dir="auto"` directionality.
 void nuc_node_set_flags(struct NLNode* node, uint8_t flags);
-// Sets a data-* or aria-* attribute (`name` UTF-8, `name_length` bytes, any ASCII case) to `value` (UTF-8,
-// `value_length` bytes); a NULL value removes it. Other names are ignored.
+// Sets a data-*, aria-*, role, or dir attribute (`name` UTF-8, `name_length` bytes, any ASCII case)
+// to `value` (UTF-8, `value_length` bytes); a NULL value removes it. Other names are ignored.
 void nuc_node_set_attribute(struct NLNode* node, const char* name, size_t name_length, const char* value,
                             size_t value_length);
 

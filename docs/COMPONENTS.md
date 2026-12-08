@@ -77,8 +77,13 @@ More, with the same rules for another package's views: [Views of other packages]
 | `isUserInteractionEnabled` | Unchanged |
 | `ref` | The native view (per component, below) |
 
-nucss adds `className`, `role`, `data-*`, `aria-*` and `inert` to all five ([selectors](SELECTORS.md), [accessibility](#accessibility)); the transition and
+nucss adds `className`, `dir`, `role`, `data-*`, `aria-*` and `inert` to all five ([selectors](SELECTORS.md), [accessibility](#accessibility)); the transition and
 animation events to `View` and `Text` ([motion](MOTION.md)); `disabled` to `View` and `TextInput`.
+
+**`dir` (`'ltr' | 'rtl' | 'auto'`).** Sets the element's writing direction for layout, logical properties, text
+alignment, and `:dir()` / `[dir=]` selectors (`documentElement.dir` sets it for the whole app). `dir="auto"` infers
+direction from the first strong character (Unicode UAX #9 P2/P3) on `Text` (plain and nested) and `TextInput`,
+updating as text changes; on container views such as `View`, `dir="auto"` falls back to `ltr`.
 
 What a `style` field overrides:
 

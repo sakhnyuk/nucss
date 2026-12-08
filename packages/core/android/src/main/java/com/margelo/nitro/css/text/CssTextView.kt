@@ -31,6 +31,25 @@ internal class CssTextView(context: Context) : TextView(context) {
       updateHorizontalGravity(layoutDirection)
     }
 
+  /**
+   * Explicit CSS `direction` (`View.TEXT_DIRECTION_RTL` / `View.TEXT_DIRECTION_LTR`), or `null` to
+   * inherit the platform default. Overrides [getTextDirection] so `TextView.getTextDirectionHeuristic()`
+   * respects CSS `direction` even in apps without `android:supportsRtl="true"`.
+   */
+  var cssTextDirection: Int? = null
+    set(value) {
+      if (field == value) return
+      field = value
+      textDirection = value ?: View.TEXT_DIRECTION_INHERIT
+      // Force `TextView` to rebuild its `Layout` with the updated heuristic even when
+      // `View.resolveTextDirection()` suppresses `onRtlPropertiesChanged` in RTL-compat mode.
+      if (layout != null) text = text
+      requestLayout()
+      invalidate()
+    }
+
+  override fun getTextDirection(): Int = cssTextDirection ?: super.getTextDirection()
+
   override fun onRtlPropertiesChanged(layoutDirection: Int) {
     super.onRtlPropertiesChanged(layoutDirection)
     if (paragraphAlignment != null) updateHorizontalGravity(layoutDirection)

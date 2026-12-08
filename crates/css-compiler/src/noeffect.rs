@@ -14,6 +14,7 @@ use css_schema::{Style, StyleKind, StyleProp, TextDecorationStyle};
 /// Why a longhand has no effect here, whatever its value; `None` when it may have one.
 pub(crate) fn longhand(p: StyleProp) -> Option<&'static str> {
     use StyleProp as P;
+    let p = p.to_physical(false);
     Some(match p.kind() {
         // Transitions and keyframe animations run (crates/css-motion, ios/Motion); see `value`
         // for a `transition-property` that names nothing that transitions yet and for an
@@ -193,6 +194,7 @@ mod tests {
     /// Whether some part of the engine takes the longhand: layout, a painter (a style set the engine sends it in), or
     /// motion.
     fn taken(p: StyleProp) -> bool {
+        let p = p.to_physical(false);
         let painted = [styles::TEXT, styles::TEXT_FIELD, styles::IMAGE, styles::BOX, styles::SCROLL, styles::TEXT_FIELD_CUSTOM]
             .iter()
             .any(|set| set.contains(&p));

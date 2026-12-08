@@ -33,7 +33,7 @@ component that returns a translated string (call a function instead: `<Text>{t('
 
 ## Props and presses
 
-A nested text takes `className`, `data-*` and `aria-*` attributes, `onPress`, and `color`, `fontSize` and
+A nested text takes `className`, `dir`, `role`, `data-*` and `aria-*` attributes, `onPress`, and `color`, `fontSize` and
 `fontWeight`, which override its CSS.
 
 `onPress` on a nested text is a press on its characters. On the outer text it is a press anywhere in its box, except
@@ -81,7 +81,7 @@ A nested text is a range of the label's string, not a box.
 | `background-color` | Covers the line's height. Chrome: the font's content area, the same only at `line-height: normal` |
 | `opacity` | The alpha of the glyphs, lines and background. Equal to CSS's group opacity where glyphs don't overlap |
 | Screen readers | Read the paragraph as one element. A nested text is not a separate link |
-| Right-to-left text | A press assumes left-to-right text |
+| Right-to-left text | Presses and `:active` work in RTL and mixed bidirectional text on iOS and Android. The paragraph's base direction comes from the outer `Text`; `unicode-bidi` and explicit isolate characters (`LRI`/`RLI`/`PDI`) are not added on nested `Text` runs, so mixed scripts reorder by UAX #9 |
 | A text inside a pressable view, Android | The view's tap recognizer runs too. On iOS only the text's handler runs, as in React Native |
 
 The compiler can't warn about an ignored property, because the same rule can match a `View`. A debug build reports
@@ -97,7 +97,8 @@ text, so a paragraph written across several lines comes out as on the web.
 
 - The engine's tests cover the cascade for nested texts, restyling and presses (`crates/nucss-engine/tests/runs.rs`).
 - The app's tests on iOS and Android read each nested text's color, weight, italic, size and background back from the
-  native label (`bench/harness/text-runs.harness.tsx`), and read decoration lines as drawn pixels
+  native label (`bench/harness/text-runs.harness.tsx`), verify RTL text alignment, `dir="auto"`, and mixed-bidi presses
+  (`bench/harness/rtl.harness.tsx`), and read decoration lines as drawn pixels
   (`bench/harness/text-decoration.harness.tsx`).
 - No device test covers `letter-spacing`, `text-transform`, font features, variations and width, `@font-face`
   families, `opacity`, and decoration styles other than `solid`.

@@ -13,5 +13,6 @@ import { stacking } from './stacking'
 import { contentsScenarios } from './contents'
 import { defaults, idiomsAsOurs } from './defaults'
 import { root } from './root'
+import { rtl } from './rtl'
 
-export const allScenarios: CssScenario[] = [...block, ...flex, ...grid, ...position, ...values, ...cascade, ...scrollScenarios, ...sizing, ...container, ...selectors, ...stacking, ...contentsScenarios, ...defaults, ...idiomsAsOurs, ...root]
+export const allScenarios: CssScenario[] = [...block, ...flex, ...grid, ...position, ...values, ...cascade, ...scrollScenarios, ...sizing, ...container, ...selectors, ...stacking, ...contentsScenarios, ...defaults, ...idiomsAsOurs, ...root, ...rtl]

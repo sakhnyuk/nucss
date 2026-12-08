@@ -38,7 +38,7 @@ impl Req {
                     Some(Pseudo::Attr(a))
                         if a.name.starts_with("data-")
                             || a.name.starts_with("aria-")
-                            || a.name == "role" =>
+                            || matches!(a.name.as_str(), "role" | "dir") =>
                     {
                         Some(a.name.clone())
                     }
@@ -222,10 +222,18 @@ impl Invalidation {
             self.classes.entry(class.clone()).or_default().push(entry(Req::default()));
         }
         for p in c.pseudo.iter().filter_map(|p| p.known()) {
-            if let Pseudo::Attr(a) = p {
-                let mut r = reader.clone();
-                r.attributes.retain(|x| *x != a.name);
-                self.attributes.entry(a.name.clone()).or_default().push(entry(r));
+            match p {
+                Pseudo::Attr(a) => {
+                    let mut r = reader.clone();
+                    r.attributes.retain(|x| *x != a.name);
+                    self.attributes.entry(a.name.clone()).or_default().push(entry(r));
+                }
+                Pseudo::Dir(_) => {
+                    let mut r = reader.clone();
+                    r.attributes.retain(|x| x != "dir");
+                    self.attributes.entry("dir".to_owned()).or_default().push(entry(r));
+                }
+                _ => {}
             }
         }
     }

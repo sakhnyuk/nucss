@@ -43,6 +43,12 @@ pub struct Resolved<'d> {
 ///
 /// Without a `Pending` or a `Wide` the list is returned as it is (borrowed).
 pub fn resolve<'d>(decls: &'d [Style], vars: &Vars, dark: bool) -> Resolved<'d> {
+    resolve_with_dir(decls, vars, dark, false)
+}
+
+/// As [`resolve`], also resolving any flow-relative logical longhands produced by `var()`
+/// substitution according to `rtl` (`true` when the element's computed `direction` is `rtl`).
+pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bool) -> Resolved<'d> {
     let mut res = Resolved {
         decls: Cow::Borrowed(decls),
         invalid: Vec::new(),
@@ -99,12 +105,13 @@ pub fn resolve<'d>(decls: &'d [Style], vars: &Vars, dark: bool) -> Resolved<'d> 
                 }
                 match longhands
                     .as_deref()
-                    .and_then(|ls| ls.iter().find(|s| s.prop() == *prop))
+                    .and_then(|ls| ls.iter().find(|s| s.prop().to_physical(rtl) == *prop))
                 {
                     Some(s) => {
+                        let s = s.clone().resolve_logical(rtl);
                         let idx = out.len() as u32;
                         let prev = heads.replace(*prop, idx);
-                        out.push(s.clone());
+                        out.push(s);
                         prev_same.push(prev);
                         alive.push(true);
                     }
@@ -113,8 +120,11 @@ pub fn resolve<'d>(decls: &'d [Style], vars: &Vars, dark: bool) -> Resolved<'d> 
                         && *prop == StyleProp::FontFamily
                         && from == "font" => {}
                     None => {
-                        // Nothing built, or a longhand that built to nothing.
-                        if longhands.is_none() || prop.name() == Some(from.as_str()) {
+                        // Nothing built, or a longhand (physical or logical) that built to nothing.
+                        let same_longhand = prop.name() == Some(from.as_str())
+                            || StyleProp::from_name(from.as_str())
+                                .is_some_and(|fp| fp.to_physical(rtl) == *prop);
+                        if longhands.is_none() || same_longhand {
                             let pos = invalid_log.len();
                             invalid_log.push(Some(*prop));
                             invalid_pos.insert(*prop, pos);

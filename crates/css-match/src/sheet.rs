@@ -579,8 +579,10 @@ fn pseudo_lists(p: &Pseudo) -> Vec<&Selector> {
 /// The attributes a compound names, its lists' included.
 fn compound_attributes(c: &Compound, depth: u32, out: &mut Vec<String>) {
     for p in c.pseudo.iter().filter_map(|p| p.known()) {
-        if let Pseudo::Attr(a) = p {
-            out.push(a.name.clone());
+        match p {
+            Pseudo::Attr(a) => out.push(a.name.clone()),
+            Pseudo::Dir(_) => out.push("dir".to_owned()),
+            _ => {}
         }
         for l in pseudo_lists(p) {
             selector_attributes(l, depth + 1, out);
@@ -803,7 +805,9 @@ fn own_attribute(c: &Compound) -> Option<&str> {
 fn own_attributes(c: &Compound) -> impl Iterator<Item = &str> {
     c.pseudo.iter().filter_map(|p| match p.known() {
         Some(Pseudo::Attr(a))
-            if a.name.starts_with("data-") || a.name.starts_with("aria-") || a.name == "role" =>
+            if a.name.starts_with("data-")
+                || a.name.starts_with("aria-")
+                || matches!(a.name.as_str(), "role" | "dir") =>
         {
             Some(a.name.as_str())
         }

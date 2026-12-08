@@ -62,11 +62,14 @@ enum TextHit {
     let manager = NSLayoutManager()
     manager.addTextContainer(container)
     storage.addLayoutManager(manager)
+    manager.ensureLayout(for: container)
     let used = manager.usedRect(for: container)
     let top = box.minY + max(0, (box.height - used.height) / 2)
     let at = CGPoint(x: point.x - box.minX, y: point.y - top)
     let glyph = manager.glyphIndex(for: at, in: container)
-    guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(at) else {
+    guard glyph < manager.numberOfGlyphs,
+      manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(at)
+    else {
       return nil
     }
     return manager.characterIndexForGlyph(at: glyph)

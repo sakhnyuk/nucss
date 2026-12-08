@@ -85,6 +85,9 @@ pub struct Node {
     /// Its unrounded absolute position at the last delivery: its children's frames are snapped
     /// against it, so they are delivered again when it moves.
     pub(crate) delivered_abs: (f64, f64),
+    /// The horizontal RTL scroll overflow shift applied to this content node's children at the
+    /// last delivery: when it changes, children are re-delivered even if `delivered_abs` cancels.
+    pub(crate) delivered_rtl_scroll_x: f32,
     /// The node's last measurements (`layout::measure`), reused under compatible constraints as
     /// Yoga does; emptied when the node is marked dirty.
     pub(crate) measured: Vec<Measured>,
@@ -291,6 +294,37 @@ impl CssNode {
     }
     pub(crate) fn track_queued(&self) -> bool {
         self.bits & Self::TRACK_QUEUED != 0
+    }
+
+    /// Whether this node has a `dir` attribute.
+    pub(crate) fn has_dir_attr(&self) -> bool {
+        self.attrs
+            .as_deref()
+            .is_some_and(|attrs| attrs.iter().any(|(k, _)| &**k == "dir"))
+    }
+
+    /// Directionality hint from this node's own `dir` attribute (`ltr`, `rtl`, or `auto`
+    /// resolved via `flag::AUTO_RTL`); `None` when absent or not a valid keyword.
+    pub(crate) fn dir_hint(&self) -> Option<css_schema::Direction> {
+        let value = self
+            .attrs
+            .as_deref()?
+            .iter()
+            .find(|(k, _)| &**k == "dir")
+            .map(|(_, v)| &**v)?;
+        if value.eq_ignore_ascii_case("rtl") {
+            Some(css_schema::Direction::Rtl)
+        } else if value.eq_ignore_ascii_case("ltr") {
+            Some(css_schema::Direction::Ltr)
+        } else if value.eq_ignore_ascii_case("auto") {
+            Some(if self.flags & crate::css::flag::AUTO_RTL != 0 {
+                css_schema::Direction::Rtl
+            } else {
+                css_schema::Direction::Ltr
+            })
+        } else {
+            None
+        }
     }
     /// Whether the user can't scroll its x and y axes (a scroll view of the package's; `false` for every other node).
     pub(crate) fn locks(&self) -> (bool, bool) {
@@ -503,6 +537,7 @@ impl Node {
             touched: true,
             touched_below: false,
             delivered_abs: (f64::NAN, f64::NAN),
+            delivered_rtl_scroll_x: 0.0,
             sink: None,
             scale,
             frame: NLFrame::ZERO,

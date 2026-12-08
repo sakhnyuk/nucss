@@ -299,6 +299,7 @@ src/accessibility.ts
 src/attributes.ts
 src/components.ts
 src/dev.ts
+src/dir.ts
 src/document.ts
 src/engine.ts
 src/fonts.ts

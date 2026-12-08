@@ -1,7 +1,7 @@
 import { Component, createContext, createElement, Fragment, isValidElement, type ReactNode } from 'react'
 import { processColor, registerView, viewPropsSetters, type ColorValue } from 'nitro-ui-renderer'
 import { hasLive, notifyLiveTextChanged } from './accessibility'
-import { withAttributes } from './attributes'
+import { Flag, setViewFlags, withAttributes } from './attributes'
 import { CssRichText } from './CssRichText.nitro'
 import { CssTextRun } from './CssTextRun.nitro'
 import { Element, engine, followEnvironment } from './engine'
@@ -204,6 +204,7 @@ type RunHostProps = {
   slot?: number
   onPress?: () => void
   inline?: RunInline
+  autoDirRtl?: boolean
   children?: ReactNode
 }
 
@@ -239,6 +240,9 @@ export const TextRunHost = registerView(
       inline(view: CssTextRun, value: RunInline | undefined) {
         const [flags, color, fontSize, fontWeight] = value ?? [0, 0, 0, 0]
         engine.setRunInline(view.layoutNodePtr, flags, color, fontSize, fontWeight)
+      },
+      autoDirRtl(view: CssTextRun, value: boolean | undefined) {
+        setViewFlags(engine, view, Flag.AutoDirRtl, value === true)
       },
     },
     engine,

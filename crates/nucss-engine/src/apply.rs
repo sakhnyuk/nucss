@@ -64,6 +64,7 @@ unsafe fn visit(
     node.touched = false;
     node.touched_below = false;
     node.dirty = false;
+    let mut rtl_scroll_x = 0.0;
     if node.css.anonymous && !node.parent.is_null() {
         // A scroll view's content has no box in the layout: it spans the scroll view's
         // scrollable overflow, from its padding box's corner (CSS Overflow 3 §2.2) — along the
@@ -79,12 +80,19 @@ unsafe fn visit(
             width: p.size.width - p.border.left - p.border.right - p.scrollbar_size.width,
             height: p.size.height - p.border.top - p.border.bottom - p.scrollbar_size.height,
         };
+        let overflow_x = if lock_x { 0.0 } else { p.scroll_width() };
+        // In RTL, Taffy lays out horizontal scroll overflow into negative x (`is_reversed().x`);
+        // native scroll views pan only over `[0 .. contentWidth]`, so children shift right by
+        // `scroll_width()` and the native scroller starts at the right edge.
+        if !lock_x && p.scrollable_overflow_rect.is_reversed().x {
+            rtl_scroll_x = f64::from(overflow_x);
+        }
         node.layout.location = taffy::Point {
             x: p.border.left,
             y: p.border.top,
         };
         node.layout.size = taffy::Size {
-            width: (padding_box.width + if lock_x { 0.0 } else { p.scroll_width() }).max(0.0),
+            width: (padding_box.width + overflow_x).max(0.0),
             height: (padding_box.height + if lock_y { 0.0 } else { p.scroll_height() }).max(0.0),
         };
         node.layout.padding = taffy::Rect::zero();
@@ -105,15 +113,28 @@ unsafe fn visit(
     }
     let layout = node.layout;
     // The layout places a scroll view's children in the scroll view: relative to its content,
-    // they move by the content's offset.
+    // they move by the content's offset (and right by `scroll_width()` in an RTL horizontal
+    // scroll view so negative-x overflow sits inside `[0 .. contentWidth]`).
     let shift = if node.parent.is_null() {
         (0.0, 0.0)
     } else {
         // SAFETY: as above.
         let p = unsafe { node::at(node.parent) };
         if p.css.anonymous {
+            let rtl_x = if !p.parent.is_null() {
+                // SAFETY: as above.
+                let scroller = unsafe { node::at(p.parent) };
+                let (lock_x, _) = scroller.css.locks();
+                if !lock_x && scroller.layout.scrollable_overflow_rect.is_reversed().x {
+                    f64::from(scroller.layout.scroll_width())
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
             (
-                f64::from(p.layout.location.x),
+                f64::from(p.layout.location.x) - rtl_x,
                 f64::from(p.layout.location.y),
             )
         } else {
@@ -133,16 +154,24 @@ unsafe fn visit(
         ),
     };
     let abs = (parent_abs.0 + left, parent_abs.1 + top);
+    // An RTL scroll view's content starts scrolled right by `rtl_scroll_x`, so its local origin
+    // sits at `abs.0 - rtl_scroll_x` in document space; passing that as its children's `parent_abs`
+    // keeps every descendant's `abs` (and any hoisted out-of-flow descendant at any depth) in
+    // unshifted document coordinates, and forces child redelivery whenever `rtl_scroll_x` changes.
+    let child_abs = (abs.0 - rtl_scroll_x, abs.1);
     for h in node.hoisted.iter().flat_map(|h| h.iter()) {
         bases.insert(*h, abs);
     }
-    // Its children's frames are snapped against its position: they follow when it moves.
-    let moved = abs != node.delivered_abs;
-    node.delivered_abs = abs;
+    // Its children's frames are snapped against its position: they follow when it moves or when
+    // an RTL scroll content's overflow shift changes (even if `abs` and `rtl_scroll_x` cancel out).
+    let rtl_shift_f32 = rtl_scroll_x as f32;
+    let moved = child_abs != node.delivered_abs || rtl_shift_f32 != node.delivered_rtl_scroll_x;
+    node.delivered_abs = child_abs;
+    node.delivered_rtl_scroll_x = rtl_shift_f32;
     if !deliver {
         if moved || below {
             // SAFETY: as above.
-            unsafe { visit_children(n, root, abs, bases, moved) };
+            unsafe { visit_children(n, root, child_abs, bases, moved) };
         }
         return;
     }
@@ -189,7 +218,7 @@ unsafe fn visit(
 
     // A scroll view's anonymous content takes its frame from the scroll view: it follows it.
     // SAFETY: the caller's contract.
-    unsafe { visit_children(n, root, abs, bases, moved) };
+    unsafe { visit_children(n, root, child_abs, bases, moved) };
 }
 
 /// The children of a node in `visit`: all of them when `forced`, else the touched ones and a

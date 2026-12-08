@@ -577,16 +577,16 @@ extension CssPaint {
         }
     }
 
-    /// `text-align` → UIKit, for the view's layout direction.
+    /// `text-align` → UIKit, for the element's CSS writing direction (`rtl`).
     static func textAlignment(_ v: StyleValue?, rtl: Bool) -> NSTextAlignment? {
         guard case .keyword(let k)? = v else { return nil }
         switch CssTextAlign(rawValue: k) {
+        case .start?: return rtl ? .right : .left
         case .end?: return rtl ? .left : .right
         case .left?: return .left
         case .right?: return .right
         case .center?: return .center
         case .justify?: return .justified
-        case .start?: return .natural
         case nil: return nil
         }
     }
@@ -597,6 +597,7 @@ extension CssPaint {
         var font: UIFont?
         var textColor: UIColor?
         var textAlignment: NSTextAlignment
+        var semanticContentAttribute: UISemanticContentAttribute
         var numberOfLines: Int
         var lineBreakMode: NSLineBreakMode
 
@@ -605,6 +606,7 @@ extension CssPaint {
             font = label.font
             textColor = label.textColor
             textAlignment = label.textAlignment
+            semanticContentAttribute = label.semanticContentAttribute
             numberOfLines = label.numberOfLines
             lineBreakMode = label.lineBreakMode
         }
@@ -631,6 +633,11 @@ extension CssPaint {
         /// The CSS sets or set `text-align` (a host that applies its own alignment on layout,
         /// NitroUI's label, is told it: `CssPaint.textAlign`).
         private(set) var alignTouched = false
+        /// CSS `direction` (`nil` is LTR / unset).
+        var direction: CssDirection?
+        private(set) var directionTouched = false
+        /// Whether `PaintBridge.syncTextAlign` set the host's `textAlign` solely to follow CSS `direction`.
+        var syncedAlignForDirection = false
         /// `line-clamp`: `nil` is the label's own number of lines, 0 no limit.
         var lineClamp: Int?
         /// `text-wrap-mode: nowrap` (`white-space: nowrap`): one line, never wrapped.
@@ -683,7 +690,9 @@ extension CssPaint {
             return (platform?.attributes[.foregroundColor] as? UIColor) ?? platform?.textColor
         }
 
-        static let styles: Set<UInt16> = TextSpec.styles.union([SID.color, SID.textAlign, SID.lineClamp, SID.textWrapMode, SID.textOverflow, SID.runs])
+        static let styles: Set<UInt16> = TextSpec.styles.union([
+            SID.color, SID.textAlign, SID.lineClamp, SID.textWrapMode, SID.textOverflow, SID.runs, SID.direction,
+        ])
 
         /// The styles whose change re-measures the text (all but its colors).
         static let metrics: Set<UInt16> = styles.subtracting([SID.color, SID.textDecorationColor, SID.runs])
@@ -698,6 +707,9 @@ extension CssPaint {
             case SID.textAlign:
                 align = v
                 alignTouched = true
+            case SID.direction:
+                if case .keyword(let k)? = v { direction = CssDirection(rawValue: k) } else { direction = nil }
+                directionTouched = true
             case SID.lineClamp:
                 if case .int(let n)? = v { lineClamp = max(Int(n), 0) } else { lineClamp = nil }
             // `wrap` and `clip` come as `null`.
@@ -751,9 +763,30 @@ extension CssPaint {
                 a[.foregroundColor] = UIColor(cgColor: c.resolvedColor(with: traits).cgColor)
             }
             if let inkOverride { a[.foregroundColor] = inkOverride }
-            let alignment = CssPaint.textAlignment(align, rtl: label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+            let cssRtl = direction == .rtl
+            if direction != nil {
+                let wantSemantic: UISemanticContentAttribute = cssRtl ? .forceRightToLeft : .forceLeftToRight
+                if label.semanticContentAttribute != wantSemantic { label.semanticContentAttribute = wantSemantic }
+            } else if directionTouched, label.semanticContentAttribute != platform.semanticContentAttribute {
+                label.semanticContentAttribute = platform.semanticContentAttribute
+            }
+            let explicitAlignment = CssPaint.textAlignment(align, rtl: cssRtl)
+            let effectiveAlignment: NSTextAlignment? = if let explicitAlignment {
+                explicitAlignment
+            } else if direction != nil, platform.textAlignment == .natural || syncedAlignForDirection {
+                cssRtl ? .right : .left
+            } else if directionTouched, syncedAlignForDirection {
+                .left
+            } else {
+                nil
+            }
             let p = ((a[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-            if let alignment { p.alignment = alignment }
+            if direction != nil {
+                p.baseWritingDirection = cssRtl ? .rightToLeft : .leftToRight
+            } else if directionTouched {
+                p.baseWritingDirection = .natural
+            }
+            if let effectiveAlignment { p.alignment = effectiveAlignment }
             if let lh = TextSpec.points(spec.lineHeight, font: font) {
                 p.minimumLineHeight = max(lh, 0)
                 p.maximumLineHeight = max(lh, 0)
@@ -820,7 +853,7 @@ extension CssPaint {
                 label.numberOfLines = platform.numberOfLines
             }
             label.attributedText = text
-            if let alignment, label.textAlignment != alignment { label.textAlignment = alignment }
+            if let effectiveAlignment, label.textAlignment != effectiveAlignment { label.textAlignment = effectiveAlignment }
             shownEmpty = text.length == 0
         }
 
@@ -830,6 +863,7 @@ extension CssPaint {
             if let c = p.textColor { label.textColor = c }
             label.numberOfLines = p.numberOfLines
             label.lineBreakMode = p.lineBreakMode
+            label.semanticContentAttribute = p.semanticContentAttribute
             label.textAlignment = p.textAlignment
             label.attributedText = p.attributed
         }

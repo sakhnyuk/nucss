@@ -43,6 +43,82 @@ extension CssPaint {
             let pin = ScrollPin.of(scroll, make: scroll.layer.mask != nil || ScrollPin.layers(of: scroll).isEmpty == false)
             pin?.pin()
         }
+
+        /// Sets whether a scroll view's CSS `direction` is RTL: starts scrolled to its right edge once content
+        /// overflows, and resets to the left edge if toggled back to LTR.
+        static func syncDirection(_ scroll: UIScrollView, rtl: Bool) {
+            if rtl {
+                ScrollRtl.of(scroll, make: true)?.tryInitialize()
+            } else if let state = ScrollRtl.of(scroll, make: false) {
+                let wasInitialized = state.initialized
+                state.release()
+                let minX = -scroll.adjustedContentInset.left
+                if wasInitialized && scroll.contentOffset.x > minX + 0.5 {
+                    scroll.contentOffset = CGPoint(x: minX, y: scroll.contentOffset.y)
+                }
+            }
+        }
+
+        /// Re-checks RTL initial offset after the scroll view's bounds change.
+        static func resized(_ scroll: UIScrollView) {
+            ScrollRtl.of(scroll, make: false)?.tryInitialize()
+        }
+    }
+
+    /// Initializes an RTL `UIScrollView`'s horizontal `contentOffset` to its right edge once both its bounds and its
+    /// content view's `contentSize` are populated, and keeps it anchored to the right edge as content grows while the
+    /// user has not scrolled away from the start edge (zero overhead on LTR scroll views).
+    @MainActor
+    final class ScrollRtl {
+        private weak var scroll: UIScrollView?
+        private var observation: NSKeyValueObservation?
+        private var lastMaxX: CGFloat?
+        private(set) var initialized = false
+        nonisolated(unsafe) private static var key: UInt8 = 0
+
+        static func of(_ scroll: UIScrollView, make: Bool) -> ScrollRtl? {
+            if let existing = objc_getAssociatedObject(scroll, &key) as? ScrollRtl { return existing }
+            guard make else { return nil }
+            let created = ScrollRtl(scroll)
+            objc_setAssociatedObject(scroll, &key, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return created
+        }
+
+        private init(_ scroll: UIScrollView) {
+            self.scroll = scroll
+            observation = scroll.observe(\.contentSize) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.tryInitialize() }
+            }
+        }
+
+        func tryInitialize() {
+            guard let scroll, scroll.bounds.width > 0 else { return }
+            let inset = scroll.adjustedContentInset
+            let minX = -inset.left
+            let maxX = max(minX, scroll.contentSize.width + inset.right - scroll.bounds.width)
+            guard maxX > minX + 0.5 else {
+                if initialized { lastMaxX = minX }
+                return
+            }
+            if !initialized {
+                initialized = true
+                lastMaxX = maxX
+                if abs(scroll.contentOffset.x - maxX) > 0.5 {
+                    scroll.contentOffset = CGPoint(x: maxX, y: scroll.contentOffset.y)
+                }
+            } else if let prev = lastMaxX {
+                let atStartEdge = abs(scroll.contentOffset.x - prev) <= 1.0
+                lastMaxX = maxX
+                if atStartEdge && abs(maxX - prev) > 0.5 {
+                    scroll.contentOffset = CGPoint(x: maxX, y: scroll.contentOffset.y)
+                }
+            }
+        }
+
+        func release() {
+            observation = nil
+            if let scroll { objc_setAssociatedObject(scroll, &Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
+        }
     }
 
     /// Keeps the painter's layers of one scroll view at its visible box (see the head of this file).

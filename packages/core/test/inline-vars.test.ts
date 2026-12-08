@@ -319,10 +319,14 @@ describe('inline CSS custom properties on all components', () => {
     expect(documentElement.style.getPropertyValue('--accent')).toBe('#0a84ff')
     expect(documentElement.style.getPropertyValue('--Accent')).toBe('#ff0000')
     expect(documentElement.style.getPropertyValue('--scale')).toBe('1.5')
+    // `document.ts` caches `engine.documentRoot()` on first use in the process, so an earlier
+    // test file (`attributes.test.ts`, `dir.test.ts`) may have initialized it with `0`.
+    const docRoot = customPropCalls[0]?.[0]
+    expect(docRoot === ROOT_PTR || docRoot === 0).toBe(true)
     expect(customPropCalls).toEqual([
-      [ROOT_PTR, '--accent', '#0a84ff'],
-      [ROOT_PTR, '--Accent', '#ff0000'],
-      [ROOT_PTR, '--scale', '1.5'],
+      [docRoot, '--accent', '#0a84ff'],
+      [docRoot, '--Accent', '#ff0000'],
+      [docRoot, '--scale', '1.5'],
     ])
 
     // Setting same value is a no-op.
@@ -333,13 +337,13 @@ describe('inline CSS custom properties on all components', () => {
     // Removing returns previous value and sends undefined.
     expect(documentElement.style.removeProperty('--accent')).toBe('#0a84ff')
     expect(documentElement.style.getPropertyValue('--accent')).toBe('')
-    expect(customPropCalls).toEqual([[ROOT_PTR, '--accent', undefined]])
+    expect(customPropCalls).toEqual([[docRoot, '--accent', undefined]])
 
     // Setting null or '' removes.
     customPropCalls = []
     documentElement.style.setProperty('--scale', null)
     expect(documentElement.style.getPropertyValue('--scale')).toBe('')
-    expect(customPropCalls).toEqual([[ROOT_PTR, '--scale', undefined]])
+    expect(customPropCalls).toEqual([[docRoot, '--scale', undefined]])
 
     // Clean up remaining test state on module singleton.
     documentElement.style.removeProperty('--Accent')

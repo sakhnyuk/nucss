@@ -251,6 +251,8 @@ fn align_items(v: schema::AlignItems) -> Option<ts::AlignItems> {
         schema::AlignItems::Baseline => ts::AlignItems::BASELINE,
         schema::AlignItems::Stretch => ts::AlignItems::STRETCH,
         schema::AlignItems::Normal => ts::AlignItems::NORMAL,
+        schema::AlignItems::SelfStart => ts::AlignItems::SELF_START,
+        schema::AlignItems::SelfEnd => ts::AlignItems::SELF_END,
         _ => return None,
     })
 }
@@ -268,6 +270,8 @@ fn align_self(v: schema::AlignSelf) -> Option<Option<ts::AlignSelf>> {
         schema::AlignSelf::Baseline => I::Baseline,
         schema::AlignSelf::Stretch => I::Stretch,
         schema::AlignSelf::Normal => I::Normal,
+        schema::AlignSelf::SelfStart => I::SelfStart,
+        schema::AlignSelf::SelfEnd => I::SelfEnd,
         _ => return None,
     };
     align_items(same).map(Some)
@@ -754,6 +758,13 @@ fn apply_one(
         // A query container's type and names: the engine reads them (size containment, `cq*`);
         // the Taffy style doesn't take them.
         Decl::ContainerType(_) | Decl::ContainerName(_) => {}
+        Decl::Direction(d) => {
+            s.direction = match d {
+                schema::Direction::Ltr => ts::Direction::Ltr,
+                schema::Direction::Rtl => ts::Direction::Rtl,
+                _ => return false,
+            };
+        }
         // A border takes space like a CSS border; its color and the rest are visual.
         Decl::BorderTopWidth(l) => {
             acc.border_widths[0] = true;

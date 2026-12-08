@@ -122,7 +122,6 @@ as uncompared, because Chrome has no such color.
 | `disabled:`, `enabled:`, `read-only:`, `read-write:` | Follow a `View` given `disabled` and a `TextInput` ([selectors](SELECTORS.md#form-states)) |
 | `aria-*:`, `inert:` | Match the props. `aria-*` doesn't reach accessibility, and an `inert` element still takes touches |
 | `hover:` | Never applies on a touch screen, as Tailwind writes it |
-| `rtl:` | Never applies: there is no `direction` |
 | `contrast-more:`, `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS. On Android, and for `contrast-less:`, never applies |
 | Preflight (`@import "tailwindcss"`) | Its universal rule applies to every view. Its cost on a device is not measured |
 | Tailwind versions | Only 4.3.5 is tested |
