@@ -413,3 +413,55 @@ fn rtl_flex_and_block_with_padding_and_overflow_scroll() {
     assert_eq!(frame_of(bc), [138.0, 8.0, 50.0, 20.0]);
     destroy_all(&[bc, rb, fc, rf, root]);
 }
+
+// ============================================================================
+// Stage 3a: Stack single-line FlexLines and pooled FlexItemsScratch
+// ============================================================================
+
+#[test]
+fn flex_scratch_pool_survives_deep_recursion_and_wide_containers() {
+    load_sheet(
+        "
+        .nest { display: flex; flex-direction: column; padding: 1px; }
+        .wide { display: flex; flex-direction: row; flex-wrap: wrap; gap: 2px; }
+        .leaf { width: 10px; height: 10px; flex-shrink: 0; }
+        ",
+    );
+    // Depth 40 > MAX_POOLED_FLEX_BUFFERS (24): exercises both pooled and overflow allocations.
+    let mut nodes = Vec::new();
+    let root = css_view("nest");
+    nodes.push(root);
+    let mut cur = root;
+    for _ in 0..40 {
+        let next = css_view("nest");
+        unsafe { NLAppendChild(cur, next) };
+        nodes.push(next);
+        cur = next;
+    }
+    let leaf = css_view("leaf");
+    unsafe { NLAppendChild(cur, leaf) };
+    nodes.push(leaf);
+
+    solve_and_apply(root, 300.0, f32::NAN);
+    // 41 containers * 2px vertical padding + 10px leaf = 92px
+    assert_eq!(frame_of(root)[3], 92.0);
+    assert_eq!(frame_of(leaf), [1.0, 1.0, 10.0, 10.0]);
+    nodes.reverse();
+    destroy_all(&nodes);
+
+    // Wide container (> MAX_POOLED_FLEX_CAPACITY = 64) with wrapping, followed by a normal flex row.
+    let wide = css_view("wide");
+    let mut children = Vec::with_capacity(120);
+    for _ in 0..120 {
+        let item = css_view("leaf");
+        unsafe { NLAppendChild(wide, item) };
+        children.push(item);
+    }
+    solve_and_apply(wide, 118.0, f32::NAN);
+    // 10 items per row: 10*10 + 9*2 = 118px -> 12 rows: 12*10 + 11*2 = 142px.
+    assert_eq!(frame_of(wide), [0.0, 0.0, 118.0, 142.0]);
+    assert_eq!(frame_of(children[0]), [0.0, 0.0, 10.0, 10.0]);
+    assert_eq!(frame_of(children[10]), [0.0, 12.0, 10.0, 10.0]);
+    destroy_all(&children);
+    destroy_all(&[wide]);
+}

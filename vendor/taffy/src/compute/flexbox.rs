@@ -171,6 +171,105 @@ struct FlexLine<'a> {
     offset_cross: f32,
 }
 
+/// Inline storage for the common single-line flex container, falling back to `Vec` only for
+/// multi-line (wrapping) or empty containers.
+enum FlexLines<'a> {
+    Single([FlexLine<'a>; 1]),
+    Multi(Vec<FlexLine<'a>>),
+}
+
+impl<'a> core::ops::Deref for FlexLines<'a> {
+    type Target = [FlexLine<'a>];
+
+    #[inline(always)]
+    fn deref(&self) -> &[FlexLine<'a>] {
+        match self {
+            Self::Single(line) => line,
+            Self::Multi(lines) => lines,
+        }
+    }
+}
+
+impl<'a> core::ops::DerefMut for FlexLines<'a> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [FlexLine<'a>] {
+        match self {
+            Self::Single(line) => line,
+            Self::Multi(lines) => lines,
+        }
+    }
+}
+
+/// Maximum number of `Vec<FlexItem>` scratch buffers kept per thread (caps recursion depth pooling).
+#[cfg(feature = "std")]
+const MAX_POOLED_FLEX_BUFFERS: usize = 24;
+/// Maximum capacity of a pooled `Vec<FlexItem>` buffer (prevents huge containers from being retained).
+#[cfg(feature = "std")]
+const MAX_POOLED_FLEX_CAPACITY: usize = 64;
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static FLEX_ITEMS_POOL: core::cell::RefCell<Vec<Vec<FlexItem>>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+/// RAII-guarded `Vec<FlexItem>` borrowed from the thread-local scratch pool and always cleared
+/// and returned on drop (including early returns).
+struct FlexItemsScratch(Vec<FlexItem>);
+
+impl FlexItemsScratch {
+    #[inline]
+    fn take() -> Self {
+        #[cfg(feature = "std")]
+        {
+            let buf = FLEX_ITEMS_POOL
+                .try_with(|pool| pool.try_borrow_mut().ok().and_then(|mut p| p.pop()))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            Self(buf)
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            Self(Vec::new())
+        }
+    }
+}
+
+impl core::ops::Deref for FlexItemsScratch {
+    type Target = [FlexItem];
+
+    #[inline(always)]
+    fn deref(&self) -> &[FlexItem] {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for FlexItemsScratch {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [FlexItem] {
+        &mut self.0
+    }
+}
+
+impl Drop for FlexItemsScratch {
+    #[inline]
+    fn drop(&mut self) {
+        self.0.clear();
+        #[cfg(feature = "std")]
+        if self.0.capacity() > 0 && self.0.capacity() <= MAX_POOLED_FLEX_CAPACITY {
+            let buf = core::mem::take(&mut self.0);
+            let _ = FLEX_ITEMS_POOL.try_with(|pool| {
+                if let Ok(mut p) = pool.try_borrow_mut() {
+                    if p.len() < MAX_POOLED_FLEX_BUFFERS {
+                        p.push(buf);
+                    }
+                }
+            });
+        }
+    }
+}
+
 /// Values that can be cached during the flexbox algorithm
 struct AlgoConstants {
     /// The direction of the current segment being laid out
@@ -501,7 +600,7 @@ fn compute_preliminary(
 
     // 6. Resolve the flexible lengths of all the flex items to find their used main size.
     debug_log!("resolve_flexible_lengths");
-    for line in &mut flex_lines {
+    for line in flex_lines.iter_mut() {
         resolve_flexible_lengths(line, &constants);
     }
 
@@ -509,7 +608,7 @@ fn compute_preliminary(
 
     // 7. Determine the hypothetical cross size of each item.
     debug_log!("determine_hypothetical_cross_size");
-    for line in &mut flex_lines {
+    for line in flex_lines.iter_mut() {
         determine_hypothetical_cross_size(tree, line, &constants, known_dimensions, available_space);
     }
 
@@ -933,7 +1032,7 @@ fn generate_anonymous_flex_items(
     tree: &impl LayoutFlexboxContainer,
     node: NodeId,
     constants: &AlgoConstants,
-) -> (Vec<FlexItem>, bool, bool) {
+) -> (FlexItemsScratch, bool, bool) {
     // Percentage sizes of items resolve against the container's inner size, but only if that size
     // is definite. A known size which is derived from the container's own content is treated as
     // indefinite here. (Only a height can be indefinite: a known width is always definite.)
@@ -945,9 +1044,9 @@ fn generate_anonymous_flex_items(
         percent_resolution_size.set_cross(constants.dir, None);
     }
 
-    // Allocate once, for the child count, when the first item is generated (some children may not generate one)
+    // Reuse a pooled scratch buffer (or reserve once for the child count when the first item is generated)
     let child_count = tree.child_count(node);
-    let mut flex_items = Vec::new();
+    let mut flex_items = FlexItemsScratch::take();
     let mut has_oof_children = false;
     let mut has_hidden_children = false;
 
@@ -1037,10 +1136,10 @@ fn generate_anonymous_flex_items(
 
             oof_candidates: OofCandidates::NONE,
         };
-        if flex_items.capacity() == 0 {
-            flex_items = new_vec_with_capacity(child_count);
+        if flex_items.0.is_empty() && flex_items.0.capacity() < child_count {
+            flex_items.0.reserve(child_count);
         }
-        flex_items.push(item);
+        flex_items.0.push(item);
     }
     (flex_items, has_oof_children, has_hidden_children)
 }
@@ -1462,15 +1561,13 @@ fn determine_flex_base_size(
 fn collect_flex_lines<'a>(
     constants: &AlgoConstants,
     available_space: Size<AvailableSpace>,
-    flex_items: &'a mut Vec<FlexItem>,
-) -> Vec<FlexLine<'a>> {
+    flex_items: &'a mut [FlexItem],
+) -> FlexLines<'a> {
     // Wrapping into multiple lines requires a definite main size. If the container's known main size
     // is derived from its own content (and is thus indefinite) then all items are collected into a
     // single flex line, matching how the container was sized under a min/max-content constraint.
     if !constants.is_wrap || !constants.known_main_size_is_definite {
-        let mut lines = new_vec_with_capacity(1);
-        lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
-        lines
+        FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }])
     } else {
         let main_axis_available_space = match constants.max_size.main(constants.dir) {
             Some(max_size) => AvailableSpace::Definite({
@@ -1496,32 +1593,31 @@ fn collect_flex_lines<'a>(
             // If we're sizing under a max-content constraint then the flex items will never wrap
             // (at least for now - future extensions to the CSS spec may add provisions for forced wrap points)
             AvailableSpace::MaxContent => {
-                let mut lines = new_vec_with_capacity(1);
-                lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
-                lines
+                FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }])
             }
             // If flex-wrap is Wrap and we're sizing under a min-content constraint, then we take every possible wrapping opportunity
             // and place each item in it's own line
             AvailableSpace::MinContent => {
+                if flex_items.len() == 1 {
+                    return FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }]);
+                }
                 let mut lines = new_vec_with_capacity(flex_items.len());
-                let mut items = &mut flex_items[..];
+                let mut items = flex_items;
                 while !items.is_empty() {
                     let (line_items, rest) = items.split_at_mut(1);
                     lines.push(FlexLine { items: line_items, cross_size: 0.0, offset_cross: 0.0 });
                     items = rest;
                 }
-                lines
+                FlexLines::Multi(lines)
             }
             AvailableSpace::Definite(main_axis_available_space) => {
-                let mut lines = new_vec_with_capacity(1);
-                let mut flex_items = &mut flex_items[..];
+                if flex_items.is_empty() {
+                    return FlexLines::Multi(Vec::new());
+                }
                 let main_axis_gap = constants.gap.main(constants.dir);
-
-                while !flex_items.is_empty() {
-                    // Find index of the first item in the next line
-                    // (or the last item if all remaining items are in the current line)
+                let find_line_end = |items: &[FlexItem]| -> usize {
                     let mut line_length = 0.0;
-                    let index = flex_items
+                    items
                         .iter()
                         .enumerate()
                         .find(|&(idx, child)| {
@@ -1532,13 +1628,25 @@ fn collect_flex_lines<'a>(
                             line_length > main_axis_available_space && idx != 0
                         })
                         .map(|(idx, _)| idx)
-                        .unwrap_or(flex_items.len());
+                        .unwrap_or(items.len())
+                };
 
-                    let (items, rest) = flex_items.split_at_mut(index);
-                    lines.push(FlexLine { items, cross_size: 0.0, offset_cross: 0.0 });
-                    flex_items = rest;
+                let first_index = find_line_end(flex_items);
+                if first_index == flex_items.len() {
+                    return FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }]);
                 }
-                lines
+
+                let mut lines = new_vec_with_capacity(2);
+                let (first_items, mut rest) = flex_items.split_at_mut(first_index);
+                lines.push(FlexLine { items: first_items, cross_size: 0.0, offset_cross: 0.0 });
+
+                while !rest.is_empty() {
+                    let index = find_line_end(rest);
+                    let (items, next_rest) = rest.split_at_mut(index);
+                    lines.push(FlexLine { items, cross_size: 0.0, offset_cross: 0.0 });
+                    rest = next_rest;
+                }
+                FlexLines::Multi(lines)
             }
         }
     }
@@ -1553,9 +1661,9 @@ fn collect_balanced_flex_lines<'a>(
     constants: &AlgoConstants,
     available_space: Size<AvailableSpace>,
     flex_items: &'a mut [FlexItem],
-) -> Vec<FlexLine<'a>> {
+) -> FlexLines<'a> {
     if flex_items.is_empty() {
-        return new_vec_with_capacity(0);
+        return FlexLines::Multi(new_vec_with_capacity(0));
     }
 
     // If the container's known main size is derived from its own content (and is thus indefinite)
@@ -1589,14 +1697,17 @@ fn collect_balanced_flex_lines<'a>(
     // opportunity and place each item in its own line, the same as greedy wrapping (the
     // min-content main size of a multi-line container is the size of its largest item)
     if main_axis_available_space == AvailableSpace::MinContent {
+        if flex_items.len() == 1 {
+            return FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }]);
+        }
         let mut lines = new_vec_with_capacity(flex_items.len());
-        let mut items = &mut flex_items[..];
+        let mut items = flex_items;
         while !items.is_empty() {
             let (line_items, rest) = items.split_at_mut(1);
             lines.push(FlexLine { items: line_items, cross_size: 0.0, offset_cross: 0.0 });
             items = rest;
         }
-        return lines;
+        return FlexLines::Multi(lines);
     }
 
     let line_break_size = main_axis_available_space.into_option().unwrap_or(f32::INFINITY);
@@ -1608,15 +1719,19 @@ fn collect_balanced_flex_lines<'a>(
         min_line_count,
     );
 
+    if item_counts.len() == 1 {
+        return FlexLines::Single([FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }]);
+    }
+
     let mut lines = new_vec_with_capacity(item_counts.len());
-    let mut items = &mut flex_items[..];
+    let mut items = flex_items;
     for count in item_counts {
         let (line_items, rest) = items.split_at_mut(count);
         lines.push(FlexLine { items: line_items, cross_size: 0.0, offset_cross: 0.0 });
         items = rest;
     }
     debug_assert!(items.is_empty());
-    lines
+    FlexLines::Multi(lines)
 }
 
 /// Compute whether each of an item's known dimensions should be treated as definite when performing
