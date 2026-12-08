@@ -176,6 +176,16 @@ namespace margelo::nitro::cssbench {
     return std::move(__result.value());
   }
 
+  swift::String HybridCssProbeSpecSwift::accessibility(const ::NitroUIRenderer::HybridViewSpec_cxx& view) {
+    auto __result = receiveSwiftResult<swift::String>([&](const void* __onResult) {
+      return _swiftPart.accessibility(view, __onResult);
+    });
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+    return std::move(__result.value());
+  }
+
   // Constructor
 
   ::NitroCssBench::HybridCssProbeSpec_cxx HybridCssProbeSpecSwift::constructor() {
@@ -206,6 +216,7 @@ namespace margelo::nitro::cssbench {
       clazz.registerHybridMethod("scrollTo", &HybridCssProbeSpecSwift::scrollTo);
       clazz.registerHybridMethod("scrollAnimated", &HybridCssProbeSpecSwift::scrollAnimated);
       clazz.registerHybridMethod("addColorAppearanceTrait", &HybridCssProbeSpecSwift::addColorAppearanceTrait);
+      clazz.registerHybridMethod("accessibility", &HybridCssProbeSpecSwift::accessibility);
       clazz.registerHybridConstructor(&HybridCssProbeSpecSwift::constructor);
     });
     return hybridClass;

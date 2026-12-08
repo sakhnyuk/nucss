@@ -794,15 +794,17 @@ pub(crate) fn attribute_key(name: &str) -> u64 {
     class_key(name) ^ 0x5bd1_e995_7f4a_7c15
 }
 
-/// The first of a compound's own attributes (`data-*`, `aria-*`: those a node keeps, not those a
-/// host reflects from other state), outside its lists.
+/// The first of a compound's own attributes (`data-*`, `aria-*`, `role`: those a node keeps, not
+/// those a host reflects from other state), outside its lists.
 fn own_attribute(c: &Compound) -> Option<&str> {
     own_attributes(c).next()
 }
 
 fn own_attributes(c: &Compound) -> impl Iterator<Item = &str> {
     c.pseudo.iter().filter_map(|p| match p.known() {
-        Some(Pseudo::Attr(a)) if a.name.starts_with("data-") || a.name.starts_with("aria-") => {
+        Some(Pseudo::Attr(a))
+            if a.name.starts_with("data-") || a.name.starts_with("aria-") || a.name == "role" =>
+        {
             Some(a.name.as_str())
         }
         _ => None,

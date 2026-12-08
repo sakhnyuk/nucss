@@ -7,6 +7,7 @@
 
 #include <NitroCss/private/NitroCssOnLoad.hpp>
 #include <NitroModules/HybridClassRegistry.hpp>
+#include <NitroCss/private/JHybridCssAccessibilitySpec.hpp>
 #include <NitroCss/private/JHybridCssFontsSpec.hpp>
 #include <NitroCss/private/JHybridCssImagesSpec.hpp>
 #include <NitroCss/private/JHybridCssRichTextSpec.hpp>
@@ -17,6 +18,7 @@
 
 namespace margelo::nitro::css {
   void registerAllNatives() {
+    margelo::nitro::css::JHybridCssAccessibilitySpec::CxxPart::registerNatives();
     margelo::nitro::css::JHybridCssFontsSpec::CxxPart::registerNatives();
     margelo::nitro::css::JHybridCssImagesSpec::CxxPart::registerNatives();
     margelo::nitro::css::JHybridCssRichTextSpec::CxxPart::registerNatives();
@@ -24,6 +26,7 @@ namespace margelo::nitro::css {
     margelo::nitro::css::JHybridCssViewSpec::CxxPart::registerNatives();
     margelo::nitro::css::JHybridStateTrackerSpec::CxxPart::registerNatives();
 
+    HybridClassRegistry::registerHybridClass("css.CssAccessibility", JHybridCssAccessibilitySpec::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssEngine", HybridCssEngineSpec::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssFonts", JHybridCssFontsSpec::Class::get());
     HybridClassRegistry::registerHybridClass("css.CssImages", JHybridCssImagesSpec::Class::get());

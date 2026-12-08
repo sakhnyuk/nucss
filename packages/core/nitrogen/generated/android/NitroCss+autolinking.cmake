@@ -20,6 +20,7 @@ target_sources(NitroCss PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JCssGradientPoint.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JCssLinearGradient.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JCssTextAlignment.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JHybridCssAccessibilitySpec.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JHybridCssFontsSpec.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JHybridCssImagesSpec.cpp"
   "${CMAKE_CURRENT_LIST_DIR}/../android/c++/JHybridCssRichTextSpec.cpp"

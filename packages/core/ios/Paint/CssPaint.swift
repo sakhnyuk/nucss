@@ -162,8 +162,6 @@ extension CssPaint {
         var stackRank: Int32?
         /// How the view takes presses (`-nuc-hit` bits: 1 not itself, 2 nor its subtree).
         private(set) var hit: Int32 = 0
-        /// A view not of nucss's own classes whose subtree is off: its own `isUserInteractionEnabled` before.
-        private var platformInteraction: Bool?
         /// `visibility: hidden` (or `collapse`): the view draws nothing of its own (Visibility.swift).
         private(set) var hidden = false
         private var concealment: Concealment?
@@ -531,6 +529,7 @@ extension CssPaint {
             if alphaChanged { applyAlpha(view) }
             if transformChanged { applyTransform(view) }
             box?.finish(view)
+            if visibilityChanged { Accessibility.setCssHidden(view, hidden) }
             if visibilityChanged || hidden { conceal(view) }
             if textChanged, let label = view as? UILabel, let t = text {
                 t.clipsInline = box?.clipsX ?? false
@@ -592,13 +591,7 @@ extension CssPaint {
                 target.cssHitMode = UInt8(truncatingIfNeeded: hit)
                 return
             }
-            if hit & Int32(CssHit.notSubtree) != 0 {
-                if platformInteraction == nil { platformInteraction = view.isUserInteractionEnabled }
-                view.isUserInteractionEnabled = false
-            } else if let own = platformInteraction {
-                view.isUserInteractionEnabled = own
-                platformInteraction = nil
-            }
+            InteractionLock.set(view, reason: .cssHit, blocked: hit & Int32(CssHit.notSubtree) != 0)
         }
 
         /// A hidden container draws nothing of its own, its children what they say; it shows its own again when

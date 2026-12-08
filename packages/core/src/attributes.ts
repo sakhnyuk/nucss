@@ -1,4 +1,5 @@
-import type { AriaAttributes } from 'react'
+import type { AriaAttributes, AriaRole } from 'react'
+import { A11yKey, a11yKey, type AccessibilitySink } from './accessibility'
 
 /** A `data-*` attribute, as React DOM takes it: a string, a number or a boolean (written `"true"` / `"false"`). */
 export type DataAttributes = {
@@ -6,13 +7,14 @@ export type DataAttributes = {
 }
 
 /**
- * The attributes CSS can read on every component, as on the web: `data-*`, `aria-*` (React's own types) and
- * `inert`. `aria-*` are attributes for selectors (`[aria-checked="true"]`, Tailwind's `aria-checked:`); they don't
- * reach the platform's accessibility yet.
+ * The attributes CSS can read on every component, as on the web: `data-*`, `aria-*` (React's own types),
+ * `role`, and `inert`. Supported `aria-*`, `role`, `disabled`, and `inert` also bridge to VoiceOver (iOS)
+ * and TalkBack (Android).
  */
 export type AttributeProps = DataAttributes &
   AriaAttributes & {
-    /** `[inert]` and Tailwind's `inert:` match it; the element still takes touches and focus (not applied yet). */
+    role?: AriaRole
+    /** `[inert]` and Tailwind's `inert:` match it; hides the subtree from screen readers and blocks touches and focus. */
     inert?: boolean
   }
 
@@ -39,9 +41,9 @@ export interface AttributeSink {
   setFlags(layoutNodePtr: number, flags: number): void
 }
 
-/** Whether a prop is an attribute CSS reads (`data-*`, `aria-*`). */
+/** Whether a prop is an attribute CSS reads (`role`, `data-*`, `aria-*`). */
 export function isAttribute(name: string): boolean {
-  return name.startsWith('data-') || name.startsWith('aria-')
+  return name === 'role' || name.startsWith('data-') || name.startsWith('aria-')
 }
 
 /**
@@ -89,7 +91,7 @@ export function disabledFlags(value: unknown): number {
  * of its own never reaches it, and a view without attributes runs nothing more. `children` is an own `undefined`:
  * the commonest prop without a setter doesn't reach the prototype either.
  */
-export function withAttributes<S extends object>(setters: S, sink: AttributeSink): S {
+export function withAttributes<S extends object>(setters: S, sink: AttributeSink, a11y?: AccessibilitySink): S {
   const made = new Map<string, Setter>()
   const fallback = new Proxy(
     {},
@@ -98,7 +100,15 @@ export function withAttributes<S extends object>(setters: S, sink: AttributeSink
         if (typeof key !== 'string' || !isAttribute(key)) return undefined
         let setter = made.get(key)
         if (setter === undefined) {
-          setter = (view, value) => sink.setAttribute(view.layoutNodePtr, key, attributeValue(value))
+          const code = a11y === undefined ? undefined : a11yKey(key)
+          setter =
+            code === undefined
+              ? (view, value) => sink.setAttribute(view.layoutNodePtr, key, attributeValue(value))
+              : (view, value) => {
+                  const text = attributeValue(value)
+                  sink.setAttribute(view.layoutNodePtr, key, text)
+                  a11y!.set(view, code, text)
+                }
           made.set(key, setter)
         }
         return setter
@@ -108,7 +118,14 @@ export function withAttributes<S extends object>(setters: S, sink: AttributeSink
   const own: PropertyDescriptorMap = {
     children: { value: undefined, enumerable: false },
     inert: {
-      value: ((view, value) => setViewFlags(sink, view, Flag.Inert, value === true)) satisfies Setter,
+      value: ((view, value) => {
+        const before = viewFlags(view)
+        const on = value === true
+        setViewFlags(sink, view, Flag.Inert, on)
+        if (a11y !== undefined && ((before & Flag.Inert) !== 0) !== on) {
+          a11y.set(view, A11yKey.Inert, on ? 'true' : undefined)
+        }
+      }) satisfies Setter,
       enumerable: true,
     },
     ...Object.getOwnPropertyDescriptors(setters),
@@ -123,7 +140,11 @@ export function withAttributes<S extends object>(setters: S, sink: AttributeSink
  * again, even if the author changed it meanwhile. A disabled `<button>` takes no clicks of its own; its children keep
  * theirs (Chrome 158).
  */
-export function controlSetters<V extends View, G>(sink: AttributeSink, attach: (view: V, value: G[] | undefined) => void) {
+export function controlSetters<V extends View, G>(
+  sink: AttributeSink,
+  attach: (view: V, value: G[] | undefined) => void,
+  a11y?: AccessibilitySink,
+) {
   const author = new WeakMap<object, G[] | undefined>()
   const apply = (view: V) => {
     if (!author.has(view)) return
@@ -135,8 +156,13 @@ export function controlSetters<V extends View, G>(sink: AttributeSink, attach: (
       apply(view)
     },
     disabled(view: V, value: boolean | undefined) {
+      const before = viewFlags(view)
       replaceViewFlags(sink, view, Flag.Control | Flag.Disabled, disabledFlags(value))
       apply(view)
+      const on = value === true
+      if (a11y !== undefined && ((before & Flag.Disabled) !== 0) !== on) {
+        a11y.set(view, A11yKey.Disabled, on ? 'true' : undefined)
+      }
     },
   }
 }

@@ -1,5 +1,6 @@
 import { Component, createContext, createElement, Fragment, isValidElement, type ReactNode } from 'react'
 import { processColor, registerView, viewPropsSetters, type ColorValue } from 'nitro-ui-renderer'
+import { hasLive, notifyLiveTextChanged } from './accessibility'
 import { withAttributes } from './attributes'
 import { CssRichText } from './CssRichText.nitro'
 import { CssTextRun } from './CssTextRun.nitro'
@@ -248,6 +249,7 @@ export const TextRunHost = registerView(
 export const richTextSetters = {
   content(view: CssRichText, value: string[] | undefined) {
     view.content = value ?? []
+    if (hasLive) notifyLiveTextChanged(view)
   },
   color(view: CssRichText, value: ColorValue | undefined) {
     view.color = value === undefined ? 0x000000ff : processColor(value)

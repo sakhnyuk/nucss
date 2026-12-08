@@ -474,3 +474,58 @@ fn has_next_sibling_state_reaches_the_anchor() {
     solve(&e);
     assert_eq!(unsafe { NLGetFrame(b) }.height, 2.0);
 }
+
+#[test]
+fn role_attribute_matches_invalidates_descendants_and_clears() {
+    load(
+        "View { width: 5px; height: 10px; }\n\
+         [role=\"button\"] { width: 40px; }\n\
+         [role=\"tab\"] { width: 10px; }\n\
+         [role=\"tablist\"] [role=\"tab\"] { width: 25px; }",
+    );
+    let root = NLCreate(1.0);
+    let list = NLCreate(1.0);
+    let tab = NLCreate(1.0);
+    let btn = NLCreate(1.0);
+    for n in [list, tab, btn] {
+        unsafe { nuc_node_set_element(n, VIEW) };
+    }
+    unsafe {
+        NLAppendChild(root, list);
+        NLAppendChild(list, tab);
+        NLAppendChild(root, btn);
+    }
+    let e = E {
+        node: root,
+        children: Vec::new(),
+    };
+    let set_role = |n: *mut Node, v: Option<&str>| unsafe {
+        let name = b"role";
+        match v {
+            Some(s) => nuc_node_set_attribute(n, name.as_ptr().cast(), name.len(), s.as_ptr().cast(), s.len()),
+            None => nuc_node_set_attribute(n, name.as_ptr().cast(), name.len(), std::ptr::null(), 0),
+        }
+    };
+
+    solve(&e);
+    assert_eq!(unsafe { NLGetFrame(btn) }.width, 5.0);
+    assert_eq!(unsafe { NLGetFrame(tab) }.width, 5.0);
+
+    set_role(btn, Some("button"));
+    set_role(tab, Some("tab"));
+    solve(&e);
+    assert_eq!(unsafe { NLGetFrame(btn) }.width, 40.0);
+    assert_eq!(unsafe { NLGetFrame(tab) }.width, 10.0);
+
+    // Setting role on ancestor invalidates descendant `[role="tablist"] [role="tab"]`.
+    set_role(list, Some("tablist"));
+    solve(&e);
+    assert_eq!(unsafe { NLGetFrame(tab) }.width, 25.0);
+
+    // Clearing role reverts styles on both self and descendant.
+    set_role(list, None);
+    set_role(btn, None);
+    solve(&e);
+    assert_eq!(unsafe { NLGetFrame(tab) }.width, 10.0);
+    assert_eq!(unsafe { NLGetFrame(btn) }.width, 5.0);
+}

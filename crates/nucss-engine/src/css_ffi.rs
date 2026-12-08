@@ -394,9 +394,10 @@ pub unsafe extern "C" fn nuc_node_set_flags(n: *mut Node, flags: u8) {
     unsafe { css::flags_changed(n, old) };
 }
 
-/// Sets one of a node's attributes: `name` (`name_len` bytes of UTF-8, a `data-*` or `aria-*` name;
-/// ASCII case doesn't matter) to `value` (`value_len` bytes of UTF-8); a NULL `value` removes it.
-/// Other names are ignored: the other attributes CSS can read are the node's flags and classes.
+/// Sets one of a node's attributes: `name` (`name_len` bytes of UTF-8, a `data-*`, `aria-*`, or
+/// `role` name; ASCII case doesn't matter) to `value` (`value_len` bytes of UTF-8); a NULL `value`
+/// removes it. Other names are ignored: the other attributes CSS can read are the node's flags and
+/// classes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nuc_node_set_attribute(
     n: *mut Node,
@@ -411,7 +412,7 @@ pub unsafe extern "C" fn nuc_node_set_attribute(
     // SAFETY: the caller gives `name_len` readable bytes, and `value_len` when `value` isn't NULL.
     let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name.cast::<u8>(), name_len) })
         .to_ascii_lowercase();
-    if !(name.starts_with("data-") || name.starts_with("aria-")) {
+    if !(name.starts_with("data-") || name.starts_with("aria-") || name == "role") {
         return;
     }
     let value = (!value.is_null()).then(|| {

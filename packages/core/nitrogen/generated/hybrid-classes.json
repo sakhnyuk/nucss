@@ -1,6 +1,20 @@
 {
   "version": 2,
   "classes": {
+    "CssAccessibility": {
+      "android": {
+        "implementation": {
+          "className": "HybridCssAccessibility"
+        },
+        "language": "kotlin"
+      },
+      "apple": {
+        "implementation": {
+          "className": "HybridCssAccessibility"
+        },
+        "language": "swift"
+      }
+    },
     "CssEngine": {
       "android": {
         "implementation": {

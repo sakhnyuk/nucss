@@ -1,3 +1,4 @@
+import { accessibility } from './accessibility'
 import { withAttributes, type AttributeProps } from './attributes'
 import { registerView, viewPropsSetters, type ScrollViewProps as NitroScrollViewProps, type SharedViewProps } from 'nitro-ui-renderer'
 import { ScrollView as ScrollViewHybrid, ScrollViewContent as ScrollViewContentHybrid } from 'nitro-ui-renderer/hybrids'
@@ -57,7 +58,7 @@ const CssScrollView = registerView(
     onScroll(view, handler) {
       view.setOnScroll(handler)
     },
-  }, engine),
+  }, engine, accessibility),
 )
 
 /** The scroll view's content view: CSS has no such box, the engine hides it (`NUCElementScrollContent`). */
