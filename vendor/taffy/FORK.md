@@ -45,6 +45,15 @@ Known upstream gaps not yet fixed:
   40 in Taffy.
 - Size keywords in `min-*` / `max-*` (upstream #1215, #1237).
 
+## Performance changes over upstream `v0.16.1`
+
+- Compact single-threaded `Cache` (`src/tree/cache.rs`, 128 B with `content_size`): stores the `PerformLayout` entry (including collapsible block margins) inline with rare OOF candidates and last baseline in a lazy `FinalExtras` box, and 2 `ComputeSize` entries inline (spilling slots `2..9` and the `Cell<u16>` clock-eviction bitmask into a lazy `OverflowMeasures` box), with O(1) `clear()`, no atomics, `FINAL_HAS_OVERFLOW` gating, and semantic indefinite-height hits (`FINAL_DEP_INDEFINITE_HEIGHT`, `FINAL_KNOWN_HEIGHT_WAS_NONE`, `get_with_options`/`store_with_options`, and dual-store into `measure_entries`).
+- Compact `LayoutStyle` and `StyleFlags` (`src/style/{flags,layout_style}.rs`, 160 B vs 552 B `Style`): precomputes `StyleFlags(u32)` and `f32` `padding`/`border`/`margin`/`gap`, packs `margin: auto` into 4 flag bits, boxes Grid/rare fields into `Option<Box<RareStyle>>`, and exposes `CoreStyle::resolved_*`, `FlexboxContainerStyle::resolved_gap`, and atomic `LayoutStyle::apply_prop`.
+- Specialized single-line LTR flexbox fast paths (`src/compute/flexbox_fast.rs`): stack-buffered compact row (`<= 16` items) and streaming/inline-buffered column for `SIMPLE_FLEX_CONTAINER` / `SIMPLE_FLEX_ITEM` nodes with bit-identical f32 arithmetic.
+- Speculative indefinite-height `PerformLayout` (`LayoutFlexboxContainer::{allow_speculative_layout, can_speculate_child}`, `LayoutPartialTree::child_is_measure_leaf`, `LayoutOutput::depended_on_indefinite_height`): lets flex containers run a single `PerformLayout` pass on eligible children in Step E (columns) and hypothetical cross sizing (rows) and reuse it via a semantic cache hit in the final layout pass, with conservative propagation across `flexbox`, `flexbox_fast`, `block`, `leaf`, `grid`, and `oof`.
+- Conditional scrollable overflow (`LayoutPartialTree::needs_scrollable_overflow`, `compute_leaf_layout_with_overflow`, and gating across `flexbox.rs`, `flexbox_fast.rs`, `block.rs`, `grid/{mod,alignment}.rs`, `oof.rs`, `leaf.rs`): skips `scrollable_overflow_rect` computation and redundant `PerformLayout` leaf `measure_function` calls on known-size leaves when no ancestor scroll container needs overflow.
+- Single-line inline `FlexLines`, thread-local `FlexItemsScratch` buffer pooling, packed `FlexItemFlags`, deferred automatic minimum main size (`LAZY_MIN_MAIN`), and horizontal-mode block-axis Step E reuse (`src/compute/flexbox.rs`, `src/compute/block.rs`).
+
 ## Verification
 
 Changes to `vendor/taffy/src/` are verified with:

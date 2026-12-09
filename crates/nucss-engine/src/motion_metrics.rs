@@ -187,7 +187,7 @@ pub(crate) fn changed(
     entering: bool,
     target: Option<&Rc<Metrics>>,
 ) {
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return;
     };
     if target.is_none() && state.metric_last.is_none() && state.metrics.is_empty() {
@@ -291,7 +291,7 @@ fn refresh(
 /// A frame at `now` for a node on the list of nodes in motion: whether its metrics in flight
 /// changed, so that its cascade must run again.
 pub(crate) fn step(motion: &mut Motion, css: &mut node::CssNode, n: *mut Node, now: f64) -> bool {
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return false;
     };
     if state.metric_last.is_none() && state.metrics.is_empty() {

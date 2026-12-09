@@ -10,7 +10,7 @@ use crate::tree::{LayoutInput, LayoutOutput, SizingMode};
 use crate::util::MaybeMath;
 use crate::util::debug::debug_log;
 use crate::util::sys::f32_max;
-use crate::util::{MaybeResolve, ResolveOrZero};
+use crate::util::MaybeResolve;
 use crate::{BoxSizing, CoreStyle};
 use core::unreachable;
 
@@ -27,12 +27,27 @@ pub fn compute_leaf_layout<MeasureFunction>(
 where
     MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
 {
+    compute_leaf_layout_with_overflow(inputs, style, resolve_calc_value, measure_function, true)
+}
+
+/// Compute the size of a leaf node, optionally skipping `scrollable_overflow_rect` computation
+/// when `needs_overflow` is `false`.
+pub fn compute_leaf_layout_with_overflow<MeasureFunction>(
+    inputs: LayoutInput,
+    style: &impl CoreStyle,
+    resolve_calc_value: impl Fn(CalcHandle, f32) -> f32,
+    measure_function: MeasureFunction,
+    #[cfg_attr(not(feature = "content_size"), allow(unused_variables))] needs_overflow: bool,
+) -> LayoutOutput
+where
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
+{
     let LayoutInput { known_dimensions, parent_size, available_space, sizing_mode, run_mode, .. } = inputs;
 
     // Note: both horizontal and vertical percentage padding/borders are resolved against the container's inline size (i.e. width).
     // This is not a bug, but is how CSS is specified (see: https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
-    let padding = style.padding().resolve_or_zero(parent_size.width, &resolve_calc_value);
-    let border = style.border().resolve_or_zero(parent_size.width, &resolve_calc_value);
+    let padding = style.resolved_padding(parent_size.width, &resolve_calc_value);
+    let border = style.resolved_border(parent_size.width, &resolve_calc_value);
     let padding_border = padding + border;
     let pb_sum = padding_border.sum_axes();
     let box_sizing_adjustment = if style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
@@ -92,12 +107,18 @@ where
     debug_log!("min_size ", dbg:node_min_size);
     debug_log!("max_size ", dbg:node_max_size);
 
-    // Return early if both width and height are known
-    if run_mode == RunMode::ComputeSize && has_styles_preventing_being_collapsed_through {
+    // Return early if both width and height are known and neither scrollable overflow
+    // nor block margin-collapse-through depends on `measure_function`.
+    if (run_mode == RunMode::ComputeSize || !needs_overflow) && has_styles_preventing_being_collapsed_through {
         if let Size { width: Some(width), height: Some(height) } = node_size {
             let size = Size { width, height }
                 .maybe_clamp(node_min_size, node_max_size)
                 .maybe_max(padding_border.sum_axes().map(Some));
+            let depended_on_indefinite_height = run_mode == RunMode::PerformLayout
+                && known_dimensions.height.is_none()
+                && sizing_mode == SizingMode::InherentSize
+                && (!style.style_flags().contains(crate::style::StyleFlags::NO_PERCENT_HEIGHT)
+                    || aspect_ratio.is_some());
             return LayoutOutput {
                 size,
                 #[cfg(feature = "content_size")]
@@ -106,6 +127,7 @@ where
                 top_margin: CollapsibleMarginSet::ZERO,
                 bottom_margin: CollapsibleMarginSet::ZERO,
                 margins_can_collapse_through: false,
+                depended_on_indefinite_height,
                 oof_candidates: crate::tree::OofCandidates::NONE,
                 oof_positioning_area: None,
             };
@@ -167,7 +189,7 @@ where
     // containers do not extend their overflow region by their own padding.
     // On `ComputeSize`, `scrollable_overflow_rect` is unused (see the early return above).
     #[cfg(feature = "content_size")]
-    let scrollable_overflow_rect = if run_mode == RunMode::PerformLayout {
+    let scrollable_overflow_rect = if run_mode == RunMode::PerformLayout && needs_overflow {
         let is_scroll_container = style.overflow().x.is_scroll_container() || style.overflow().y.is_scroll_container();
         let is_rtl = style.direction().is_rtl();
         let start_padding = if is_rtl { padding.right } else { padding.left };
@@ -190,6 +212,15 @@ where
         crate::tree::ScrollableOverflow::ZERO
     };
 
+    let depended_on_indefinite_height = run_mode == RunMode::PerformLayout
+        && known_dimensions.height.is_none()
+        && (measured_size != Size::ZERO
+            || (sizing_mode == SizingMode::InherentSize
+                && (!style.style_flags().contains(crate::style::StyleFlags::NO_PERCENT_HEIGHT)
+                    || aspect_ratio.is_some()
+                    || node_min_size.height.is_some()
+                    || node_max_size.height.is_some())));
+
     LayoutOutput {
         size,
         #[cfg(feature = "content_size")]
@@ -200,7 +231,107 @@ where
         margins_can_collapse_through: !has_styles_preventing_being_collapsed_through
             && size.height == 0.0
             && measured_size.height == 0.0,
+        depended_on_indefinite_height,
         oof_candidates: crate::tree::OofCandidates::NONE,
         oof_positioning_area: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AvailableSpace;
+    use crate::geometry::Line;
+    use crate::style::{Dimension, Display, Style};
+    use crate::tree::{RequestedAxis, SizingMode};
+
+    fn base_input(run_mode: RunMode, known_dimensions: Size<Option<f32>>) -> LayoutInput {
+        LayoutInput {
+            run_mode,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions,
+            known_dimensions_are_definite: Size { width: true, height: true },
+            parent_size: Size { width: Some(300.0), height: Some(300.0) },
+            available_space: Size { width: AvailableSpace::Definite(300.0), height: AvailableSpace::Definite(300.0) },
+            vertical_margins_are_collapsible: Line::FALSE,
+        }
+    }
+
+    #[test]
+    fn perform_layout_skips_measure_when_not_needing_overflow_and_size_known() {
+        let style: Style = Style { display: Display::Flex, ..Style::DEFAULT };
+        let out = compute_leaf_layout_with_overflow(
+            base_input(RunMode::PerformLayout, Size { width: Some(120.0), height: Some(40.0) }),
+            &style,
+            |_, _| 0.0,
+            |_, _| panic!("measure_function must not be called when !needs_overflow and size is known"),
+            false,
+        );
+        assert_eq!(out.size, Size { width: 120.0, height: 40.0 });
+        assert!(!out.margins_can_collapse_through);
+    }
+
+    #[cfg(feature = "content_size")]
+    #[test]
+    fn perform_layout_calls_measure_when_needing_overflow_even_with_known_size() {
+        let style: Style = Style { display: Display::Flex, ..Style::DEFAULT };
+        let mut called = 0usize;
+        let out = compute_leaf_layout_with_overflow(
+            base_input(RunMode::PerformLayout, Size { width: Some(120.0), height: Some(40.0) }),
+            &style,
+            |_, _| 0.0,
+            |_, _| {
+                called += 1;
+                Size { width: 250.0, height: 60.0 }
+            },
+            true,
+        );
+        assert_eq!(called, 1);
+        assert_eq!(out.size, Size { width: 120.0, height: 40.0 });
+        assert_eq!(out.scrollable_overflow_rect.rect().right, 250.0);
+        assert_eq!(out.scrollable_overflow_rect.rect().bottom, 60.0);
+    }
+
+    #[test]
+    fn zero_height_block_still_calls_measure_for_margin_collapse_through() {
+        let style: Style = Style {
+            display: Display::Block,
+            size: Size { width: Dimension::length(100.0), height: Dimension::length(0.0) },
+            ..Style::DEFAULT
+        };
+        let mut called = 0usize;
+        let out = compute_leaf_layout_with_overflow(
+            base_input(RunMode::PerformLayout, Size { width: Some(100.0), height: Some(0.0) }),
+            &style,
+            |_, _| 0.0,
+            |_, _| {
+                called += 1;
+                Size { width: 100.0, height: 20.0 }
+            },
+            false,
+        );
+        assert_eq!(called, 1);
+        assert_eq!(out.size, Size { width: 100.0, height: 0.0 });
+        // Non-zero measured content prevents margin collapse-through (CSS2 §8.3.1).
+        assert!(!out.margins_can_collapse_through);
+    }
+
+    #[test]
+    fn partial_known_dimensions_still_calls_measure_when_not_needing_overflow() {
+        let style: Style = Style { display: Display::Flex, ..Style::DEFAULT };
+        let mut called = 0usize;
+        let out = compute_leaf_layout_with_overflow(
+            base_input(RunMode::PerformLayout, Size { width: Some(100.0), height: None }),
+            &style,
+            |_, _| 0.0,
+            |_, _| {
+                called += 1;
+                Size { width: 100.0, height: 35.0 }
+            },
+            false,
+        );
+        assert_eq!(called, 1);
+        assert_eq!(out.size, Size { width: 100.0, height: 35.0 });
     }
 }

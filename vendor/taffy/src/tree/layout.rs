@@ -592,6 +592,13 @@ pub struct LayoutOutput {
     /// Whether margins can be collapsed through this node. This is used for CSS block layout and can
     /// be set to `false` for other layout modes that don't support margin collapsing
     pub margins_can_collapse_through: bool,
+    /// Whether this `PerformLayout` result depended on `known_dimensions.height` being `None`
+    /// (or indefinite), `parent_size.height`, or `available_space.height`.
+    ///
+    /// When `false` on a `PerformLayout` run whose `known_dimensions.height` was `None`, a
+    /// subsequent `PerformLayout` with `known_dimensions.height == Some(self.size.height)` and
+    /// matching horizontal inputs is guaranteed to produce the bit-identical layout.
+    pub depended_on_indefinite_height: bool,
     /// Out-of-flow (absolute/fixed) descendants of this node for which this node is *not* the
     /// containing block. These bubble up the tree until they reach their containing block, which
     /// lays them out. Empty (allocation-free) when there are no such descendants (the common case).
@@ -621,6 +628,7 @@ impl LayoutOutput {
         top_margin: CollapsibleMarginSet::ZERO,
         bottom_margin: CollapsibleMarginSet::ZERO,
         margins_can_collapse_through: false,
+        depended_on_indefinite_height: false,
         oof_candidates: OofCandidates::NONE,
         oof_positioning_area: None,
     };
@@ -643,6 +651,7 @@ impl LayoutOutput {
             top_margin: CollapsibleMarginSet::ZERO,
             bottom_margin: CollapsibleMarginSet::ZERO,
             margins_can_collapse_through: false,
+            depended_on_indefinite_height: false,
             oof_candidates: OofCandidates::NONE,
             oof_positioning_area: None,
         }
@@ -666,6 +675,7 @@ impl LayoutOutput {
             top_margin: CollapsibleMarginSet::ZERO,
             bottom_margin: CollapsibleMarginSet::ZERO,
             margins_can_collapse_through: false,
+            depended_on_indefinite_height: true,
             oof_candidates: self.oof_candidates,
             oof_positioning_area: self
                 .oof_positioning_area

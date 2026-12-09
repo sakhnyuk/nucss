@@ -16,7 +16,7 @@ use crate::tree::{
     OofCandidate, OofCandidates, OofPositioningArea, RequestedAxis, RunMode, SizingMode,
 };
 use crate::util::sys::{Vec, f32_max};
-use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
+use crate::util::{MaybeMath, MaybeResolve};
 use crate::{AxisStaticEdge, BoxSizing, Direction};
 
 #[cfg(feature = "content_size")]
@@ -370,8 +370,11 @@ pub fn compute_oof_layout(tree: &mut impl LayoutContainingBlock, node_id: NodeId
     tree.clear_hoisted_children(node_id);
     tree.add_hoisted_children(node_id, &result.hoisted);
     output.oof_candidates = result.unclaimed;
+    if !output.oof_candidates.is_empty() {
+        output.depended_on_indefinite_height = true;
+    }
     #[cfg(feature = "content_size")]
-    {
+    if tree.needs_scrollable_overflow(node_id) {
         let reversed = output.scrollable_overflow_rect.is_reversed();
         let overflow = tree.get_core_container_style(node_id).overflow();
         output.scrollable_overflow_rect = finalize_scrollable_overflow(
@@ -452,13 +455,17 @@ fn compute_oof_layout_for_area_with_origin(
     );
 
     #[cfg(feature = "content_size")]
-    let scrollable_overflow_rect = finalize_scrollable_overflow(
-        scrollable_overflow_rect,
-        area.size,
-        reversed,
-        overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
-    )
-    .rect();
+    let scrollable_overflow_rect = if tree.needs_scrollable_overflow(geometry_owner) {
+        finalize_scrollable_overflow(
+            scrollable_overflow_rect,
+            area.size,
+            reversed,
+            overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
+        )
+        .rect()
+    } else {
+        Rect::ZERO
+    };
     OofLayoutResult { hoisted, unclaimed, scrollable_overflow_rect }
 }
 
@@ -533,8 +540,8 @@ pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
     let aspect_ratio = child_style.aspect_ratio();
     let margin =
         child_style.margin().map(|margin| margin.resolve_to_option(area_width, |val, basis| tree.calc(val, basis)));
-    let padding = child_style.padding().resolve_or_zero(Some(area_width), |val, basis| tree.calc(val, basis));
-    let border = child_style.border().resolve_or_zero(Some(area_width), |val, basis| tree.calc(val, basis));
+    let padding = child_style.resolved_padding(Some(area_width), |val, basis| tree.calc(val, basis));
+    let border = child_style.resolved_border(Some(area_width), |val, basis| tree.calc(val, basis));
     let padding_border_sum = (padding + border).sum_axes();
     let box_sizing_adjustment =
         if child_style.box_sizing() == BoxSizing::ContentBox { padding_border_sum } else { Size::ZERO };
@@ -803,10 +810,12 @@ pub(crate) fn perform_oof_layout(
     hoisted: &mut Vec<NodeId>,
     unclaimed: &mut OofCandidates,
 ) -> Rect<f32> {
+    #[cfg(feature = "content_size")]
+    let needs_overflow = tree.needs_scrollable_overflow(node_id);
     #[cfg_attr(not(feature = "content_size"), allow(unused_mut))]
     let mut absolute_overflow_rect = Rect::ZERO;
     #[cfg(feature = "content_size")]
-    if direction.is_rtl() {
+    if needs_overflow && direction.is_rtl() {
         absolute_overflow_rect = absolute_overflow_rect.union(Rect { right: area_size.width.max(0.0), ..Rect::ZERO });
     }
 
@@ -881,7 +890,7 @@ pub(crate) fn perform_oof_layout(
         }
 
         #[cfg(feature = "content_size")]
-        {
+        if needs_overflow {
             let relative_location = Point { x: location.x - area_offset.x, y: location.y - area_offset.y };
             absolute_overflow_rect = absolute_overflow_rect.union(compute_scrollable_overflow_contribution(
                 relative_location,

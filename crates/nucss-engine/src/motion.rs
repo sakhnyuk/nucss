@@ -199,12 +199,9 @@ pub(crate) struct NodeMotion {
     pub(crate) hidden: bool,
     /// The layout style its CSS says, while layout properties of it transition: it is laid out
     /// with a copy in flight (`motion_layout`).
-    pub(crate) layout_target: Option<Rc<taffy::Style>>,
-    /// Bitmask of the 27 `LAYOUT` properties written into the reusable in-flight `taffy::Style`
-    /// on the previous frame (`motion_layout`).
-    pub(crate) layout_written: u32,
+    pub(crate) layout_target: Option<Rc<taffy::LayoutStyle>>,
     /// Whether `CssNode::computed` is an in-flight copy derived directly from `layout_target`
-    /// (differs only in `layout_written` fields) and can be mutated in place on the next tick.
+    /// whose unique `Rc` allocation can be overwritten in place on the next tick.
     pub(crate) layout_reusable: bool,
     /// The `calc()`s of its style in flight, in the engine's table: values between a length
     /// and a percentage. Its own, beside those of its cascaded style (`CssNode::calcs`).
@@ -458,19 +455,19 @@ pub(crate) fn animator() -> Option<Animator> {
 pub(crate) unsafe fn set_events(n: *mut Node, mask: u8) {
     // SAFETY: the caller's contract.
     let css = &mut unsafe { node::at(n) }.css;
-    if mask == 0 && css.motion.is_none() {
+    if mask == 0 && !css.has_motion() {
         return;
     }
-    css.motion.get_or_insert_default().events = mask;
+    css.motion_or_insert_default().events = mask;
     settle(css);
 }
 
 /// A style change gave the node these motion declarations (`None`: none that can run).
 pub(crate) fn set_declared(css: &mut node::CssNode, declared: Option<&Rc<Declared>>) {
-    match (declared, css.motion.as_mut()) {
+    match (declared, css.motion_mut()) {
         // The same declarations as before (a shared cascaded style): nothing to replace.
         (Some(d), Some(m)) if m.declared.as_ref().is_some_and(|old| Rc::ptr_eq(old, d)) => {}
-        (Some(d), _) => css.motion.get_or_insert_default().declared = Some(Rc::clone(d)),
+        (Some(d), _) => css.motion_or_insert_default().declared = Some(Rc::clone(d)),
         (None, Some(m)) => {
             m.declared = None;
             settle(css);
@@ -481,8 +478,8 @@ pub(crate) fn set_declared(css: &mut node::CssNode, declared: Option<&Rc<Declare
 
 /// Drops a node's motion state when nothing is left in it.
 pub(crate) fn settle(css: &mut node::CssNode) {
-    if css.motion.as_ref().is_some_and(|m| m.is_empty()) {
-        css.motion = None;
+    if css.motion().is_some_and(|m| m.is_empty()) {
+        css.clear_motion();
     }
 }
 
@@ -507,14 +504,13 @@ pub(crate) fn style_changed(
     // No style of it changed and none transitions: nothing to decide, start or cancel.
     if changes.is_empty()
         && css
-            .motion
-            .as_ref()
+            .motion()
             .is_none_or(|m| m.transitions.running.is_empty())
     {
         return changes;
     }
     let now = motion.now();
-    let state = css.motion.get_or_insert_default();
+    let state = css.motion_or_insert_default();
     let declared = declared.map(|d| &**d);
     let mut out = PaintList::with_capacity(changes.len());
     let mut changed = Vec::with_capacity(changes.len());
@@ -613,7 +609,7 @@ unsafe fn remove_animating_at(motion: &mut Motion, n: *mut Node, idx: usize) {
     if let Some(&moved) = motion.animating.get(idx) {
         debug_assert_ne!(moved, n);
         // SAFETY: `moved` is a distinct live node on `motion.animating`.
-        if let Some(other) = unsafe { node::at(moved) }.css.motion.as_mut() {
+        if let Some(other) = unsafe { node::at(moved) }.css.motion_mut() {
             debug_assert_eq!(other.layout_listed, Some(motion.animating.len()));
             other.layout_listed = Some(idx);
         }
@@ -633,7 +629,7 @@ unsafe fn remove_holding_at(motion: &mut Motion, n: *mut Node, idx: usize) {
     if let Some(&moved) = motion.holding.get(idx) {
         debug_assert_ne!(moved, n);
         // SAFETY: `moved` is a distinct live node on `motion.holding`.
-        if let Some(other) = unsafe { node::at(moved) }.css.motion.as_mut() {
+        if let Some(other) = unsafe { node::at(moved) }.css.motion_mut() {
             debug_assert_eq!(other.listed, Some(motion.holding.len()));
             other.listed = Some(idx);
         }
@@ -664,7 +660,7 @@ pub(crate) fn list_frames(motion: &mut Motion, state: &mut NodeMotion, n: *mut N
 /// Keeps the list of nodes the engine must wake for in step with a node's state. A node is on
 /// the list exactly while its state holds its index (`listed`), and its state stays while it is.
 pub(crate) fn track_holding(motion: &mut Motion, css: &mut node::CssNode, n: *mut Node) {
-    let Some(m) = css.motion.as_mut() else {
+    let Some(m) = css.motion_mut() else {
         return;
     };
     let holds = m.holds();
@@ -698,7 +694,7 @@ pub(crate) fn entered(
     list: &[(StyleProp, StyleValue)],
 ) -> PaintList {
     let now = motion.now();
-    let state = css.motion.get_or_insert_default();
+    let state = css.motion_or_insert_default();
     let declared = declared.map(|d| &**d);
     let mut out = PaintList::new();
     for (prop, after) in css_paint::diff(start, list) {
@@ -736,14 +732,14 @@ pub(crate) fn display_held(
     motion: &mut Motion,
     css: &mut node::CssNode,
     n: *mut Node,
-    current: Option<&taffy::Style>,
-    target: Option<Rc<taffy::Style>>,
-) -> Option<Rc<taffy::Style>> {
+    current: Option<&taffy::LayoutStyle>,
+    target: Option<Rc<taffy::LayoutStyle>>,
+) -> Option<Rc<taffy::LayoutStyle>> {
     use taffy::Display;
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return target;
     };
-    let to_none = target.as_ref().is_some_and(|s| s.display == Display::None);
+    let to_none = target.as_ref().is_some_and(|s| s.display() == Display::None);
     // Rendered by its style, and not held: nothing to keep or to let go.
     if !to_none && state.display_hold.is_none() {
         return target;
@@ -756,7 +752,7 @@ pub(crate) fn display_held(
         // Its time is over.
         (true, Some(_)) => None,
         (true, None) => {
-            let shown = current.map(|s| s.display).filter(|d| *d != Display::None);
+            let shown = current.map(|s| s.display()).filter(|d| *d != Display::None);
             let item = state
                 .declared
                 .as_ref()
@@ -773,9 +769,9 @@ pub(crate) fn display_held(
     state.display_hold = held;
     let out = match (held, target) {
         (Some((_, display)), Some(style)) => {
-            let mut kept = (*style).clone();
+            let mut kept = style.to_style();
             kept.display = display;
-            Some(Rc::new(kept))
+            Some(Rc::new(taffy::LayoutStyle::from_style(kept)))
         }
         (_, target) => target,
     };
@@ -787,7 +783,7 @@ pub(crate) fn display_held(
 /// The node is rendered or not, by the style it is laid out with. One that stops being rendered
 /// loses its transitions (the host is told) and whatever was held for it.
 pub(crate) fn set_hidden(motion: &mut Motion, css: &mut node::CssNode, n: *mut Node, hidden: bool) {
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return;
     };
     if hidden == state.hidden {
@@ -826,7 +822,7 @@ pub(crate) fn set_hidden(motion: &mut Motion, css: &mut node::CssNode, n: *mut N
 pub(crate) unsafe fn deliver(n: *mut Node, owner: *mut c_void) -> bool {
     // SAFETY: the caller's contract.
     let css = &mut unsafe { node::at(n) }.css;
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return true;
     };
     if state.records.is_empty() && state.kept.is_empty() {
@@ -889,8 +885,7 @@ fn age(records: &mut [Record], waited: f32) {
 
 /// Whether a node has motion records waiting for delivery.
 pub(crate) fn has_records(css: &node::CssNode) -> bool {
-    css.motion
-        .as_ref()
+    css.motion()
         .is_some_and(|m| !m.records.is_empty() || !m.kept.is_empty())
 }
 
@@ -902,7 +897,7 @@ pub(crate) fn has_records(css: &node::CssNode) -> bool {
 /// `n` is live, on this thread.
 pub(crate) unsafe fn forget(motion: &mut Motion, calcs: &mut css_values::Calcs, n: *mut Node) {
     // SAFETY: the caller's contract.
-    let (listed, layout_listed) = if let Some(m) = unsafe { node::at(n) }.css.motion.as_mut() {
+    let (listed, layout_listed) = if let Some(m) = unsafe { node::at(n) }.css.motion_mut() {
         calcs.release(std::mem::take(&mut m.layout_calcs));
         (m.listed.take(), m.layout_listed.take())
     } else {
@@ -936,7 +931,7 @@ pub(crate) unsafe fn reschedule() {
             .holding
             .iter()
             // SAFETY: the caller's contract.
-            .filter_map(|n| unsafe { node::at(*n) }.css.motion.as_ref())
+            .filter_map(|n| unsafe { node::at(*n) }.css.motion())
             .flat_map(|m| {
                 m.held
                     .iter()
@@ -1043,7 +1038,7 @@ pub(crate) unsafe fn tick(now: f64) {
         let (ready, remove_at) = {
             // SAFETY: a node that holds values is live (a destroyed node is forgotten).
             let node = unsafe { node::at(n) };
-            let Some(state) = node.css.motion.as_mut() else {
+            let Some(state) = node.css.motion_mut() else {
                 continue;
             };
             let ready = if state.held.iter().any(|(_, _, at)| *at <= now) {
@@ -1112,16 +1107,17 @@ pub(crate) unsafe fn tick(now: f64) {
         {
             // SAFETY: as above.
             let node = unsafe { node::at(n) };
-            let text = node.measure.is_some();
-            for (prop, value, _) in ready {
-                if text && css_paint::affects_text_size(prop) {
-                    relayout = true;
-                    // SAFETY: as above.
-                    unsafe { node::mark_dirty(n) };
-                }
-                node.css.paint_pending.retain(|(p, _)| *p != prop);
-                node.css.paint_pending.push((prop, value));
+            let text = node.has_measure();
+            if text && ready.iter().any(|(prop, _, _)| css_paint::affects_text_size(*prop)) {
+                relayout = true;
+                // SAFETY: as above.
+                unsafe { node::mark_dirty(n) };
             }
+            crate::css::add_paint_pending(
+                n,
+                &mut node.css,
+                ready.into_iter().map(|(prop, value, _)| (prop, value)),
+            );
         }
         // SAFETY: the caller's contract.
         unsafe { crate::css::deliver(n) };
@@ -1553,7 +1549,7 @@ pub(crate) fn animations_changed(
     n: *mut Node,
     keyframes: Option<&Rc<Keyframes>>,
 ) -> bool {
-    let Some(state) = css.motion.as_mut() else {
+    let Some(state) = css.motion_mut() else {
         return false;
     };
     let declares = state
@@ -1646,7 +1642,8 @@ pub(crate) fn build_animations(
     css: &mut node::CssNode,
     paint: Option<&css_paint::Paint<'_>>,
 ) {
-    let Some(state) = css.motion.as_mut() else {
+    let paint_list = css.paint.as_deref();
+    let Some(state) = css.rare.as_deref_mut().and_then(|r| r.motion.as_deref_mut()) else {
         return;
     };
     let list = match &state.declared {
@@ -1757,8 +1754,8 @@ pub(crate) fn build_animations(
         // that a host plays `add` and `accumulate` as it plays `replace`.
         if item.composition != css_schema::motion::Composition::Replace {
             for track in &mut tracks {
-                let base = css
-                    .paint
+                let base = paint_list
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .find(|(p, _)| *p == track.style)
                     .map_or(&StyleValue::Null, |(_, v)| v);
@@ -1819,7 +1816,7 @@ pub(crate) fn build_animations(
 /// Whether the node's animations must be built at its frame delivery: after a style change
 /// that waits for the box, or — `resized` — because a key frame follows the box.
 pub(crate) fn animations_at_delivery(css: &node::CssNode, resized: bool) -> bool {
-    css.motion.as_ref().is_some_and(|m| {
+    css.motion().is_some_and(|m| {
         m.animations_due || (resized && m.keyframes.as_ref().is_some_and(|k| k.needs_box()))
     })
 }
@@ -1859,7 +1856,7 @@ mod tests {
             true,
         );
         assert!(out.is_empty());
-        assert_eq!(node.css.motion.as_ref().unwrap().held.len(), 1);
+        assert_eq!(node.css.motion().unwrap().held.len(), 1);
 
         // Same target 0 -> 1 reported again at t = 10.2 (`Decision::Kept`): held value must stay.
         motion.tick = Some(10.2);
@@ -1873,7 +1870,7 @@ mod tests {
             true,
         );
         assert!(out.is_empty());
-        let held = &node.css.motion.as_ref().unwrap().held;
+        let held = &node.css.motion().unwrap().held;
         assert_eq!(held.len(), 1, "Decision::Kept must preserve held value");
         assert_eq!(held[0].0, prop);
         assert_eq!(held[0].1, k1);
@@ -1891,7 +1888,7 @@ mod tests {
         );
         assert!(out.is_empty());
         assert!(
-            node.css.motion.as_ref().is_none_or(|m| m.held.is_empty()),
+            node.css.motion().is_none_or(|m| m.held.is_empty()),
             "Decision::Nothing must drop held value"
         );
         // Clean up `motion.holding` before dropping `node`.

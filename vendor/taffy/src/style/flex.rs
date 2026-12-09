@@ -1,6 +1,9 @@
 //! Style types for Flexbox layout
-use super::{AlignContent, AlignItems, AlignSelf, CoreStyle, Dimension, JustifyContent, LengthPercentage, Style};
+use super::{
+    AlignContent, AlignItems, AlignSelf, CalcHandle, CoreStyle, Dimension, JustifyContent, LengthPercentage, Style,
+};
 use crate::geometry::Size;
+use crate::util::ResolveOrZero;
 
 /// The set of styles required for a Flexbox container
 pub trait FlexboxContainerStyle: CoreStyle {
@@ -28,6 +31,12 @@ pub trait FlexboxContainerStyle: CoreStyle {
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         Style::<Self::CustomIdent>::DEFAULT.gap
+    }
+
+    /// Resolve `gap` against `inner_size`, using pre-resolved pixel values when available.
+    #[inline(always)]
+    fn resolved_gap(&self, inner_size: Size<Option<f32>>, calc: impl Fn(CalcHandle, f32) -> f32) -> Size<f32> {
+        self.gap().resolve_or_zero(inner_size, calc)
     }
 
     // Alignment properties

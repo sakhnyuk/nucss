@@ -317,7 +317,7 @@ pub struct Facts {
 /// A node's Taffy layout style together with the declaration facts computed in the same pass.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LayoutFacts {
-    pub style: ts::Style,
+    pub style: ts::LayoutStyle,
     pub order: i32,
     pub z_index: Option<i32>,
     pub contents: bool,
@@ -329,7 +329,7 @@ pub struct LayoutFacts {
 
 impl LayoutFacts {
     /// Splits this result into the Taffy style and its declaration [`Facts`].
-    pub fn into_parts(self) -> (ts::Style, Facts) {
+    pub fn into_parts(self) -> (ts::LayoutStyle, Facts) {
         (
             self.style,
             Facts {
@@ -929,7 +929,7 @@ pub fn layout_facts(
         };
     }
     LayoutFacts {
-        style: s,
+        style: ts::LayoutStyle::from(s),
         order: acc.order,
         z_index: acc.z_index,
         contents: acc.contents,
@@ -941,7 +941,12 @@ pub fn layout_facts(
 }
 
 /// The Taffy style of a node: thin wrapper over [`layout_facts`].
-pub fn layout_style(base: ts::Style, decls: &[Decl], lens: &Lens, calcs: &mut Calcs) -> ts::Style {
+pub fn layout_style(
+    base: ts::Style,
+    decls: &[Decl],
+    lens: &Lens,
+    calcs: &mut Calcs,
+) -> ts::LayoutStyle {
     layout_facts(base, decls, lens, calcs).style
 }
 

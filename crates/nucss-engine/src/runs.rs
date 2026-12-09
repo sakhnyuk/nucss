@@ -156,7 +156,7 @@ unsafe fn text_of(mut n: *mut Node) -> *mut Node {
     }
     // A run under something that is no text (a view) styles nothing.
     // SAFETY: as above.
-    if !n.is_null() && unsafe { node::at(n) }.measure.is_none() {
+    if !n.is_null() && !unsafe { node::at(n) }.has_measure() {
         return std::ptr::null_mut();
     }
     n
@@ -271,7 +271,7 @@ pub(crate) unsafe fn set_press(n: *mut Node, id: u32) {
     // Only a text (a measured node) or a run: what is kept for a node is found again by its flags (`css::forget`).
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
-    if !node.css.run() && node.measure.is_none() {
+    if !node.css.run() && !node.has_measure() {
         return;
     }
     let changed = ENGINE.with(|e| {
@@ -386,7 +386,7 @@ unsafe fn value_of(e: &mut Engine, t: *mut Node, text: &Text, inherited: &css_pa
     let mut lists: Vec<PaintList> = Vec::with_capacity(runs.len());
     for (run, parent) in &runs {
         // SAFETY: the caller's contract.
-        let own = &unsafe { node::at(*run) }.css.paint;
+        let own = unsafe { node::at(*run) }.css.paint_slice();
         let list = shown(own, usize::try_from(*parent).ok().map_or(&base, |p| &lists[p]));
         lists.push(list);
     }

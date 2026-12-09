@@ -3,6 +3,8 @@ mod alignment;
 mod available_space;
 mod compact_length;
 mod dimension;
+mod flags;
+mod layout_style;
 
 #[cfg(feature = "block_layout")]
 mod block;
@@ -23,7 +25,12 @@ pub use self::dimension::{
     Dimension, ExpandedDimension, ExpandedLengthPercentage, ExpandedLengthPercentageAuto, LengthPercentage,
     LengthPercentageAuto,
 };
+pub use self::flags::StyleFlags;
+#[cfg(feature = "grid")]
+pub use self::layout_style::GridStyle;
+pub use self::layout_style::{LayoutEdge, LayoutProp, LayoutStyle, RareStyle};
 use crate::sys::DefaultCheapStr;
+use crate::util::ResolveOrZero;
 
 #[cfg(feature = "block_layout")]
 pub use self::block::{BlockContainerStyle, BlockItemStyle, TextAlign};
@@ -203,6 +210,37 @@ pub trait CoreStyle {
     #[inline(always)]
     fn contain(&self) -> Contain {
         Contain::NONE
+    }
+
+    /// Whether [`Self::style_flags`] returns precomputed flags in O(1) (true for [`LayoutStyle`],
+    /// false for [`Style`] which computes them on demand).
+    #[inline(always)]
+    fn has_precomputed_flags(&self) -> bool {
+        false
+    }
+
+    /// Precomputed bitflags summarizing layout-relevant style invariants.
+    #[inline(always)]
+    fn style_flags(&self) -> StyleFlags {
+        StyleFlags::NONE
+    }
+
+    /// Resolve `padding` against `parent_width`, using pre-resolved pixel values when available.
+    #[inline(always)]
+    fn resolved_padding(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        self.padding().resolve_or_zero(parent_width, calc)
+    }
+
+    /// Resolve `border` against `parent_width`, using pre-resolved pixel values when available.
+    #[inline(always)]
+    fn resolved_border(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        self.border().resolve_or_zero(parent_width, calc)
+    }
+
+    /// Resolve `margin` against `parent_width`, using pre-resolved pixel values when available.
+    #[inline(always)]
+    fn resolved_margin(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        self.margin().resolve_or_zero(parent_width, calc)
     }
 }
 
@@ -1035,6 +1073,10 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     fn contain(&self) -> Contain {
         self.contain
     }
+    #[inline(always)]
+    fn style_flags(&self) -> StyleFlags {
+        StyleFlags::from_style(self)
+    }
 }
 
 impl<S: CheapCloneStr> OofItemStyle for Style<S> {
@@ -1142,6 +1184,26 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn contain(&self) -> Contain {
         (*self).contain()
+    }
+    #[inline(always)]
+    fn has_precomputed_flags(&self) -> bool {
+        (*self).has_precomputed_flags()
+    }
+    #[inline(always)]
+    fn style_flags(&self) -> StyleFlags {
+        (*self).style_flags()
+    }
+    #[inline(always)]
+    fn resolved_padding(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        (*self).resolved_padding(parent_width, calc)
+    }
+    #[inline(always)]
+    fn resolved_border(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        (*self).resolved_border(parent_width, calc)
+    }
+    #[inline(always)]
+    fn resolved_margin(&self, parent_width: Option<f32>, calc: impl Fn(CalcHandle, f32) -> f32) -> Rect<f32> {
+        (*self).resolved_margin(parent_width, calc)
     }
 }
 
@@ -1327,6 +1389,10 @@ impl<T: FlexboxContainerStyle> FlexboxContainerStyle for &'_ T {
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         (*self).gap()
+    }
+    #[inline(always)]
+    fn resolved_gap(&self, inner_size: Size<Option<f32>>, calc: impl Fn(CalcHandle, f32) -> f32) -> Size<f32> {
+        (*self).resolved_gap(inner_size, calc)
     }
     #[inline(always)]
     fn align_content(&self) -> AlignContent {

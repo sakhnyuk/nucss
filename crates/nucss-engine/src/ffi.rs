@@ -113,14 +113,14 @@ c_enum!(NLOverflow { Visible = 0, Hidden = 1, Scroll = 2 });
 type NLNodeRef = *mut Node;
 
 /// Changes a node's style and marks it for layout.
-unsafe fn restyle(n: NLNodeRef, change: impl FnOnce(&mut taffy::Style)) {
+unsafe fn restyle(n: NLNodeRef, prop: taffy::LayoutProp) {
     if n.is_null() {
         return;
     }
     // SAFETY: the contract's precondition (module docs).
     let node = unsafe { node::at(n) };
-    change(node.prop_style_mut());
-    node.layout_prop = true;
+    node.set_prop_style(prop);
+    node.set_layout_prop(true);
     // A node CSS reaches has its `layout` prop merged over its CSS style: merge again.
     if node.css.computed.is_some() {
         // SAFETY: as above.
@@ -137,12 +137,12 @@ unsafe fn restyle(n: NLNodeRef, change: impl FnOnce(&mut taffy::Style)) {
     }
 }
 
-fn edge<T>(rect: &mut taffy::Rect<T>, e: NLEdge) -> &mut T {
+fn layout_edge(e: NLEdge) -> taffy::LayoutEdge {
     match e {
-        NLEdge::Left => &mut rect.left,
-        NLEdge::Right => &mut rect.right,
-        NLEdge::Top => &mut rect.top,
-        NLEdge::Bottom => &mut rect.bottom,
+        NLEdge::Left => taffy::LayoutEdge::Left,
+        NLEdge::Right => taffy::LayoutEdge::Right,
+        NLEdge::Top => taffy::LayoutEdge::Top,
+        NLEdge::Bottom => taffy::LayoutEdge::Bottom,
     }
 }
 
@@ -290,7 +290,8 @@ pub unsafe extern "C" fn NLSetMeasureCallback(
         return;
     }
     // SAFETY: the contract's precondition.
-    unsafe { node::at(n) }.measure = callback.map(|callback| Measure { callback, context });
+    unsafe { node::at(n) }
+        .set_measure_callback(callback.map(|callback| Measure { callback, context }));
     // SAFETY: as above.
     unsafe { node::mark_dirty(n) };
 }
@@ -337,7 +338,7 @@ pub unsafe extern "C" fn NLMarkDirty(n: NLNodeRef) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLIsDirty(n: NLNodeRef) -> bool {
     // SAFETY: the contract's precondition.
-    !n.is_null() && unsafe { node::at(n) }.dirty
+    !n.is_null() && unsafe { node::at(n) }.dirty()
 }
 
 #[unsafe(no_mangle)]
@@ -496,70 +497,91 @@ pub unsafe extern "C" fn NLApplyLayout(root: NLNodeRef) {
 pub unsafe extern "C" fn NLSetWidth(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.size.width = style::dimension(value, unit)) };
+    unsafe { restyle(n, taffy::LayoutProp::Width(style::dimension(value, unit))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetHeight(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.size.height = style::dimension(value, unit)) };
+    unsafe { restyle(n, taffy::LayoutProp::Height(style::dimension(value, unit))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetAspectRatio(n: NLNodeRef, ratio: f32) {
     let ratio = (ratio.is_finite() && ratio > 0.0).then_some(ratio);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.aspect_ratio = ratio) };
+    unsafe { restyle(n, taffy::LayoutProp::AspectRatio(ratio)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetMinWidth(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.min_size.width = style::min_dimension(value, unit)) };
+    unsafe {
+        restyle(
+            n,
+            taffy::LayoutProp::MinWidth(style::min_dimension(value, unit)),
+        )
+    };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetMaxWidth(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.max_size.width = style::length_auto(value, unit)) };
+    unsafe {
+        restyle(
+            n,
+            taffy::LayoutProp::MaxWidth(style::length_auto(value, unit)),
+        )
+    };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetMinHeight(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.min_size.height = style::min_dimension(value, unit)) };
+    unsafe {
+        restyle(
+            n,
+            taffy::LayoutProp::MinHeight(style::min_dimension(value, unit)),
+        )
+    };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetMaxHeight(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.max_size.height = style::length_auto(value, unit)) };
+    unsafe {
+        restyle(
+            n,
+            taffy::LayoutProp::MaxHeight(style::length_auto(value, unit)),
+        )
+    };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetFlexGrow(n: NLNodeRef, value: f32) {
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.flex_grow = style::factor(value)) };
+    unsafe { restyle(n, taffy::LayoutProp::FlexGrow(style::factor(value))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetFlexShrink(n: NLNodeRef, value: f32) {
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.flex_shrink = style::factor(value)) };
+    unsafe { restyle(n, taffy::LayoutProp::FlexShrink(style::factor(value))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetFlexBasis(n: NLNodeRef, points: f32) {
     // SAFETY: the contract's precondition.
     unsafe {
-        restyle(n, |s| {
-            s.flex_basis = style::dimension(points, NLLengthUnit::Point);
-        })
+        restyle(
+            n,
+            taffy::LayoutProp::FlexBasis(style::dimension(points, NLLengthUnit::Point)),
+        )
     };
 }
 
@@ -567,56 +589,56 @@ pub unsafe extern "C" fn NLSetFlexBasis(n: NLNodeRef, points: f32) {
 pub unsafe extern "C" fn NLSetFlexDirection(n: NLNodeRef, direction: c_int) {
     let d = style::direction(NLFlexDirection::from_c(direction));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.flex_direction = d) };
+    unsafe { restyle(n, taffy::LayoutProp::FlexDirection(d)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetFlexWrap(n: NLNodeRef, wrap: c_int) {
     let w = style::wrap(NLFlexWrap::from_c(wrap));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.flex_wrap = w) };
+    unsafe { restyle(n, taffy::LayoutProp::FlexWrap(w)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetRowGap(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.gap.height = style::length(value, unit)) };
+    unsafe { restyle(n, taffy::LayoutProp::RowGap(style::length(value, unit))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetColumnGap(n: NLNodeRef, value: f32, unit: c_int) {
     let unit = NLLengthUnit::from_c(unit);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.gap.width = style::length(value, unit)) };
+    unsafe { restyle(n, taffy::LayoutProp::ColumnGap(style::length(value, unit))) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetJustifyContent(n: NLNodeRef, justification: c_int) {
     let j = style::justify(NLJustification::from_c(justification));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.justify_content = j) };
+    unsafe { restyle(n, taffy::LayoutProp::JustifyContent(j)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetAlignItems(n: NLNodeRef, alignment: c_int) {
     let a = style::align(NLAlignment::from_c(alignment)).unwrap_or(taffy::AlignItems::STRETCH);
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.align_items = a) };
+    unsafe { restyle(n, taffy::LayoutProp::AlignItems(a)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetAlignSelf(n: NLNodeRef, alignment: c_int) {
     let a = style::align(NLAlignment::from_c(alignment));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.align_self = a) };
+    unsafe { restyle(n, taffy::LayoutProp::AlignSelf(a)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetPositionType(n: NLNodeRef, position: c_int) {
     let p = style::position(NLPositionType::from_c(position));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.position = p) };
+    unsafe { restyle(n, taffy::LayoutProp::Position(p)) };
 }
 
 #[unsafe(no_mangle)]
@@ -627,14 +649,14 @@ pub unsafe extern "C" fn NLSetHidden(n: NLNodeRef, hidden: bool) {
         taffy::Display::Flex
     };
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.display = d) };
+    unsafe { restyle(n, taffy::LayoutProp::Display(d)) };
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn NLSetOverflow(n: NLNodeRef, value: c_int) {
     let o = style::overflow(NLOverflow::from_c(value));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| s.overflow = o) };
+    unsafe { restyle(n, taffy::LayoutProp::Overflow(o)) };
 }
 
 #[unsafe(no_mangle)]
@@ -642,9 +664,10 @@ pub unsafe extern "C" fn NLSetInset(n: NLNodeRef, e: c_int, value: f32, unit: c_
     let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
     // SAFETY: the contract's precondition.
     unsafe {
-        restyle(n, |s| {
-            *edge(&mut s.inset, e) = style::length_auto(value, unit)
-        })
+        restyle(
+            n,
+            taffy::LayoutProp::Inset(layout_edge(e), style::length_auto(value, unit)),
+        )
     };
 }
 
@@ -653,9 +676,10 @@ pub unsafe extern "C" fn NLSetMargin(n: NLNodeRef, e: c_int, value: f32, unit: c
     let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
     // SAFETY: the contract's precondition.
     unsafe {
-        restyle(n, |s| {
-            *edge(&mut s.margin, e) = style::length_auto(value, unit)
-        })
+        restyle(
+            n,
+            taffy::LayoutProp::Margin(layout_edge(e), style::length_auto(value, unit)),
+        )
     };
 }
 
@@ -663,7 +687,12 @@ pub unsafe extern "C" fn NLSetMargin(n: NLNodeRef, e: c_int, value: f32, unit: c
 pub unsafe extern "C" fn NLSetPadding(n: NLNodeRef, e: c_int, value: f32, unit: c_int) {
     let (e, unit) = (NLEdge::from_c(e), NLLengthUnit::from_c(unit));
     // SAFETY: the contract's precondition.
-    unsafe { restyle(n, |s| *edge(&mut s.padding, e) = style::length(value, unit)) };
+    unsafe {
+        restyle(
+            n,
+            taffy::LayoutProp::Padding(layout_edge(e), style::length(value, unit)),
+        )
+    };
 }
 
 #[unsafe(no_mangle)]
@@ -676,8 +705,9 @@ pub unsafe extern "C" fn NLSetBorder(n: NLNodeRef, e: c_int, points: f32) {
     };
     // SAFETY: the contract's precondition.
     unsafe {
-        restyle(n, |s| {
-            *edge(&mut s.border, e) = taffy::LengthPercentage::length(width);
-        })
+        restyle(
+            n,
+            taffy::LayoutProp::Border(layout_edge(e), taffy::LengthPercentage::length(width)),
+        )
     };
 }

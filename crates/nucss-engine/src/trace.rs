@@ -228,7 +228,7 @@ mod imp {
     impl Kind {
         pub(crate) fn of(node: &Node) -> Kind {
             use css_schema::catalog::component as c;
-            if node.css.anonymous {
+            if node.css.anonymous() {
                 return Kind::ScrollContent;
             }
             match node.css.element {

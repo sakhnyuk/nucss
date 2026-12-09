@@ -310,9 +310,9 @@ pub unsafe extern "C" fn nuc_node_set_element(n: *mut Node, element_code: u16) {
     let was_css = node.follows_css();
     let attached = !node.parent.is_null();
     let css = &mut node.css;
-    if css.element != e || css.anonymous != anonymous || css.run() != run {
+    if css.element != e || css.anonymous() != anonymous || css.run() != run {
         css.element = e;
-        css.anonymous = anonymous;
+        css.set_anonymous(anonymous);
         if css.run() != run {
             // A run is styled as any element and has no view: never painted, never animated.
             css.set(node::CssNode::RUN, run);
@@ -340,27 +340,30 @@ pub unsafe extern "C" fn nuc_node_set_class_name(n: *mut Node, text: *const c_ch
     if n.is_null() {
         return;
     }
-    let classes = if text.is_null() || len == 0 {
-        Vec::new()
+    let bytes = if text.is_null() || len == 0 {
+        &[][..]
     } else {
         // SAFETY: the caller gives `len` readable bytes.
-        let bytes = unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) };
-        split_classes(&String::from_utf8_lossy(bytes))
+        unsafe { std::slice::from_raw_parts(text.cast::<u8>(), len) }
     };
+    let new_id = css::intern_classes(bytes);
     // SAFETY: the caller's contract.
     let css = &mut unsafe { node::at(n) }.css;
-    if css.classes != classes {
-        let old = std::mem::replace(&mut css.classes, classes);
-        // SAFETY: as above.
-        unsafe {
-            css::kind_changed(n);
-            if css::is_document_root(n) {
-                css::document_changed();
-            } else {
-                css::classes_changed_from(n, &old);
-            }
+    if css.class_list == new_id {
+        css::release_classes(new_id);
+        return;
+    }
+    let old_id = std::mem::replace(&mut css.class_list, new_id);
+    // SAFETY: as above; `old_id` remains alive until released below.
+    unsafe {
+        css::kind_changed(n);
+        if css::is_document_root(n) {
+            css::document_changed();
+        } else {
+            css::classes_changed_from(n, &old_id);
         }
     }
+    css::release_classes(old_id);
 }
 
 /// Sets a node's states: `NUCState` bits a host switches (pressed, focused, checked, hover). The
@@ -439,38 +442,48 @@ pub unsafe extern "C" fn nuc_node_set_attribute(
     });
     // SAFETY: the caller's contract.
     let css = &mut unsafe { node::at(n) }.css;
-    let list = css.attrs.get_or_insert_with(Box::default);
-    let before = list.len();
-    let at = list.iter().position(|(k, _)| **k == *name);
-    let changed = match (at, value) {
-        (Some(i), Some(v)) if list[i].1 != v => {
-            list[i].1 = v;
-            true
+    // Removing an attribute from a node with no `RareCss` is a no-op: do not allocate `RareCss`.
+    let (changed, names_changed, added_dir, removed_dir) = if value.is_none() {
+        let Some(rare) = css.rare.as_deref_mut() else {
+            return;
+        };
+        let list = &mut rare.attrs;
+        let Some(i) = list.iter().position(|(k, _)| **k == *name) else {
+            return;
+        };
+        list.swap_remove(i);
+        if list.is_empty() {
+            rare.attr_bloom = [0; 4];
         }
-        (Some(_), Some(_)) => false,
-        (Some(i), None) => {
-            list.swap_remove(i);
-            true
-        }
-        (None, Some(v)) => {
-            list.push((name.as_str().into(), v));
-            true
-        }
-        (None, None) => false,
+        (true, true, false, name == "dir")
+    } else {
+        let v = value.expect("checked is_some above");
+        let rare = css.rare_mut();
+        let list = &mut rare.attrs;
+        let before = list.len();
+        let at = list.iter().position(|(k, _)| **k == *name);
+        let changed = match at {
+            Some(i) if list[i].1 != v => {
+                list[i].1 = v;
+                true
+            }
+            Some(_) => false,
+            None => {
+                list.push((name.as_str().into(), v));
+                true
+            }
+        };
+        let names_changed = list.len() != before;
+        let added_dir = name == "dir" && list.len() > before;
+        (changed, names_changed, added_dir, false)
     };
-    let names_changed = list.len() != before;
-    let added_dir = name == "dir" && list.len() > before;
-    let removed_dir = name == "dir" && list.len() < before;
-    if list.is_empty() {
-        css.attrs = None;
-    }
     if added_dir {
         css::dir_attr_count(true);
     } else if removed_dir {
         css::dir_attr_count(false);
     }
     if names_changed {
-        css::refresh_own_bloom(css);
+        css::refresh_attr_bloom(css);
     }
     if changed {
         // SAFETY: as above.
@@ -499,7 +512,7 @@ pub unsafe extern "C" fn nuc_node_set_min_content(
     }
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
-    node.min_content = callback.map(|callback| node::MinContent { callback, context });
+    node.set_min_content_callback(callback.map(|callback| node::MinContent { callback, context }));
     // SAFETY: as above.
     unsafe { node::mark_dirty(n) };
 }
@@ -516,10 +529,11 @@ pub unsafe extern "C" fn nuc_node_set_inline_mask(n: *mut Node, mask: u64) {
     let node_css = &mut unsafe { node::at(n) }.css;
     // The `display` code above the field bits stays (`nuc_node_set_display`).
     let shift = crate::style::field::INLINE_DISPLAY_SHIFT;
-    let display = node_css.inline_mask.map_or(0, |m| m >> shift << shift);
+    let current = node_css.inline_mask();
+    let display = current.map_or(0, |m| m >> shift << shift);
     let mask = (mask & ((1u64 << shift) - 1)) | display;
-    if node_css.inline_mask != Some(mask) {
-        node_css.inline_mask = Some(mask);
+    if current != Some(mask) {
+        node_css.set_inline_mask(Some(mask));
         // SAFETY: as above.
         unsafe { css::mark(n, false) };
     }
@@ -548,11 +562,12 @@ pub unsafe extern "C" fn nuc_node_set_display(n: *mut Node, display: u8) {
     let code = u64::from(if display <= 4 { display } else { 0 });
     // SAFETY: the caller's contract.
     let node_css = &mut unsafe { node::at(n) }.css;
-    let fields = node_css.inline_mask.map_or(0, |m| m & ((1u64 << shift) - 1));
+    let current = node_css.inline_mask();
+    let fields = current.map_or(0, |m| m & ((1u64 << shift) - 1));
     let mask = fields | (code << shift);
-    let next = (node_css.inline_mask.is_some() || code != 0).then_some(mask);
-    if node_css.inline_mask != next {
-        node_css.inline_mask = next;
+    let next = (current.is_some() || code != 0).then_some(mask);
+    if current != next {
+        node_css.set_inline_mask(next);
         // SAFETY: as above.
         unsafe { css::mark(n, false) };
     }
@@ -601,35 +616,9 @@ pub unsafe extern "C" fn nuc_node_set_inline_paint(n: *mut Node, names: *const c
     props.dedup();
     // SAFETY: the caller's contract.
     let node_css = &mut unsafe { node::at(n) }.css;
-    if node_css.inline_paint != props {
-        node_css.inline_paint = props;
+    if node_css.set_inline_paint(props) {
         // SAFETY: as above.
         unsafe { css::mark(n, false) };
-    }
-}
-
-/// The classes of a `className`, each once, in order.
-fn split_classes(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for c in text.split_ascii_whitespace() {
-        if !out.iter().any(|o| o == c) {
-            out.push(c.to_owned());
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn class_names_split_like_the_dom() {
-        assert_eq!(
-            split_classes("  card  md:flex card\tw-1/2\n"),
-            ["card", "md:flex", "w-1/2"]
-        );
-        assert!(split_classes("   ").is_empty());
     }
 }
 
@@ -664,7 +653,7 @@ pub unsafe extern "C" fn nuc_node_measure(
         return false;
     }
     // SAFETY: the caller's contract.
-    let Some(m) = unsafe { node::at(n) }.measure else {
+    let Some(m) = unsafe { node::at(n) }.measure_callback() else {
         return false;
     };
     // SAFETY: the view gave this callback and context for exactly this call; the outputs are the caller's.

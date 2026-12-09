@@ -9,10 +9,12 @@ use std::ffi::{c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-use taffy::{AlignItems, Cache, ClearState, DetailedLayoutInfo, Layout, NodeId, Size, Style};
+use taffy::{
+    AlignItems, Cache, ClearState, CoreStyle as _, DetailedLayoutInfo, FlexboxContainerStyle as _,
+    FlexboxItemStyle as _, Layout, LayoutProp, LayoutStyle, NodeId, Size,
+};
 
 use crate::ffi::{NLFrame, NLFrameCallback, NLInsets, NLMeasureCallback};
-use crate::style::nitro_default;
 
 /// The native measure function of a leaf (a text view), with the context it is called with.
 #[derive(Clone, Copy)]
@@ -45,91 +47,509 @@ pub(crate) struct FrameSink {
     pub(crate) context: *mut c_void,
 }
 
+/// Maximum number of measurements kept per measured node (FIFO eviction).
+pub(crate) const MEASURED_CAP: usize = 8;
+/// Inline measurement slots inside [`MeasureState`]; most texts only need 1–2.
+const MEASURED_INLINE: usize = 2;
+
+/// Measurement callbacks and FIFO measurement cache for a measured leaf (e.g. `<Text>`).
+/// Kept out of line behind `Node::measure: Option<Box<MeasureState>>` so non-text nodes pay 8 B.
+pub(crate) struct MeasureState {
+    pub(crate) callback: Option<Measure>,
+    pub(crate) min_content: Option<MinContent>,
+    inline: [Measured; MEASURED_INLINE],
+    len: u8,
+    overflow: Option<Vec<Measured>>,
+}
+
+impl Default for MeasureState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MeasureState {
+    const EMPTY_MEASURED: Measured = Measured {
+        width: 0.0,
+        width_mode: 0,
+        height: 0.0,
+        height_mode: 0,
+        size: (0.0, 0.0),
+    };
+
+    pub(crate) const fn new() -> Self {
+        Self {
+            callback: None,
+            min_content: None,
+            inline: [Self::EMPTY_MEASURED; MEASURED_INLINE],
+            len: 0,
+            overflow: None,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_unreferenced(&self) -> bool {
+        self.callback.is_none() && self.min_content.is_none()
+    }
+
+    #[inline]
+    pub(crate) fn find(&self, mut pred: impl FnMut(&Measured) -> bool) -> Option<&Measured> {
+        let len = self.len as usize;
+        let inline_len = len.min(MEASURED_INLINE);
+        for entry in &self.inline[..inline_len] {
+            if pred(entry) {
+                return Some(entry);
+            }
+        }
+        if len > MEASURED_INLINE
+            && let Some(ov) = self.overflow.as_deref()
+        {
+            for entry in ov {
+                if pred(entry) {
+                    return Some(entry);
+                }
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, entry: Measured) {
+        let len = self.len as usize;
+        if len < MEASURED_INLINE {
+            self.inline[len] = entry;
+            self.len = (len + 1) as u8;
+        } else if len < MEASURED_CAP {
+            let ov = self
+                .overflow
+                .get_or_insert_with(|| Vec::with_capacity(MEASURED_CAP - MEASURED_INLINE));
+            ov.push(entry);
+            self.len = (len + 1) as u8;
+        } else {
+            // FIFO eviction: drop oldest (`inline[0]`), shift `inline[1]` and `overflow[0]` down.
+            self.inline[0] = self.inline[1];
+            let ov = self
+                .overflow
+                .as_mut()
+                .expect("overflow present when len == MEASURED_CAP");
+            self.inline[1] = ov.remove(0);
+            ov.push(entry);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_measured(&mut self) {
+        self.len = 0;
+        if let Some(ov) = self.overflow.as_mut() {
+            ov.clear();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn measured_len(&self) -> usize {
+        self.len as usize
+    }
+}
+
+/// NitroUI/Yoga-only layout state kept out of line behind `Node::yoga: Option<Box<YogaExtras>>`,
+/// separate from `Node::style` (160 B) so a CSS parent in a mixed tree allocates only this small
+/// struct instead of a `LayoutStyle`.
+#[derive(Default)]
+pub(crate) struct YogaExtras {
+    /// What the node offers its non-CSS children when they size themselves to their content
+    /// (Yoga's `FitContent` bound; see `layout.rs`).
+    pub(crate) fit: Size<Option<f32>>,
+    /// For a node without CSS: sizes Taffy computed for it under a height bound (`layout::sized`),
+    /// reused as Yoga reuses them; emptied when the node is marked dirty.
+    pub(crate) bounded: Vec<(taffy::LayoutInput, taffy::Size<f32>)>,
+}
+
+/// Rarely used per-node layout state kept out of line behind `Node::rare: Option<Box<RareNode>>`.
+pub(crate) struct RareNode {
+    /// Place-dependent style override (NitroUI `aspectRatio` in flex, or `calc-size` measurement).
+    pub(crate) effective: Option<Box<LayoutStyle>>,
+    /// Out-of-flow boxes whose containing block this node was in the last layout.
+    pub(crate) hoisted: Vec<NodeId>,
+    /// What a CSS Grid container's last layout placed where.
+    pub(crate) detailed: DetailedLayoutInfo,
+    /// Children in `order`-modified / `display: contents`-flattened layout order.
+    pub(crate) ordered: Option<Box<[*mut Node]>>,
+    /// Horizontal RTL scroll overflow shift applied to this content node's children at last delivery.
+    pub(crate) delivered_rtl_scroll_x: f32,
+}
+
+impl Default for RareNode {
+    fn default() -> Self {
+        Self {
+            effective: None,
+            hoisted: Vec::new(),
+            detailed: DetailedLayoutInfo::None,
+            ordered: None,
+            delivered_rtl_scroll_x: 0.0,
+        }
+    }
+}
+
+/// Static empty `DetailedLayoutInfo` returned when `Node::rare` is `None`.
+static NO_DETAILED_LAYOUT_INFO: DetailedLayoutInfo = DetailedLayoutInfo::None;
+
 /// A layout node; opaque outside the crate (C sees `struct NLNode*`).
 pub struct Node {
-    /// Its `layout` prop's style, once a prop was set (`NLSet*`); until then NitroUI's default
-    /// ([`Node::prop_style`]). Out of line: most nodes styled by CSS never get one, and a node is
-    /// created far more often than anything else is done to it.
-    pub(crate) style: Option<Box<Style>>,
-    /// The style layout uses when it differs from `style` for NitroUI's semantics in this
-    /// node's place (see [`refresh`]); rare, so out of line.
-    pub(crate) effective: Option<Box<Style>>,
-    /// What the node offers its children when they size themselves to their content: its
-    /// inner size, when known (Yoga's `FitContent` bound; see `layout.rs`).
-    pub(crate) fit: Size<Option<f32>>,
     pub(crate) cache: Cache,
+    /// What CSS knows of the node: its element, classes and states.
+    pub(crate) css: CssNode,
     /// Of the last layout, unrounded: relative to the parent, or to the containing block when
     /// the node is out of flow and its parent is not that block.
     pub(crate) layout: Layout,
     pub(crate) parent: *mut Node,
     pub(crate) children: Vec<*mut Node>,
-    /// The out-of-flow boxes whose containing block this node was in the last layout; out of
-    /// line, as few nodes are one (kept once made: emptied, not freed, by each layout).
-    pub(crate) hoisted: Option<Box<Vec<NodeId>>>,
-    /// What a grid container's last layout placed where.
-    pub(crate) detailed: DetailedLayoutInfo,
-    pub(crate) measure: Option<Measure>,
-    /// A text's min-content width (its widest unbreakable run), when its view can tell
-    /// (`nuc_node_set_min_content`): NitroUI's measure contract can't ask for it.
-    pub(crate) min_content: Option<MinContent>,
-    /// Its `layout` prop was set (an `NLSet*` call): its style is its own, not shared.
-    pub(crate) layout_prop: bool,
-    /// For a node without CSS: sizes Taffy computed for it under a height bound (`layout::sized`),
-    /// reused as Yoga reuses them; emptied when the node is marked dirty.
-    pub(crate) bounded: Vec<(taffy::LayoutInput, taffy::Size<f32>)>,
-    /// Its frame may have changed since the last delivery (`apply`): a new layout, a new owner,
-    /// paint that waits for the box.
-    pub(crate) touched: bool,
-    /// A node below it is touched.
-    pub(crate) touched_below: bool,
     /// Its unrounded absolute position at the last delivery: its children's frames are snapped
     /// against it, so they are delivered again when it moves.
     pub(crate) delivered_abs: (f64, f64),
-    /// The horizontal RTL scroll overflow shift applied to this content node's children at the
-    /// last delivery: when it changes, children are re-delivered even if `delivered_abs` cancels.
-    pub(crate) delivered_rtl_scroll_x: f32,
-    /// The node's last measurements (`layout::measure`), reused under compatible constraints as
-    /// Yoga does; emptied when the node is marked dirty.
-    pub(crate) measured: Vec<Measured>,
     pub(crate) sink: Option<FrameSink>,
-    /// Pixels per point: frames are snapped to this grid.
-    pub(crate) scale: f32,
+    /// Its `layout` prop's style, once a prop was set (`NLSet*`); until then NitroUI's default
+    /// ([`Node::prop_style`]). Kept separate from [`YogaExtras`] so mixed-tree parents do not
+    /// allocate a `LayoutStyle`.
+    pub(crate) style: Option<Box<LayoutStyle>>,
+    /// NitroUI/Yoga-only `fit` bound and `bounded` size cache (`None` in pure-CSS trees).
+    pub(crate) yoga: Option<Box<YogaExtras>>,
+    /// Native measure / min-content callbacks and measurement cache (`None` for non-text views).
+    pub(crate) measure: Option<Box<MeasureState>>,
+    /// Rarely used layout fields (`effective`, `hoisted`, `detailed`, `ordered`, `delivered_rtl_scroll_x`).
+    pub(crate) rare: Option<Box<RareNode>>,
     /// The frame of the last layout, snapped to the pixel grid, relative to the parent.
     pub(crate) frame: NLFrame,
     /// What the view was last given, to deliver only changes.
     pub(crate) applied: NLFrame,
     pub(crate) applied_insets: NLInsets,
+    /// Pixels per point: frames are snapped to this grid.
+    pub(crate) scale: f32,
+    /// Packed boolean flags (`LAYOUT_PROP`, `TOUCHED`, `TOUCHED_BELOW`, `DIRTY`, `SPECULATION_FAILED`; bits 5..7 free).
+    pub(crate) node_flags: u8,
+}
+
+impl Node {
+    /// Its `layout` prop was set (an `NLSet*` call): its style is its own, not shared.
+    pub(crate) const FLAG_LAYOUT_PROP: u8 = 1 << 0;
+    /// Its frame may have changed since the last delivery (`apply`).
+    pub(crate) const FLAG_TOUCHED: u8 = 1 << 1;
+    /// A node below it is touched.
+    pub(crate) const FLAG_TOUCHED_BELOW: u8 = 1 << 2;
     /// The node needs layout: set by a change, cleared by a solve.
-    pub(crate) dirty: bool,
-    /// What CSS knows of the node: its element, classes and states.
-    pub(crate) css: CssNode,
-    /// The children in `order`-modified document order, when an `order` puts them out of
-    /// document order (layout takes them so; frames stay relative to the parent).
-    pub(crate) ordered: Option<Box<[*mut Node]>>,
+    pub(crate) const FLAG_DIRTY: u8 = 1 << 3;
+    /// Set when an indefinite-height `PerformLayout` on this node produced a dependent result or
+    /// missed a subsequent semantic hit; persists across solves until `mark_dirty` or
+    /// `cache_clear` to prevent exponential `2^D` re-speculation.
+    pub(crate) const FLAG_SPECULATION_FAILED: u8 = 1 << 4;
+
+    #[inline(always)]
+    pub(crate) fn layout_prop(&self) -> bool {
+        self.node_flags & Self::FLAG_LAYOUT_PROP != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_layout_prop(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_LAYOUT_PROP;
+        } else {
+            self.node_flags &= !Self::FLAG_LAYOUT_PROP;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn touched(&self) -> bool {
+        self.node_flags & Self::FLAG_TOUCHED != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_touched(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_TOUCHED;
+        } else {
+            self.node_flags &= !Self::FLAG_TOUCHED;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn touched_below(&self) -> bool {
+        self.node_flags & Self::FLAG_TOUCHED_BELOW != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_touched_below(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_TOUCHED_BELOW;
+        } else {
+            self.node_flags &= !Self::FLAG_TOUCHED_BELOW;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn dirty(&self) -> bool {
+        self.node_flags & Self::FLAG_DIRTY != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_dirty(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_DIRTY;
+        } else {
+            self.node_flags &= !Self::FLAG_DIRTY;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn speculation_failed(&self) -> bool {
+        self.node_flags & Self::FLAG_SPECULATION_FAILED != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_speculation_failed(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_SPECULATION_FAILED;
+        } else {
+            self.node_flags &= !Self::FLAG_SPECULATION_FAILED;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn clear_delivery_flags(&mut self) {
+        self.node_flags &= !(Self::FLAG_TOUCHED | Self::FLAG_TOUCHED_BELOW | Self::FLAG_DIRTY);
+    }
+
+    /// Whether this node has a native measure callback (checks `callback`, not just the box,
+    /// because `min_content` may be set independently).
+    #[inline(always)]
+    pub(crate) fn has_measure(&self) -> bool {
+        self.measure.as_deref().is_some_and(|m| m.callback.is_some())
+    }
+
+    #[inline(always)]
+    pub(crate) fn measure_callback(&self) -> Option<Measure> {
+        self.measure.as_deref().and_then(|m| m.callback)
+    }
+
+    #[inline(always)]
+    pub(crate) fn min_content_callback(&self) -> Option<MinContent> {
+        self.measure.as_deref().and_then(|m| m.min_content)
+    }
+
+    #[inline]
+    pub(crate) fn set_measure_callback(&mut self, cb: Option<Measure>) {
+        match cb {
+            Some(cb) => {
+                self.measure
+                    .get_or_insert_with(|| Box::new(MeasureState::new()))
+                    .callback = Some(cb);
+            }
+            None => {
+                if let Some(m) = self.measure.as_deref_mut() {
+                    m.callback = None;
+                    m.clear_measured();
+                    if m.is_unreferenced() {
+                        self.measure = None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_min_content_callback(&mut self, cb: Option<MinContent>) {
+        match cb {
+            Some(cb) => {
+                self.measure
+                    .get_or_insert_with(|| Box::new(MeasureState::new()))
+                    .min_content = Some(cb);
+            }
+            None => {
+                if let Some(m) = self.measure.as_deref_mut() {
+                    m.min_content = None;
+                    if m.is_unreferenced() {
+                        self.measure = None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn clear_measured(&mut self) {
+        if let Some(m) = self.measure.as_deref_mut() {
+            m.clear_measured();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn yoga_mut(&mut self) -> &mut YogaExtras {
+        self.yoga.get_or_insert_with(Box::default)
+    }
+
+    #[inline(always)]
+    pub(crate) fn fit(&self) -> Size<Option<f32>> {
+        self.yoga.as_deref().map_or(Size::NONE, |y| y.fit)
+    }
+
+    #[inline(always)]
+    pub(crate) fn bounded(&self) -> &[(taffy::LayoutInput, taffy::Size<f32>)] {
+        self.yoga.as_deref().map_or(&[], |y| y.bounded.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn clear_bounded(&mut self) {
+        if let Some(y) = self.yoga.as_deref_mut() {
+            y.bounded.clear();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn rare_mut(&mut self) -> &mut RareNode {
+        self.rare.get_or_insert_with(Box::default)
+    }
+
+    #[inline(always)]
+    pub(crate) fn effective(&self) -> Option<&LayoutStyle> {
+        self.rare.as_deref().and_then(|r| r.effective.as_deref())
+    }
+
+    #[inline]
+    pub(crate) fn set_effective(&mut self, style: Option<Box<LayoutStyle>>) {
+        if style.is_none() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.effective = None;
+            }
+        } else {
+            self.rare_mut().effective = style;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn replace_effective(
+        &mut self,
+        style: Option<Box<LayoutStyle>>,
+    ) -> Option<Box<LayoutStyle>> {
+        if style.is_none() && self.rare.is_none() {
+            return None;
+        }
+        std::mem::replace(&mut self.rare_mut().effective, style)
+    }
+
+    #[inline(always)]
+    pub(crate) fn hoisted(&self) -> &[NodeId] {
+        self.rare.as_deref().map_or(&[], |r| r.hoisted.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn clear_hoisted(&mut self) {
+        if let Some(r) = self.rare.as_deref_mut() {
+            r.hoisted.clear();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn extend_hoisted(&mut self, hoisted: &[NodeId]) {
+        if !hoisted.is_empty() {
+            self.rare_mut().hoisted.extend_from_slice(hoisted);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn detailed_info(&self) -> &DetailedLayoutInfo {
+        self.rare
+            .as_deref()
+            .map_or(&NO_DETAILED_LAYOUT_INFO, |r| &r.detailed)
+    }
+
+    #[inline]
+    pub(crate) fn set_detailed_info(&mut self, info: DetailedLayoutInfo) {
+        self.rare_mut().detailed = info;
+    }
+
+    #[inline(always)]
+    pub(crate) fn ordered(&self) -> Option<&[*mut Node]> {
+        self.rare.as_deref().and_then(|r| r.ordered.as_deref())
+    }
+
+    #[inline]
+    pub(crate) fn set_ordered(&mut self, ordered: Option<Box<[*mut Node]>>) {
+        if ordered.is_none() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.ordered = None;
+            }
+        } else {
+            self.rare_mut().ordered = ordered;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn delivered_rtl_scroll_x(&self) -> f32 {
+        self.rare
+            .as_deref()
+            .map_or(0.0, |r| r.delivered_rtl_scroll_x)
+    }
+
+    #[inline]
+    pub(crate) fn set_delivered_rtl_scroll_x(&mut self, value: f32) {
+        if value != 0.0 {
+            self.rare_mut().delivered_rtl_scroll_x = value;
+        } else if let Some(r) = self.rare.as_deref_mut() {
+            r.delivered_rtl_scroll_x = 0.0;
+        }
+    }
+}
+
+/// Rarely used CSS fields kept out of line behind `CssNode::rare: Option<Box<RareCss>>`.
+/// Typical CSS nodes (e.g. `.card`, `.title`, `.badge`) leave `CssNode::rare == None`.
+#[derive(Debug, Default)]
+pub(crate) struct RareCss {
+    /// Its `data-*`, `aria-*`, `role`, and `dir` attributes, names in ASCII lowercase.
+    pub(crate) attrs: Vec<(Box<str>, Box<str>)>,
+    /// Bloom bits for `attrs` (computed with the node's component).
+    pub(crate) attr_bloom: [u64; 4],
+    /// Which of the stylesheet's compounds that read children and stand left of a rule's subject
+    /// (`css_match::ComplexIndex::readers`) the node matched at its last style.
+    pub(crate) reader_bits: Box<[u64]>,
+    /// The `calc()` handles of `computed`, in the engine's table.
+    pub(crate) calcs: Vec<u32>,
+    /// The visual properties the node's `style` prop (or a text's own props) sets.
+    pub(crate) inline_paint: Vec<css_schema::StyleProp>,
+    /// Which `layout` prop fields the node's prop object has (`style::field` bits) plus `display`.
+    pub(crate) inline_mask: Option<u64>,
+    /// Its motion declarations, transitions, animations and motion listeners.
+    pub(crate) motion: Option<Box<crate::motion::NodeMotion>>,
+    /// Its computed `container-name`.
+    pub(crate) container_names: Vec<String>,
+    /// A container's content box `(width, height)` in its last layout.
+    pub(crate) container_box: Option<(f32, f32)>,
+    /// Its computed `order` (CSS Flexbox §5.4, CSS Grid §9). Guarded by `CssNode::HAS_ORDER`.
+    pub(crate) order: i32,
 }
 
 /// A node as CSS sees it. A node of NitroUI's own components has no element: only `*` and
 /// structural selectors reach it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct CssNode {
-    pub(crate) element: Option<css_schema::ComponentId>,
-    /// The content view of a scroll view (NitroUI's `ScrollViewContent`): it holds what the
-    /// scroll view scrolls. CSS has no such box: selectors don't see it and the layout lays its
-    /// children out as the scroll view's (`Node::layout_children`); its frame is the scroll
-    /// view's scrollable overflow (`apply.rs`).
-    pub(crate) anonymous: bool,
     /// Identifies what the node's style hands its children (`css::Inherited::id`): nodes whose
     /// styles are shared (`css::Cascaded`) have the same one.
     pub(crate) style_id: u64,
-    /// The number of its kind (element and classes, `css::kind_changed`): its simple rules are
-    /// looked up by it.
+    /// The engine generation its style was computed in (see `css.rs`).
+    pub(crate) generation: u64,
+    /// Its custom properties, which its children inherit (shared empty `Rc` on creation).
+    pub(crate) vars: css_vars::Vars,
+    /// Its style from CSS with its `layout` prop over it; `None` when no rule reaches it and it
+    /// has no `className`, so its `layout` prop style is used as it is.
+    pub(crate) computed: Option<std::rc::Rc<LayoutStyle>>,
+    /// The visual properties last sent to the painter (or queued), inline paint left out.
+    /// Shared directly with `Cascaded::list` until box-paint or motion mutates it via CoW.
+    pub(crate) paint: Option<std::rc::Rc<crate::css::PaintList>>,
+    /// What the node hands its children for visual inheritance (text styles, colors).
+    pub(crate) paint_inherited: Option<std::rc::Rc<css_paint::Inherited>>,
+    /// What computing its paint in its laid-out box needs (kept inline: `border-radius` is
+    /// common on cards/avatars/buttons, so keeping this 8 B pointer inline keeps `rare == None`).
+    pub(crate) paint_input: Option<std::rc::Rc<crate::css::PaintInput>>,
+    /// Rarely used CSS fields (`attrs`, `calcs`, `inline_*`, `motion`, containers, `order`).
+    pub(crate) rare: Option<Box<RareCss>>,
+    /// Interned handle to its `className` list (split at ASCII whitespace, author order,
+    /// deduplicated) in `Engine::classes`.
+    pub(crate) class_list: crate::intern::ClassListId,
+    /// The number of its kind (element and classes, `css::kind_changed`): its simple rules and
+    /// base bloom (`Engine::kind_blooms`) are looked up by it.
     pub(crate) kind_id: u32,
-    /// The bits it gives its descendants' ancestor filter: its element and classes.
-    pub(crate) own_bloom: [u64; 4],
-    /// Its ancestors' filter, set by each restyle pass that reaches it.
-    pub(crate) ancestor_bloom: [u64; 4],
-    /// Its `className`, split at white space, in the author's order, each once.
-    pub(crate) classes: Vec<String>,
+    /// Its computed font size in pt: `em` for its children.
+    pub(crate) em: f32,
+    /// Packed CSS flags, dirty state, `ContainerType`, `HAS_ORDER`, and `PAINT_PENDING`.
+    pub(crate) bits: u32,
+    pub(crate) element: Option<css_schema::ComponentId>,
     /// The `css_schema::State` bits its host switches: pressed, focused, hover (`NUCState`). The
     /// ones the engine evaluates (disabled, enabled, read-write, focus-within) come from `flags`, the
     /// element and the tree (`css::Tree::states`).
@@ -137,178 +557,464 @@ pub(crate) struct CssNode {
     /// `css::flag` bits from its component's props: a control (it takes `disabled`), disabled,
     /// read-only, inert.
     pub(crate) flags: u8,
-    /// Its `data-*` and `aria-*` attributes, names in ASCII lowercase; `None` for a node without
-    /// any, which is nearly every node: no allocation, and matching never looks.
-    pub(crate) attrs: Option<Box<Vec<(Box<str>, Box<str>)>>>,
-    /// The focus is on the node or below it (`:focus-within`), kept by the engine.
-    pub(crate) focus_within: bool,
-    /// Which of the stylesheet's compounds that read children and stand left of a rule's subject
-    /// (`.card:has(.on) .title`: `.card:has(.on)`; `css_match::ComplexIndex::readers`) the node
-    /// matched at its last style: when they change, the nodes those rules reach from it (its
-    /// subtree, its later siblings) are styled again. Empty when the stylesheet has none.
-    pub(crate) reader_bits: Box<[u64]>,
-    /// Its style must be computed again before the next layout.
-    pub(crate) restyle: bool,
-    /// So must its descendants' (a change that combinators reach).
-    pub(crate) subtree: bool,
-    /// A node below it is marked.
-    pub(crate) below: bool,
-    /// The engine generation its style was computed in (see `css.rs`).
-    pub(crate) generation: u64,
-    /// Its custom properties, which its children inherit.
-    pub(crate) vars: css_vars::Vars,
-    /// Its computed font size in pt: `em` for its children.
-    pub(crate) em: f32,
-    /// Its style from CSS with its `layout` prop over it; `None` when no rule reaches it and it
-    /// has no `className`, so its `layout` prop style is used as it is.
-    pub(crate) computed: Option<std::rc::Rc<Style>>,
-    /// The `calc()` handles of `computed`, in the engine's table.
-    pub(crate) calcs: Vec<u32>,
-    /// Its computed `order` (CSS Flexbox §5.4, CSS Grid §9): where layout takes it among its
-    /// siblings.
-    pub(crate) order: i32,
-    /// The visual properties last sent to the painter (or queued), inline paint left out.
-    pub(crate) paint: Vec<(css_schema::StyleProp, css_paint::StyleValue)>,
-    /// What the node hands its children for visual inheritance (text styles, colors).
-    pub(crate) paint_inherited: Option<std::rc::Rc<css_paint::Inherited>>,
-    /// Changes not delivered yet (the view had no owner, or they wait for the layout).
-    pub(crate) paint_pending: Vec<(css_schema::StyleProp, css_paint::StyleValue)>,
-    /// What computing its paint in its laid-out box needs, for a node whose paint depends on it
-    /// (percent radii, background layers, transforms with percentages).
-    pub(crate) paint_input: Option<std::rc::Rc<crate::css::PaintInput>>,
-    /// Its paint in the box must be computed at the next layout delivery.
-    pub(crate) paint_box_due: bool,
-    /// It was painted: a new size is reported to the painter.
-    pub(crate) painted: bool,
-    /// The visual properties the node's `style` prop (or a text's own props) sets: its inline
-    /// paint, which beats CSS; the engine leaves them to NitroUI.
-    pub(crate) inline_paint: Vec<css_schema::StyleProp>,
-    /// Which `layout` prop fields the node's prop object has (`style::field` bits), when its
-    /// component says so; `None`: guess from the values (NitroUI's own components).
-    /// Its bits from [`crate::style::field::INLINE_DISPLAY_SHIFT`] up hold the `display` of the
-    /// `layout` prop of nucss's components (`nuc_node_set_display`; NitroUI's prop has none).
-    pub(crate) inline_mask: Option<u64>,
-    /// Its motion declarations, transitions, animations and motion listeners; `None` for a
-    /// node without any. Everything of motion lives behind this one pointer: a node is created
-    /// far more often than it moves, and its size is paid at every creation.
-    pub(crate) motion: Option<Box<crate::motion::NodeMotion>>,
-    /// Its style takes a value of its parent's own (`inherit` on a property that doesn't
-    /// inherit): a new style of the parent restyles it.
-    pub(crate) inherits_layout: bool,
-    /// Its computed `container-type`: a query container for `@container` and `cq*` when not
-    /// `normal`, with size containment in the axes it queries (CSS Contain 3 §2).
-    pub(crate) container: css_schema::ContainerType,
-    /// Its computed `container-name`.
-    pub(crate) container_names: Vec<String>,
-    /// A container's content box `(width, height)` in its last layout: what its descendants'
-    /// container conditions and `cq*` units read. `None` before its first layout.
-    pub(crate) container_box: Option<(f32, f32)>,
-    /// Its style read a container (a matched rule's `@container` condition, a `cq*` unit): a
-    /// new box of its containers styles it again.
-    pub(crate) reads_containers: bool,
-    /// A matched rule's `@container` condition has a `style()` query: new custom properties of
-    /// an ancestor style it again.
-    pub(crate) reads_style_queries: bool,
-    /// Flags of stacking and of the layout tree's mapping (`CssNode::HAS_Z` …), in one byte: a node is created far
-    /// more often than any of them is set.
-    pub(crate) bits: u16,
 }
 
 impl CssNode {
     /// It has a computed `z-index` (kept in `Engine::stacks`): nodes without one, nearly all, never look it up.
-    pub(crate) const HAS_Z: u16 = 1;
+    pub(crate) const HAS_Z: u32 = 1 << 0;
     /// Its computed `display` is `contents` (where it can be, `css::take_style`): no box of its own; its children are
     /// laid out as its parent's (`Node::layout_children`).
-    pub(crate) const CONTENTS: u16 = 2;
+    pub(crate) const CONTENTS: u32 = 1 << 1;
     /// Its `ordered` holds its layout children with a `contents` child's children in its place (and sorted by `order`
     /// in a flex or grid container): taken whatever its display.
-    pub(crate) const FLAT: u16 = 4;
+    pub(crate) const FLAT: u32 = 1 << 2;
     /// It is the containing block of its out-of-flow descendants, `fixed` ones too, by a `transform`, a `filter` or a
     /// `perspective` (`css_values::contains_out_of_flow`), whatever its `position`.
-    pub(crate) const CONTAINS_OOF: u16 = 8;
+    pub(crate) const CONTAINS_OOF: u32 = 1 << 3;
     /// Its computed `text-wrap-mode` is `nowrap`: a text measured as one line (`layout.rs` `measure_leaf`).
-    pub(crate) const NOWRAP: u16 = 16;
+    pub(crate) const NOWRAP: u32 = 1 << 4;
     /// It is no target of a press itself (`stacking::self_off`: `pointer-events: none`, `visibility: hidden`,
     /// `display: contents`), kept with its style so a tree change reads no style to know it.
-    pub(crate) const OFF: u16 = 32;
+    pub(crate) const OFF: u32 = 1 << 5;
     /// A scroll view whose `overflow` closes its x axis to the user (`css_values::scroll_locks`): its content takes
     /// no overflow along it (`apply.rs`).
-    pub(crate) const LOCK_X: u16 = 64;
+    pub(crate) const LOCK_X: u32 = 1 << 6;
     /// The same for the y axis.
-    pub(crate) const LOCK_Y: u16 = 128;
+    pub(crate) const LOCK_Y: u32 = 1 << 7;
     /// It is a text with styled runs, or one that can be pressed as a whole (`crate::runs` keeps something for it): its
     /// children are its runs, elements for the cascade and no boxes, and it stays a measured leaf
     /// (`Node::layout_children`).
-    pub(crate) const RUNS: u16 = 256;
+    pub(crate) const RUNS: u32 = 1 << 8;
     /// It is a styled run inside a text (a nested text, `NUCElementTextRun`): an element for the cascade, with no box
     /// and nothing painted of its own. Its styles reach the painter in its text's `-nuc-runs` value.
-    pub(crate) const RUN: u16 = 512;
+    pub(crate) const RUN: u32 = 1 << 9;
     /// The engine's own document root of the values JS reads (`crate::values`), and a run: styled as any element,
     /// never painted, never animated (it has no view).
-    pub(crate) const VALUES_ONLY: u16 = 1024;
+    pub(crate) const VALUES_ONLY: u32 = 1 << 10;
     /// Native `:active` / `:hover` observers have been attached to this node's view through the
     /// engine's state tracker (`nuc_set_state_tracker` / `nuc_set_node_state_tracker`).
-    pub(crate) const STATE_TRACKED: u16 = 2048;
+    pub(crate) const STATE_TRACKED: u32 = 1 << 11;
     /// This node has one or more inline CSS custom properties in `Engine::inline_vars`.
-    pub(crate) const INLINE_VARS: u16 = 4096;
+    pub(crate) const INLINE_VARS: u32 = 1 << 12;
     /// One or more custom properties on this node are watched via `nuc_node_watch_value`.
-    pub(crate) const WATCHED_VARS: u16 = 8192;
+    pub(crate) const WATCHED_VARS: u32 = 1 << 13;
     /// This node is queued in `Engine::track_queue` awaiting native state-tracker attachment.
-    pub(crate) const TRACK_QUEUED: u16 = 16384;
+    pub(crate) const TRACK_QUEUED: u32 = 1 << 14;
+    /// Anonymous scroll content view (`ScrollViewContent`).
+    pub(crate) const ANONYMOUS: u32 = 1 << 15;
+    /// Focus is on this node or a descendant (`:focus-within`).
+    pub(crate) const FOCUS_WITHIN: u32 = 1 << 16;
+    /// Its style must be computed again before the next layout.
+    pub(crate) const RESTYLE: u32 = 1 << 17;
+    /// Its descendants' styles must also be computed again.
+    pub(crate) const SUBTREE: u32 = 1 << 18;
+    /// A descendant is marked for restyle.
+    pub(crate) const BELOW: u32 = 1 << 19;
+    /// Box-dependent paint must be computed at the next layout delivery.
+    pub(crate) const PAINT_BOX_DUE: u32 = 1 << 20;
+    /// It has been painted: a new size is reported to the painter.
+    pub(crate) const PAINTED: u32 = 1 << 21;
+    /// Its style takes a value from its parent's layout (`inherit` on a non-inherited property).
+    pub(crate) const INHERITS_LAYOUT: u32 = 1 << 22;
+    /// Its style read a query container (`@container` or `cq*` units).
+    pub(crate) const READS_CONTAINERS: u32 = 1 << 23;
+    /// A matched rule's `@container` condition has a `style()` query.
+    pub(crate) const READS_STYLE_QUERIES: u32 = 1 << 24;
+    /// 2-bit shift for `ContainerType` (`Normal = 0`, `Size = 1`, `InlineSize = 2`).
+    const CONTAINER_SHIFT: u32 = 25;
+    const CONTAINER_MASK: u32 = 0b11 << Self::CONTAINER_SHIFT;
+    /// Its computed `order` is non-zero (stored in `RareCss::order`).
+    pub(crate) const HAS_ORDER: u32 = 1 << 27;
+    /// Exact indicator that `Engine::paint_pending` holds a non-empty list for this node.
+    pub(crate) const PAINT_PENDING: u32 = 1 << 28;
 
+    #[inline(always)]
     pub(crate) fn has_z(&self) -> bool {
         self.bits & Self::HAS_Z != 0
     }
+    #[inline(always)]
     pub(crate) fn contents(&self) -> bool {
         self.bits & Self::CONTENTS != 0
     }
+    #[inline(always)]
     pub(crate) fn flat(&self) -> bool {
         self.bits & Self::FLAT != 0
     }
+    #[inline(always)]
     pub(crate) fn contains_oof(&self) -> bool {
         self.bits & Self::CONTAINS_OOF != 0
     }
+    #[inline(always)]
     pub(crate) fn nowrap(&self) -> bool {
         self.bits & Self::NOWRAP != 0
     }
+    #[inline(always)]
     pub(crate) fn off(&self) -> bool {
         self.bits & Self::OFF != 0
     }
+    #[inline(always)]
     pub(crate) fn has_runs(&self) -> bool {
         self.bits & Self::RUNS != 0
     }
+    #[inline(always)]
     pub(crate) fn run(&self) -> bool {
         self.bits & Self::RUN != 0
     }
+    #[inline(always)]
     pub(crate) fn values_only(&self) -> bool {
         self.bits & Self::VALUES_ONLY != 0
     }
+    #[inline(always)]
     pub(crate) fn state_tracked(&self) -> bool {
         self.bits & Self::STATE_TRACKED != 0
     }
+    #[inline(always)]
     pub(crate) fn has_inline_vars(&self) -> bool {
         self.bits & Self::INLINE_VARS != 0
     }
+    #[inline(always)]
     pub(crate) fn watched_vars(&self) -> bool {
         self.bits & Self::WATCHED_VARS != 0
     }
+    #[inline(always)]
     pub(crate) fn track_queued(&self) -> bool {
         self.bits & Self::TRACK_QUEUED != 0
+    }
+    #[inline(always)]
+    pub(crate) fn anonymous(&self) -> bool {
+        self.bits & Self::ANONYMOUS != 0
+    }
+    #[inline(always)]
+    pub(crate) fn focus_within(&self) -> bool {
+        self.bits & Self::FOCUS_WITHIN != 0
+    }
+    #[inline(always)]
+    pub(crate) fn restyle(&self) -> bool {
+        self.bits & Self::RESTYLE != 0
+    }
+    #[inline(always)]
+    pub(crate) fn subtree(&self) -> bool {
+        self.bits & Self::SUBTREE != 0
+    }
+    #[inline(always)]
+    pub(crate) fn below(&self) -> bool {
+        self.bits & Self::BELOW != 0
+    }
+    #[inline(always)]
+    pub(crate) fn paint_box_due(&self) -> bool {
+        self.bits & Self::PAINT_BOX_DUE != 0
+    }
+    #[inline(always)]
+    pub(crate) fn painted(&self) -> bool {
+        self.bits & Self::PAINTED != 0
+    }
+    #[inline(always)]
+    pub(crate) fn inherits_layout(&self) -> bool {
+        self.bits & Self::INHERITS_LAYOUT != 0
+    }
+    #[inline(always)]
+    pub(crate) fn reads_containers(&self) -> bool {
+        self.bits & Self::READS_CONTAINERS != 0
+    }
+    #[inline(always)]
+    pub(crate) fn reads_style_queries(&self) -> bool {
+        self.bits & Self::READS_STYLE_QUERIES != 0
+    }
+    #[inline(always)]
+    pub(crate) fn has_paint_pending(&self) -> bool {
+        self.bits & Self::PAINT_PENDING != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_flag(&mut self, bit: u32, on: bool) {
+        debug_assert_eq!(bit & Self::LAYOUT, 0, "use CssNode::set for LAYOUT bits");
+        if on {
+            self.bits |= bit;
+        } else {
+            self.bits &= !bit;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_anonymous(&mut self, on: bool) {
+        self.set_flag(Self::ANONYMOUS, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_focus_within(&mut self, on: bool) {
+        self.set_flag(Self::FOCUS_WITHIN, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_restyle(&mut self, on: bool) {
+        self.set_flag(Self::RESTYLE, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_subtree(&mut self, on: bool) {
+        self.set_flag(Self::SUBTREE, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_below(&mut self, on: bool) {
+        self.set_flag(Self::BELOW, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_paint_box_due(&mut self, on: bool) {
+        self.set_flag(Self::PAINT_BOX_DUE, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_painted(&mut self, on: bool) {
+        self.set_flag(Self::PAINTED, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_inherits_layout(&mut self, on: bool) {
+        self.set_flag(Self::INHERITS_LAYOUT, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_reads_containers(&mut self, on: bool) {
+        self.set_flag(Self::READS_CONTAINERS, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_reads_style_queries(&mut self, on: bool) {
+        self.set_flag(Self::READS_STYLE_QUERIES, on);
+    }
+    #[inline(always)]
+    pub(crate) fn set_paint_pending(&mut self, on: bool) {
+        self.set_flag(Self::PAINT_PENDING, on);
+    }
+    #[inline(always)]
+    pub(crate) fn clear_restyle_flags(&mut self) {
+        self.bits &= !(Self::RESTYLE | Self::SUBTREE | Self::BELOW);
+    }
+    #[inline(always)]
+    pub(crate) fn any_restyle_flag(&self) -> bool {
+        self.bits & (Self::RESTYLE | Self::SUBTREE | Self::BELOW) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn container(&self) -> css_schema::ContainerType {
+        match (self.bits & Self::CONTAINER_MASK) >> Self::CONTAINER_SHIFT {
+            1 => css_schema::ContainerType::Size,
+            2 => css_schema::ContainerType::InlineSize,
+            _ => css_schema::ContainerType::Normal,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_container(&mut self, c: css_schema::ContainerType) {
+        let code = match c {
+            css_schema::ContainerType::Size => 1,
+            css_schema::ContainerType::InlineSize => 2,
+            _ => 0u32,
+        };
+        self.bits = (self.bits & !Self::CONTAINER_MASK) | (code << Self::CONTAINER_SHIFT);
+    }
+
+    #[inline(always)]
+    pub(crate) fn paint_slice(&self) -> &[(css_schema::StyleProp, css_paint::StyleValue)] {
+        self.paint.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    #[inline(always)]
+    pub(crate) fn paint_is_empty(&self) -> bool {
+        self.paint.as_deref().is_none_or(Vec::is_empty)
+    }
+
+    #[inline]
+    pub(crate) fn rare_mut(&mut self) -> &mut RareCss {
+        self.rare.get_or_insert_with(Box::default)
+    }
+
+    #[inline(always)]
+    pub(crate) fn attrs(&self) -> &[(Box<str>, Box<str>)] {
+        self.rare.as_deref().map_or(&[], |r| r.attrs.as_slice())
+    }
+
+    #[inline(always)]
+    pub(crate) fn attr_bloom(&self) -> Option<[u64; 4]> {
+        self.rare
+            .as_deref()
+            .filter(|r| !r.attrs.is_empty())
+            .map(|r| r.attr_bloom)
+    }
+
+    #[inline(always)]
+    pub(crate) fn reader_bits(&self) -> &[u64] {
+        self.rare.as_deref().map_or(&[], |r| &r.reader_bits)
+    }
+
+    #[inline]
+    pub(crate) fn set_reader_bits(&mut self, bits: &[u64]) {
+        if bits.is_empty() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.reader_bits = Box::default();
+            }
+        } else {
+            self.rare_mut().reader_bits = bits.into();
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn calcs(&self) -> &[u32] {
+        self.rare.as_deref().map_or(&[], |r| r.calcs.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn take_calcs(&mut self) -> Vec<u32> {
+        self.rare
+            .as_deref_mut()
+            .map_or_else(Vec::new, |r| std::mem::take(&mut r.calcs))
+    }
+
+    #[inline]
+    pub(crate) fn replace_calcs(&mut self, calcs: Vec<u32>) -> Vec<u32> {
+        if calcs.is_empty() && self.rare.is_none() {
+            return Vec::new();
+        }
+        std::mem::replace(&mut self.rare_mut().calcs, calcs)
+    }
+
+    #[inline(always)]
+    pub(crate) fn paint_input(&self) -> Option<&std::rc::Rc<crate::css::PaintInput>> {
+        self.paint_input.as_ref()
+    }
+
+    #[inline(always)]
+    pub(crate) fn replace_paint_input(
+        &mut self,
+        input: Option<std::rc::Rc<crate::css::PaintInput>>,
+    ) -> Option<std::rc::Rc<crate::css::PaintInput>> {
+        std::mem::replace(&mut self.paint_input, input)
+    }
+
+    #[inline(always)]
+    pub(crate) fn inline_paint(&self) -> &[css_schema::StyleProp] {
+        self.rare
+            .as_deref()
+            .map_or(&[], |r| r.inline_paint.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn set_inline_paint(&mut self, props: Vec<css_schema::StyleProp>) -> bool {
+        if props.is_empty() && self.rare.is_none() {
+            return false;
+        }
+        let r = self.rare_mut();
+        if r.inline_paint == props {
+            return false;
+        }
+        r.inline_paint = props;
+        true
+    }
+
+    #[inline(always)]
+    pub(crate) fn inline_mask(&self) -> Option<u64> {
+        self.rare.as_deref().and_then(|r| r.inline_mask)
+    }
+
+    #[inline]
+    pub(crate) fn set_inline_mask(&mut self, mask: Option<u64>) {
+        if mask.is_none() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.inline_mask = None;
+            }
+        } else {
+            self.rare_mut().inline_mask = mask;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_motion(&self) -> bool {
+        self.rare.as_deref().is_some_and(|r| r.motion.is_some())
+    }
+
+    #[inline(always)]
+    pub(crate) fn motion(&self) -> Option<&crate::motion::NodeMotion> {
+        self.rare.as_deref().and_then(|r| r.motion.as_deref())
+    }
+
+    #[inline(always)]
+    pub(crate) fn motion_mut(&mut self) -> Option<&mut crate::motion::NodeMotion> {
+        self.rare.as_deref_mut().and_then(|r| r.motion.as_deref_mut())
+    }
+
+    #[inline]
+    pub(crate) fn motion_or_insert_default(&mut self) -> &mut crate::motion::NodeMotion {
+        self.rare_mut().motion.get_or_insert_default()
+    }
+
+    #[inline]
+    pub(crate) fn clear_motion(&mut self) {
+        if let Some(r) = self.rare.as_deref_mut() {
+            r.motion = None;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn container_names(&self) -> &[String] {
+        self.rare
+            .as_deref()
+            .map_or(&[], |r| r.container_names.as_slice())
+    }
+
+    #[inline]
+    pub(crate) fn set_container_names(&mut self, names: &[String]) {
+        if names.is_empty() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.container_names.clear();
+            }
+        } else {
+            let dst = &mut self.rare_mut().container_names;
+            dst.clear();
+            dst.extend_from_slice(names);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn container_box(&self) -> Option<(f32, f32)> {
+        self.rare.as_deref().and_then(|r| r.container_box)
+    }
+
+    #[inline]
+    pub(crate) fn set_container_box(&mut self, b: Option<(f32, f32)>) {
+        if b.is_none() {
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.container_box = None;
+            }
+        } else {
+            self.rare_mut().container_box = b;
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn order(&self) -> i32 {
+        if self.bits & Self::HAS_ORDER == 0 {
+            0
+        } else {
+            self.rare.as_deref().map_or(0, |r| r.order)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn set_order(&mut self, order: i32) {
+        if order == 0 {
+            self.bits &= !Self::HAS_ORDER;
+            if let Some(r) = self.rare.as_deref_mut() {
+                r.order = 0;
+            }
+        } else {
+            self.bits |= Self::HAS_ORDER;
+            self.rare_mut().order = order;
+        }
     }
 
     /// Whether this node has a `dir` attribute.
     pub(crate) fn has_dir_attr(&self) -> bool {
-        self.attrs
-            .as_deref()
-            .is_some_and(|attrs| attrs.iter().any(|(k, _)| &**k == "dir"))
+        self.attrs().iter().any(|(k, _)| &**k == "dir")
     }
 
     /// Directionality hint from this node's own `dir` attribute (`ltr`, `rtl`, or `auto`
     /// resolved via `flag::AUTO_RTL`); `None` when absent or not a valid keyword.
     pub(crate) fn dir_hint(&self) -> Option<css_schema::Direction> {
         let value = self
-            .attrs
-            .as_deref()?
+            .attrs()
             .iter()
             .find(|(k, _)| &**k == "dir")
             .map(|(_, v)| &**v)?;
@@ -330,7 +1036,7 @@ impl CssNode {
     pub(crate) fn locks(&self) -> (bool, bool) {
         (self.bits & Self::LOCK_X != 0, self.bits & Self::LOCK_Y != 0)
     }
-    pub(crate) fn set(&mut self, bit: u16, on: bool) {
+    pub(crate) fn set(&mut self, bit: u32, on: bool) {
         let before = self.bits & Self::LAYOUT != 0;
         let had_runs = self.bits & Self::RUNS != 0;
         if on {
@@ -356,7 +1062,7 @@ impl CssNode {
     }
 
     /// The flags layout reads.
-    pub(crate) const LAYOUT: u16 = Self::CONTENTS | Self::CONTAINS_OOF | Self::NOWRAP | Self::RUNS;
+    pub(crate) const LAYOUT: u32 = Self::CONTENTS | Self::CONTAINS_OOF | Self::NOWRAP | Self::RUNS;
 
     /// A node going away: it no longer counts in [`any_flagged`].
     pub(crate) fn forget_flags(&mut self) {
@@ -417,46 +1123,34 @@ pub(crate) fn dec_non_css_attached() {
     debug_assert!(prev > 0, "NON_CSS_ATTACHED underflow");
 }
 
+thread_local! {
+    /// Shared empty custom-property map so `CssNode::default` allocates no `Rc<BTreeMap>` per node.
+    static EMPTY_VARS: css_vars::Vars = css_vars::Vars::new();
+}
+
+#[inline]
+pub(crate) fn empty_vars() -> css_vars::Vars {
+    EMPTY_VARS.with(css_vars::Vars::clone)
+}
+
 impl Default for CssNode {
     fn default() -> Self {
         CssNode {
-            element: None,
-            anonymous: false,
             style_id: 0,
+            generation: 0,
+            vars: empty_vars(),
+            computed: None,
+            paint: None,
+            paint_inherited: None,
+            paint_input: None,
+            rare: None,
+            class_list: crate::intern::ClassListId::EMPTY,
             kind_id: 0,
-            own_bloom: css_match::own_bloom(crate::css::NO_ELEMENT, &[]),
-            ancestor_bloom: [0; 4],
-            classes: Vec::new(),
+            em: css_values::ROOT_FONT_SIZE,
+            bits: Self::RESTYLE,
+            element: None,
             states: 0,
             flags: 0,
-            attrs: None,
-            focus_within: false,
-            reader_bits: Box::default(),
-            restyle: true,
-            subtree: false,
-            below: false,
-            generation: 0,
-            vars: css_vars::Vars::new(),
-            em: css_values::ROOT_FONT_SIZE,
-            computed: None,
-            calcs: Vec::new(),
-            order: 0,
-            paint: Vec::new(),
-            paint_inherited: None,
-            paint_pending: Vec::new(),
-            paint_input: None,
-            paint_box_due: false,
-            painted: false,
-            inline_paint: Vec::new(),
-            inline_mask: None,
-            motion: None,
-            inherits_layout: false,
-            container: css_schema::ContainerType::Normal,
-            container_names: Vec::new(),
-            container_box: None,
-            reads_containers: false,
-            reads_style_queries: false,
-            bits: 0,
         }
     }
 }
@@ -471,11 +1165,11 @@ impl Node {
             return &[];
         }
         let ordering = matches!(
-            self.styled().display,
+            self.styled().display(),
             taffy::Display::Flex | taffy::Display::Grid
         );
         let from = self.scroll_content().unwrap_or(self);
-        match &from.ordered {
+        match from.ordered() {
             Some(ordered) if ordering || (any_flagged() && from.css.flat()) => ordered,
             _ => &from.children,
         }
@@ -485,7 +1179,7 @@ impl Node {
     pub(crate) fn scroll_content(&self) -> Option<&Node> {
         match self.children.as_slice() {
             // SAFETY: a node's children are live while it is.
-            [only] if unsafe { &**only }.css.anonymous => Some(unsafe { &**only }),
+            [only] if unsafe { &**only }.css.anonymous() => Some(unsafe { &**only }),
             _ => None,
         }
     }
@@ -495,14 +1189,14 @@ impl Node {
     pub(crate) fn layout_parent(&self) -> *mut Node {
         let mut p = self.parent;
         // SAFETY: a node's parent is live while it is.
-        if !p.is_null() && unsafe { &*p }.css.anonymous {
+        if !p.is_null() && unsafe { &*p }.css.anonymous() {
             p = unsafe { &*p }.parent;
         }
         if !any_flagged() {
             return p;
         }
         // SAFETY: as above.
-        while !p.is_null() && (unsafe { &*p }.css.anonymous || unsafe { &*p }.css.contents()) {
+        while !p.is_null() && (unsafe { &*p }.css.anonymous() || unsafe { &*p }.css.contents()) {
             p = unsafe { &*p }.parent;
         }
         p
@@ -510,7 +1204,7 @@ impl Node {
 
     /// The style the node is laid out with, before the place-dependent adjustments
     /// (`effective`): from CSS when CSS reaches it, else its `layout` prop.
-    pub(crate) fn styled(&self) -> &Style {
+    pub(crate) fn styled(&self) -> &LayoutStyle {
         match self.css.computed.as_deref() {
             Some(computed) => computed,
             None => self.prop_style(),
@@ -518,16 +1212,21 @@ impl Node {
     }
 
     /// Its `layout` prop's style: NitroUI's default until a prop is set.
-    pub(crate) fn prop_style(&self) -> &Style {
+    pub(crate) fn prop_style(&self) -> &LayoutStyle {
         match self.style.as_deref() {
             Some(style) => style,
-            None => crate::style::nitro_default_ref(),
+            None => crate::style::nitro_default_layout_ref(),
         }
     }
 
-    /// Its `layout` prop's style, to change: made from NitroUI's default the first time.
-    pub(crate) fn prop_style_mut(&mut self) -> &mut Style {
-        self.style.get_or_insert_with(|| Box::new(nitro_default()))
+    /// Atomically applies one `layout` prop update to this node's [`LayoutStyle`], allocating
+    /// it from NitroUI's default the first time.
+    #[inline]
+    pub(crate) fn set_prop_style(&mut self, prop: LayoutProp) {
+        let slot = self
+            .style
+            .get_or_insert_with(|| Box::new(crate::style::nitro_default_layout_ref().clone()));
+        slot.apply_prop(prop);
     }
 
     /// Whether the node is a CSS box rather than a node NitroUI's providers lay out: one of
@@ -535,7 +1234,7 @@ impl Node {
     /// view's anonymous content. A node of NitroUI's own has no element and keeps NitroUI's
     /// semantics, also when a rule reaches it.
     pub(crate) fn follows_css(&self) -> bool {
-        self.css.element.is_some() || self.css.anonymous
+        self.css.element.is_some() || self.css.anonymous()
     }
 }
 
@@ -545,32 +1244,22 @@ impl Node {
     #[inline]
     pub(crate) fn new(scale: f32) -> Node {
         Node {
-            style: None,
-            effective: None,
-            fit: Size::NONE,
             cache: Cache::new(),
+            css: CssNode::default(),
             layout: Layout::new(),
             parent: ptr::null_mut(),
             children: Vec::new(),
-            hoisted: None,
-            detailed: DetailedLayoutInfo::None,
-            measure: None,
-            min_content: None,
-            measured: Vec::new(),
-            layout_prop: false,
-            bounded: Vec::new(),
-            touched: true,
-            touched_below: false,
             delivered_abs: (f64::NAN, f64::NAN),
-            delivered_rtl_scroll_x: 0.0,
             sink: None,
-            scale,
+            style: None,
+            yoga: None,
+            measure: None,
+            rare: None,
             frame: NLFrame::ZERO,
             applied: NLFrame::UNSET,
             applied_insets: NLInsets::ZERO,
-            dirty: true,
-            css: CssNode::default(),
-            ordered: None,
+            scale,
+            node_flags: Self::FLAG_TOUCHED | Self::FLAG_DIRTY,
         }
     }
 }
@@ -632,20 +1321,21 @@ pub(crate) unsafe fn at<'a>(node: *mut Node) -> &'a mut Node {
 pub(crate) unsafe fn mark_dirty(node: *mut Node) {
     // Its content changed: what it measured before no longer holds.
     // SAFETY: live nodes, see above.
-    unsafe { at(node) }.measured.clear();
+    unsafe { at(node) }.clear_measured();
     let mut at_node = node;
     while !at_node.is_null() {
         // SAFETY: live nodes, see above.
         let n = unsafe { at(at_node) };
-        n.dirty = true;
+        n.set_dirty(true);
         // Its sizes depend on what changed below, as Taffy's cache does.
-        n.bounded.clear();
+        n.clear_bounded();
+        n.set_speculation_failed(false);
         // An empty cache says the ancestors were cleared with it; not a scroll view's anonymous
         // content or a `display: contents` wrapper, which layout never caches (neither has a box
         // of its own there).
         if matches!(n.cache.clear(), ClearState::AlreadyEmpty)
             && at_node != node
-            && !n.css.anonymous
+            && !n.css.anonymous()
             && !n.css.contents()
         {
             break;
@@ -663,15 +1353,15 @@ pub(crate) unsafe fn mark_dirty(node: *mut Node) {
 pub(crate) unsafe fn touch(node: *mut Node) {
     // SAFETY: the caller's contract.
     let n = unsafe { at(node) };
-    n.touched = true;
+    n.set_touched(true);
     let mut p = n.parent;
     while !p.is_null() {
         // SAFETY: as above.
         let up = unsafe { at(p) };
-        if up.touched_below {
+        if up.touched_below() {
             break;
         }
-        up.touched_below = true;
+        up.set_touched_below(true);
         p = up.parent;
     }
 }
@@ -698,7 +1388,7 @@ pub(crate) unsafe fn detach(child: *mut Node) {
         return;
     };
     p.children.remove(index);
-    let reordered = p.ordered.is_some();
+    let reordered = p.ordered().is_some();
     let in_contents = p.css.contents();
     // SAFETY: as above.
     unsafe {
@@ -712,7 +1402,7 @@ pub(crate) unsafe fn detach(child: *mut Node) {
         mark_dirty(parent);
         refresh(child);
         crate::css::children_changed(parent, index, child);
-        if at(child).css.focus_within {
+        if at(child).css.focus_within() {
             crate::css::focus_changed(parent);
         }
         // A run left a text: the text's content changed.
@@ -742,7 +1432,8 @@ pub(crate) unsafe fn insert(parent: *mut Node, child: *mut Node, index: usize) {
     }
     // A child in the default order joins a parent's default order as it is.
     // SAFETY: as above.
-    let reordered = p.ordered.is_some() || child_node.css.order != 0 || child_node.css.contents();
+    let reordered =
+        p.ordered().is_some() || child_node.css.order() != 0 || child_node.css.contents();
     let in_contents = p.css.contents();
     // SAFETY: as above.
     unsafe {
@@ -756,7 +1447,7 @@ pub(crate) unsafe fn insert(parent: *mut Node, child: *mut Node, index: usize) {
         refresh(child);
         crate::css::mark(child, false);
         crate::css::children_changed(parent, index, child);
-        if at(child).css.focus_within {
+        if at(child).css.focus_within() {
             crate::css::focus_changed(parent);
         }
         // A run joined a text: the text's content changed.
@@ -780,32 +1471,32 @@ pub(crate) unsafe fn refresh(n: *mut Node) {
     // SAFETY: the caller's contract.
     let node = unsafe { at(n) };
     let parent = node.layout_parent();
-    node.effective = None;
+    node.set_effective(None);
     // A node with a `className` follows CSS, not React Native.
-    if parent.is_null() || node.follows_css() || node.styled().aspect_ratio.is_none() {
+    if parent.is_null() || node.follows_css() || node.styled().aspect_ratio().is_none() {
         return;
     }
     // SAFETY: as above.
     let p = unsafe { at(parent) }.styled();
-    if p.display != taffy::Display::Flex {
+    if p.display() != taffy::Display::Flex {
         return;
     }
     let own = node.styled();
-    let (main, cross) = if crate::style::is_row(p.flex_direction) {
-        (own.size.width, own.size.height)
+    let own_size = own.size();
+    let (main, cross) = if crate::style::is_row(p.flex_direction()) {
+        (own_size.width, own_size.height)
     } else {
-        (own.size.height, own.size.width)
+        (own_size.height, own_size.width)
     };
-    let align = own.align_self.unwrap_or(p.align_items);
+    let align = own.align_self().unwrap_or_else(|| p.align_items());
     let stretched = align == AlignItems::STRETCH || align == AlignItems::NORMAL;
     // Only with a main size of its own: when the main size comes from flexing, Starlight
     // stretches the item (as CSS does) and Yoga does not, so there is no common behaviour to
     // follow and the item keeps CSS's.
     if cross.is_auto() && !main.is_auto() && stretched {
-        node.effective = Some(Box::new(Style {
-            align_self: Some(AlignItems::FLEX_START),
-            ..own.clone()
-        }));
+        let mut s = own.to_style();
+        s.align_self = Some(AlignItems::FLEX_START);
+        node.set_effective(Some(Box::new(LayoutStyle::from_style(s))));
     }
 }
 
@@ -819,7 +1510,7 @@ pub(crate) unsafe fn reorder(parent: *mut Node) {
     // SAFETY: the caller's contract.
     let p = unsafe { at(parent) };
     // SAFETY: as above.
-    let order = |c: &*mut Node| unsafe { at(*c) }.css.order;
+    let order = |c: &*mut Node| unsafe { at(*c) }.css.order();
     // SAFETY: as above.
     let flat = p.children.iter().any(|c| unsafe { at(*c) }.css.contents());
     p.css.set(CssNode::FLAT, flat);
@@ -830,22 +1521,23 @@ pub(crate) unsafe fn reorder(parent: *mut Node) {
         let mut flat = Vec::with_capacity(p.children.len());
         // SAFETY: as above.
         unsafe { flatten(p, &mut flat) };
-        let host = if p.css.anonymous && !p.parent.is_null() { p.parent } else { parent };
+        let host = if p.css.anonymous() && !p.parent.is_null() { p.parent } else { parent };
         // SAFETY: as above.
-        let items = matches!(unsafe { at(host) }.styled().display, taffy::Display::Flex | taffy::Display::Grid);
+        let items = matches!(unsafe { at(host) }.styled().display(), taffy::Display::Flex | taffy::Display::Grid);
         if items && flat.iter().any(|c| order(c) != 0) {
             flat.sort_by_key(order);
         }
-        p.ordered = Some(flat.into_boxed_slice());
+        p.set_ordered(Some(flat.into_boxed_slice()));
         return;
     }
-    p.ordered = if p.children.iter().any(|c| order(c) != 0) {
+    let ordered = if p.children.iter().any(|c| order(c) != 0) {
         let mut sorted = p.children.clone();
         sorted.sort_by_key(order);
         Some(sorted.into_boxed_slice())
     } else {
         None
     };
+    p.set_ordered(ordered);
 }
 
 /// A node's children, with a `display: contents` child's children in its place, recursively.
@@ -884,5 +1576,50 @@ pub(crate) unsafe fn relist(mut n: *mut Node) {
     unsafe {
         reorder(n);
         mark_dirty(n);
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn css_node_is_88_bytes() {
+        assert_eq!(std::mem::size_of::<CssNode>(), 88);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn node_is_464_bytes() {
+        assert_eq!(std::mem::size_of::<Node>(), 464);
+    }
+
+    #[test]
+    fn measure_state_fifo_eviction_and_callbacks() {
+        let mut state = MeasureState::new();
+        assert!(state.is_unreferenced());
+        assert_eq!(state.measured_len(), 0);
+
+        for i in 0..10 {
+            state.push(Measured {
+                width: i as f32,
+                width_mode: 1,
+                height: i as f32,
+                height_mode: 1,
+                size: (i as f32, i as f32),
+            });
+        }
+        assert_eq!(state.measured_len(), MEASURED_CAP);
+        // Oldest two (0 and 1) must have been evicted; 2..=9 must remain.
+        assert!(state.find(|m| m.width == 0.0).is_none());
+        assert!(state.find(|m| m.width == 1.0).is_none());
+        for i in 2..10 {
+            assert!(state.find(|m| m.width == i as f32).is_some(), "missing {i}");
+        }
+
+        state.clear_measured();
+        assert_eq!(state.measured_len(), 0);
+        assert!(state.find(|_| true).is_none());
     }
 }

@@ -101,6 +101,7 @@ pub(super) fn align_and_position_item(
     direction: Direction,
     #[cfg(feature = "content_size")] padding_box_inset: Rect<f32>,
     #[cfg(feature = "content_size")] overflow_container: &ScrollableOverflowContainer,
+    #[cfg(feature = "content_size")] needs_overflow: bool,
     bubbled_candidates: &mut OofCandidates,
 ) -> (Rect<f32>, f32, f32, Option<f32>) {
     let grid_area_size = Size { width: grid_area.right - grid_area.left, height: grid_area.bottom - grid_area.top };
@@ -440,7 +441,7 @@ pub(super) fn align_and_position_item(
     );
 
     #[cfg(feature = "content_size")]
-    let contribution = {
+    let contribution = if needs_overflow {
         let contribution_location = Point { x: x - padding_box_inset.left, y: y - padding_box_inset.top };
         compute_scrollable_overflow_contribution(
             contribution_location,
@@ -452,6 +453,8 @@ pub(super) fn align_and_position_item(
             overflow_container,
             resolved_margin,
         )
+    } else {
+        Rect::ZERO
     };
     #[cfg(not(feature = "content_size"))]
     let contribution = Rect::ZERO;

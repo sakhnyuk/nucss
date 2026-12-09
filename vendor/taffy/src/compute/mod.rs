@@ -33,11 +33,13 @@ pub(crate) mod float;
 
 #[cfg(feature = "flexbox")]
 pub(crate) mod flexbox;
+#[cfg(feature = "flexbox")]
+pub(crate) mod flexbox_fast;
 
 #[cfg(feature = "grid")]
 pub(crate) mod grid;
 
-pub use leaf::compute_leaf_layout;
+pub use leaf::{compute_leaf_layout, compute_leaf_layout_with_overflow};
 pub use oof::{OofLayoutResult, compute_oof_layout, compute_oof_layout_for_area, resolve_static_offset};
 
 #[cfg(feature = "block_layout")]
@@ -60,7 +62,6 @@ use crate::tree::{
     AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, Layout, LayoutInput, LayoutOutput, LayoutPartialTree,
     LayoutPartialTreeExt, NodeId, OofCandidate, OofCandidates, RequestedAxis, RoundTree, RunMode, SizingMode,
 };
-use crate::util::ResolveOrZero;
 use crate::util::debug::{debug_log, debug_log_node, debug_pop_node, debug_push_node};
 use crate::util::sys::{Vec, round};
 use crate::{CacheTree, MaybeMath, MaybeResolve};
@@ -199,8 +200,7 @@ fn compute_in_flow_root_layout(
     // The available space passed to the root excludes the root's margins
     let root_available_space = {
         let style = tree.get_core_container_style(root);
-        let margin =
-            style.margin().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
+        let margin = style.resolved_margin(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
         available_space.maybe_sub(margin.sum_axes()).maybe_max(Size::ZERO)
     };
 
@@ -214,8 +214,8 @@ fn compute_in_flow_root_layout(
         if style.is_block() {
             // Pull these out earlier to avoid borrowing issues
             let aspect_ratio = style.aspect_ratio();
-            let padding = style.padding().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
-            let border = style.border().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
+            let padding = style.resolved_padding(parent_size.width, |val, basis| tree.calc(val, basis));
+            let border = style.resolved_border(parent_size.width, |val, basis| tree.calc(val, basis));
             let padding_border_size = (padding + border).sum_axes();
             let box_sizing_adjustment =
                 if style.box_sizing() == BoxSizing::ContentBox { padding_border_size } else { Size::ZERO };
@@ -272,12 +272,9 @@ fn compute_in_flow_root_layout(
     // Recursively compute node layout
     let mut output = tree.compute_child_layout(root, inputs);
     let style = tree.get_core_container_style(root);
-    let padding =
-        style.padding().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
-    let border =
-        style.border().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
-    let margin =
-        style.margin().resolve_or_zero(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
+    let padding = style.resolved_padding(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
+    let border = style.resolved_border(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
+    let margin = style.resolved_margin(available_space.width.into_option(), |val, basis| tree.calc(val, basis));
     let scrollbar_size = Size {
         width: if style.overflow().y == Overflow::Scroll { style.scrollbar_width() } else { 0.0 },
         height: if style.overflow().x == Overflow::Scroll { style.scrollbar_width() } else { 0.0 },
