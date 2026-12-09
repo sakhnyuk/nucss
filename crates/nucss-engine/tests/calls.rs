@@ -66,6 +66,7 @@ fn load(css: &str) {
 struct Card {
     root: *mut Node,
     card: *mut Node,
+    avatar: *mut Node,
     col: *mut Node,
     texts: [*mut Node; 2],
 }
@@ -103,6 +104,7 @@ fn cards_with(text: bool) -> Card {
         first.get_or_insert(Card {
             root,
             card,
+            avatar,
             col,
             texts: [title, subtitle],
         });
@@ -156,9 +158,13 @@ fn a_first_layout_of_a_card_with_classes() {
         let (runs, measures) = tally(&events);
         // The card: its size as a column item (flex basis), then its layout.
         assert_eq!(runs[&(c.card as usize)], 2);
-        // The column: its height under the card's size pass (available height open), again under
-        // the card's layout pass (available height definite: another cache key), then its layout.
-        assert_eq!(runs[&(c.col as usize)], 3);
+        // The avatar (`width: 40px; height: 40px; flex-shrink: 0`): automatic minimum main size is
+        // deferred (bounded by flex basis) and never forced, so it runs only its final layout.
+        assert_eq!(runs[&(c.avatar as usize)], 1);
+        // The column: its height under the card's size pass (available height open) is reused on
+        // the card's layout pass (definite available height canonicalized to MaxContent), then its
+        // layout.
+        assert_eq!(runs[&(c.col as usize)], 2);
         for t in c.texts {
             // Measured at its width for its height; its layout run asks again for its content size
             // in its box (Taffy's leaf, for the scrollable overflow): a text that tells its
@@ -183,7 +189,7 @@ fn a_first_layout_of_a_card_with_classes() {
                 _ => None,
             })
             .collect();
-        assert_eq!(laid, [Phase::Flex; 3]);
+        assert_eq!(laid, [Phase::Flex; 2]);
     }
 }
 
@@ -239,6 +245,7 @@ fn prop_cards() -> Card {
         first.get_or_insert(Card {
             root,
             card,
+            avatar,
             col,
             texts: [title, subtitle],
         });

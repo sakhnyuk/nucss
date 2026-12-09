@@ -46,6 +46,13 @@ pub fn texts_with_runs() -> u32 {
     node::runs_count()
 }
 
+/// How many live attached nodes do not follow CSS: while none does, layout skips Yoga's `fit_to_parent` and
+/// `record_fit`. For tests that check it goes back to 0.
+#[doc(hidden)]
+pub fn non_css_attached_nodes() -> u32 {
+    node::non_css_attached_count()
+}
+
 /// The engine's version as a NUL-terminated string with static lifetime.
 #[unsafe(no_mangle)]
 pub extern "C" fn nuc_engine_version() -> *const std::ffi::c_char {

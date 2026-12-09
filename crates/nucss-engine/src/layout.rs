@@ -129,12 +129,11 @@ impl Run {
     /// its max-content instead, so a long text in a row overflows where NitroUI's providers wrap
     /// it. Both NitroUI providers agree here, so a node without CSS follows them.
     fn fit_to_parent(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
-        if n == self.root {
+        if n == self.root || self.node(n).follows_css() {
             return inputs;
         }
         let parent = self.node(n).layout_parent();
-        // A node with a `className` sizes itself as CSS says.
-        if parent.is_null() || self.node(n).follows_css() {
+        if parent.is_null() {
             return inputs;
         }
         let pid = id(parent);
@@ -235,7 +234,11 @@ impl Run {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, n);
         }
-        let inputs = self.fit_to_parent(n, inputs);
+        let inputs = if node::any_non_css_attached() {
+            self.fit_to_parent(n, inputs)
+        } else {
+            inputs
+        };
         crate::trace::log_event!(crate::trace::Event::Enter {
             node: usize::from(n),
             asked,
@@ -258,9 +261,46 @@ impl Run {
             });
             return LayoutOutput::from_outer_size(size);
         }
+        // In horizontal writing mode, an auto-height block/flow-root container or single-line CSS
+        // flex column whose own height/min-height/max-height are length or `auto` does not depend
+        // on a definite available height or `parent_size.height`. Canonicalizing
+        // `Definite(H)` -> `MaxContent` before `cache_get` lets size runs under different
+        // available heights share one cache entry without colliding across distinct
+        // `parent_size.height` values (which Taffy's size cache ignores). Only inspect
+        // style/children when the input actually has an unknown definite height so cache-hitting
+        // `PerformLayout` and already-open `ComputeSize` calls pay a single check.
+        let mut cached_inputs = inputs;
+        if cached_inputs.known_dimensions.height.is_none()
+            && cached_inputs.available_space.height.is_definite()
+            && self.node(n).follows_css()
+        {
+            let layout_children = self.node(n).layout_children();
+            if !layout_children.is_empty() {
+                let s = self.style(n);
+                let can_canonicalize = !height_reads_parent(s)
+                    && match s.display {
+                        Display::Block | Display::FlowRoot => true,
+                        Display::Flex => {
+                            matches!(
+                                s.flex_direction,
+                                taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
+                            ) && s.flex_wrap == taffy::FlexWrap::NoWrap
+                                && (!node::any_non_css_attached()
+                                    || layout_children.iter().all(|&c| {
+                                        // SAFETY: `solve`'s contract: every child of a live node is live.
+                                        unsafe { &*c }.follows_css()
+                                    }))
+                        }
+                        _ => false,
+                    };
+                if can_canonicalize {
+                    cached_inputs.available_space.height = AvailableSpace::MaxContent;
+                }
+            }
+        }
         #[cfg(feature = "trace")]
         let mut ran = crate::trace::Answer::Cache;
-        let output = taffy::compute_cached_layout(self, n, inputs, |run, n, inputs| {
+        let output = taffy::compute_cached_layout(self, n, cached_inputs, |run, n, inputs| {
             let inputs = run.size_containment(n, inputs);
             let display = run.style(n).display;
             let has_children = !run.node(n).layout_children().is_empty();
@@ -275,7 +315,7 @@ impl Run {
                     (_, false) => P::Leaf,
                 });
             }
-            if has_children {
+            if has_children && display == Display::Flex && node::any_non_css_attached() {
                 run.record_fit(n, &inputs);
             }
             crate::trace::kind_of!(k = run.node(n));
@@ -310,8 +350,15 @@ impl Run {
                     run.measure_leaf(n, inputs)
                 }
             };
-            if inputs.run_mode == RunMode::PerformLayout {
-                crate::trace::span_if!(run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()), crate::trace::Phase::OutOfFlow, k);
+            if inputs.run_mode == RunMode::PerformLayout
+                && (!output.oof_candidates.is_empty()
+                    || run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()))
+            {
+                crate::trace::span_if!(
+                    run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()),
+                    crate::trace::Phase::OutOfFlow,
+                    k
+                );
                 taffy::compute_oof_layout(run, n, &mut output);
             }
             output
@@ -372,7 +419,14 @@ impl Run {
 
     /// A leaf: its native measure function, if it has one, gives its content size.
     fn measure_leaf(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let measure = self.node(n).measure;
+        let Some(m) = self.node(n).measure else {
+            return taffy::compute_leaf_layout(
+                inputs,
+                self.style(n),
+                crate::css::resolve_calc,
+                |_, _| Size::ZERO,
+            );
+        };
         let min_content = self.node(n).min_content;
         let node = node::ptr(n);
         let style = self.style(n);
@@ -390,11 +444,10 @@ impl Run {
             inputs,
             style,
             crate::css::resolve_calc,
-            |known, available| match measure {
-                None => Size::ZERO,
-                // One line: measured with no width (the label draws one line too); as wide as its box when the box's
-                // width is known, else as the line (its min-content and max-content are the line).
-                Some(m) if nowrap => {
+            |known, available| {
+                if nowrap {
+                    // One line: measured with no width (the label draws one line too); as wide as its box when the box's
+                    // width is known, else as the line (its min-content and max-content are the line).
                     let ok = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
                     let (h, hm) = constraint(known.height, available.height);
                     let size = measured(node, m, f32::NAN, NLMeasureUndefined, h, hm);
@@ -402,14 +455,12 @@ impl Run {
                         width: known.width.unwrap_or(ok(size.width)),
                         height: ok(size.height),
                     }
-                }
-                // A text's min-content width: its widest unbreakable run, from its view
-                // (`nuc_node_set_min_content`), and its height wrapped at that width.
-                Some(m)
-                    if known.width.is_none()
-                        && available.width == AvailableSpace::MinContent
-                        && min_content.is_some() =>
+                } else if known.width.is_none()
+                    && available.width == AvailableSpace::MinContent
+                    && min_content.is_some()
                 {
+                    // A text's min-content width: its widest unbreakable run, from its view
+                    // (`nuc_node_set_min_content`), and its height wrapped at that width.
                     let ok = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
                     let mc = min_content.expect("checked above");
                     // SAFETY: the view gave this callback and context for exactly this call.
@@ -424,13 +475,10 @@ impl Run {
                         width,
                         height: ok(size.height),
                     }
-                }
-                // A view that can't tell (NitroUI's own label): its min-content width is taken
-                // as 0, as Yoga has no content-based minimum; its height is the one at that width
-                // left open.
-                Some(m)
-                    if known.width.is_none() && available.width == AvailableSpace::MinContent =>
-                {
+                } else if known.width.is_none() && available.width == AvailableSpace::MinContent {
+                    // A view that can't tell (NitroUI's own label): its min-content width is taken
+                    // as 0, as Yoga has no content-based minimum; its height is the one at that width
+                    // left open.
                     let (h, hm) = constraint(known.height, available.height);
                     let size = measured(node, m, f32::NAN, NLMeasureUndefined, h, hm);
                     let ok = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
@@ -438,8 +486,7 @@ impl Run {
                         width: 0.0,
                         height: ok(size.height),
                     }
-                }
-                Some(m) => {
+                } else {
                     let (w, wm) = constraint(known.width, available.width);
                     let (h, hm) = constraint(known.height, available.height);
                     let size = match text_box.then(|| as_wide(node, w, wm, h, hm)).flatten() {
@@ -977,6 +1024,11 @@ impl LayoutFlexboxContainer for Run {
 
     fn get_flexbox_child_style(&self, child: NodeId) -> Self::FlexboxItemStyle<'_> {
         self.style(child)
+    }
+
+    #[inline(always)]
+    fn block_axis_min_equals_max(&self) -> bool {
+        true
     }
 }
 

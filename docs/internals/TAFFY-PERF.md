@@ -40,12 +40,12 @@ column with `flex: 1` that holds a title and a subtitle, and on every third card
 | Node | Runs | Where they come from |
 |---|---|---|
 | card | 2 | Its size as an item of the list's column. Its layout. |
-| column | 3 | Its height in the card's size run. The same in the card's layout run, where the available height is definite: another cache key. Its layout. |
-| avatar, badge | 2 | Its size as a row item. Its layout. |
+| column | 2 | Its height in the card's size run, reused in the card's layout run after canonicalizing the definite available height to max-content. Its layout. |
+| avatar, badge | 1 | Its layout. Its automatic minimum main size is bounded by its flex basis and never forced during sizing, so it has no size run. |
 | text | 2, with 1 measure callback | Its size run measures its height at the column's width. Its layout run asks for its content size, answered without a callback. |
 
-1000 cards: 3,000 flex size runs and 2,001 flex layout runs, 3,334 leaf size runs and 3,334 leaf layout runs,
-2,000 measure callbacks. Taffy's size cache answers 12,334 questions and misses 6,334.
+1000 cards: 2,000 flex size runs and 2,001 flex layout runs, 2,000 leaf size runs and 3,334 leaf layout runs,
+2,000 measure callbacks. Taffy's size cache answers 3,000 questions and misses 4,000.
 
 ### With NitroUI's `layout` prop (`cards-props`)
 
@@ -117,6 +117,51 @@ The engine's maps use css-match's `FxHasher`, not the standard library's SipHash
 `finish`. A hash table takes its bucket from the low bits of the hash, and the low bits of an aligned address
 multiplied by a constant are zero: without the rotation 1024 node addresses reach 32 of 1024 buckets, with it 410.
 
+### Available height canonicalized before the size cache
+
+In `compute_node` (`crates/nucss-engine/src/layout.rs`), a CSS container with children whose height is not known,
+whose available height is definite, and whose own `height`/`min-height`/`max-height` are length or `auto`
+(`!height_reads_parent`) canonicalizes the cached input's `available_space.height` to `MaxContent` when it is a
+`Block`, `FlowRoot`, or non-wrapping CSS `Flex` column whose layout children follow CSS. None of those algorithms read
+`available_space.height` (and gating on `!height_reads_parent` ensures Taffy's size cache, which ignores
+`parent_size.height`, never aliases calls with different definite parent heights or sizing keywords), so the size
+computed under an open height answers the layout pass's definite-height question directly from Taffy's cache. Leaves,
+grids, flex rows, wrapping flex columns, percentage/calc/keyword-height containers, and non-CSS trees keep their
+definite available height.
+
+### Deferred automatic minimum main size and Step E reuse
+
+In `vendor/taffy/src/compute/flexbox.rs`, `determine_flex_base_size` avoids redundant `min-content` probes in two
+general CSS cases:
+
+- When a flex column measures an item in Step E and the tree reports `block_axis_min_equals_max() == true` (as
+  `nucss-engine`'s `Run` does for horizontal writing mode), the Step E measurement is reused directly as
+  `min_content_main_size`.
+- When an item has `min-*: auto` and its upper bound `min(specified_main_size, transferred_max_size)` is at most its
+  `flex_basis`, the automatic minimum main size cannot exceed `flex_basis` and cannot change `hypothetical_inner_size`.
+  It is flagged `LAZY_MIN_MAIN` and computed on demand only if intrinsic container sizing or flex shrinking drops the
+  target size below that upper bound.
+
+### Zero-allocation single-line flex layout and scratch pooling
+
+In `vendor/taffy/src/compute/flexbox.rs`, `FlexLines` stores a single flex line inline (`Single([FlexLine; 1])`) and
+allocates a `Vec` only when wrapping produces multiple lines. `FlexItemsScratch` draws `Vec<FlexItem>` buffers from a
+bounded thread-local LIFO pool (at most 24 buffers of capacity up to 64) and clears them on drop, eliminating per-call
+heap allocations across recursive flex layouts. `FlexItem` packs its boolean flags into a `u16` bitfield
+(`FlexItemFlags`) and shares container box resolution across `compute_flexbox_layout` and `compute_constants` (and
+analogously across `compute_block_layout` and `compute_inner` in `block.rs`).
+
+### Skipping work absent from the tree
+
+- **Non-CSS fit tracking:** `NON_CSS_ATTACHED` (`crates/nucss-engine/src/node.rs`) tracks attached nodes that do not
+  follow CSS. When it is zero, pure-CSS trees skip Yoga's `fit_to_parent` and `record_fit` in O(1).
+- **Empty out-of-flow and `display: none` passes:** `flexbox.rs` and `block.rs` record whether any child is
+  out-of-flow or hidden and whether any descendant bubbled out-of-flow candidates, skipping OOF collection,
+  `compute_oof_layout`, and `hidden_layout` passes when empty.
+- **Measureless leaves and `ComputeSize` overflow:** `compute_leaf_layout` (`vendor/taffy/src/compute/leaf.rs`)
+  computes `scrollable_overflow_rect` only on `RunMode::PerformLayout`, and `measure_leaf` takes a direct path for
+  leaves without a measure callback.
+
 ## Two layout passes in one solve
 
 `nuc-bench` reports two layout passes and one solve for "restyle all (sheet reloaded)" and "window resize". The
@@ -128,15 +173,8 @@ host's `NLSolve` that follows. It finds nothing to do, and its cost is a walk th
 
 | Cost | Where | Why it stays |
 |---|---|---|
-| The column's second size run | `cards-css` | Taffy keys its cache on the exact inputs, and some of its algorithms read the available height. |
 | 4 measure callbacks per text | `cards-props`, NitroUI's own `Label` | Yoga's bound makes every level ask under a bound of its own. |
-| The flex algorithm's own time | About half of `cards-css/1000`'s traced first layout | It is Taffy's `compute_preliminary`. Fewer runs is what lowers it. |
-
-The column's two size questions differ only in the available height, which an auto-height box's content does not
-read in CSS. Taffy does read it in places: line breaking of a column with `flex-wrap`, grid `auto-fill`
-repetitions, a leaf's at-most measurement. A reused size is therefore not the same answer by construction.
-
-None of the fork's patches is for speed.
+| The flex algorithm's own time | About 40 % of `cards-css/1000`'s traced first layout | It is Taffy's flexbox pass (`compute_preliminary` and item sizing). |
 
 ## How it is tested
 
@@ -144,6 +182,7 @@ None of the fork's patches is for speed.
 |---|---|
 | The runs and measure callbacks of the tables above | `crates/nucss-engine/tests/calls.rs`, on a list of three cards. A change that lowers a count changes the test. |
 | The size of `Node` | `crates/nucss-engine/tests/size.rs`. |
+| Non-CSS tracking and hot-path CSS invariants | `crates/nucss-engine/tests/non_css_tracking.rs`, `crates/nucss-engine/tests/hotpath_invariants.rs`, and `vendor/taffy`'s unit tests. |
 | A reuse rule changes no frame | `scripts/nuc-bench verify`: every replayed frame is bit-equal to the recorded one. |
 | The label property behind the text rule | `bench/harness/measure.harness.tsx`, on iOS and Android: the label's own measure function called both ways at five widths. |
 | The radii written into earlier paint | A css-paint test: equal to the full computation for 8 declaration sets at 5 sizes. |

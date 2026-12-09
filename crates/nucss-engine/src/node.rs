@@ -392,6 +392,31 @@ pub(crate) fn runs_count() -> u32 {
     WITH_RUNS.load(Relaxed)
 }
 
+/// How many live attached nodes (`!parent.is_null()`) do not follow CSS (`!follows_css()`): while
+/// none does, layout skips Yoga's `fit_to_parent` and `record_fit` work completely.
+static NON_CSS_ATTACHED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether any live attached node does not follow CSS.
+#[inline]
+pub(crate) fn any_non_css_attached() -> bool {
+    NON_CSS_ATTACHED.load(Relaxed) != 0
+}
+
+pub(crate) fn non_css_attached_count() -> u32 {
+    NON_CSS_ATTACHED.load(Relaxed)
+}
+
+#[inline]
+pub(crate) fn inc_non_css_attached() {
+    NON_CSS_ATTACHED.fetch_add(1, Relaxed);
+}
+
+#[inline]
+pub(crate) fn dec_non_css_attached() {
+    let prev = NON_CSS_ATTACHED.fetch_sub(1, Relaxed);
+    debug_assert!(prev > 0, "NON_CSS_ATTACHED underflow");
+}
+
 impl Default for CssNode {
     fn default() -> Self {
         CssNode {
@@ -616,10 +641,12 @@ pub(crate) unsafe fn mark_dirty(node: *mut Node) {
         // Its sizes depend on what changed below, as Taffy's cache does.
         n.bounded.clear();
         // An empty cache says the ancestors were cleared with it; not a scroll view's anonymous
-        // content, which the layout never caches (it has no box of its own there).
+        // content or a `display: contents` wrapper, which layout never caches (neither has a box
+        // of its own there).
         if matches!(n.cache.clear(), ClearState::AlreadyEmpty)
             && at_node != node
             && !n.css.anonymous
+            && !n.css.contents()
         {
             break;
         }
@@ -662,6 +689,9 @@ pub(crate) unsafe fn detach(child: *mut Node) {
         return;
     }
     c.parent = ptr::null_mut();
+    if !c.follows_css() {
+        dec_non_css_attached();
+    }
     // SAFETY: a parent outlives the links to its children (the contract's ownership).
     let p = unsafe { at(parent) };
     let Some(index) = p.children.iter().position(|n| *n == child) else {
@@ -705,10 +735,14 @@ pub(crate) unsafe fn insert(parent: *mut Node, child: *mut Node, index: usize) {
     let index = index.min(p.children.len());
     p.children.insert(index, child);
     // SAFETY: as above.
-    unsafe { at(child) }.parent = parent;
+    let child_node = unsafe { at(child) };
+    child_node.parent = parent;
+    if !child_node.follows_css() {
+        inc_non_css_attached();
+    }
     // A child in the default order joins a parent's default order as it is.
     // SAFETY: as above.
-    let reordered = p.ordered.is_some() || unsafe { at(child) }.css.order != 0 || unsafe { at(child) }.css.contents();
+    let reordered = p.ordered.is_some() || child_node.css.order != 0 || child_node.css.contents();
     let in_contents = p.css.contents();
     // SAFETY: as above.
     unsafe {

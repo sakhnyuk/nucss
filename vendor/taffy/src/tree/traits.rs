@@ -335,6 +335,14 @@ pub trait LayoutFlexboxContainer: LayoutPartialTree {
     ///
     /// Interpreted in the container's axes (see [`LayoutPartialTree::get_core_container_style`]).
     fn get_flexbox_child_style(&self, child_node_id: NodeId) -> Self::FlexboxItemStyle<'_>;
+
+    /// Whether a box's block-axis (vertical) min-content and max-content sizes are equal in this
+    /// tree (horizontal writing mode where height min-content equals height max-content).
+    /// Defaults to `false` so standalone trees preserve distinct column min/max probes.
+    #[inline(always)]
+    fn block_axis_min_equals_max(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(feature = "grid")]
