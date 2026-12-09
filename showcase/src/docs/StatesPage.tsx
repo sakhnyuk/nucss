@@ -62,7 +62,7 @@ export function StatesPage() {
         <Example code={DisabledCode} description={"A view given disabled is a control, as a <button> is: disabled: and enabled: match it, and a disabled one takes no presses."}>
           <Disabled />
         </Example>
-        <Example code={InertCode} description={"inert: matches a view given inert, as [inert] on the web. Only the selector so far: an inert view still takes presses."}>
+        <Example code={InertCode} description={"inert: matches a view given inert, as [inert] on the web. An inert view hides its subtree from screen readers and blocks presses and focus."}>
           <Inert />
         </Example>
       </Section>

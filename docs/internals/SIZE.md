@@ -4,7 +4,8 @@ What nucss adds to an app and to `node_modules`, where the bytes are, and which 
 contributors who change the build or add a dependency.
 
 In short: nucss adds about 3.2 MB to an iPhone app's stripped arm64 binary over NitroUI's default layout provider,
-and about 3.3 MB of native code and bytecode to an arm64 Android APK. The three npm packages are 9.75 MB packed.
+and about 3.3 MB of native code and bytecode to an arm64 Android APK. The three NitroUI npm packages are 10.48 MB
+packed; `@nucss/rn-lite` (for stock React Native Fabric) is 8.54 MB packed (19.02 MB across all four packages).
 
 ## How to measure
 
@@ -12,7 +13,7 @@ and about 3.3 MB of native code and bytecode to an arm64 Android APK. The three 
 |---|---|
 | `scripts/app-size.sh <out> ios android wasm` | The bench app built in Release once per layout provider, sizes in `<out>/sizes.txt`. |
 | `scripts/size-breakdown.py <link map>` | Every live symbol of the iOS binary by owner: Rust by crate, nucss's Swift and C++, NitroUI, Hermes. |
-| `scripts/release/pack.sh` | The three npm packages packed, sizes in `dist/npm/sizes.json`. |
+| `scripts/release/pack.sh` | The four npm packages packed, sizes in `dist/npm/sizes.json`. |
 
 - `ios` is an unsigned device build (arm64) and a copy of its binary stripped as an archive strips it. **The
   stripped binary is the number users get**, before the App Store's encryption. A plain `xcodebuild build` does not
@@ -44,7 +45,7 @@ a cards screen. So the table gives each build, and the lines below it say what i
   module's Kotlin), 366,049 in the JavaScript bundle (the gallery's code, and nucss's own, which runs as Hermes
   bytecode) and 88,462 in resources and the rest. The first two, 3,330,759 bytes, are code that comes with nucss.
 
-Outside an app: `nuc_css.wasm` is 1,424,274 bytes (459,838 with gzip -9).
+Outside an app: `nuc_css.wasm` is 1,490,317 bytes (476,550 with gzip -9).
 
 The App Store's download size is not measured: it needs a signed build. It is larger than the zipped app, because
 the App Store's encryption makes `__TEXT` incompressible.
@@ -88,9 +89,10 @@ debug information, no test files, no path of the build machine, and a size under
 
 | Tarball | Packed | Unpacked | What is in it |
 |---|---|---|---|
-| `@nucss/layout` | 8.90 MB | 29.42 MB | The engine: iOS device arm64 5.13 MB, iOS simulator arm64 + x86_64 10.51 MB, Android arm64-v8a 6.50 MB, Android x86_64 7.24 MB |
-| `@nucss/core` | 0.84 MB | 2.97 MB | `nuc_css.wasm` 1.42 MB, Swift 0.57 MB, Kotlin 0.47 MB, generated bindings 0.28 MB, TypeScript |
-| `@nucss/tailwind` | 0.01 MB | 0.03 MB | Two CSS files and the plugin |
+| `@nucss/layout` | 9.54 MB | 31.14 MB | The engine: iOS device arm64 5.41 MB, iOS simulator arm64 + x86_64 11.08 MB, Android arm64-v8a 6.86 MB, Android x86_64 7.70 MB |
+| `@nucss/core` | 0.94 MB | 3.39 MB | `nuc_css.wasm` 1.49 MB, Swift 0.66 MB, Kotlin 0.63 MB, generated bindings 0.31 MB, TypeScript |
+| `@nucss/tailwind` | 0.01 MB | 0.03 MB | Three CSS files and the bundler / Metro plugins |
+| `@nucss/rn-lite` | 8.54 MB | 28.96 MB | React Native Fabric runtime: iOS device arm64 4.70 MB, iOS simulator arm64 + x86_64 9.53 MB, Android arm64-v8a 5.78 MB, Android x86_64 6.41 MB, `nuc_css.wasm` 1.49 MB, C++20 Fabric hook 0.48 MB, TypeScript / Web / Expo plugin |
 
 The engine archives ship without debug information (`NUC_ENGINE_DEBUG_INFO=1` keeps it). Most of an unstripped
 archive is the DWARF of Rust's standard library: an iOS slice is 21.5 MB with it and 5.1 MB without, and the layout

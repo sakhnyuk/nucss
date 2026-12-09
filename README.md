@@ -41,7 +41,9 @@ documentElement.setAttribute('data-theme', 'violet') // the engine restyles; Rea
 ```
 
 In React Native, a theme is usually a context or a store that every styled component re-renders from. Dark mode
-needs no code: `light-dark()` and `@media (prefers-color-scheme: dark)` follow the system.
+needs no code: `light-dark()` and `@media (prefers-color-scheme: dark)` follow the system. Pass dynamic values into CSS
+with inline custom properties (`style={{ '--progress': 0.72 }}`), scope subtrees with `<CSSScope>`, and read computed
+variables per node with `useCSSVariable('--accent', ref)`.
 [Values in JS and theming](docs/JS-VALUES.md).
 
 ## Elements that react to each other, without JS state
@@ -76,10 +78,11 @@ measuring it first. [Motion](docs/MOTION.md); [iOS and Android differences](docs
 | In React Native | Here |
 |---|---|
 | Text styles are set on each `Text`: only a nested `Text` inherits them | Inheritance and the cascade: set them on a parent, or write `.card .title`; specificity, `@layer`, `!important` |
-| Flexbox; screen size read with `useWindowDimensions` | Block, flexbox and grid layout, with `@container` and `@media` |
+| Flexbox; screen size read with `useWindowDimensions` | Block, flexbox and grid layout, with `@container`, `@media`, RTL (`dir`, `direction`, logical properties, `:dir()`) |
 | Numbers in points; math in JS | `calc()`, `min()`, `max()`, `clamp()`, `%`, viewport units, `rem` that follows the system's text size, `env(safe-area-inset-*)` |
 | Shadows and gradients in part; masks and color math through libraries or JS | Linear, radial and conic gradients, several and inset shadows, `mask-image`, `color-mix()`, `oklch()`, CSS system colors |
 | A nested `Text` takes a `style` object | Nested `Text` styled by the cascade, through any component, with `onPress` and `:active` ([nested text](docs/TEXT.md)) |
+| Platform accessibility props | Web `role`, `aria-*` and `inert` bridged to VoiceOver and TalkBack, and usable in selectors ([accessibility](docs/COMPONENTS.md#accessibility)) |
 | Fonts are linked into the native projects or loaded by a library | `@font-face` in CSS ships `.ttf` / `.otf` files with the app, variable fonts too ([images and fonts](docs/FONTS-AND-IMAGES.md)) |
 
 The defaults are CSS's: a box is `display: block`, and a flex container is a `row`. Every difference:
@@ -88,7 +91,7 @@ The defaults are CSS's: a box is `display: block`, and a flex container is a `ro
 ## Tailwind CSS 4
 
 Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS: arbitrary values (`w-[42%]`),
-`group-*`, `has-[…]`, `data-[…]`, `dark:`, plus `ios:` and `android:`. The
+`group-*`, `has-[…]`, `data-[…]`, `aria-[…]`, `rtl:`, `dark:`, plus `ios:` and `android:`. The
 [parity table](docs/TAILWIND-PARITY.md) compares every class of Tailwind 4.3.5 with Chrome.
 [Setup and variants](packages/tailwind/README.md).
 
@@ -104,7 +107,8 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 - **CSS is compiled at build time:** a mistake is a build error with its file and line.
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
 
-Running the same CSS on the web is a goal; nucss runs on iOS and Android.
+For stock React Native Fabric (`>= 0.82.0`) and Web pass-through without NitroUI, see
+[`@nucss/rn-lite`](docs/RN-LITE.md).
 [Architecture](docs/internals/ARCHITECTURE.md).
 
 ## A whole component

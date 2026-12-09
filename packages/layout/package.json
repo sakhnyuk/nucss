@@ -1,6 +1,6 @@
 {
   "name": "@nucss/layout",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The layout engine of nucss as a NitroUI layout provider: CSS block, flex and grid layout, prebuilt for iOS and Android",
   "keywords": [
     "nitro-ui",

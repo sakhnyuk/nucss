@@ -203,11 +203,11 @@ const StyledView = withCss(View)
 - **CSS motion:** Native-driven `transition`, `@keyframes`, `@starting-style`, `-nuc-spring()`, and `onTransitionRun` / `onTransitionStart` / `onTransitionEnd` / `onTransitionCancel` / `onAnimationStart` / `onAnimationEnd` / `onAnimationIteration` / `onAnimationCancel` handlers.
 - **Web pass-through:** On Web and SSR (`browser` and `default` package export conditions), `@nucss/rn-lite` resolves to a zero-native pure-ESM pass-through (`@nucss/rn-lite/web`) that lets the browser evaluate CSS directly, forwards DOM JSX props untouched, adapts `className` and `data-*` for `react-native-web` components (`$$css` / `dataSet`), passes standard CSS through Metro Web (`platform: 'web'`), and implements `documentElement`, `getCSSVariable`, `useCSSVariable`, `<CSSScope>`, and `useColorScheme` over DOM APIs.
 
-## Scope compared with `@nucss/rn`
+## Scope compared with full CSS (`@nucss/core` / planned `@nucss/rn`)
 
 `@nucss/rn-lite` targets stock React Native Fabric (Yoga layout and native `BaseViewProps` / `ParagraphProps`). Valid CSS that requires Taffy or a custom painter emits a build-time compiler warning and is dropped cleanly:
 
-| Capability | `@nucss/rn-lite` (stock Fabric) | `@nucss/rn` (full profile) |
+| Capability | `@nucss/rn-lite` (stock Fabric) | `@nucss/core` (NitroUI) / planned `@nucss/rn` |
 |---|---|---|
 | Flexbox, logical properties, `gap`, `aspect-ratio`, `z-index` | Yes | Yes |
 | Cascade, specificity, `@layer`, `:has()`, `:is()`, `:where()`, states | Yes | Yes |
