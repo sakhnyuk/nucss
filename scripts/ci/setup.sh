@@ -48,10 +48,11 @@ if want nitro; then
 fi
 if want chrome; then
   version="$(cat scripts/ci/chrome-version)"
-  if [[ -z "$(ls -d .tools/chrome/chrome/*"$version"*/ 2>/dev/null)" ]]; then
+  chrome_dir="${NUC_CHROME_CACHE:-$ROOT/.tools/chrome}"
+  if [[ -z "$(ls -d "$chrome_dir"/chrome/*"$version"*/ 2>/dev/null)" ]]; then
     step "Chrome for Testing $version"
-    mkdir -p .tools/chrome
-    (cd .tools/chrome && bunx --bun @puppeteer/browsers@2 install "chrome@$version" --path "$PWD")
+    mkdir -p "$chrome_dir"
+    (cd "$chrome_dir" && bunx --bun @puppeteer/browsers@2 install "chrome@$version" --path "$PWD")
   fi
 fi
 if want ccache && ! command -v ccache >/dev/null; then

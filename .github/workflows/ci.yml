@@ -35,6 +35,10 @@ jobs:
     outputs:
       # Empty off a pull request (the step is skipped): every job runs.
       code: ${{ steps.changes.outputs.code }}
+      # Trusted runs in sakhnyuk/nucss use the self-hosted Mac Mini when USE_LOCAL_MACOS_RUNNER=true;
+      # fork pull requests and fork repositories always run on GitHub-hosted xcode-27.
+      macos_runner: ${{ steps.runner.outputs.macos_runner }}
+      local_macos: ${{ steps.runner.outputs.local_macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,6 +50,20 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: scripts/ci/changes.sh "$BASE" "$HEAD"
+      - id: runner
+        env:
+          USE_LOCAL: ${{ vars.USE_LOCAL_MACOS_RUNNER }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$REPO" == "sakhnyuk/nucss" && "$USE_LOCAL" == "true" && ( "$EVENT" != "pull_request" || "$PR_HEAD_REPO" == "sakhnyuk/nucss" ) ]]; then
+            echo 'macos_runner=["self-hosted","macOS","ARM64","nucss-macos"]' >> "$GITHUB_OUTPUT"
+            echo 'local_macos=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'macos_runner="xcode-27"' >> "$GITHUB_OUTPUT"
+            echo 'local_macos=false' >> "$GITHUB_OUTPUT"
+          fi
 
   rust:
     name: Rust tests
@@ -106,7 +124,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # macOS: the harness's text measures are the Mac's.
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -116,7 +134,9 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
         with:
           path: |
             third_party/nitro-ui
@@ -130,7 +150,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # macOS, as the harnesses whose frames its replay must equal.
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -140,6 +160,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
       - run: scripts/ci/setup.sh rust
       - run: scripts/ci/bench.sh
 
@@ -147,7 +168,7 @@ jobs:
     name: Packages
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -161,6 +182,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
       - run: scripts/ci/setup.sh rust ios android wasm
       # Every Rust test on the Mac, the motion vectors too (scripts/ci/rust.sh leaves that one out on Linux).
       - run: scripts/ci/rust.sh
@@ -181,7 +203,7 @@ jobs:
     name: App for an iOS simulator
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: xcode-27
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -191,7 +213,9 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
         with:
           path: third_party/nitro-ui
           key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
@@ -199,15 +223,15 @@ jobs:
       # runtime and Hermes are C and C++ compiled from source and change only with the pin. Written by the first run
       # that misses (main's run is visible to every pull request); a miss only costs the compile.
       - id: xcode
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
         run: echo "version=$(xcodebuild -version | tr -cd 'A-Za-z0-9.')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
         with:
           path: .tools/compile-cache
           key: compile-cache-ios-${{ steps.xcode.outputs.version }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
       - run: scripts/ci/setup.sh rust ios wasm nitro
-      - run: scripts/ci/app-ios.sh
-        env:
-          NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
+      - run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/app-ios.sh
 
   app-android:
     name: App for Android

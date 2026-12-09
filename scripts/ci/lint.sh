@@ -24,11 +24,12 @@ if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then
   rm "$ROOT/.tools/actionlint/$file"
 fi
 step "actionlint $("$BIN" -version | head -1)"
-# xcode-27 is a GitHub-hosted image label actionlint's list may not know yet.
-cat > "$ROOT/target/actionlint.yaml" 2>/dev/null <<'YAML' || { mkdir -p "$ROOT/target"; printf 'self-hosted-runner:\n  labels:\n    - xcode-27\n' > "$ROOT/target/actionlint.yaml"; }
+# xcode-27 is a GitHub-hosted image label actionlint's list may not know yet; nucss-macos is the self-hosted Mac Mini label.
+cat > "$ROOT/target/actionlint.yaml" 2>/dev/null <<'YAML' || { mkdir -p "$ROOT/target"; printf 'self-hosted-runner:\n  labels:\n    - xcode-27\n    - nucss-macos\n' > "$ROOT/target/actionlint.yaml"; }
 self-hosted-runner:
   labels:
     - xcode-27
+    - nucss-macos
 YAML
 "$BIN" -config-file "$ROOT/target/actionlint.yaml" .github/workflows/*.yml
 step "shell scripts parse"
