@@ -8,7 +8,9 @@ use taffy::style::{
     self as ts, Dimension, GridTemplateComponent, LengthPercentage, LengthPercentageAuto,
 };
 
+use crate::border::{MEDIUM, no_border};
 use crate::calc::{CalcExpr, Calcs};
+use crate::facts::decl_facts;
 use crate::units::{Lens, len};
 
 /// CSS's initial layout values as a Taffy style: Taffy's default with `display: block`
@@ -422,18 +424,6 @@ impl LayoutAcc {
             _ => {}
         }
     }
-
-    fn into_facts(self) -> Facts {
-        Facts {
-            order: self.order,
-            z_index: self.z_index,
-            contents: self.contents,
-            hidden: self.hidden,
-            contains_oof: self.oof_bits != 0,
-            sticky: self.sticky,
-            declared_overflow: self.declared_overflow,
-        }
-    }
 }
 
 /// Applies one declaration. Returns `false` if it can't be mapped (an unknown keyword, a
@@ -832,50 +822,31 @@ fn apply_one(
     true
 }
 
+fn overflow_to_taffy(v: schema::Overflow) -> ts::Overflow {
+    match v {
+        schema::Overflow::Visible => ts::Overflow::Visible,
+        schema::Overflow::Hidden => ts::Overflow::Hidden,
+        schema::Overflow::Clip => ts::Overflow::Clip,
+        schema::Overflow::Scroll => ts::Overflow::Scroll,
+        _ => ts::Overflow::Visible,
+    }
+}
+
 /// Computes the declaration [`Facts`] in one lightweight pass without building a Taffy style.
 pub fn facts(decls: &[Decl]) -> Facts {
-    let mut acc = LayoutAcc::new();
-    for d in decls {
-        if !d.is_known() {
-            continue;
-        }
-        match d {
-            Decl::Display(v) if v.is_known() => {
-                acc.contents = *v == schema::Display::Contents;
-                acc.hidden = *v == schema::Display::None;
-            }
-            Decl::Position(v) if v.is_known() => {
-                acc.sticky = *v == schema::Position::Sticky;
-            }
-            Decl::Order(o) => acc.order = *o,
-            Decl::ZIndex(z) => acc.z_index = *z,
-            Decl::Overflow(v) | Decl::OverflowY(v) => {
-                let o = match v {
-                    schema::Overflow::Visible => ts::Overflow::Visible,
-                    schema::Overflow::Hidden => ts::Overflow::Hidden,
-                    schema::Overflow::Clip => ts::Overflow::Clip,
-                    schema::Overflow::Scroll => ts::Overflow::Scroll,
-                    _ => continue,
-                };
-                if matches!(d, Decl::Overflow(_)) {
-                    acc.declared_overflow.x = o;
-                } else {
-                    acc.declared_overflow.y = o;
-                }
-            }
-            Decl::Transform(list) => acc.set_oof(0, !list.is_empty()),
-            Decl::Transforms(StyleProp::Transform, list) => acc.set_oof(0, !list.is_empty()),
-            Decl::Transforms(StyleProp::Translate, list) => acc.set_oof(1, !list.is_empty()),
-            Decl::Transforms(StyleProp::Rotate, list) => acc.set_oof(2, !list.is_empty()),
-            Decl::Transforms(StyleProp::Scale, list) => acc.set_oof(3, !list.is_empty()),
-            Decl::Perspective(p) => acc.set_oof(4, p.is_some()),
-            Decl::Filters(StyleProp::Filter, list) => acc.set_oof(5, !list.is_empty()),
-            Decl::Filters(StyleProp::BackdropFilter, list) => acc.set_oof(6, !list.is_empty()),
-            Decl::Wide(p, _) => acc.record_wide(*p),
-            _ => {}
-        }
+    let f = decl_facts(decls);
+    Facts {
+        order: f.order,
+        z_index: f.z_index,
+        contents: f.contents,
+        hidden: f.hidden,
+        contains_oof: f.contains_oof,
+        sticky: f.sticky,
+        declared_overflow: Point {
+            x: overflow_to_taffy(f.overflow_x),
+            y: overflow_to_taffy(f.overflow_y),
+        },
     }
-    acc.into_facts()
 }
 
 /// The Taffy style and declaration [`Facts`] of a node in one pass: `base` (the engine's; see
@@ -1105,45 +1076,4 @@ fn clamped_size(
         return Dimension::length(e.eval(0.0));
     }
     Dimension::calc(calcs.add(e))
-}
-
-/// `medium`, the initial `border-width`, in pt.
-pub const MEDIUM: f32 = 3.0;
-
-/// The last `border-*-style` of each side (top, right, bottom, left) — `None` for a side
-/// without one, or whose last is a CSS-wide keyword (none of them inherits: the initial value,
-/// `none`) — and whether its last width declaration is a width (a CSS-wide keyword puts back
-/// the initial `medium`).
-pub fn border_decls(decls: &[Decl]) -> ([Option<schema::LineStyle>; 4], [bool; 4]) {
-    let (mut styles, mut widths) = ([None; 4], [false; 4]);
-    for d in decls {
-        match d {
-            Decl::BorderTopStyle(k) => styles[0] = Some(*k),
-            Decl::BorderRightStyle(k) => styles[1] = Some(*k),
-            Decl::BorderBottomStyle(k) => styles[2] = Some(*k),
-            Decl::BorderLeftStyle(k) => styles[3] = Some(*k),
-            Decl::BorderTopWidth(_) => widths[0] = true,
-            Decl::BorderRightWidth(_) => widths[1] = true,
-            Decl::BorderBottomWidth(_) => widths[2] = true,
-            Decl::BorderLeftWidth(_) => widths[3] = true,
-            Decl::Wide(p, _) => match p {
-                StyleProp::BorderTopStyle => styles[0] = None,
-                StyleProp::BorderRightStyle => styles[1] = None,
-                StyleProp::BorderBottomStyle => styles[2] = None,
-                StyleProp::BorderLeftStyle => styles[3] = None,
-                StyleProp::BorderTopWidth => widths[0] = false,
-                StyleProp::BorderRightWidth => widths[1] = false,
-                StyleProp::BorderBottomWidth => widths[2] = false,
-                StyleProp::BorderLeftWidth => widths[3] = false,
-                _ => {}
-            },
-            _ => {}
-        }
-    }
-    (styles, widths)
-}
-
-/// Whether a border style draws nothing (its side's width computes to 0).
-pub fn no_border(s: schema::LineStyle) -> bool {
-    matches!(s, schema::LineStyle::None | schema::LineStyle::Hidden)
 }

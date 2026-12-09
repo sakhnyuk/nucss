@@ -1,0 +1,28 @@
+[package]
+name = "nucss-rn"
+description = "nucss: lightweight CSS cascade, selector matching, variables, and computed styles for @nucss/rn-lite (no Taffy, no thread-local state)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib", "cdylib"]
+
+[dependencies]
+css-schema.workspace = true
+css-match.workspace = true
+css-vars.workspace = true
+css-values = { workspace = true, default-features = false }
+css-paint.workspace = true
+css-motion.workspace = true
+
+[dev-dependencies]
+css-compiler = { workspace = true, features = ["compiler"] }
+postcard.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"

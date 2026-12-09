@@ -30,6 +30,17 @@ const products: Record<string, string[]> = {
   ],
   main: ['bundler/nuc_css.wasm'],
   tailwind: [],
+  'rn-lite': [
+    'android/prebuilt/arm64-v8a/libnucss_rn.a',
+    'android/prebuilt/include/nucss_rn.h',
+    'android/prebuilt/x86_64/libnucss_rn.a',
+    'ios/NucssRnLite.xcframework/Info.plist',
+    'ios/NucssRnLite.xcframework/ios-arm64/Headers/nucss_rn.h',
+    'ios/NucssRnLite.xcframework/ios-arm64/libnucss_rn.a',
+    'ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/Headers/nucss_rn.h',
+    'ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/libnucss_rn.a',
+    'metro/nuc_css.wasm',
+  ],
 }
 
 /** Paths in the order scripts/release/tarballs.test.ts walks a tarball: each folder's entries by name, folders in place. */

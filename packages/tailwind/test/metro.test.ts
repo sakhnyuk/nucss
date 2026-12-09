@@ -1,0 +1,165 @@
+// @nucss/tailwind/metro: Tailwind CSS 4 preprocessing without @nucss/core.
+import { afterEach, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { App } from '../../core/bundler/test/app'
+import { checkVersions, createMetroTailwind } from '../metro'
+import { packageRoot, tailwindApp } from './fixture'
+
+let made: App | undefined
+afterEach(() => {
+  made?.remove()
+  made = undefined
+})
+
+const entry = '@import "@nucss/tailwind";\n'
+
+test('works without @nucss/core installed, falling back to @nucss/tailwind/base.css', async () => {
+  made = tailwindApp(
+    {
+      'global.css': entry,
+      'src/Card.tsx': `export const Card = () => <View className="flex gap-4 p-4 ios:pt-2 android:pt-1 dark:bg-zinc-900 rtl:ps-3" />\n`,
+    },
+    ['@nucss/core'],
+  )
+
+  const preprocess = createMetroTailwind(made.root)
+  const { css, dependencies } = await preprocess({ file: made.path('global.css'), css: entry })
+
+  for (const rule of [
+    '.flex {',
+    '.gap-4 {',
+    '.p-4 {',
+    '.ios\\:pt-2 {',
+    '.android\\:pt-1 {',
+    '.dark\\:bg-zinc-900 {',
+    '.rtl\\:ps-3:where(:dir(rtl)',
+  ]) {
+    expect(css).toContain(rule)
+  }
+  expect(css).toContain('box-sizing: border-box')
+  expect(css).toContain('@media (platform: ios)')
+  expect(css).toContain('@media (platform: android)')
+  expect(dependencies).toContain(made.path('src/Card.tsx'))
+  expect(dependencies).toContain(realpathSync(resolve(packageRoot, 'base.css')))
+})
+
+test('tracks incremental class additions and removals', async () => {
+  made = tailwindApp(
+    {
+      'global.css': entry,
+      'src/App.tsx': `export const App = () => <View className="flex p-2" />\n`,
+    },
+    ['@nucss/core'],
+  )
+
+  const preprocess = createMetroTailwind(made.root)
+  const first = await preprocess({ file: made.path('global.css'), css: entry })
+  expect(first.css).toContain('.p-2 {')
+  expect(first.css).not.toContain('.m-6 {')
+
+  await Bun.sleep(25)
+  made.write('src/App.tsx', `export const App = () => <View className="flex m-6" />\n`)
+  const second = await preprocess({ file: made.path('global.css'), css: entry })
+  expect(second.css).toContain('.m-6 {')
+  expect(second.css).not.toContain('.p-2 {')
+})
+
+test('checkVersions validates matching tailwindcss version and allows opting out', () => {
+  made = tailwindApp({}, ['@nucss/core', 'tailwindcss'])
+  expect(() => checkVersions(made!.root)).toThrow("tailwindcss (the app's) not found")
+  expect(() => createMetroTailwind(made!.root)).toThrow("tailwindcss (the app's) not found")
+  expect(() => createMetroTailwind(made!.root, { checkVersions: false })).not.toThrow()
+})
+
+test('core.mjs, core.ts, and metro.js have zero imports of @nucss/core', () => {
+  const coreMjsSrc = readFileSync(resolve(packageRoot, 'core.mjs'), 'utf8')
+  const coreTsSrc = readFileSync(resolve(packageRoot, 'core.ts'), 'utf8')
+  const metroSrc = readFileSync(resolve(packageRoot, 'metro.js'), 'utf8')
+  expect(coreMjsSrc).not.toMatch(/from\s+['"]@nucss\/core/)
+  expect(coreTsSrc).not.toMatch(/from\s+['"]@nucss\/core/)
+  expect(metroSrc).not.toMatch(/from\s+['"]@nucss\/core/)
+})
+
+test('stock Node.js loads @nucss/tailwind/metro via require() and import() from physical node_modules/', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nucss-tw-metro-node-'))
+  try {
+    const pkgDir = join(dir, 'node_modules/@nucss/tailwind')
+    mkdirSync(pkgDir, { recursive: true })
+    for (const file of ['package.json', 'index.css', 'base.css', 'variants.css', 'core.mjs', 'metro.js']) {
+      cpSync(resolve(packageRoot, file), join(pkgDir, file))
+    }
+    // Link Tailwind runtime dependencies inside node_modules so stock Node resolves them cleanly.
+    mkdirSync(join(dir, 'node_modules/@tailwindcss'), { recursive: true })
+    symlinkSync(resolve(packageRoot, 'node_modules/@tailwindcss/node'), join(dir, 'node_modules/@tailwindcss/node'))
+    symlinkSync(resolve(packageRoot, 'node_modules/@tailwindcss/oxide'), join(dir, 'node_modules/@tailwindcss/oxide'))
+    symlinkSync(resolve(packageRoot, 'node_modules/tailwindcss'), join(dir, 'node_modules/tailwindcss'))
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, 'global.css'), '@import "@nucss/tailwind";\n')
+    writeFileSync(join(dir, 'src/App.tsx'), 'export const App = () => <View className="flex p-4 gap-2" />;\n')
+
+    const script = `
+      const cjs = require('@nucss/tailwind/metro');
+      const run = async () => {
+        const esm = await import('@nucss/tailwind/metro');
+        const proc = cjs.createMetroTailwind(${JSON.stringify(dir)});
+        const res = await proc({ file: ${JSON.stringify(join(dir, 'global.css'))}, css: '@import "@nucss/tailwind";\\n' });
+        console.log(JSON.stringify({
+          same: cjs.createMetroTailwind === esm.createMetroTailwind,
+          hasFlex: res.css.includes('.flex {'),
+          hasPad: res.css.includes('.p-4 {'),
+        }));
+      };
+      run().catch((err) => { console.error(err); process.exit(1); });
+    `
+    const res = spawnSync('node', ['-e', script], { cwd: dir, encoding: 'utf8' })
+    expect(res.status, res.stderr).toBe(0)
+    expect(JSON.parse(res.stdout.trim())).toEqual({ same: true, hasFlex: true, hasPad: true })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('failed compile invalidates cached compiler so repeated bad input still fails', async () => {
+  made = tailwindApp(
+    {
+      'global.css': entry,
+      'src/App.tsx': `export const App = () => <View className="flex p-2" />\n`,
+    },
+    ['@nucss/core'],
+  )
+
+  const preprocess = createMetroTailwind(made.root)
+  const file = made.path('global.css')
+  const first = await preprocess({ file, css: entry })
+  expect(first.css).toContain('.p-2 {')
+
+  const broken = '@import "./does-not-exist.css";\n'
+  await expect(preprocess({ file, css: broken })).rejects.toThrow()
+  // Second call with the exact same broken CSS must still recompile and fail (not reuse stale compiler).
+  await expect(preprocess({ file, css: broken })).rejects.toThrow()
+
+  // Subsequent valid CSS recovers cleanly.
+  const recovered = await preprocess({ file, css: entry })
+  expect(recovered.css).toContain('.p-2 {')
+})
+
+test('automatic scan ignores ios/Pods and android/build even without .gitignore', async () => {
+  made = tailwindApp(
+    {
+      'global.css': entry,
+      'src/App.tsx': `export const App = () => <View className="flex p-4" />\n`,
+      'ios/Pods/React/React': 'NSLog(@"[tid:%@]", thread); [foo:bar]',
+      'android/build/tmp/Cache': '[bad:prop]',
+    },
+    ['@nucss/core'],
+  )
+
+  const preprocess = createMetroTailwind(made.root)
+  const out = await preprocess({ file: made.path('global.css'), css: entry })
+  expect(out.css).toContain('.p-4 {')
+  expect(out.css).not.toContain('tid:')
+  expect(out.css).not.toContain('bad:')
+})

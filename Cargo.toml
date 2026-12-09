@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/nucss-engine", "crates/css-compiler", "crates/css-schema", "crates/nuc-css", "crates/css-match", "crates/css-vars", "crates/css-values", "crates/css-paint", "crates/css-motion", "crates/nuc-css-wasm", "crates/nuc-paint-dump", "crates/nuc-bench"]
+members = ["crates/nucss-engine", "crates/css-compiler", "crates/css-schema", "crates/nuc-css", "crates/css-match", "crates/css-vars", "crates/css-values", "crates/css-paint", "crates/css-motion", "crates/nuc-css-wasm", "crates/nuc-paint-dump", "crates/nuc-bench", "crates/nucss-rn"]
 exclude = ["vendor/taffy"]
 
 [workspace.package]

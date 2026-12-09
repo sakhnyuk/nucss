@@ -1,0 +1,1930 @@
+#include "NucRnRegistry.h"
+
+#include <cstring>
+#include <string_view>
+
+#include "NucRnMotion.h"
+/* === rn-targets-states === */
+#include "NucRnTargetRegistry.h"
+/* === /rn-targets-states === */
+
+namespace nucss::rnlite {
+
+using namespace facebook::react;
+
+namespace {
+
+constexpr char kRecordSep = '\x1e';
+constexpr char kEntrySep = '\x1f';
+
+constexpr uint64_t kAllPaddingMask =
+    NUC_RN_LAYOUT_PADDING_TOP | NUC_RN_LAYOUT_PADDING_RIGHT |
+    NUC_RN_LAYOUT_PADDING_BOTTOM | NUC_RN_LAYOUT_PADDING_LEFT;
+constexpr uint64_t kAllMarginMask =
+    NUC_RN_LAYOUT_MARGIN_TOP | NUC_RN_LAYOUT_MARGIN_RIGHT |
+    NUC_RN_LAYOUT_MARGIN_BOTTOM | NUC_RN_LAYOUT_MARGIN_LEFT;
+constexpr uint64_t kAllInsetMask =
+    NUC_RN_LAYOUT_TOP | NUC_RN_LAYOUT_RIGHT |
+    NUC_RN_LAYOUT_BOTTOM | NUC_RN_LAYOUT_LEFT;
+constexpr uint64_t kAllBorderWidthMask =
+    NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
+    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+constexpr uint64_t kAllBorderColorMask =
+    NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+    NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+constexpr uint64_t kAllBorderRadiusMask =
+    NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
+    NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS | NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
+
+void mapInlineKeyToMask(std::string_view key, InlineStyleMasks& masks) {
+  // Layout properties & RN shorthands
+  if (key == "display") {
+    masks.layoutMask |= NUC_RN_LAYOUT_DISPLAY;
+  } else if (key == "position") {
+    masks.layoutMask |= NUC_RN_LAYOUT_POSITION;
+  } else if (key == "flexDirection") {
+    masks.layoutMask |= NUC_RN_LAYOUT_FLEX_DIRECTION;
+  } else if (key == "flexWrap") {
+    masks.layoutMask |= NUC_RN_LAYOUT_FLEX_WRAP;
+  } else if (key == "justifyContent") {
+    masks.layoutMask |= NUC_RN_LAYOUT_JUSTIFY_CONTENT;
+  } else if (key == "alignItems") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ALIGN_ITEMS;
+  } else if (key == "alignSelf") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ALIGN_SELF;
+  } else if (key == "alignContent") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ALIGN_CONTENT;
+  } else if (key == "flex") {
+    masks.layoutMask |=
+        NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_SHRINK | NUC_RN_LAYOUT_FLEX_BASIS;
+  } else if (key == "flexGrow") {
+    masks.layoutMask |= NUC_RN_LAYOUT_FLEX_GROW;
+  } else if (key == "flexShrink") {
+    masks.layoutMask |= NUC_RN_LAYOUT_FLEX_SHRINK;
+  } else if (key == "flexBasis") {
+    masks.layoutMask |= NUC_RN_LAYOUT_FLEX_BASIS;
+  } else if (key == "gap") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ROW_GAP | NUC_RN_LAYOUT_COLUMN_GAP;
+  } else if (key == "rowGap") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ROW_GAP;
+  } else if (key == "columnGap") {
+    masks.layoutMask |= NUC_RN_LAYOUT_COLUMN_GAP;
+  } else if (key == "width") {
+    masks.layoutMask |= NUC_RN_LAYOUT_WIDTH;
+  } else if (key == "height") {
+    masks.layoutMask |= NUC_RN_LAYOUT_HEIGHT;
+  } else if (key == "minWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MIN_WIDTH;
+  } else if (key == "minHeight") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MIN_HEIGHT;
+  } else if (key == "maxWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MAX_WIDTH;
+  } else if (key == "maxHeight") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MAX_HEIGHT;
+  } else if (key == "aspectRatio") {
+    masks.layoutMask |= NUC_RN_LAYOUT_ASPECT_RATIO;
+  } else if (key == "padding") {
+    masks.layoutMask |= kAllPaddingMask;
+  } else if (key == "paddingHorizontal") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT | NUC_RN_LAYOUT_PADDING_RIGHT;
+  } else if (key == "paddingVertical") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_TOP | NUC_RN_LAYOUT_PADDING_BOTTOM;
+  } else if (key == "paddingTop") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_TOP;
+  } else if (key == "paddingRight") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_RIGHT;
+  } else if (key == "paddingBottom") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_BOTTOM;
+  } else if (key == "paddingLeft") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT;
+  } else if (key == "paddingStart" || key == "paddingEnd") {
+    masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT | NUC_RN_LAYOUT_PADDING_RIGHT;
+  } else if (key == "margin") {
+    masks.layoutMask |= kAllMarginMask;
+  } else if (key == "marginHorizontal") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_LEFT | NUC_RN_LAYOUT_MARGIN_RIGHT;
+  } else if (key == "marginVertical") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_TOP | NUC_RN_LAYOUT_MARGIN_BOTTOM;
+  } else if (key == "marginTop") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_TOP;
+  } else if (key == "marginRight") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_RIGHT;
+  } else if (key == "marginBottom") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_BOTTOM;
+  } else if (key == "marginLeft") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_LEFT;
+  } else if (key == "marginStart" || key == "marginEnd") {
+    masks.layoutMask |= NUC_RN_LAYOUT_MARGIN_LEFT | NUC_RN_LAYOUT_MARGIN_RIGHT;
+  } else if (key == "inset") {
+    masks.layoutMask |= kAllInsetMask;
+  } else if (key == "insetHorizontal") {
+    masks.layoutMask |= NUC_RN_LAYOUT_LEFT | NUC_RN_LAYOUT_RIGHT;
+  } else if (key == "insetVertical") {
+    masks.layoutMask |= NUC_RN_LAYOUT_TOP | NUC_RN_LAYOUT_BOTTOM;
+  } else if (key == "top") {
+    masks.layoutMask |= NUC_RN_LAYOUT_TOP;
+  } else if (key == "right") {
+    masks.layoutMask |= NUC_RN_LAYOUT_RIGHT;
+  } else if (key == "bottom") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BOTTOM;
+  } else if (key == "left") {
+    masks.layoutMask |= NUC_RN_LAYOUT_LEFT;
+  } else if (key == "start" || key == "end") {
+    masks.layoutMask |= NUC_RN_LAYOUT_LEFT | NUC_RN_LAYOUT_RIGHT;
+  } else if (key == "overflow") {
+    masks.layoutMask |= NUC_RN_LAYOUT_OVERFLOW;
+  } else if (key == "direction") {
+    masks.layoutMask |= NUC_RN_LAYOUT_DIRECTION;
+  } else if (key == "zIndex") {
+    masks.layoutMask |= NUC_RN_LAYOUT_Z_INDEX;
+  } else if (key == "boxSizing") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BOX_SIZING;
+  } else if (key == "borderWidth") {
+    masks.layoutMask |= kAllBorderWidthMask;
+  } else if (key == "borderTopWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BORDER_TOP_WIDTH;
+  } else if (key == "borderRightWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+  } else if (key == "borderBottomWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH;
+  } else if (key == "borderLeftWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+  } else if (key == "borderStartWidth" || key == "borderEndWidth") {
+    masks.layoutMask |= NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+  }
+  // Visual properties & RN shorthands
+  else if (key == "backgroundColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BACKGROUND_COLOR;
+  } else if (key == "borderColor") {
+    masks.visualMask |= kAllBorderColorMask;
+  } else if (key == "borderTopColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_TOP_COLOR;
+  } else if (key == "borderRightColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  } else if (key == "borderBottomColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_BOTTOM_COLOR;
+  } else if (key == "borderLeftColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  } else if (key == "borderStartColor" || key == "borderEndColor") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  } else if (key == "borderStyle") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_STYLE;
+  } else if (key == "borderRadius") {
+    masks.visualMask |= kAllBorderRadiusMask;
+  } else if (key == "borderTopLeftRadius" || key == "borderTopStartRadius") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS;
+  } else if (key == "borderTopRightRadius" || key == "borderTopEndRadius") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS;
+  } else if (key == "borderBottomRightRadius" || key == "borderBottomEndRadius") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS;
+  } else if (key == "borderBottomLeftRadius" || key == "borderBottomStartRadius") {
+    masks.visualMask |= NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
+  } else if (key == "opacity") {
+    masks.visualMask |= NUC_RN_VISUAL_OPACITY;
+  } else if (key == "transform") {
+    masks.visualMask |= NUC_RN_VISUAL_TRANSFORM;
+  } else if (key == "transformOrigin") {
+    masks.visualMask |= NUC_RN_VISUAL_TRANSFORM_ORIGIN;
+  } else if (key == "boxShadow") {
+    masks.visualMask |= NUC_RN_VISUAL_BOX_SHADOW;
+  } else if (key == "filter") {
+    masks.visualMask |= NUC_RN_VISUAL_FILTER;
+  } else if (key == "pointerEvents") {
+    masks.visualMask |= NUC_RN_VISUAL_POINTER_EVENTS;
+  } else if (key == "backfaceVisibility") {
+    masks.visualMask |= NUC_RN_VISUAL_BACKFACE_VISIBILITY;
+  } else if (key == "outlineColor") {
+    masks.visualMask |= NUC_RN_VISUAL_OUTLINE_COLOR;
+  } else if (key == "outlineWidth") {
+    masks.visualMask |= NUC_RN_VISUAL_OUTLINE_WIDTH;
+  } else if (key == "outlineStyle") {
+    masks.visualMask |= NUC_RN_VISUAL_OUTLINE_STYLE;
+  } else if (key == "outlineOffset") {
+    masks.visualMask |= NUC_RN_VISUAL_OUTLINE_OFFSET;
+  } else if (key == "tintColor" || key == "onTintColor" || key == "trackColorForTrue") {
+    masks.visualMask |= NUC_RN_VISUAL_TINT_COLOR;
+  } else if (key == "objectFit" || key == "resizeMode") {
+    masks.visualMask |= NUC_RN_VISUAL_OBJECT_FIT;
+  } else if (key == "visibility") {
+    masks.visualMask |= NUC_RN_VISUAL_VISIBILITY;
+  } else if (key == "mixBlendMode") {
+    masks.visualMask |= NUC_RN_VISUAL_MIX_BLEND_MODE;
+  }
+  // Text / inherited properties
+  else if (key == "color") {
+    masks.textMask |= NUC_RN_TEXT_COLOR;
+  } else if (key == "fontFamily") {
+    masks.textMask |= NUC_RN_TEXT_FONT_FAMILY;
+  } else if (key == "fontSize") {
+    masks.textMask |= NUC_RN_TEXT_FONT_SIZE;
+  } else if (key == "fontWeight") {
+    masks.textMask |= NUC_RN_TEXT_FONT_WEIGHT;
+  } else if (key == "fontStyle") {
+    masks.textMask |= NUC_RN_TEXT_FONT_STYLE;
+  } else if (key == "lineHeight") {
+    masks.textMask |= NUC_RN_TEXT_LINE_HEIGHT;
+  } else if (key == "letterSpacing") {
+    masks.textMask |= NUC_RN_TEXT_LETTER_SPACING;
+  } else if (key == "textAlign") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_ALIGN;
+  } else if (key == "textTransform") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_TRANSFORM;
+  } else if (key == "textDecorationLine") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_DECORATION_LINE;
+  } else if (key == "textDecorationColor") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_DECORATION_COLOR;
+  } else if (key == "textDecorationStyle") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_DECORATION_STYLE;
+  } else if (
+      key == "textShadowColor" || key == "textShadowOffset" || key == "textShadowRadius") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_SHADOW;
+  } else if (key == "userSelect" || key == "selectable") {
+    masks.textMask |= NUC_RN_TEXT_USER_SELECT;
+  } else if (key == "numberOfLines") {
+    masks.textMask |= NUC_RN_TEXT_LINE_CLAMP | NUC_RN_TEXT_TEXT_WRAP_MODE;
+  } else if (key == "fontVariant") {
+    masks.textMask |= NUC_RN_TEXT_FONT_VARIANT;
+  } else if (key == "placeholderTextColor") {
+    masks.textMask |= NUC_RN_TEXT_PLACEHOLDER_COLOR;
+  } else if (key == "ellipsizeMode") {
+    masks.textMask |= NUC_RN_TEXT_TEXT_OVERFLOW;
+  }
+}
+
+} // namespace
+
+OwnedStylePatch::OwnedStylePatch(const NucRnStylePatch& src) : patch(src) {
+  if (src.font_family != nullptr && src.font_family_len > 0) {
+    fontFamily.assign(src.font_family, src.font_family_len);
+  }
+  if (src.transforms != nullptr && src.transform_len > 0) {
+    transforms.assign(src.transforms, src.transforms + src.transform_len);
+  }
+  if (src.box_shadows != nullptr && src.box_shadow_len > 0) {
+    boxShadows.assign(src.box_shadows, src.box_shadows + src.box_shadow_len);
+  }
+  if (src.filters != nullptr && src.filter_len > 0) {
+    filters.assign(src.filters, src.filters + src.filter_len);
+  }
+  rebindPointers();
+}
+
+OwnedStylePatch::OwnedStylePatch(const OwnedStylePatch& other)
+    : patch(other.patch),
+      fontFamily(other.fontFamily),
+      transforms(other.transforms),
+      boxShadows(other.boxShadows),
+      filters(other.filters) {
+  rebindPointers();
+}
+
+OwnedStylePatch& OwnedStylePatch::operator=(const OwnedStylePatch& other) {
+  if (this != &other) {
+    patch = other.patch;
+    fontFamily = other.fontFamily;
+    transforms = other.transforms;
+    boxShadows = other.boxShadows;
+    filters = other.filters;
+    rebindPointers();
+  }
+  return *this;
+}
+
+OwnedStylePatch::OwnedStylePatch(OwnedStylePatch&& other) noexcept
+    : patch(other.patch),
+      fontFamily(std::move(other.fontFamily)),
+      transforms(std::move(other.transforms)),
+      boxShadows(std::move(other.boxShadows)),
+      filters(std::move(other.filters)) {
+  rebindPointers();
+}
+
+OwnedStylePatch& OwnedStylePatch::operator=(OwnedStylePatch&& other) noexcept {
+  if (this != &other) {
+    patch = other.patch;
+    fontFamily = std::move(other.fontFamily);
+    transforms = std::move(other.transforms);
+    boxShadows = std::move(other.boxShadows);
+    filters = std::move(other.filters);
+    rebindPointers();
+  }
+  return *this;
+}
+
+void OwnedStylePatch::rebindPointers() noexcept {
+  patch.font_family = fontFamily.empty() ? nullptr : fontFamily.data();
+  patch.font_family_len = static_cast<uint32_t>(fontFamily.size());
+  patch.transforms = transforms.empty() ? nullptr : transforms.data();
+  patch.transform_len = static_cast<uint32_t>(transforms.size());
+  patch.box_shadows = boxShadows.empty() ? nullptr : boxShadows.data();
+  patch.box_shadow_len = static_cast<uint32_t>(boxShadows.size());
+  patch.filters = filters.empty() ? nullptr : filters.data();
+  patch.filter_len = static_cast<uint32_t>(filters.size());
+}
+
+uint32_t classifyComponent(const char* name) {
+  /* === rn-targets-states === */
+  auto table = NucRnTargetRegistry::instance().snapshot();
+  return NucRnTargetRegistry::classify(*table, name);
+  /* === /rn-targets-states === */
+}
+
+InlineStyleMasks computeInlineStyleMasks(
+    const std::string& inlineStyleKeys,
+    uint32_t inlineFlags) {
+  InlineStyleMasks masks{};
+  if ((inlineFlags & kInlineFlagExplicitColor) != 0) {
+    masks.textMask |= NUC_RN_TEXT_COLOR;
+  }
+  if (inlineStyleKeys.empty()) {
+    return masks;
+  }
+  size_t start = 0;
+  const size_t n = inlineStyleKeys.size();
+  while (start < n) {
+    size_t comma = inlineStyleKeys.find(',', start);
+    if (comma == std::string::npos) {
+      comma = n;
+    }
+    if (comma > start) {
+      std::string_view key(inlineStyleKeys.data() + start, comma - start);
+      mapInlineKeyToMask(key, masks);
+    }
+    start = comma + 1;
+  }
+  return masks;
+}
+
+void decodeFlatMapIntoAttrs(
+    const std::string& encoded,
+    std::vector<NucRnAttr>& outAttrs) {
+  outAttrs.clear();
+  if (encoded.empty()) {
+    return;
+  }
+  size_t start = 0;
+  const size_t n = encoded.size();
+  while (start <= n) {
+    size_t nextEntry = encoded.find(kEntrySep, start);
+    const size_t end = (nextEntry == std::string::npos) ? n : nextEntry;
+    if (end > start) {
+      size_t sep = encoded.find(kRecordSep, start);
+      if (sep != std::string::npos && sep < end && sep > start) {
+        NucRnAttr attr{};
+        attr.key = encoded.data() + start;
+        attr.key_len = sep - start;
+        attr.val = encoded.data() + sep + 1;
+        attr.val_len = end - (sep + 1);
+        outAttrs.push_back(attr);
+      }
+    }
+    if (nextEntry == std::string::npos) {
+      break;
+    }
+    start = nextEntry + 1;
+  }
+}
+
+NucRnRegistry& NucRnRegistry::instance() {
+  static NucRnRegistry sInstance;
+  return sInstance;
+}
+
+NucRnRegistry::NucRnRegistry() {
+  env_.struct_size = sizeof(NucRnEnvironment);
+  env_.width = 390.0f;
+  env_.height = 844.0f;
+  env_.scale = 2.0f;
+  env_.font_scale = 1.0f;
+  ensureEngineLocked();
+}
+
+NucRnRegistry::~NucRnRegistry() {
+  if (engine_ != nullptr) {
+    nuc_rn_destroy(engine_);
+    engine_ = nullptr;
+  }
+}
+
+void NucRnRegistry::ensureEngineLocked() {
+  if (engine_ == nullptr) {
+    engine_ = nuc_rn_create();
+  }
+}
+
+NucRnEngine* NucRnRegistry::engineLocked() {
+  ensureEngineLocked();
+  return engine_;
+}
+
+void NucRnRegistry::applyEnvironmentLocked() {
+  ensureEngineLocked();
+  env_.struct_size = sizeof(NucRnEnvironment);
+  nuc_rn_set_environment(engine_, &env_);
+}
+
+void NucRnRegistry::replaySessionToEngineLocked() {
+  ensureEngineLocked();
+  if (envInitialized_) {
+    applyEnvironmentLocked();
+  }
+  /* === rn-js-api === */
+  if (hasColorRolesLight_) {
+    nuc_rn_set_color_roles(engine_, 0u, colorRolesLight_.data(), colorRolesLight_.size());
+  }
+  if (hasColorRolesDark_) {
+    nuc_rn_set_color_roles(engine_, 1u, colorRolesDark_.data(), colorRolesDark_.size());
+  }
+  if (!rootClasses_.empty()) {
+    nuc_rn_set_root_classes(engine_, rootClasses_.data(), rootClasses_.size());
+  }
+  for (const auto& [name, val] : rootVars_) {
+    nuc_rn_set_root_var(engine_, name.data(), name.size(), val.data(), val.size());
+  }
+  rootDirty_ = true;
+  /* === /rn-js-api === */
+  for (const auto& [k, v] : rootAttrs_) {
+    nuc_rn_set_root_attr(engine_, k.data(), k.size(), v.data(), v.size());
+  }
+  if (!lastStylesheetBytes_.empty()) {
+    nuc_rn_set_stylesheet(engine_, lastStylesheetBytes_.data(), lastStylesheetBytes_.size());
+    sheetWatchedStates_.store(nuc_rn_sheet_watched_states(engine_), std::memory_order_release);
+  } else {
+    sheetWatchedStates_.store(0u, std::memory_order_release);
+  }
+}
+
+void NucRnRegistry::resetForNewSession() {
+  uint64_t resetSeq = 0;
+  {
+    std::lock_guard<std::mutex> lock(registryMutex_);
+    if (engine_ != nullptr) {
+      nuc_rn_destroy(engine_);
+      engine_ = nullptr;
+    }
+    surfaces_.clear();
+    pureMetaIntern_.clear();
+    metricsRing_.clear();
+    commitCounter_ = 0;
+    metaVersionCounter_ = 0;
+    /* === rn-js-api === */
+    // JS documentElement state belongs to the JS session; clear it on reload so the new JS
+    // runtime's fresh documentElement stays in sync with native (env & platform color roles stay).
+    rootClasses_.clear();
+    rootAttrs_.clear();
+    rootVars_.clear();
+    /* === /rn-js-api === */
+    ensureEngineLocked();
+    replaySessionToEngineLocked();
+    resetSeq = NucRnMotion::instance().nextScheduleSeq();
+
+    {
+      std::lock_guard<std::mutex> pLock(preallocMutex_);
+      pendingPreallocBySurface_.clear();
+      hasPendingPrealloc_.store(false, std::memory_order_release);
+    }
+    {
+      std::lock_guard<std::mutex> sLock(svgInvalidationMutex_);
+      pendingSvgInvalidations_.clear();
+    }
+  }
+  // Stop platform motion ticker strictly outside registryMutex_.
+  NucRnMotion::instance().resetForNewSession(resetSeq);
+}
+
+bool NucRnRegistry::setStylesheet(
+    const uint8_t* bytes,
+    size_t len,
+    std::string* outError) {
+  if (bytes == nullptr || len == 0) {
+    if (outError != nullptr) {
+      *outError = "empty stylesheet payload";
+    }
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  ensureEngineLocked();
+  const int32_t rc = nuc_rn_set_stylesheet(engine_, bytes, len);
+  if (rc != 0) {
+    if (outError != nullptr) {
+      char buf[512];
+      size_t n = nuc_rn_last_error(engine_, buf, sizeof(buf));
+      outError->assign(buf, n);
+    }
+    return false;
+  }
+  lastStylesheetBytes_.assign(bytes, bytes + len);
+  /* === rn-js-api === */
+  rootDirty_ = true;
+  /* === /rn-js-api === */
+  sheetWatchedStates_.store(nuc_rn_sheet_watched_states(engine_), std::memory_order_release);
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+bool NucRnRegistry::setRootAttr(
+    const std::string& key,
+    const std::optional<std::string>& value) {
+  if (key.empty()) {
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  ensureEngineLocked();
+  if (value.has_value()) {
+    auto it = rootAttrs_.find(key);
+    if (it != rootAttrs_.end() && it->second == *value) {
+      return false;
+    }
+    rootAttrs_[key] = *value;
+    nuc_rn_set_root_attr(engine_, key.data(), key.size(), value->data(), value->size());
+  } else {
+    auto it = rootAttrs_.find(key);
+    if (it == rootAttrs_.end()) {
+      return false;
+    }
+    rootAttrs_.erase(it);
+    nuc_rn_set_root_attr(engine_, key.data(), key.size(), nullptr, 0);
+  }
+  /* === rn-js-api === */
+  rootDirty_ = true;
+  /* === /rn-js-api === */
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+bool NucRnRegistry::setEnvironment(
+    float width,
+    float height,
+    float scale,
+    float fontScale,
+    bool dark) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  const uint8_t darkByte = dark ? 1u : 0u;
+  if (envInitialized_ && env_.width == width && env_.height == height && env_.scale == scale &&
+      env_.font_scale == fontScale && env_.dark == darkByte) {
+    return false;
+  }
+  env_.width = width;
+  env_.height = height;
+  env_.scale = scale;
+  env_.font_scale = fontScale;
+  env_.dark = darkByte;
+  /* === rn-js-api === */
+  dark_.store(dark, std::memory_order_release);
+  rootDirty_ = true;
+  /* === /rn-js-api === */
+  envInitialized_ = true;
+  applyEnvironmentLocked();
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+bool NucRnRegistry::setSafeAreaInsets(float top, float right, float bottom, float left) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  if (envInitialized_ && env_.safe_area_top == top && env_.safe_area_right == right &&
+      env_.safe_area_bottom == bottom && env_.safe_area_left == left) {
+    return false;
+  }
+  env_.safe_area_top = top;
+  env_.safe_area_right = right;
+  env_.safe_area_bottom = bottom;
+  env_.safe_area_left = left;
+  /* === rn-js-api === */
+  rootDirty_ = true;
+  /* === /rn-js-api === */
+  envInitialized_ = true;
+  applyEnvironmentLocked();
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+void NucRnRegistry::onSetNodeMeta(
+    Tag tag,
+    SurfaceId surfaceId,
+    uint64_t jsRevision,
+    const std::shared_ptr<const ShadowNode>& shadowNode,
+    const std::optional<std::string>& className,
+    const std::optional<std::string>& attrsEncoded,
+    const std::optional<std::string>& inlineVarsEncoded,
+    int32_t inlineFlags,
+    const std::optional<std::string>& inlineStyleKeys) {
+  if (shadowNode) {
+    tag = shadowNode->getTag();
+    surfaceId = shadowNode->getSurfaceId();
+  }
+  if (tag <= 0) {
+    return;
+  }
+
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  auto& surface = surfaces_[surfaceId];
+
+  // Start from live latest JS meta (or committed node meta) so partial updates preserve unchanged
+  // fields without inheriting stale state from expired speculative renders.
+  auto latestIt = surface.latestJsMetaByTag.find(tag);
+  auto committedIt = surface.committedNodes.find(tag);
+  const bool latestValid =
+      (latestIt != surface.latestJsMetaByTag.end()) &&
+      (!latestIt->second.hasShadowNode || !latestIt->second.nodeWeak.expired());
+
+  SharedNodeMeta sharedMeta;
+  const bool isPureFreshCreate =
+      !latestValid &&
+      committedIt == surface.committedNodes.end() &&
+      latestIt == surface.latestJsMetaByTag.end() &&
+      !attrsEncoded.has_value() &&
+      !inlineVarsEncoded.has_value() &&
+      !inlineStyleKeys.has_value() &&
+      inlineFlags >= 0;
+
+  if (isPureFreshCreate) {
+    const uint32_t flags = static_cast<uint32_t>(inlineFlags);
+    PureMetaInternKey internKey{
+        .className = className.has_value() ? *className : std::string(),
+        .inlineFlags = flags,
+    };
+    auto internIt = pureMetaIntern_.find(internKey);
+    if (internIt != pureMetaIntern_.end()) {
+      sharedMeta = internIt->second;
+    } else {
+      NodeMeta fresh{};
+      fresh.className = internKey.className;
+      fresh.inlineFlags = flags;
+      fresh.inlineMasks = computeInlineStyleMasks(fresh.inlineStyleKeys, flags);
+      fresh.version = ++metaVersionCounter_;
+      sharedMeta = std::make_shared<const NodeMeta>(std::move(fresh));
+      if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
+        pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+      }
+    }
+  } else {
+    NodeMeta merged{};
+    if (latestValid && latestIt->second.meta) {
+      merged = *latestIt->second.meta;
+    } else if (committedIt != surface.committedNodes.end() && committedIt->second.meta) {
+      merged = *committedIt->second.meta;
+    } else if (latestIt != surface.latestJsMetaByTag.end() && latestIt->second.meta) {
+      merged = *latestIt->second.meta;
+    }
+
+    if (className.has_value()) {
+      merged.className = *className;
+    }
+    if (attrsEncoded.has_value()) {
+      merged.attrsEncoded = *attrsEncoded;
+    }
+    if (inlineVarsEncoded.has_value()) {
+      merged.inlineVarsEncoded = *inlineVarsEncoded;
+    }
+    if (inlineFlags >= 0) {
+      merged.inlineFlags = static_cast<uint32_t>(inlineFlags);
+    } else {
+      // Pristine create-payload classification is valid only for the initial createNode revision;
+      // any subsequent partial update (cloneNodeWithNewProps) must clear pristine bits so a
+      // pre-commit clone carrying extra host props (e.g. testID) can never hit mountPropsCache.
+      merged.inlineFlags &=
+          ~(kInlineFlagPristinePure | kInlineFlagPristineDefaultText |
+            kInlineFlagPristineTextSigMask);
+    }
+    if (inlineStyleKeys.has_value()) {
+      merged.inlineStyleKeys = *inlineStyleKeys;
+    }
+
+    if (merged.attrsEncoded.empty() && merged.inlineVarsEncoded.empty() &&
+        merged.inlineStyleKeys.empty()) {
+      PureMetaInternKey internKey{
+          .className = merged.className,
+          .inlineFlags = merged.inlineFlags,
+      };
+      auto internIt = pureMetaIntern_.find(internKey);
+      if (internIt != pureMetaIntern_.end()) {
+        sharedMeta = internIt->second;
+      } else {
+        merged.inlineMasks = computeInlineStyleMasks(merged.inlineStyleKeys, merged.inlineFlags);
+        merged.version = ++metaVersionCounter_;
+        sharedMeta = std::make_shared<const NodeMeta>(std::move(merged));
+        if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
+          pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+        }
+      }
+    } else {
+      merged.inlineMasks = computeInlineStyleMasks(merged.inlineStyleKeys, merged.inlineFlags);
+      merged.version = ++metaVersionCounter_;
+      sharedMeta = std::make_shared<const NodeMeta>(std::move(merged));
+    }
+  }
+
+  surface.latestJsMetaByTag[tag] = LatestJsMetaEntry{
+      .nodeWeak = shadowNode,
+      .hasShadowNode = (shadowNode != nullptr),
+      .meta = sharedMeta,
+  };
+
+  if (shadowNode) {
+    // Periodic opportunistic sweep of expired ShadowNode entries (cancelled speculative renders).
+    if (surface.pendingMetaByNode.size() > 256) {
+      for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
+        if (it->second.nodeWeak.expired()) {
+          it = surface.pendingMetaByNode.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+    surface.pendingMetaByNode[shadowNode.get()] = PendingNodeMetaEntry{
+        .nodeWeak = shadowNode,
+        .jsRevision = jsRevision,
+        .meta = std::move(sharedMeta),
+    };
+  }
+}
+
+void NucRnRegistry::upsertNodeInEngineLocked(
+    SurfaceId surfaceId,
+    Tag tag,
+    const CommittedNodeState& node) {
+  const NodeMeta& meta = node.meta ? *node.meta : *emptyNodeMeta();
+  std::vector<NucRnAttr> attrs;
+  std::vector<NucRnAttr> vars;
+  decodeFlatMapIntoAttrs(meta.attrsEncoded, attrs);
+  decodeFlatMapIntoAttrs(meta.inlineVarsEncoded, vars);
+
+  auto* eng = engineLocked();
+  nuc_rn_upsert_node(
+      eng,
+      surfaceId,
+      tag,
+      node.parent,
+      node.componentKind,
+      meta.className.empty() ? nullptr : meta.className.data(),
+      meta.className.size(),
+      attrs.empty() ? nullptr : attrs.data(),
+      attrs.size(),
+      vars.empty() ? nullptr : vars.data(),
+      vars.size());
+
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt != surfaces_.end()) {
+    auto evIt = surfIt->second.motionEventMasks.find(tag);
+    if (evIt != surfIt->second.motionEventMasks.end() && evIt->second.mask != 0) {
+      nuc_rn_node_set_motion_events(eng, surfaceId, tag, evIt->second.mask);
+    }
+  }
+}
+
+void NucRnRegistry::rollbackCommitEngineOpsLocked(
+    SurfaceId surfaceId,
+    SurfaceState& surface,
+    PendingCommitState& commit) {
+  if (!commit.activeInEngine) {
+    return;
+  }
+  auto* eng = engineLocked();
+  // Pass 1: undo node removals/insertions/upserts/state changes so every restored child exists
+  // before Pass 2 restores parent->children ordering.
+  std::vector<const EngineUndoOp*> childrenRestoreOps;
+  for (auto it = commit.undoOps.rbegin(); it != commit.undoOps.rend(); ++it) {
+    const auto& op = *it;
+    switch (op.kind) {
+      case EngineUndoKind::RemoveInsertedNode:
+        nuc_rn_remove_node(eng, surfaceId, op.tag);
+        break;
+      case EngineUndoKind::RestoreUpsertedNode:
+        upsertNodeInEngineLocked(surfaceId, op.tag, op.prevState);
+        break;
+      case EngineUndoKind::RestoreChildren:
+        childrenRestoreOps.push_back(&op);
+        break;
+      case EngineUndoKind::RestoreRemovedNode:
+        upsertNodeInEngineLocked(surfaceId, op.tag, op.prevState);
+        if (op.prevStateBits != 0) {
+          surface.stateBits[op.tag] = op.prevStateBits;
+          nuc_rn_set_state(eng, surfaceId, op.tag, op.prevStateBits);
+        }
+        childrenRestoreOps.push_back(&op);
+        break;
+      case EngineUndoKind::RestoreStateBits: {
+        // Restore only JSX-managed state bits (DISABLED | CHECKED | INVALID) so concurrent
+        // ACTIVE / FOCUS / HOVER updates that arrived while this commit was in flight are preserved.
+        uint32_t curBits = 0;
+        auto curIt = surface.stateBits.find(op.tag);
+        if (curIt != surface.stateBits.end()) {
+          curBits = curIt->second;
+        }
+        const uint32_t restoredBits =
+            (curBits & ~kJsxManagedStateMask) | (op.prevStateBits & kJsxManagedStateMask);
+        setNodeStateLocked(surfaceId, op.tag, restoredBits, /*bumpEngineEpoch=*/false);
+        break;
+      }
+    }
+  }
+  // Pass 2: restore children lists now that all removed nodes have been re-inserted.
+  for (const EngineUndoOp* op : childrenRestoreOps) {
+    const auto& kids = op->prevState.children ? *op->prevState.children : *emptyChildrenList();
+    nuc_rn_set_children(
+        eng,
+        surfaceId,
+        op->tag,
+        kids.empty() ? nullptr : kids.data(),
+        kids.size());
+  }
+
+  // Restore transactional motion state (NodeMotion, HAS_MOTION, and resolved targets)
+  // without cancelling live transitions/animations or arming skip_next_transition.
+  if (commit.motionTxnId != 0) {
+    nuc_rn_motion_rollback_txn(eng, commit.motionTxnId);
+    commit.motionTxnId = 0;
+  }
+
+  for (Tag t : commit.emittedPatchTags) {
+    surface.pendingReapplyTags.insert(t);
+  }
+  commit.activeInEngine = false;
+  surface.needsEngineCommit = true;
+}
+
+void NucRnRegistry::replayCommitEngineOpsLocked(
+    SurfaceId surfaceId,
+    SurfaceState& surface,
+    const PendingCommitState& commit) {
+  auto* eng = engineLocked();
+  for (Tag removedTag : commit.removedTags) {
+    nuc_rn_remove_node(eng, surfaceId, removedTag);
+  }
+  for (Tag upsertedTag : commit.upsertedTags) {
+    auto it = commit.stagedNodes.find(upsertedTag);
+    if (it != commit.stagedNodes.end()) {
+      upsertNodeInEngineLocked(surfaceId, upsertedTag, it->second);
+    }
+  }
+  for (Tag parentTag : commit.childrenChangedTags) {
+    auto it = commit.stagedNodes.find(parentTag);
+    if (it != commit.stagedNodes.end()) {
+      const auto& kids = it->second.children ? *it->second.children : *emptyChildrenList();
+      nuc_rn_set_children(
+          eng,
+          surfaceId,
+          parentTag,
+          kids.empty() ? nullptr : kids.data(),
+          kids.size());
+    }
+  }
+  for (const auto& [tag, wantJsxBits] : commit.jsxStateChanges) {
+    uint32_t curBits = 0;
+    auto curIt = surface.stateBits.find(tag);
+    if (curIt != surface.stateBits.end()) {
+      curBits = curIt->second;
+    }
+    const uint32_t nextBits =
+        (curBits & ~kJsxManagedStateMask) | (wantJsxBits & kJsxManagedStateMask);
+    setNodeStateLocked(surfaceId, tag, nextBits, /*bumpEngineEpoch=*/false);
+  }
+
+  // Sync Rust resolved cache to the replayed winning commit. If external state/theme changed
+  // while this commit was in flight, capture any newly dirtied tags into pendingReapplyTags.
+  nuc_rn_set_now_ms(eng, NucRnMotion::nowMs());
+  if (surface.engineEpoch != commit.engineEpoch) {
+    auto collectTagCb = [](const NucRnStylePatch* patch, void* ctx) {
+      if (patch != nullptr && ctx != nullptr) {
+        static_cast<std::unordered_set<Tag>*>(ctx)->insert(patch->tag);
+      }
+    };
+    nuc_rn_commit(eng, surfaceId, collectTagCb, &surface.pendingReapplyTags);
+    surface.needsEngineCommit = true;
+  } else {
+    nuc_rn_commit(eng, surfaceId, nullptr, nullptr);
+  }
+  /* === rn-js-api === */
+  rootDirty_ = false;
+  /* === /rn-js-api === */
+}
+
+void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState& surface) {
+  for (auto it = surface.inFlightCommits.begin(); it != surface.inFlightCommits.end();) {
+    auto& entry = *it;
+    if (!entry || entry->resultRoot.expired()) {
+      if (entry && entry->activeInEngine) {
+        rollbackCommitEngineOpsLocked(surfaceId, surface, *entry);
+      } else if (entry) {
+        for (Tag t : entry->emittedPatchTags) {
+          surface.pendingReapplyTags.insert(t);
+        }
+      }
+      it = surface.inFlightCommits.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+void NucRnRegistry::finalizePendingCommitLocked(
+    SurfaceId surfaceId,
+    SurfaceState& surface,
+    size_t inFlightIdx,
+    std::vector<Tag>& outSvgInvalidations,
+    std::vector<Tag>* outRemovedMotionTags) {
+  if (inFlightIdx >= surface.inFlightCommits.size()) {
+    return;
+  }
+  auto pending = std::move(surface.inFlightCommits[inFlightIdx]);
+  surface.inFlightCommits.erase(surface.inFlightCommits.begin() + static_cast<ptrdiff_t>(inFlightIdx));
+
+  // Roll back any competing speculative commit that currently owns NucRnEngine's live state.
+  for (auto& other : surface.inFlightCommits) {
+    if (!other) {
+      continue;
+    }
+    if (other->activeInEngine) {
+      rollbackCommitEngineOpsLocked(surfaceId, surface, *other);
+    } else if (surface.engineEpoch != pending->engineEpoch) {
+      for (Tag t : other->emittedPatchTags) {
+        surface.pendingReapplyTags.insert(t);
+      }
+    }
+  }
+  // All remaining competing commits were based on an earlier revision and cannot win Fabric.
+  surface.inFlightCommits.clear();
+
+  if (!pending->activeInEngine) {
+    if (pending->motionTxnId != 0) {
+      nuc_rn_motion_commit_txn(engineLocked(), pending->motionTxnId);
+      pending->motionTxnId = 0;
+    }
+    replayCommitEngineOpsLocked(surfaceId, surface, *pending);
+  } else if (pending->motionTxnId != 0) {
+    nuc_rn_motion_commit_txn(engineLocked(), pending->motionTxnId);
+    pending->motionTxnId = 0;
+  }
+
+  // Build evicted prealloc set: removed tags + ALL updated non-new tags (Fabric emits
+  // UpdatePropsMountItem for them, so any earlier queued prealloc patch is stale).
+  std::unordered_set<Tag> evictedPreallocTags = pending->removedTags;
+
+  // Commit staged nodes and clear consumed/matching speculative entries from latestJsMetaByTag
+  // (committedNodes is the authoritative store once committed, avoiding 2x mirror churn).
+  // Live speculative entries with a different version (e.g. a newer concurrent render N3 created
+  // before N2 finalized) are intentionally kept alive until they commit or expire.
+  const bool hadLatestJsMeta = !surface.latestJsMetaByTag.empty();
+  for (auto& [tag, state] : pending->stagedNodes) {
+    if (pending->newNodeTags.find(tag) == pending->newNodeTags.end()) {
+      evictedPreallocTags.insert(tag);
+    }
+    state.lastUpdatedCommit = pending->commitIndex;
+    if (hadLatestJsMeta) {
+      auto lIt = surface.latestJsMetaByTag.find(tag);
+      if (lIt != surface.latestJsMetaByTag.end() &&
+          (lIt->second.meta == state.meta ||
+           (lIt->second.meta && state.meta && lIt->second.meta->version == state.meta->version) ||
+           (lIt->second.hasShadowNode && lIt->second.nodeWeak.expired()))) {
+        surface.latestJsMetaByTag.erase(lIt);
+      }
+    }
+    auto mIt = surface.motionEventMasks.find(tag);
+    if (mIt != surface.motionEventMasks.end()) {
+      mIt->second.nodeWeak.reset();
+      mIt->second.hasShadowNode = false;
+    }
+    surface.committedNodes.insert_or_assign(tag, std::move(state));
+  }
+
+  /* === rn-targets-states === */
+  if (pending->pointerPromotionUpdated) {
+    surface.pointerAutoOverrideTags = std::move(pending->stagedPointerAutoOverrideTags);
+    surface.pointerBoxNonePromotedTags = std::move(pending->stagedPointerBoxNonePromotedTags);
+  }
+  /* === /rn-targets-states === */
+
+  // Finalize removals across all per-surface tables (Req #2: 0 leaks).
+  for (Tag removedTag : pending->removedTags) {
+    surface.committedNodes.erase(removedTag);
+    surface.latestJsMetaByTag.erase(removedTag);
+    surface.stateBits.erase(removedTag);
+    surface.activeTags.erase(removedTag);
+    /* === rn-targets-states === */
+    surface.hoveredTags.erase(removedTag);
+    surface.pointerAutoOverrideTags.erase(removedTag);
+    surface.pointerBoxNonePromotedTags.erase(removedTag);
+    /* === /rn-targets-states === */
+    surface.pendingReapplyTags.erase(removedTag);
+    if (surface.motionEventMasks.erase(removedTag) > 0 && outRemovedMotionTags != nullptr) {
+      outRemovedMotionTags->push_back(removedTag);
+    }
+    if (surface.focusedTag == removedTag) {
+      surface.focusedTag = 0;
+    }
+  }
+
+  // Clear pendingReapplyTags that this winning commit already handled under the current epoch.
+  if (surface.engineEpoch == pending->engineEpoch) {
+    for (Tag t : pending->emittedPatchTags) {
+      surface.pendingReapplyTags.erase(t);
+    }
+    for (const auto& [tag, _] : pending->stagedNodes) {
+      surface.pendingReapplyTags.erase(tag);
+    }
+  }
+
+  // Consume matched pending B1 metadata entries and sweep expired speculative entries.
+  for (const ShadowNode* ptr : pending->consumedPendingMetaPtrs) {
+    surface.pendingMetaByNode.erase(ptr);
+  }
+  if (surface.pendingMetaByNode.size() > 64) {
+    for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
+      if (it->second.nodeWeak.expired()) {
+        it = surface.pendingMetaByNode.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  // Sweep expired speculative latestJsMetaByTag entries that never committed.
+  if (!surface.latestJsMetaByTag.empty()) {
+    for (auto it = surface.latestJsMetaByTag.begin(); it != surface.latestJsMetaByTag.end();) {
+      if (it->second.hasShadowNode && it->second.nodeWeak.expired() &&
+          surface.committedNodes.find(it->first) == surface.committedNodes.end()) {
+        it = surface.latestJsMetaByTag.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
+  // Sweep expired speculative motionEventMasks entries from discarded concurrent renders
+  // and emit kind=0 cleanup notifications to JS so handlersBySurface never leaks.
+  for (auto it = surface.motionEventMasks.begin(); it != surface.motionEventMasks.end();) {
+    if (it->second.hasShadowNode && it->second.nodeWeak.expired() &&
+        surface.committedNodes.find(it->first) == surface.committedNodes.end()) {
+      if (outRemovedMotionTags != nullptr) {
+        outRemovedMotionTags->push_back(it->first);
+      }
+      it = surface.motionEventMasks.erase(it);
+    } else {
+      ++it;
+    }
+  }
+
+  // Reclaim oversized hash-table bucket arrays after bulk unmounts so peak memory returns to baseline.
+  if (pending->removedTags.size() >= 256) {
+    auto shrinkMap = [](auto& map) {
+      const size_t sz = map.size();
+      const size_t threshold = sz * 8 > 128 ? sz * 8 : 128;
+      if (map.bucket_count() > threshold) {
+        map.rehash(sz * 2 > 16 ? sz * 2 : 16);
+      }
+    };
+    shrinkMap(surface.committedNodes);
+    shrinkMap(surface.latestJsMetaByTag);
+    shrinkMap(surface.pendingMetaByNode);
+  }
+
+  // Publish Android preallocation patches and evict stale/unmounted tags under leaf preallocMutex_.
+  if (!pending->stagedPreallocPatches.empty() || !evictedPreallocTags.empty()) {
+    publishPreallocPatchesLocked(
+        surfaceId, std::move(pending->stagedPreallocPatches), evictedPreallocTags);
+  }
+
+  outSvgInvalidations = std::move(pending->stagedSvgInvalidations);
+
+  /* === rn-js-api === */
+  // Notify JS element-scoped `useCSSVariable` hooks when nodes or resolved styles changed.
+  // Lock ordering: registryMutex_ -> invokerMutex_ (leaf, released before noexcept invokeAsync).
+  if (!pending->upsertedTags.empty() || !pending->removedTags.empty() ||
+      !pending->emittedPatchTags.empty()) {
+    NucRnValues::instance().notifyTreeChanged();
+  }
+  /* === /rn-js-api === */
+}
+
+bool NucRnRegistry::setNodeStateLocked(
+    SurfaceId surfaceId,
+    Tag tag,
+    uint32_t stateBits,
+    bool bumpEngineEpoch) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  uint32_t prev = 0;
+  auto it = surface.stateBits.find(tag);
+  if (it != surface.stateBits.end()) {
+    prev = it->second;
+  }
+  if (prev == stateBits) {
+    return false;
+  }
+  if (stateBits == 0) {
+    surface.stateBits.erase(tag);
+  } else {
+    surface.stateBits[tag] = stateBits;
+  }
+  if ((stateBits & NUC_RN_STATE_ACTIVE) != 0) {
+    surface.activeTags.insert(tag);
+  } else {
+    surface.activeTags.erase(tag);
+  }
+  /* === rn-targets-states === */
+  if ((stateBits & NUC_RN_STATE_HOVER) != 0) {
+    surface.hoveredTags.insert(tag);
+  } else {
+    surface.hoveredTags.erase(tag);
+  }
+  /* === /rn-targets-states === */
+  if ((stateBits & NUC_RN_STATE_FOCUS) != 0) {
+    surface.focusedTag = tag;
+  } else if (surface.focusedTag == tag) {
+    surface.focusedTag = 0;
+  }
+
+  const int32_t changed = nuc_rn_set_state(engineLocked(), surfaceId, tag, stateBits);
+  if (changed != 0) {
+    if (bumpEngineEpoch) {
+      surface.engineEpoch++;
+    }
+    surface.needsEngineCommit = true;
+    return true;
+  }
+  return false;
+}
+
+bool NucRnRegistry::setActivePathLocked(SurfaceId surfaceId, Tag leafTag, bool active) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  bool anyChanged = false;
+  Tag cur = leafTag;
+  int guard = 0;
+  while (cur > 0 && guard < 256) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(cur);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits =
+        active ? (bits | NUC_RN_STATE_ACTIVE) : (bits & ~NUC_RN_STATE_ACTIVE);
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, cur, nextBits)) {
+        anyChanged = true;
+      }
+    }
+    auto mirIt = surface.committedNodes.find(cur);
+    if (mirIt == surface.committedNodes.end()) {
+      break;
+    }
+    cur = mirIt->second.parent;
+    guard++;
+  }
+  return anyChanged;
+}
+
+bool NucRnRegistry::setActiveTagsLocked(SurfaceId surfaceId, const std::vector<Tag>& activeTags) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  std::unordered_set<Tag> nextSet;
+  nextSet.reserve(activeTags.size());
+  for (Tag t : activeTags) {
+    if (t > 0) {
+      nextSet.insert(t);
+    }
+  }
+
+  bool anyChanged = false;
+
+  // Clear previously active tags not in nextSet.
+  std::vector<Tag> toClear;
+  for (Tag oldTag : surface.activeTags) {
+    if (nextSet.find(oldTag) == nextSet.end()) {
+      toClear.push_back(oldTag);
+    }
+  }
+  for (Tag t : toClear) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits & ~NUC_RN_STATE_ACTIVE;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    } else {
+      surface.activeTags.erase(t);
+    }
+  }
+
+  // Activate newly pressed tags.
+  for (Tag t : nextSet) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits | NUC_RN_STATE_ACTIVE;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    }
+  }
+  return anyChanged;
+}
+
+bool NucRnRegistry::clearActiveSurfaceLocked(SurfaceId surfaceId) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  if (surface.activeTags.empty()) {
+    return false;
+  }
+  std::vector<Tag> toClear(surface.activeTags.begin(), surface.activeTags.end());
+  bool anyChanged = false;
+  for (Tag t : toClear) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits & ~NUC_RN_STATE_ACTIVE;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    }
+  }
+  surface.activeTags.clear();
+  return anyChanged;
+}
+
+bool NucRnRegistry::setFocusedNodeLocked(SurfaceId surfaceId, Tag oldTag, Tag newTag) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  bool anyChanged = false;
+
+  const Tag prevFocused = (oldTag > 0) ? oldTag : surface.focusedTag;
+  if (prevFocused > 0 && prevFocused != newTag) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(prevFocused);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits & ~NUC_RN_STATE_FOCUS;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, prevFocused, nextBits)) {
+        anyChanged = true;
+      }
+    }
+    if (surface.focusedTag == prevFocused) {
+      surface.focusedTag = 0;
+    }
+  }
+
+  if (newTag > 0) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(newTag);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits | NUC_RN_STATE_FOCUS;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, newTag, nextBits)) {
+        anyChanged = true;
+      }
+    }
+    surface.focusedTag = newTag;
+  }
+  return anyChanged;
+}
+
+/* === rn-targets-states === */
+bool NucRnRegistry::setHoverPathLocked(SurfaceId surfaceId, Tag leafTag, bool hovered) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  if (!hovered) {
+    // W3C pointerLeave targets the leaving node (and any hovered descendants) without clearing
+    // still-hovered ancestors so moving child -> parent does not flicker `:hover` on the parent.
+    if (surface.hoveredTags.empty()) {
+      return false;
+    }
+    std::vector<Tag> toClear;
+    for (Tag hoveredTag : surface.hoveredTags) {
+      Tag cur = hoveredTag;
+      int guard = 0;
+      while (cur > 0 && guard < 256) {
+        if (cur == leafTag) {
+          toClear.push_back(hoveredTag);
+          break;
+        }
+        auto mirIt = surface.committedNodes.find(cur);
+        if (mirIt == surface.committedNodes.end()) {
+          break;
+        }
+        cur = mirIt->second.parent;
+        guard++;
+      }
+    }
+    bool anyChanged = false;
+    for (Tag t : toClear) {
+      uint32_t bits = 0;
+      auto stIt = surface.stateBits.find(t);
+      if (stIt != surface.stateBits.end()) {
+        bits = stIt->second;
+      }
+      const uint32_t nextBits = bits & ~NUC_RN_STATE_HOVER;
+      if (nextBits != bits) {
+        if (setNodeStateLocked(surfaceId, t, nextBits)) {
+          anyChanged = true;
+        }
+      } else {
+        surface.hoveredTags.erase(t);
+      }
+    }
+    return anyChanged;
+  }
+  std::vector<Tag> path;
+  Tag cur = leafTag;
+  int guard = 0;
+  while (cur > 0 && guard < 256) {
+    path.push_back(cur);
+    auto mirIt = surface.committedNodes.find(cur);
+    if (mirIt == surface.committedNodes.end()) {
+      break;
+    }
+    cur = mirIt->second.parent;
+    guard++;
+  }
+  return setHoverTagsLocked(surfaceId, path);
+}
+
+bool NucRnRegistry::setHoverTagsLocked(SurfaceId surfaceId, const std::vector<Tag>& hoverTags) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  std::unordered_set<Tag> nextSet;
+  nextSet.reserve(hoverTags.size());
+  for (Tag t : hoverTags) {
+    if (t > 0) {
+      nextSet.insert(t);
+    }
+  }
+
+  bool anyChanged = false;
+
+  std::vector<Tag> toClear;
+  for (Tag oldTag : surface.hoveredTags) {
+    if (nextSet.find(oldTag) == nextSet.end()) {
+      toClear.push_back(oldTag);
+    }
+  }
+  for (Tag t : toClear) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits & ~NUC_RN_STATE_HOVER;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    } else {
+      surface.hoveredTags.erase(t);
+    }
+  }
+
+  for (Tag t : nextSet) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits | NUC_RN_STATE_HOVER;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    }
+  }
+  return anyChanged;
+}
+
+bool NucRnRegistry::clearHoverSurfaceLocked(SurfaceId surfaceId) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  if (surface.hoveredTags.empty()) {
+    return false;
+  }
+  std::vector<Tag> toClear(surface.hoveredTags.begin(), surface.hoveredTags.end());
+  bool anyChanged = false;
+  for (Tag t : toClear) {
+    uint32_t bits = 0;
+    auto stIt = surface.stateBits.find(t);
+    if (stIt != surface.stateBits.end()) {
+      bits = stIt->second;
+    }
+    const uint32_t nextBits = bits & ~NUC_RN_STATE_HOVER;
+    if (nextBits != bits) {
+      if (setNodeStateLocked(surfaceId, t, nextBits)) {
+        anyChanged = true;
+      }
+    }
+  }
+  surface.hoveredTags.clear();
+  return anyChanged;
+}
+
+bool NucRnRegistry::toggleCheckedIfSwitchWithHandlerLocked(SurfaceId surfaceId, Tag tag) {
+  auto surfIt = surfaces_.find(surfaceId);
+  if (surfIt == surfaces_.end()) {
+    return false;
+  }
+  auto& surface = surfIt->second;
+  auto nodeIt = surface.committedNodes.find(tag);
+  if (nodeIt == surface.committedNodes.end()) {
+    return false;
+  }
+  const uint32_t flags = nodeIt->second.meta ? nodeIt->second.meta->inlineFlags : 0u;
+  if (nodeIt->second.componentKind != NUC_RN_KIND_SWITCH ||
+      (flags & kInlineFlagHasChangeHandler) == 0) {
+    return false;
+  }
+  uint32_t bits = 0;
+  auto stIt = surface.stateBits.find(tag);
+  if (stIt != surface.stateBits.end()) {
+    bits = stIt->second;
+  }
+  const uint32_t nextBits = bits ^ NUC_RN_STATE_CHECKED;
+  return setNodeStateLocked(surfaceId, tag, nextBits);
+}
+
+bool NucRnRegistry::reclassifyComponentLocked(const std::string& componentName, uint32_t newKind) {
+  bool anyAffected = false;
+  for (auto& [sid, surface] : surfaces_) {
+    bool surfaceAffected = false;
+    for (auto& [tag, node] : surface.committedNodes) {
+      if (node.componentName == componentName) {
+        node.componentKind = newKind;
+        upsertNodeInEngineLocked(sid, tag, node);
+        surface.pendingReapplyTags.insert(tag);
+        surfaceAffected = true;
+      }
+    }
+    if (surfaceAffected) {
+      surface.engineEpoch++;
+      surface.needsEngineCommit = true;
+      anyAffected = true;
+    }
+  }
+  return anyAffected;
+}
+/* === /rn-targets-states === */
+
+void NucRnRegistry::onSurfaceUnmounted(SurfaceId surfaceId) {
+  bool hadMotionListeners = false;
+  NucRnMotionSchedule nextSched{};
+  nextSched.struct_size = sizeof(NucRnMotionSchedule);
+  uint64_t nextSchedSeq = 0;
+  bool hasSchedule = false;
+  {
+    std::lock_guard<std::mutex> lock(registryMutex_);
+    auto sIt = surfaces_.find(surfaceId);
+    if (sIt != surfaces_.end()) {
+      hadMotionListeners = !sIt->second.motionEventMasks.empty();
+    }
+    if (engine_ != nullptr) {
+      nuc_rn_remove_surface(engine_, surfaceId);
+      nuc_rn_motion_get_schedule(engine_, NucRnMotion::nowMs(), &nextSched);
+      nextSchedSeq = NucRnMotion::instance().nextScheduleSeq();
+      hasSchedule = true;
+    }
+    surfaces_.erase(surfaceId);
+
+    // Leaf lock strictly inside registryMutex_.
+    {
+      std::lock_guard<std::mutex> pLock(preallocMutex_);
+      pendingPreallocBySurface_.erase(surfaceId);
+      hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
+    }
+  }
+  // Update ticker & enqueue JS cleanup strictly outside registryMutex_.
+  if (hasSchedule) {
+    NucRnMotion::instance().updateSchedule(nextSched, nextSchedSeq);
+  }
+  if (hadMotionListeners) {
+    NucRnMotion::instance().enqueueCleanupEvent(surfaceId, 0);
+  }
+}
+
+void NucRnRegistry::publishPreallocPatchesLocked(
+    SurfaceId surfaceId,
+    std::vector<PendingPreallocPatch>&& patches,
+    const std::unordered_set<Tag>& evictedTags) {
+  std::lock_guard<std::mutex> pLock(preallocMutex_);
+  if (!evictedTags.empty()) {
+    auto sIt = pendingPreallocBySurface_.find(surfaceId);
+    if (sIt != pendingPreallocBySurface_.end()) {
+      for (Tag t : evictedTags) {
+        sIt->second.erase(t);
+      }
+      if (sIt->second.empty()) {
+        pendingPreallocBySurface_.erase(sIt);
+      }
+    }
+  }
+  if (!patches.empty()) {
+    auto& map = pendingPreallocBySurface_[surfaceId];
+    for (auto& item : patches) {
+      map[item.tag] = StoredPreallocPatch{
+          .commitIndex = item.commitIndex,
+          .retries = item.retries,
+          .props = std::move(item.props),
+      };
+    }
+  }
+  hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
+}
+
+std::vector<PendingPreallocPatch> NucRnRegistry::drainPreallocPatches() {
+  std::vector<PendingPreallocPatch> out;
+  std::lock_guard<std::mutex> pLock(preallocMutex_);
+  for (auto& [sid, tagMap] : pendingPreallocBySurface_) {
+    for (auto& [tag, entry] : tagMap) {
+      out.push_back(PendingPreallocPatch{
+          .surfaceId = sid,
+          .tag = tag,
+          .commitIndex = entry.commitIndex,
+          .retries = entry.retries,
+          .props = std::move(entry.props),
+      });
+    }
+  }
+  pendingPreallocBySurface_.clear();
+  hasPendingPrealloc_.store(false, std::memory_order_release);
+  return out;
+}
+
+void NucRnRegistry::requeueUnresolvedPreallocPatches(
+    std::vector<PendingPreallocPatch>&& unresolved) {
+  if (unresolved.empty()) {
+    return;
+  }
+  // Lock hierarchy (Req #4): Level-1 registryMutex_ -> Level-2 leaf preallocMutex_.
+  std::lock_guard<std::mutex> regLock(registryMutex_);
+  std::lock_guard<std::mutex> pLock(preallocMutex_);
+  for (auto& item : unresolved) {
+    if (item.retries >= kMaxPreallocRetries) {
+      continue;
+    }
+    auto surfIt = surfaces_.find(item.surfaceId);
+    if (surfIt == surfaces_.end()) {
+      continue;
+    }
+    auto nodeIt = surfIt->second.committedNodes.find(item.tag);
+    if (nodeIt == surfIt->second.committedNodes.end()) {
+      // Tag was unmounted; drop patch.
+      continue;
+    }
+    if (nodeIt->second.lastUpdatedCommit > item.commitIndex) {
+      // A newer commit already updated this node (UpdatePropsMountItem); drop stale patch.
+      continue;
+    }
+    auto& tagMap = pendingPreallocBySurface_[item.surfaceId];
+    // Never overwrite a newer prealloc patch queued concurrently.
+    if (tagMap.find(item.tag) == tagMap.end()) {
+      tagMap.emplace(
+          item.tag,
+          StoredPreallocPatch{
+              .commitIndex = item.commitIndex,
+              .retries = item.retries,
+              .props = std::move(item.props),
+          });
+    }
+  }
+  hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
+}
+
+void NucRnRegistry::enqueueSvgInvalidations(SurfaceId surfaceId, const std::vector<Tag>& tags) {
+  if (tags.empty()) {
+    return;
+  }
+  std::lock_guard<std::mutex> sLock(svgInvalidationMutex_);
+  for (Tag t : tags) {
+    pendingSvgInvalidations_.emplace_back(surfaceId, t);
+  }
+}
+
+std::vector<std::pair<SurfaceId, Tag>> NucRnRegistry::drainSvgInvalidations() {
+  std::lock_guard<std::mutex> sLock(svgInvalidationMutex_);
+  std::vector<std::pair<SurfaceId, Tag>> out;
+  out.swap(pendingSvgInvalidations_);
+  return out;
+}
+
+void NucRnRegistry::recordMetricsLocked(const CommitMetricsSample& sample) {
+  if (metricsRing_.size() >= kMaxMetricsSamples) {
+    metricsRing_.pop_front();
+  }
+  metricsRing_.push_back(sample);
+  /* === rn-js-api === */
+  if (!sample.wasSkippedFastPath || sample.engineUs > 0.0) {
+    rootDirty_ = false;
+    if (engine_ != nullptr) {
+      NucRnMetrics engMetrics{};
+      engMetrics.struct_size = sizeof(NucRnMetrics);
+      nuc_rn_get_metrics(engine_, &engMetrics);
+      lastCommitLayoutChanged_ = engMetrics.last_commit_layout_changed;
+    }
+  }
+  /* === /rn-js-api === */
+}
+
+RuntimeMetricsSnapshot NucRnRegistry::getMetricsSnapshot() {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  RuntimeMetricsSnapshot snap{};
+  snap.abiVersion = nuc_rn_abi_version();
+
+  NucRnMetrics engMetrics{};
+  engMetrics.struct_size = sizeof(NucRnMetrics);
+  if (engine_ != nullptr) {
+    nuc_rn_get_metrics(engine_, &engMetrics);
+  }
+  snap.ruleCount = engMetrics.rule_count;
+  snap.surfaceCount = static_cast<uint32_t>(surfaces_.size());
+  snap.lastCommitLayoutChanged = lastCommitLayoutChanged_;
+
+  uint32_t totalNodes = 0;
+  uint32_t totalMeta = 0;
+  for (const auto& [sid, surface] : surfaces_) {
+    totalNodes += static_cast<uint32_t>(surface.committedNodes.size());
+    totalMeta += static_cast<uint32_t>(surface.committedNodes.size());
+    for (const auto& [tag, _] : surface.latestJsMetaByTag) {
+      if (surface.committedNodes.find(tag) == surface.committedNodes.end()) {
+        totalMeta++;
+      }
+    }
+  }
+  snap.nodeCount = totalNodes;
+  snap.metaCount = totalMeta;
+  snap.lastCommits.assign(metricsRing_.begin(), metricsRing_.end());
+  return snap;
+}
+
+void NucRnRegistry::resetMetrics() {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  metricsRing_.clear();
+}
+
+NodeInspection NucRnRegistry::inspectNode(
+    Tag tag,
+    std::optional<SurfaceId> requestedSurfaceId,
+    const PlatformNativeIdInspector& platformInspector) {
+  NodeInspection info{};
+  info.tag = tag;
+  SurfaceId foundSurface = -1;
+
+  {
+    std::lock_guard<std::mutex> lock(registryMutex_);
+    auto inspectInSurface = [&](SurfaceId sid, const SurfaceState& surface) -> bool {
+      auto it = surface.committedNodes.find(tag);
+      if (it == surface.committedNodes.end()) {
+        return false;
+      }
+      const auto& node = it->second;
+      info.found = true;
+      info.surfaceId = sid;
+      foundSurface = sid;
+      const NodeMeta& meta = node.meta ? *node.meta : *emptyNodeMeta();
+      info.componentName = node.componentName;
+      info.className = meta.className;
+      info.attrsEncoded = meta.attrsEncoded;
+      info.inlineStyleKeys = meta.inlineStyleKeys;
+      info.inlineFlags = meta.inlineFlags;
+      info.shadowNativeId = node.shadowNativeId;
+      info.appliedVisualMask = node.applied.appliedVisualMask;
+      info.forcedNonCollapsable = node.applied.forcedNonCollapsable;
+      info.firstSeenCommit = node.firstSeenCommit;
+      info.firstStyledCommit = node.applied.firstStyledCommit;
+
+      NucRnStylePatch patch{};
+      if (engine_ != nullptr && nuc_rn_get_resolved(engine_, sid, tag, &patch) != 0) {
+        info.presentLayoutMask = patch.present_layout_mask;
+        info.presentVisualMask = patch.present_visual_mask;
+        info.presentTextMask = patch.present_text_mask;
+        info.watchedStates = patch.watched_states;
+        info.backgroundColor = patch.background_color;
+        info.color = patch.color;
+        info.tintColor = patch.tint_color;
+      }
+      return true;
+    };
+
+    if (requestedSurfaceId.has_value()) {
+      auto sIt = surfaces_.find(*requestedSurfaceId);
+      if (sIt != surfaces_.end()) {
+        inspectInSurface(sIt->first, sIt->second);
+      }
+    } else {
+      for (const auto& [sid, surface] : surfaces_) {
+        if (inspectInSurface(sid, surface)) {
+          break;
+        }
+      }
+    }
+  }
+
+  // Platform inspection runs OUTSIDE registryMutex_ (avoids main-thread deadlock).
+  if (info.found && platformInspector) {
+    info.platformNativeId = platformInspector(foundSurface, tag);
+  }
+  return info;
+}
+
+/* === rn-js-api === */
+bool NucRnRegistry::setRootClasses(const std::string& classes) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  if (rootClasses_ == classes) {
+    return false;
+  }
+  rootClasses_ = classes;
+  ensureEngineLocked();
+  nuc_rn_set_root_classes(engine_, rootClasses_.data(), rootClasses_.size());
+  rootDirty_ = true;
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+NucRnRegistry::RootVarSetResult NucRnRegistry::setRootVar(
+    const std::string& name,
+    const std::optional<std::string>& value) {
+  if (name.size() < 2 || name[0] != '-' || name[1] != '-') {
+    return RootVarSetResult{false, false};
+  }
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  ensureEngineLocked();
+
+  if (value.has_value()) {
+    auto it = rootVars_.find(name);
+    if (it != rootVars_.end() && it->second == *value) {
+      return RootVarSetResult{true, false};
+    }
+    const int32_t rc =
+        nuc_rn_set_root_var(engine_, name.data(), name.size(), value->data(), value->size());
+    if (rc <= 0) {
+      return RootVarSetResult{false, false};
+    }
+    rootVars_[name] = *value;
+  } else {
+    auto it = rootVars_.find(name);
+    if (it == rootVars_.end()) {
+      return RootVarSetResult{true, false};
+    }
+    rootVars_.erase(it);
+    nuc_rn_set_root_var(engine_, name.data(), name.size(), nullptr, 0);
+  }
+
+  rootDirty_ = true;
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return RootVarSetResult{true, true};
+}
+
+std::pair<bool, bool> NucRnRegistry::setColorRoles(
+    bool dark,
+    const uint32_t* argbRoles,
+    size_t count) {
+  if (argbRoles == nullptr || count != NUC_RN_COLOR_ROLE_COUNT) {
+    return {false, false};
+  }
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  auto& slot = dark ? colorRolesDark_ : colorRolesLight_;
+  bool& hasSlot = dark ? hasColorRolesDark_ : hasColorRolesLight_;
+
+  bool unchanged = hasSlot;
+  if (unchanged) {
+    for (size_t i = 0; i < NUC_RN_COLOR_ROLE_COUNT; ++i) {
+      if (slot[i] != argbRoles[i]) {
+        unchanged = false;
+        break;
+      }
+    }
+  }
+  if (unchanged) {
+    return {true, false};
+  }
+
+  for (size_t i = 0; i < NUC_RN_COLOR_ROLE_COUNT; ++i) {
+    slot[i] = argbRoles[i];
+  }
+  hasSlot = true;
+
+  ensureEngineLocked();
+  nuc_rn_set_color_roles(engine_, dark ? 1u : 0u, slot.data(), slot.size());
+
+  const bool affectsActiveScheme = (dark == (env_.dark != 0));
+  if (affectsActiveScheme) {
+    rootDirty_ = true;
+    for (auto& [sid, surface] : surfaces_) {
+      surface.engineEpoch++;
+      surface.needsEngineCommit = true;
+    }
+  }
+  return {true, affectsActiveScheme};
+}
+
+bool NucRnRegistry::setAccessibility(
+    std::optional<bool> reducedMotion,
+    std::optional<bool> highContrast) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  const uint8_t nextReduced =
+      reducedMotion.has_value() ? (*reducedMotion ? 1u : 0u) : env_.reduced_motion;
+  const uint8_t nextContrast =
+      highContrast.has_value() ? (*highContrast ? 1u : 0u) : env_.high_contrast;
+  if (envInitialized_ && env_.reduced_motion == nextReduced &&
+      env_.high_contrast == nextContrast) {
+    return false;
+  }
+  env_.reduced_motion = nextReduced;
+  env_.high_contrast = nextContrast;
+  envInitialized_ = true;
+  rootDirty_ = true;
+  applyEnvironmentLocked();
+  for (auto& [sid, surface] : surfaces_) {
+    surface.engineEpoch++;
+    surface.needsEngineCommit = true;
+  }
+  return true;
+}
+
+ComputedVarResult NucRnRegistry::queryVar(
+    std::optional<SurfaceId> surfaceId,
+    Tag tag,
+    const std::string& name) {
+  static constexpr int32_t kRootOnlySurfaceId = -2;
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  ensureEngineLocked();
+
+  if (tag <= 0) {
+    if (rootDirty_) {
+      // SurfaceId -2 resolves :root synchronously without clearing real surfaces' dirty flags.
+      nuc_rn_commit(engine_, kRootOnlySurfaceId, nullptr, nullptr);
+      rootDirty_ = false;
+    }
+    return NucRnValues::readVarLocked(engine_, -1, 0, name);
+  }
+
+  SurfaceId resolvedSid = -1;
+  if (surfaceId.has_value()) {
+    resolvedSid = *surfaceId;
+  } else {
+    for (const auto& [sid, surface] : surfaces_) {
+      if (surface.committedNodes.find(tag) != surface.committedNodes.end()) {
+        resolvedSid = sid;
+        break;
+      }
+    }
+    if (resolvedSid < 0) {
+      return std::monostate{};
+    }
+  }
+
+  return NucRnValues::readVarLocked(engine_, resolvedSid, tag, name);
+}
+/* === /rn-js-api === */
+
+} // namespace nucss::rnlite

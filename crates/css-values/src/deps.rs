@@ -4,7 +4,7 @@
 
 use css_schema::{self as schema, Style as Decl};
 
-use crate::style::facts;
+use crate::facts::decl_facts;
 use crate::units::ENV_VARS;
 
 /// The bits of the `env()` variables declarations read (bit `i` is [`schema::EnvVar`] code
@@ -152,13 +152,13 @@ pub fn uses_container(decls: &[Decl]) -> bool {
 
 /// Whether the node's last `display` is `none`: the node and its subtree are not laid out.
 pub fn is_hidden(decls: &[Decl]) -> bool {
-    facts(decls).hidden
+    decl_facts(decls).hidden
 }
 
 /// Whether the node's last `display` is `contents`: it has no box, its children are laid out as its parent's (the
 /// engine's tree mapping; Taffy has no such display).
 pub fn is_contents(decls: &[Decl]) -> bool {
-    facts(decls).contents
+    decl_facts(decls).contents
 }
 
 /// Whether the node establishes the containing block of its out-of-flow descendants, `fixed` ones too, by something
@@ -167,22 +167,88 @@ pub fn is_contents(decls: &[Decl]) -> bool {
 /// declaration, `none` not counting). Not `container-type`: it is size and style containment, not layout containment
 /// (Chrome lays a `fixed` box inside an `inline-size` container out against the viewport).
 pub fn contains_out_of_flow(decls: &[Decl]) -> bool {
-    facts(decls).contains_oof
+    decl_facts(decls).contains_oof
 }
 
 /// Whether the node's last `position` is `sticky`.
 pub fn is_sticky(decls: &[Decl]) -> bool {
-    facts(decls).sticky
+    decl_facts(decls).sticky
 }
 
 /// The node's last `z-index` (`None`: `auto`, or no declaration): the engine orders a parent's views by it
 /// where CSS applies it (a positioned box, a flex or grid item; `crates/nucss-engine/src/stacking.rs`).
 pub fn z_index(decls: &[Decl]) -> Option<i32> {
-    facts(decls).z_index
+    decl_facts(decls).z_index
 }
 
 /// The node's last `order` (0 when none): Taffy has none, so the engine gives Taffy a flex or
 /// grid container's children sorted by it, stably (order-modified document order).
 pub fn order(decls: &[Decl]) -> i32 {
-    facts(decls).order
+    decl_facts(decls).order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::{Env, Insets, Lens, len};
+
+    #[test]
+    fn deps_and_units_work_without_taffy() {
+        let decls = [
+            Decl::Display(schema::Display::None),
+            Decl::Position(schema::Position::Sticky),
+            Decl::ZIndex(Some(42)),
+            Decl::Order(-3),
+            Decl::Width(schema::Dimension::Length(schema::Length {
+                value: 2.0,
+                unit: schema::LengthUnit::Em,
+            })),
+            Decl::Height(schema::Dimension::Length(schema::Length {
+                value: 50.0,
+                unit: schema::LengthUnit::Vh,
+            })),
+        ];
+        assert!(is_hidden(&decls));
+        assert!(!is_contents(&decls));
+        assert!(is_sticky(&decls));
+        assert_eq!(z_index(&decls), Some(42));
+        assert_eq!(order(&decls), -3);
+        assert!(uses_em(&decls));
+        assert!(uses_viewport(&decls));
+        assert!(!uses_container(&decls));
+
+        let env = Env {
+            width: 400.0,
+            height: 800.0,
+            safe_area: Insets {
+                top: 44.0,
+                right: 0.0,
+                bottom: 34.0,
+                left: 0.0,
+            },
+            keyboard_bottom: 0.0,
+        };
+        let mut lens = Lens::new(16.0, &env);
+        lens.em = 14.0;
+        assert_eq!(
+            len(
+                schema::Length {
+                    value: 2.0,
+                    unit: schema::LengthUnit::Em,
+                },
+                &lens
+            ),
+            28.0
+        );
+        assert_eq!(
+            len(
+                schema::Length {
+                    value: 50.0,
+                    unit: schema::LengthUnit::Vh,
+                },
+                &lens
+            ),
+            400.0
+        );
+    }
 }

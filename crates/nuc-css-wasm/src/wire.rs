@@ -12,17 +12,21 @@
 //! A warning or an error is `{"file","line","column","offset","len","message","help","text"}`: the place as
 //! `css_compiler::CssError` has it (1-based line and column), and `text`, the message as `nuc-css` prints it.
 
-use css_compiler::{CssError, Loader, Locator};
+use css_compiler::{CssError, Loader, Locator, TargetProfile};
 
 /// What a request asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// The compiled stylesheet with its warnings and errors.
+    /// The compiled stylesheet with its warnings and errors (`TargetProfile::Nitro`).
     Compile,
     /// Only the files the stylesheet is made of (the listed ones and what they `@import`), in cascade order.
     Files,
     /// The image files and `data:` URLs the stylesheet names and its `@font-face` rules, without compiling.
     Images,
+    /// The compiled stylesheet for `@nucss/rn-lite` (`TargetProfile::RnLite`).
+    CompileRnLite,
+    /// The compiled stylesheet for `@nucss/rn` (`TargetProfile::RnFull`).
+    CompileRnFull,
 }
 
 /// A request read back: what is asked and the listed files, `(name, text)` in cascade order.
@@ -62,6 +66,8 @@ pub fn read_request(bytes: &[u8]) -> Result<Request, String> {
         Some(0) => Mode::Compile,
         Some(1) => Mode::Files,
         Some(2) => Mode::Images,
+        Some(3) => Mode::CompileRnLite,
+        Some(4) => Mode::CompileRnFull,
         Some(m) => return Err(format!("unknown request mode {m}")),
         None => return Err("the request is empty".to_owned()),
     };
@@ -85,6 +91,8 @@ pub fn write_request(mode: Mode, files: &[(&str, &str)]) -> Vec<u8> {
         Mode::Compile => 0u8,
         Mode::Files => 1,
         Mode::Images => 2,
+        Mode::CompileRnLite => 3,
+        Mode::CompileRnFull => 4,
     }];
     out.extend((files.len() as u32).to_le_bytes());
     for (name, text) in files {
@@ -284,7 +292,12 @@ pub fn answer(
         texts.push((name.to_owned(), text.clone()));
         Ok(text)
     };
-    let compiled = css_compiler::compile_locating(&roots, locate, &mut reading);
+    let profile = match mode {
+        Mode::CompileRnLite => TargetProfile::RnLite,
+        Mode::CompileRnFull => TargetProfile::RnFull,
+        _ => TargetProfile::Nitro,
+    };
+    let compiled = css_compiler::compile_locating_for(&roots, locate, &mut reading, profile);
     let text_of = |file: &str| {
         texts
             .iter()
@@ -540,5 +553,40 @@ mod tests {
         assert!(header.starts_with("{\"ok\":false,"), "{header}");
         assert!(header.contains("limit of 128"), "{header}");
         assert!(sheet.is_empty());
+    }
+
+    #[test]
+    fn rn_lite_mode_filters_unsupported_css_and_preserves_abi() {
+        let files = [(
+            "global.css",
+            ".ok { display: flex; background: #ff0000; } .grid { display: grid; }",
+        )];
+        let out = answer(
+            &write_request(Mode::CompileRnLite, &files),
+            &mut nowhere,
+            &mut unread,
+            &mut |_| None,
+        );
+        let (header, sheet) = split_response(&out).unwrap();
+        assert!(header.starts_with("{\"ok\":true,\"rules\":1,"), "{header}");
+        assert!(header.contains("display: grid"), "{header}");
+        assert!(header.contains("@nucss/rn"), "{header}");
+        let decoded: css_schema::StyleSheet = postcard::from_bytes(sheet).unwrap();
+        assert_eq!(decoded.rules.len(), 1);
+        assert_eq!(decoded.rules[0].decls.len(), 2);
+
+        // Mode::Compile (0) remains NitroUI default: both rules compiled, 0 warnings.
+        let nitro = answer(
+            &write_request(Mode::Compile, &files),
+            &mut nowhere,
+            &mut unread,
+            &mut |_| None,
+        );
+        let (nitro_header, _) = split_response(&nitro).unwrap();
+        assert!(
+            nitro_header.starts_with("{\"ok\":true,\"rules\":2,"),
+            "{nitro_header}"
+        );
+        assert!(nitro_header.contains("\"warnings\":[]"), "{nitro_header}");
     }
 }

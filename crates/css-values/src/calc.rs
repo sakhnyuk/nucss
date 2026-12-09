@@ -10,6 +10,7 @@
 //! its old indices back to [`Calcs::release`]. A style that is made and then thrown away without
 //! being given to a node must also have its pending handles released.
 
+#[cfg(feature = "taffy")]
 use taffy::CalcHandle;
 
 /// A `calc()` with a percentage, its lengths and `env()` variables resolved: what is left is a
@@ -77,12 +78,16 @@ impl CalcExpr {
 }
 
 /// Number of low bits in an opaque owner id used for the slot index (up to 1,048,576 slots).
+#[cfg(feature = "taffy")]
 const INDEX_BITS: u32 = 20;
+#[cfg(feature = "taffy")]
 const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
 /// 12-bit generation tag (`0..=4095`): after 4095 reuses of the same slot the tag wraps and can
 /// alias an uncollected stale id/handle from 4096 allocations earlier.
+#[cfg(feature = "taffy")]
 const GEN_MASK: u32 = (1 << (32 - INDEX_BITS)) - 1;
 
+#[cfg(feature = "taffy")]
 #[derive(Debug)]
 struct Slot {
     generation: u16,
@@ -98,6 +103,7 @@ struct Slot {
 /// generation so a stale release or stale [`CalcHandle`] will not free or resolve the new
 /// expression. Caveat: after 4095 reuses of the same slot the 12-bit generation wraps and can
 /// alias again.
+#[cfg(feature = "taffy")]
 #[derive(Debug, Default)]
 pub struct Calcs {
     slots: Vec<Slot>,
@@ -113,6 +119,7 @@ pub struct Calcs {
 
 /// A value in flight laid out a whole number of grid steps away from its end value: `end` and
 /// the value are resolved against the same basis, and their difference is rounded to `1 / scale`.
+#[cfg(feature = "taffy")]
 #[derive(Clone, Debug, PartialEq)]
 struct Stepped {
     /// Opaque `(generation << 20) | slot_index` id.
@@ -124,6 +131,7 @@ struct Stepped {
 }
 
 /// An expression of [`Calcs`] that reads a size keyword (`calc-size()`).
+#[cfg(feature = "taffy")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sized {
     /// Opaque `(generation << 20) | slot_index` id.
@@ -132,6 +140,7 @@ pub struct Sized {
     pub size: f32,
 }
 
+#[cfg(feature = "taffy")]
 impl Calcs {
     fn encode(slot_index: u32, generation: u16) -> u32 {
         ((u32::from(generation) & GEN_MASK) << INDEX_BITS) | (slot_index & INDEX_MASK)
@@ -382,6 +391,7 @@ mod tests {
 
     /// A value in flight is laid out a whole number of steps from its end, both of one basis; its
     /// slot taken again by another expression is exact again.
+    #[cfg(feature = "taffy")]
     #[test]
     fn a_stepped_expression_is_whole_steps_from_its_end() {
         let mut calcs = Calcs::default();
@@ -419,6 +429,7 @@ mod tests {
     /// A style owns the expressions made for it, with the node's bookkeeping done by hand: a
     /// handle is free again when its owner releases it, and a handle that is of no
     /// expression resolves to 0.
+    #[cfg(feature = "taffy")]
     #[test]
     fn a_style_owns_the_expressions_made_for_it() {
         let mut calcs = Calcs::default();
@@ -465,6 +476,7 @@ mod tests {
         assert!(calcs.take_pending().is_empty());
     }
 
+    #[cfg(feature = "taffy")]
     #[test]
     fn stale_release_and_handle_do_not_affect_reused_slot() {
         let mut calcs = Calcs::default();
@@ -532,6 +544,7 @@ mod tests {
         assert_eq!(calcs.live(), 0);
     }
 
+    #[cfg(feature = "taffy")]
     #[test]
     fn a_negative_basis_counts_as_zero() {
         let mut calcs = Calcs::default();
@@ -561,6 +574,7 @@ mod tests {
 
     /// An indefinite basis (NaN): an expression without a percentage has its value, a size
     /// keyword's measured size included; one with a percentage is NaN.
+    #[cfg(feature = "taffy")]
     #[test]
     fn an_indefinite_basis_is_read_only_by_percentages() {
         let mut calcs = Calcs::default();

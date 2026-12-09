@@ -12,7 +12,7 @@ repository.workspace = true
 css-schema.workspace = true
 # The color math of `color-mix()` and relative colors (`css_compiler::color`), without the compiler.
 css-compiler.workspace = true
-css-values.workspace = true
+css-values = { workspace = true, default-features = false }
 
 [dev-dependencies]
 # The tests write declarations as CSS, compiled by css-compiler.

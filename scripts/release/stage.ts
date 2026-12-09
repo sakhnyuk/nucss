@@ -8,7 +8,7 @@
 // and packed with `bun pm pack` into <out>/<name>-<version>.tgz. Beside them: SHA256SUMS and sizes.json. A `files`
 // entry that starts with `!` names a folder or file inside the others that is left out (tests kept beside sources).
 //
-// --publishable drops `private` from a packed manifest that has it (the three published ones don't: the flag stays
+// --publishable drops `private` from a packed manifest that has it (the four published ones don't: the flag stays
 // for a package marked private on a branch). --name-map takes {"old name": "new name"}, for example
 //   {"@nucss/core": "@nuc-probe/core", "@nucss/layout": "@nuc-probe/layout", "@nucss/tailwind": "@nuc-probe/tailwind"}
 // and renames the packages in the packed manifests only (names, dependencies, peers): for trying another set of

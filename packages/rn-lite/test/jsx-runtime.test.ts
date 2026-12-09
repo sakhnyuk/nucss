@@ -1,0 +1,267 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { Fragment, jsx, jsxs } from '../jsx-runtime.ts'
+import { jsxDEV } from '../jsx-dev-runtime.ts'
+import { decodeFlatMap, encodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
+import {
+  NUC_ATTRS_PROP,
+  NUC_INLINE_FLAGS_PROP,
+  NUC_INLINE_KEYS_PROP,
+  NUC_VARS_PROP,
+  resetPropsWarnings,
+  transformNucProps,
+} from '../src/props.ts'
+
+afterEach(() => {
+  delete (globalThis as { __DEV__?: boolean }).__DEV__
+  resetPropsWarnings()
+})
+
+describe('transformNucProps & jsx-runtime', () => {
+  test('zero-allocation fast path when no CSS-relevant props are passed', () => {
+    const plain = { testID: 'box', onPress: () => {} }
+    expect(transformNucProps(plain)).toBe(plain)
+
+    const onlyClassName = { className: 'p-4 flex' }
+    expect(transformNucProps(onlyClassName)).toBe(onlyClassName)
+
+    const el = jsx('View', plain) as { props: unknown }
+    expect(el.props).toBe(plain)
+  })
+
+  test('passes Fragment and symbol types through untouched', () => {
+    const props = { children: 'hello' }
+    const frag = jsx(Fragment, props) as { type: unknown; props: unknown }
+    expect(frag.type).toBe(Fragment)
+    expect(frag.props).toBe(props)
+
+    const devFrag = jsxDEV(Fragment, props, undefined, false) as { type: unknown; props: unknown }
+    expect(devFrag.type).toBe(Fragment)
+    expect(devFrag.props).toBe(props)
+  })
+
+  test('encodes data-*, aria-*, dir, role, disabled, inert into __nucAttrs while preserving original RN props', () => {
+    const el = jsx('Pressable', {
+      className: 'btn',
+      'data-variant': 'primary',
+      'data-expr': 'a=1;b=2',
+      'data-count': 3,
+      'aria-selected': true,
+      dir: 'rtl',
+      role: 'button',
+      disabled: true,
+      inert: true,
+    }) as { props: Record<string, unknown> }
+
+    expect(el.props.className).toBe('btn')
+    expect(el.props['aria-selected']).toBe(true)
+    expect(el.props.role).toBe('button')
+    expect(el.props.disabled).toBe(true)
+
+    const attrs = decodeFlatMap(el.props[NUC_ATTRS_PROP] as string)
+    expect(attrs).toEqual({
+      'data-variant': 'primary',
+      'data-expr': 'a=1;b=2',
+      'data-count': '3',
+      'aria-selected': 'true',
+      dir: 'rtl',
+      role: 'button',
+      disabled: '',
+      inert: '',
+    })
+
+    const flags = el.props[NUC_INLINE_FLAGS_PROP] as number
+    expect(flags & NucInlineFlag.HasDisabledProp).not.toBe(0)
+    expect(flags & NucInlineFlag.Disabled).not.toBe(0)
+    expect(flags & NucInlineFlag.Inert).not.toBe(0)
+  })
+
+  test('strips --* custom properties from flat style and nested style arrays without mutating plain styles', () => {
+    const plainStyle = { paddingTop: 8, backgroundColor: '#fff' }
+    const plainEl = jsx('View', { className: 'card', style: plainStyle }) as {
+      props: Record<string, unknown>
+    }
+    // Style reference is preserved without cloning when no `--*` keys exist.
+    expect(plainEl.props.style).toBe(plainStyle)
+    expect(plainEl.props[NUC_VARS_PROP]).toBeUndefined()
+    expect(plainEl.props[NUC_INLINE_KEYS_PROP]).toBe('backgroundColor,paddingTop')
+    expect((plainEl.props[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasInlineStyle).not.toBe(0)
+
+    // Style containing ONLY `--*` keys becomes `undefined` so RN dev mode never warns.
+    const onlyVarsEl = jsx('View', {
+      className: 'card',
+      style: { '--accent': '#0a84ff', '--scale': 2, '--empty': '' },
+    }) as { props: Record<string, unknown> }
+    expect(onlyVarsEl.props.style).toBeUndefined()
+    expect(decodeFlatMap(onlyVarsEl.props[NUC_VARS_PROP] as string)).toEqual({
+      '--accent': '#0a84ff',
+      '--scale': '2',
+    })
+
+    // Nested style array with mixed RN styles and `--*` vars.
+    const base = { opacity: 0.9 }
+    const nestedEl = jsxs('View', {
+      style: [base, false, [{ '--gap': '12px', margin: 4 }, { '--gap': '16px', '--empty': null }]],
+      children: [],
+    }) as { props: Record<string, unknown> }
+    expect(nestedEl.props.style).toEqual([base, false, [{ margin: 4 }]])
+    expect(decodeFlatMap(nestedEl.props[NUC_VARS_PROP] as string)).toEqual({
+      '--gap': '16px',
+    })
+    expect(nestedEl.props[NUC_INLINE_KEYS_PROP]).toBe('margin,opacity')
+  })
+
+  test('WeakMap forwards stripped --* vars through composite components that only forward style', () => {
+    const outer = jsx('MyCard', {
+      style: { backgroundColor: '#111', '--accent': '#ff0066' },
+    }) as { props: Record<string, unknown> }
+
+    // Simulate `const MyCard = ({ style }) => <View style={[styles.base, style]} />` dropping `...rest`
+    const forwardedStyle = outer.props.style
+    expect(forwardedStyle).toEqual({ backgroundColor: '#111' })
+
+    const inner = jsxDEV(
+      'View',
+      {
+        className: 'surface',
+        style: [{ padding: 10 }, forwardedStyle],
+      },
+      undefined,
+      false,
+    ) as { props: Record<string, unknown> }
+
+    expect(decodeFlatMap(inner.props[NUC_VARS_PROP] as string)).toEqual({
+      '--accent': '#ff0066',
+    })
+    expect(inner.props[NUC_INLINE_KEYS_PROP]).toBe('backgroundColor,padding')
+  })
+
+  test('records ExplicitColor flag for style.color and non-currentColor color prop (Req #3)', () => {
+    const textWithStyleColor = jsx('Text', {
+      className: 'text-red-500',
+      style: { color: '#00ff00', fontSize: 16 },
+    }) as { props: Record<string, unknown> }
+    expect(
+      (textWithStyleColor.props[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.ExplicitColor,
+    ).not.toBe(0)
+    expect(textWithStyleColor.props[NUC_INLINE_KEYS_PROP]).toBe('color,fontSize')
+
+    const svgWithColor = jsx('RNSVGSvgView', {
+      className: 'text-blue-500',
+      color: '#123456',
+    }) as { props: Record<string, unknown> }
+    expect(
+      (svgWithColor.props[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.ExplicitColor,
+    ).not.toBe(0)
+
+    const svgCurrentColor = jsx('RNSVGSvgView', {
+      className: 'text-blue-500',
+      color: 'currentColor',
+    }) as { props: Record<string, unknown> }
+    expect(svgCurrentColor.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+
+    // `style={{ color: 'currentColor' }}` and `style={{ color: null }}` must NOT set ExplicitColor.
+    const styleCurrentColor = jsx('Text', {
+      className: 'text-blue-500',
+      style: { color: 'currentColor' },
+    }) as { props: Record<string, unknown> }
+    expect(
+      ((styleCurrentColor.props[NUC_INLINE_FLAGS_PROP] as number) ?? 0) & NucInlineFlag.ExplicitColor,
+    ).toBe(0)
+
+    const styleNullColor = jsx('Text', {
+      className: 'text-blue-500',
+      style: { color: null },
+    }) as { props: Record<string, unknown> }
+    expect(
+      ((styleNullColor.props[NUC_INLINE_FLAGS_PROP] as number) ?? 0) & NucInlineFlag.ExplicitColor,
+    ).toBe(0)
+  })
+
+  test('resets forwarded __nuc* props and flags when overridden with false/null/undefined', () => {
+    const outer = jsx('Pressable', {
+      'data-open': 'true',
+      'aria-busy': true,
+      disabled: true,
+      inert: true,
+      style: { '--accent': '#ff0066' },
+    }) as { props: Record<string, unknown> }
+
+    // Child spreads outer props and overrides disabled/inert/data-*/aria-*/--accent.
+    const cleared = jsx('Pressable', {
+      ...outer.props,
+      'data-open': null,
+      'aria-busy': undefined,
+      disabled: false,
+      inert: false,
+      style: { '--accent': null },
+    }) as { props: Record<string, unknown> }
+
+    expect(cleared.props[NUC_ATTRS_PROP]).toBeUndefined()
+    expect(NUC_ATTRS_PROP in cleared.props).toBe(false)
+    expect(cleared.props[NUC_VARS_PROP]).toBeUndefined()
+    expect(NUC_VARS_PROP in cleared.props).toBe(false)
+
+    const flags = cleared.props[NUC_INLINE_FLAGS_PROP] as number
+    expect(flags & NucInlineFlag.HasDisabledProp).not.toBe(0)
+    expect(flags & NucInlineFlag.Disabled).toBe(0)
+    expect(flags & NucInlineFlag.Inert).toBe(0)
+
+    // Clearing disabled to undefined also clears HasDisabledProp and deletes __nucInlineFlags.
+    const allCleared = jsx('Pressable', {
+      ...cleared.props,
+      disabled: undefined,
+    }) as { props: Record<string, unknown> }
+    expect(allCleared.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(NUC_INLINE_FLAGS_PROP in allCleared.props).toBe(false)
+
+    // Overriding forwarded color / style clears ExplicitColor, HasInlineStyle, and __nucInlineKeys.
+    const styledOuter = jsx('Text', {
+      color: 'red',
+      style: { color: 'red', opacity: 0.5 },
+    }) as { props: Record<string, unknown> }
+    expect(styledOuter.props[NUC_INLINE_KEYS_PROP]).toBe('color,opacity')
+
+    const clearedInline = jsx('Text', {
+      ...styledOuter.props,
+      color: 'currentColor',
+      style: undefined,
+    }) as { props: Record<string, unknown> }
+    expect(clearedInline.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(NUC_INLINE_FLAGS_PROP in clearedInline.props).toBe(false)
+    expect(clearedInline.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(NUC_INLINE_KEYS_PROP in clearedInline.props).toBe(false)
+
+    const clearedStyleColor = jsx('Text', {
+      ...styledOuter.props,
+      color: undefined,
+      style: { color: null },
+    }) as { props: Record<string, unknown> }
+    expect(
+      ((clearedStyleColor.props[NUC_INLINE_FLAGS_PROP] as number) ?? 0) &
+        NucInlineFlag.ExplicitColor,
+    ).toBe(0)
+    expect(clearedStyleColor.props[NUC_INLINE_KEYS_PROP]).toBe('color')
+  })
+
+  test('encodeFlatMap skips keys that become empty after separator sanitization', () => {
+    expect(encodeFlatMap({ '': 'a', '\x1e': 'b', '\x1f\x1e': 'c' })).toBe('')
+    expect(encodeFlatMap({ '\x1e': 'skip', ok: 'val\x1f1' })).toBe('ok\x1eval1')
+  })
+
+  test('ignores NaN/Infinity custom property values with one-time dev warning', () => {
+    ;(globalThis as { __DEV__?: boolean }).__DEV__ = true
+    const warnings: string[] = []
+    const origWarn = console.warn
+    console.warn = (...args: unknown[]) => warnings.push(String(args[0]))
+    try {
+      const el = jsx('View', {
+        style: { '--bad': Number.NaN, '--inf': Number.POSITIVE_INFINITY, '--ok': 42 },
+      }) as { props: Record<string, unknown> }
+      expect(decodeFlatMap(el.props[NUC_VARS_PROP] as string)).toEqual({ '--ok': '42' })
+      expect(warnings.length).toBe(2)
+      expect(warnings[0]).toContain('non-finite')
+    } finally {
+      console.warn = origWarn
+    }
+  })
+})
