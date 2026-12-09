@@ -1,0 +1,386 @@
+//! Compact `RnNode` (<= 256 bytes) and refcounted `ClassPool`.
+
+use std::sync::Arc;
+
+use css_match::{FxHashMap, NodeMatch};
+use css_paint::Inherited;
+use css_schema::ComponentId;
+use css_schema::catalog::component;
+use css_vars::Vars;
+
+use crate::patch::ResolvedStyle;
+
+/// Sentinel index for no parent.
+pub const NO_NODE: u32 = u32::MAX;
+
+/// Component kinds corresponding to `NucRnComponentKind` in `nucss_rn.h`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ComponentKind {
+    #[default]
+    View = 0,
+    Text = 1,
+    TextInput = 2,
+    Image = 3,
+    ScrollView = 4,
+    Svg = 5,
+    LiquidGlass = 6,
+    Symbol = 7,
+    Switch = 8,
+    ActivityIndicator = 9,
+    Pressable = 10,
+    TextSpan = 11,
+}
+
+impl ComponentKind {
+    pub fn from_u32(v: u32) -> Self {
+        match v {
+            0 => Self::View,
+            1 => Self::Text,
+            2 => Self::TextInput,
+            3 => Self::Image,
+            4 => Self::ScrollView,
+            5 => Self::Svg,
+            6 => Self::LiquidGlass,
+            7 => Self::Symbol,
+            8 => Self::Switch,
+            9 => Self::ActivityIndicator,
+            10 => Self::Pressable,
+            11 => Self::TextSpan,
+            _ => Self::View,
+        }
+    }
+
+    pub const fn to_component_id(self) -> ComponentId {
+        match self {
+            Self::View | Self::LiquidGlass => component::BOX,
+            Self::Text => component::TEXT,
+            Self::TextInput => component::TEXT_FIELD,
+            Self::Image => component::IMAGE,
+            Self::ScrollView => component::SCROLL,
+            Self::Svg | Self::Symbol => component::ICON,
+            Self::Switch => component::TOGGLE,
+            Self::ActivityIndicator => component::PROGRESS,
+            Self::Pressable => component::BUTTON,
+            Self::TextSpan => component::SPAN,
+        }
+    }
+
+    pub const fn is_text_like(self) -> bool {
+        matches!(self, Self::Text | Self::TextInput | Self::TextSpan)
+    }
+
+    pub const fn inherits_color_target(self) -> bool {
+        matches!(
+            self,
+            Self::Text
+                | Self::TextInput
+                | Self::TextSpan
+                | Self::Svg
+                | Self::Symbol
+                | Self::ActivityIndicator
+        )
+    }
+
+    pub const fn is_tint_target(self) -> bool {
+        matches!(
+            self,
+            Self::LiquidGlass | Self::Symbol | Self::Switch | Self::Image
+        )
+    }
+}
+
+/// HTML `dir` attribute state on a node (independent of CSS `direction`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DirAttr {
+    #[default]
+    Inherit = 0,
+    Ltr = 1,
+    Rtl = 2,
+}
+
+impl DirAttr {
+    pub fn from_attr(val: &str) -> Self {
+        if val.eq_ignore_ascii_case("rtl") {
+            Self::Rtl
+        } else if val.eq_ignore_ascii_case("ltr") {
+            Self::Ltr
+        } else {
+            Self::Inherit
+        }
+    }
+}
+
+/// Compact bitflags on `RnNode`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NodeFlags(pub u8);
+
+impl NodeFlags {
+    pub const ALIVE: u8 = 1 << 0;
+    pub const DIRTY_MATCH: u8 = 1 << 1;
+    pub const DIRTY_RESOLVE: u8 = 1 << 2;
+    pub const DIRTY_SUBTREE: u8 = 1 << 3;
+    pub const HAS_ATTRS: u8 = 1 << 4;
+    pub const HAS_INLINE_VARS: u8 = 1 << 5;
+    pub const HAS_MOTION: u8 = 1 << 6;
+    pub const IS_SURFACE_ROOT: u8 = 1 << 7;
+
+    #[inline]
+    pub const fn has(self, bit: u8) -> bool {
+        (self.0 & bit) != 0
+    }
+
+    #[inline]
+    pub fn set(&mut self, bit: u8) {
+        self.0 |= bit;
+    }
+
+    #[inline]
+    pub fn clear(&mut self, bit: u8) {
+        self.0 &= !bit;
+    }
+
+    #[inline]
+    pub fn set_to(&mut self, bit: u8, on: bool) {
+        if on {
+            self.set(bit);
+        } else {
+            self.clear(bit);
+        }
+    }
+}
+
+/// Environment/viewport/em dependency bits cached per node.
+pub const DEP_ENV_MASK: u16 = 0x03FF; // low 10 bits = css_values::ENV_VARS
+pub const DEP_VIEWPORT: u16 = 1 << 10;
+pub const DEP_EM: u16 = 1 << 11;
+pub const DEP_SCHEME: u16 = 1 << 12;
+
+/// Compact per-node state in the dense arena.
+/// Target size: <= 256 bytes (160 bytes on 64-bit).
+#[derive(Debug)]
+pub struct RnNode {
+    pub tag: i32,
+    pub surface_id: i32,
+    pub parent: u32,
+    pub class_set: u32,
+    pub sibling_index: u32,
+    pub generation: u32,
+    pub em: f32,
+    pub states: u16,
+    pub watched_states: u16,
+    pub env_deps: u16,
+    pub kind: ComponentKind,
+    pub flags: NodeFlags,
+    pub dir_attr: DirAttr,
+    pub is_rtl_tree: bool,
+    pub _pad: [u8; 2],
+    pub children: Vec<u32>,
+    pub own_bloom: [u64; 4],
+    pub ancestor_bloom: [u64; 4],
+    pub matched: Option<Arc<NodeMatch>>,
+    pub vars: Option<Vars>,
+    pub inherited: Option<Arc<Inherited>>,
+    pub resolved: Option<Box<ResolvedStyle>>,
+}
+
+impl Default for RnNode {
+    fn default() -> Self {
+        Self {
+            tag: 0,
+            surface_id: 0,
+            parent: NO_NODE,
+            class_set: 0,
+            sibling_index: 0,
+            generation: 0,
+            em: css_values::ROOT_FONT_SIZE,
+            states: 0,
+            watched_states: 0,
+            env_deps: 0,
+            kind: ComponentKind::View,
+            flags: NodeFlags(0),
+            dir_attr: DirAttr::Inherit,
+            is_rtl_tree: false,
+            _pad: [0; 2],
+            children: Vec::new(),
+            own_bloom: [0; 4],
+            ancestor_bloom: [0; 4],
+            matched: None,
+            vars: None,
+            inherited: None,
+            resolved: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ClassSlot {
+    classes: Box<[String]>,
+    refs: u32,
+}
+
+/// Refcounted interning pool for class lists. Slot 0 is always the empty class list `&[]`.
+#[derive(Debug)]
+pub struct ClassPool {
+    slots: Vec<ClassSlot>,
+    by_classes: FxHashMap<Box<[String]>, u32>,
+    free: Vec<u32>,
+}
+
+impl Default for ClassPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClassPool {
+    pub fn new() -> Self {
+        Self {
+            slots: vec![ClassSlot {
+                classes: Box::new([]),
+                refs: 0,
+            }],
+            by_classes: FxHashMap::default(),
+            free: Vec::new(),
+        }
+    }
+
+    /// Interns a whitespace-separated class string, incrementing its refcount.
+    /// Classes are stored sorted and deduplicated for O(1) equality and zero-copy `css-match` lookup.
+    pub fn intern_str(&mut self, class_name: &str) -> u32 {
+        let mut parts: Vec<String> = class_name
+            .split_ascii_whitespace()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if parts.is_empty() {
+            return 0;
+        }
+        parts.sort();
+        parts.dedup();
+        self.intern_sorted(parts.into_boxed_slice())
+    }
+
+    /// Interns an already-sorted, deduplicated class slice.
+    pub fn intern_sorted(&mut self, boxed: Box<[String]>) -> u32 {
+        if boxed.is_empty() {
+            return 0;
+        }
+        if let Some(&id) = self.by_classes.get(&boxed) {
+            self.slots[id as usize].refs += 1;
+            return id;
+        }
+        let id = if let Some(slot_id) = self.free.pop() {
+            self.slots[slot_id as usize] = ClassSlot {
+                classes: boxed.clone(),
+                refs: 1,
+            };
+            slot_id
+        } else {
+            let slot_id = self.slots.len() as u32;
+            self.slots.push(ClassSlot {
+                classes: boxed.clone(),
+                refs: 1,
+            });
+            slot_id
+        };
+        self.by_classes.insert(boxed, id);
+        id
+    }
+
+    /// Checks whether `class_name` parses to the exact same class set as `existing_id`
+    /// without mutating the pool.
+    pub fn matches_str(&self, existing_id: u32, class_name: &str) -> bool {
+        let existing = self.get(existing_id);
+        let mut count = 0usize;
+        for token in class_name.split_ascii_whitespace() {
+            if token.is_empty() {
+                continue;
+            }
+            if existing.binary_search_by(|s| s.as_str().cmp(token)).is_err() {
+                return false;
+            }
+            count += 1;
+        }
+        if count == 0 {
+            return existing.is_empty();
+        }
+        if count == existing.len() {
+            return true;
+        }
+        // Duplicate tokens in `class_name`: verify every existing class appears.
+        existing
+            .iter()
+            .all(|cls| class_name.split_ascii_whitespace().any(|t| t == cls.as_str()))
+    }
+
+    /// Decrements the refcount of a class set and frees it when it reaches 0.
+    /// Returns `true` if a slot was freed.
+    pub fn release(&mut self, id: u32) -> bool {
+        if id == 0 {
+            return false;
+        }
+        if let Some(slot) = self.slots.get_mut(id as usize) {
+            if slot.refs == 0 {
+                return false;
+            }
+            slot.refs -= 1;
+            if slot.refs == 0 {
+                self.by_classes.remove(&slot.classes);
+                slot.classes = Box::new([]);
+                self.free.push(id);
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline]
+    pub fn get(&self, id: u32) -> &[String] {
+        self.slots
+            .get(id as usize)
+            .map_or(&[], |s| &s.classes)
+    }
+
+    /// Number of active (non-empty, referenced) class sets in the pool.
+    pub fn active_count(&self) -> usize {
+        self.by_classes.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::mem::size_of;
+
+    #[test]
+    fn rn_node_fits_within_256_bytes() {
+        let sz = size_of::<RnNode>();
+        assert_eq!(sz, 160, "unexpected RnNode size {sz}");
+        assert!(
+            sz <= 256,
+            "RnNode size {sz} exceeds hard limit of 256 bytes"
+        );
+    }
+
+    #[test]
+    fn class_pool_intern_and_release_has_zero_leaks() {
+        let mut pool = ClassPool::new();
+        assert_eq!(pool.intern_str(""), 0);
+        assert_eq!(pool.active_count(), 0);
+
+        let a = pool.intern_str("p-4 bg-red-500 p-4");
+        let b = pool.intern_str("p-4   bg-red-500");
+        assert_eq!(a, b);
+        assert_eq!(pool.get(a), &["bg-red-500", "p-4"]);
+        assert!(pool.matches_str(a, "p-4 bg-red-500"));
+        assert!(!pool.matches_str(a, "p-4"));
+        assert_eq!(pool.active_count(), 1);
+
+        assert!(!pool.release(a));
+        assert_eq!(pool.active_count(), 1);
+        assert!(pool.release(b));
+        assert_eq!(pool.active_count(), 0);
+    }
+}

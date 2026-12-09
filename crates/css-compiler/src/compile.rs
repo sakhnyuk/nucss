@@ -21,6 +21,7 @@ use css_schema::{
 use crate::error::{CssError, CssWarning, LineIndex, Problem, did_you_mean, utf16_col_to_byte};
 use crate::fonts::{FontFaceDecl, RawFace};
 use crate::media;
+use crate::profile::TargetProfile;
 use crate::props;
 use crate::select::{self, Sel};
 use crate::standing;
@@ -140,27 +141,27 @@ fn split_important(value: &str) -> (&str, bool) {
 
 /// A style rule as read, with the `@media` and `@starting-style` blocks around it.
 #[derive(Clone, Debug)]
-struct RawRule<'t> {
-    file: usize,
+pub(crate) struct RawRule<'t> {
+    pub(crate) file: usize,
     prelude: Cow<'t, str>,
     prelude_at: usize,
     /// A selector made by nesting: the length of what was written at `prelude_at`,
     /// where its mistakes are reported.
     prelude_len: Option<usize>,
-    decls: Vec<RawDecl<'t>>,
+    pub(crate) decls: Vec<RawDecl<'t>>,
     media: Vec<MediaQuery>,
     /// The `@container` queries around it, outermost first.
-    containers: Vec<css_schema::ContainerQuery>,
+    pub(crate) containers: Vec<css_schema::ContainerQuery>,
     /// The cascade layer it is in, by its full name (`a.b`); `None` outside every layer.
     layer: Option<String>,
     starting: bool,
-    exit: bool,
+    pub(crate) exit: bool,
 }
 
 impl RawRule<'_> {
     /// Where a selector of the rule is written: its own place, or — for a selector made by
     /// nesting — the nested selector as written.
-    fn span(&self, sel: &select::Sel) -> (usize, usize) {
+    pub(crate) fn span(&self, sel: &select::Sel) -> (usize, usize) {
         match self.prelude_len {
             Some(len) => (self.prelude_at, len),
             None => (self.prelude_at + sel.at, sel.len),
@@ -260,6 +261,7 @@ struct Reader<'t> {
     exit: bool,
     depth: usize,
     keyframes: Vec<RawKeyframes<'t>>,
+    profile: TargetProfile,
 }
 
 /// An `@keyframes` block as read.
@@ -375,8 +377,8 @@ enum AtKind<'i> {
     FontFace(usize),
     /// `@property <name>`, where it starts.
     Property(Prelude<'i>, usize),
-    /// `@container name? <condition>`.
-    Container(Prelude<'i>),
+    /// `@container name? <condition>`, where it starts.
+    Container(Prelude<'i>, usize),
     /// `@supports <condition>`.
     Supports(Prelude<'i>),
     /// `@layer <names>?`: a block of a layer, or the statement that orders layers.
@@ -746,7 +748,7 @@ impl<'i> AtRuleParser<'i> for Nest<'_, 'i> {
                 }
                 Err(e) => self.r.problem(p.at, e),
             },
-            "supports" => match supports(p.text) {
+            "supports" => match supports_for(p.text, self.r.profile) {
                 Ok(q) => {
                     self.r.media.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
@@ -756,6 +758,14 @@ impl<'i> AtRuleParser<'i> for Nest<'_, 'i> {
             },
             "container" => match media::parse_container(p.text) {
                 Ok(q) => {
+                    if self.r.profile == TargetProfile::RnLite {
+                        self.r.warn(
+                            at,
+                            name.len() + 1,
+                            "`@container` queries are not supported in `@nucss/rn-lite` and are dropped".into(),
+                            Some("use `@media` queries or upgrade to `@nucss/rn` (full profile)".into()),
+                        );
+                    }
                     self.r.containers.push(q);
                     self.r.rule_body(selector, at, Some(name.len() + 1), input);
                     self.r.containers.pop();
@@ -841,7 +851,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
         };
         let hint = match lower.as_ref() {
             "media" => return Ok(AtKind::Media(prelude)),
-            "container" => return Ok(AtKind::Container(prelude)),
+            "container" => return Ok(AtKind::Container(prelude, at)),
             "supports" => return Ok(AtKind::Supports(prelude)),
             "layer" => return Ok(AtKind::Layer(prelude)),
             "starting-style" => return Ok(AtKind::Starting),
@@ -1016,7 +1026,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
         let block_at = _start.position().byte_index();
         let (pushed, was_starting) = match prelude {
             // `@supports` is a condition among the `@media` ones.
-            AtKind::Supports(p) => match supports(&p.text) {
+            AtKind::Supports(p) => match supports_for(&p.text, self.profile) {
                 Ok(q) => {
                     self.media.push(q);
                     (true, self.starting)
@@ -1074,8 +1084,16 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 self.layer = outer;
                 return r;
             }
-            AtKind::Container(p) => match media::parse_container(&p.text) {
+            AtKind::Container(p, at) => match media::parse_container(&p.text) {
                 Ok(q) => {
+                    if self.profile == TargetProfile::RnLite {
+                        self.warn(
+                            at,
+                            "@container".len(),
+                            "`@container` queries are not supported in `@nucss/rn-lite` and are dropped".into(),
+                            Some("use `@media` queries or upgrade to `@nucss/rn` (full profile)".into()),
+                        );
+                    }
                     self.containers.push(q);
                     let r = self.nested_rules(block_at, input);
                     self.containers.pop();
@@ -1393,6 +1411,7 @@ fn read<'t>(
     text: &'t str,
     (media, import_layers): (Vec<MediaQuery>, &[Option<String>]),
     (errors, warnings, lines): (&mut Vec<CssError>, &mut Vec<CssWarning>, &mut Option<LineIndex>),
+    profile: TargetProfile,
 ) -> Read<'t> {
     let mut reader = Reader {
         file,
@@ -1413,6 +1432,7 @@ fn read<'t>(
         exit: false,
         depth: 0,
         keyframes: Vec::new(),
+        profile,
     };
     // The layers of the `@import`s that brought the file in: its rules are in them.
     for l in import_layers {
@@ -1452,6 +1472,7 @@ fn read<'t>(
 
 /// The `@keyframes` rules of the sheet, with their declarations checked: animatable styles
 /// only, `animation-timing-function` for the segment.
+#[allow(clippy::too_many_arguments)]
 fn keyframes(
     ctx: &mut Ctx<'_>,
     raw: &[RawKeyframes<'_>],
@@ -1460,6 +1481,7 @@ fn keyframes(
     ranks: &HashMap<String, u16>,
     media: &mut Vec<MediaQuery>,
     media_index: &mut MediaIndex,
+    profile: TargetProfile,
 ) -> Vec<css_schema::KeyframesRule> {
     let mut out = Vec::new();
     for k in raw {
@@ -1491,9 +1513,14 @@ fn keyframes(
                     );
                     continue;
                 }
-                let Some(variants) = parse_decl(ctx, k.file, d, defs, Some(declared)) else {
+                let Some(mut variants) = parse_decl(ctx, k.file, d, defs, Some(declared)) else {
                     continue;
                 };
+                if profile == TargetProfile::RnLite
+                    && !crate::profile::filter_rn_lite_decl(ctx, k.file, d, &mut variants)
+                {
+                    continue;
+                }
                 let mut bad = None;
                 for st in variants.iter().flat_map(|(_, st)| st.iter()) {
                     let p = match st {
@@ -2020,13 +2047,13 @@ fn and(parts: Vec<MediaQuery>) -> Option<MediaQuery> {
 }
 
 /// A declaration's variants: `(extra conditions, longhands)` each.
-type Variants = Vec<(Vec<MediaQuery>, Vec<Style>)>;
+pub(crate) type Variants = Vec<(Vec<MediaQuery>, Vec<Style>)>;
 
 /// The parsed declarations of one source rule, in order, each with its extra conditions.
-struct Decls {
+pub(crate) struct Decls {
     /// Per declaration that parsed: its index in the rule, and `(extra conditions, longhands)`
     /// per variant; a declaration without variants has one entry.
-    items: Vec<(usize, Variants)>,
+    pub(crate) items: Vec<(usize, Variants)>,
 }
 
 impl Decls {
@@ -2036,14 +2063,19 @@ impl Decls {
             items: self
                 .items
                 .iter()
-                .map(|(i, variants)| {
-                    let variants = variants
+                .filter_map(|(i, variants)| {
+                    let variants: Variants = variants
                         .iter()
-                        .map(|(cond, styles)| {
-                            (cond.clone(), styles.iter().filter(|st| keep(st.prop())).cloned().collect())
+                        .filter_map(|(cond, styles)| {
+                            let kept: Vec<Style> = styles
+                                .iter()
+                                .filter(|st| keep(st.prop()))
+                                .cloned()
+                                .collect();
+                            (!kept.is_empty()).then_some((cond.clone(), kept))
                         })
                         .collect();
-                    (*i, variants)
+                    (!variants.is_empty()).then_some((*i, variants))
                 })
                 .collect(),
         }
@@ -2066,6 +2098,7 @@ pub(crate) struct Ctx<'a> {
     images: Vec<ImageDecl>,
     /// `(path, normalized scale bits)` already present in `images`.
     image_seen: HashSet<(String, u32)>,
+    profile: TargetProfile,
 }
 
 #[inline]
@@ -2150,6 +2183,9 @@ fn image_files(ts: &[value::T], base: usize, out: &mut Vec<(String, f32, usize, 
 impl Ctx<'_> {
     /// Notes the image files a value of `file` names, resolved against the stylesheet.
     fn note_images(&mut self, file: usize, base: usize, ts: &[value::T]) {
+        if self.profile == TargetProfile::RnLite {
+            return;
+        }
         let mut found = Vec::new();
         image_files(ts, base, &mut found);
         for (written, scale, at, len) in found {
@@ -2267,6 +2303,29 @@ impl Ctx<'_> {
     /// A problem of a value that starts at `base` of `file`.
     pub(crate) fn problem(&mut self, file: usize, base: usize, p: Problem) {
         self.err(file, base + p.offset, p.len, p.message, p.help);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test<'b>(
+        names: &'b [&'b str],
+        texts: &'b [&'b str],
+        profile: TargetProfile,
+    ) -> Ctx<'b> {
+        Ctx {
+            names,
+            texts,
+            lines: (0..names.len()).map(|_| None).collect(),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            images: Vec::new(),
+            image_seen: HashSet::new(),
+            profile,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn warnings_len(&self) -> usize {
+        self.warnings.len()
     }
 }
 
@@ -2662,9 +2721,19 @@ fn hash_media_query(q: &MediaQuery, h: &mut impl Hasher) {
 /// file is reported at once. An `@import` is an error: no file can be read; [`compile_with`]
 /// takes a loader.
 pub fn compile(sources: &[(&str, &str)]) -> Result<Compiled, Vec<CssError>> {
-    compile_with(sources, &mut |_, name| {
-        Err(format!("this compile reads no files (`{name}`)"))
-    })
+    compile_for(sources, TargetProfile::Nitro)
+}
+
+/// [`compile`] for a specific [`TargetProfile`].
+pub fn compile_for(
+    sources: &[(&str, &str)],
+    profile: TargetProfile,
+) -> Result<Compiled, Vec<CssError>> {
+    compile_with_for(
+        sources,
+        &mut |_, name| Err(format!("this compile reads no files (`{name}`)")),
+        profile,
+    )
 }
 
 /// [`compile`] with a loader of the files `@import` names: `load(root, name)` gives the
@@ -2674,11 +2743,21 @@ pub fn compile_with(
     roots: &[(&str, &str)],
     load: crate::imports::Loader<'_>,
 ) -> Result<Compiled, Vec<CssError>> {
+    compile_with_for(roots, load, TargetProfile::Nitro)
+}
+
+/// [`compile_with`] for a specific [`TargetProfile`].
+pub fn compile_with_for(
+    roots: &[(&str, &str)],
+    load: crate::imports::Loader<'_>,
+    profile: TargetProfile,
+) -> Result<Compiled, Vec<CssError>> {
     let root = roots.first().map_or("", |(n, _)| *n);
-    compile_locating(
+    compile_locating_for(
         roots,
         &mut |sheet, url| crate::imports::resolve_from(root, sheet, url),
         load,
+        profile,
     )
 }
 
@@ -2715,6 +2794,7 @@ pub fn stylesheet_images(
             &src.text,
             (src.media.clone(), &src.layers),
             (&mut errors, &mut warnings, &mut lines[i]),
+            TargetProfile::Nitro,
         );
         raw.extend(rules);
     }
@@ -2726,6 +2806,7 @@ pub fn stylesheet_images(
         warnings,
         images: Vec::new(),
         image_seen: HashSet::new(),
+        profile: TargetProfile::Nitro,
     };
     for r in &raw {
         for d in &r.decls {
@@ -2758,6 +2839,7 @@ pub fn stylesheet_fonts(
             &src.text,
             (src.media.clone(), &src.layers),
             (&mut errors, &mut warnings, &mut lines[i]),
+            TargetProfile::Nitro,
         );
         raw_faces.extend(faces);
     }
@@ -2769,6 +2851,7 @@ pub fn stylesheet_fonts(
         warnings,
         images: Vec::new(),
         image_seen: HashSet::new(),
+        profile: TargetProfile::Nitro,
     };
     crate::fonts::faces(&raw_faces, &mut ctx)
 }
@@ -2780,6 +2863,16 @@ pub fn compile_locating(
     roots: &[(&str, &str)],
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
+) -> Result<Compiled, Vec<CssError>> {
+    compile_locating_for(roots, locate, load, TargetProfile::Nitro)
+}
+
+/// [`compile_locating`] for a specific [`TargetProfile`].
+pub fn compile_locating_for(
+    roots: &[(&str, &str)],
+    locate: crate::imports::Locator<'_>,
+    load: crate::imports::Loader<'_>,
+    profile: TargetProfile,
 ) -> Result<Compiled, Vec<CssError>> {
     let (sources, mut errors) = crate::imports::expand(roots, locate, load);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
@@ -2799,6 +2892,7 @@ pub fn compile_locating(
             &src.text,
             (src.media.clone(), &src.layers),
             (&mut errors, &mut read_warnings, &mut lines[i]),
+            profile,
         );
         raw.extend(rules);
         raw_kf.extend(keyframes);
@@ -2818,6 +2912,7 @@ pub fn compile_locating(
         warnings: read_warnings,
         images: Vec::new(),
         image_seen: HashSet::new(),
+        profile,
     };
 
     // Selectors of every rule.
@@ -2934,9 +3029,15 @@ pub fn compile_locating(
         parsed.push(Decls { items });
     }
 
-    // What compiles and does nothing here: warnings.
-    for ((r, s), p) in raw.iter().zip(&sels).zip(&parsed) {
-        rule_warnings(&mut ctx, r, s, p);
+    // What compiles and does nothing here: warnings (and drops in `RnLite`).
+    if profile == TargetProfile::RnLite {
+        for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
+            crate::profile::filter_rn_lite_rule(&mut ctx, r, s, p);
+        }
+    } else {
+        for ((r, s), p) in raw.iter().zip(&sels).zip(&parsed) {
+            rule_warnings(&mut ctx, r, s, p);
+        }
     }
 
     // Rule checks that don't depend on a component: state rules and `@starting-style`.
@@ -2994,11 +3095,17 @@ pub fn compile_locating(
     let ranks = layer_ranks(&layer_names);
     let mut first = 0;
     for (k, ((r, s), p)) in raw.iter().zip(sels).zip(&parsed).enumerate() {
+        if profile == TargetProfile::RnLite && (!r.containers.is_empty() || r.exit) {
+            continue;
+        }
         for sel in s {
             // A part: a text field's, with its text styles; the element itself takes
             // none of them.
             if let Some(part) = select::part_of(&sel.selector) {
                 use css_schema::StylePart as P;
+                if profile == TargetProfile::RnLite && part != P::Placeholder {
+                    continue;
+                }
                 let name = part.name().unwrap_or("?");
                 let (owners, write) = match part {
                     P::Selection => ("a `Text`", "`Text::selection`, or a class of a text"),
@@ -3020,25 +3127,42 @@ pub fn compile_locating(
                         Some(format!("write {write}")),
                     );
                 }
-                if let Some(st) = p.styles().map(Style::prop).find(|st| !part.takes(*st)) {
-                    let (what, help) = match part {
-                        P::Selection => ("`::selection` takes", "`color` and `background-color`"),
-                        P::Placeholder => (
-                            "`::placeholder` takes the styles of its text",
-                            "`color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration-*`, `text-transform`",
-                        ),
-                        P::SliderThumb => (
-                            "`::slider-thumb` takes the styles of a box and its size",
-                            "`width`, `height`, `background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`, `transform`",
-                        ),
-                        P::SliderTrack => (
-                            "`::slider-track` takes the styles of a box and its height",
-                            "`height`, `background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`",
-                        ),
-                        _ => (
-                            "`::slider-fill` takes the styles of a box",
-                            "`background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`",
-                        ),
+                let takes = |st: StyleProp| {
+                    if profile == TargetProfile::RnLite && part == P::Placeholder {
+                        st == StyleProp::Color
+                    } else {
+                        part.takes(st)
+                    }
+                };
+                if let Some(st) = p.styles().map(Style::prop).find(|st| !takes(*st)) {
+                    let (what, help) = if profile == TargetProfile::RnLite && part == P::Placeholder
+                    {
+                        (
+                            "`::placeholder` in `@nucss/rn-lite` only takes `color`",
+                            "use `color` on `::placeholder`, or upgrade to `@nucss/rn` (full profile)",
+                        )
+                    } else {
+                        match part {
+                            P::Selection => {
+                                ("`::selection` takes", "`color` and `background-color`")
+                            }
+                            P::Placeholder => (
+                                "`::placeholder` takes the styles of its text",
+                                "`color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration-*`, `text-transform`",
+                            ),
+                            P::SliderThumb => (
+                                "`::slider-thumb` takes the styles of a box and its size",
+                                "`width`, `height`, `background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`, `transform`",
+                            ),
+                            P::SliderTrack => (
+                                "`::slider-track` takes the styles of a box and its height",
+                                "`height`, `background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`",
+                            ),
+                            _ => (
+                                "`::slider-fill` takes the styles of a box",
+                                "`background-*`, `border-*`, `border-radius`, `box-shadow`, `opacity`",
+                            ),
+                        }
                     };
                     // CSS allows more on a part than a native one takes: what it doesn't take is
                     // left out of the rule, with a warning.
@@ -3050,7 +3174,7 @@ pub fn compile_locating(
                         Some(help.into()),
                     );
                 }
-                let taken = p.only(|st| part.takes(st));
+                let taken = p.only(takes);
                 emit(
                     &mut sheet,
                     &mut media_index,
@@ -3095,6 +3219,7 @@ pub fn compile_locating(
         &ranks,
         &mut sheet.media,
         &mut media_index,
+        profile,
     );
     if ctx.images.len() > StyleSheet::MAX_IMAGES {
         ctx.err(
@@ -3617,6 +3742,7 @@ pub fn parse_inline_all(
         warnings: Vec::new(),
         images: Vec::new(),
         image_seen: HashSet::new(),
+        profile: TargetProfile::Nitro,
     };
     let defs = HashMap::new();
     let mut out = Vec::new();
@@ -3700,24 +3826,34 @@ pub fn parse_inline_all(
 /// compile is false. `selector(…)` is answered here. `not`, `and`, `or` and parentheses as
 /// in `@media`.
 pub(crate) fn supports(text: &str) -> Result<MediaQuery, Problem> {
+    supports_for(text, TargetProfile::Nitro)
+}
+
+pub(crate) fn supports_for(text: &str, profile: TargetProfile) -> Result<MediaQuery, Problem> {
     let ts = value::tokens(text)?;
     if ts.is_empty() {
         return Err(
             Problem::new(0, 1, "`@supports` needs a condition").help("`@supports (display: grid)`")
         );
     }
-    supports_condition(text, &ts)
+    supports_condition(text, &ts, profile)
 }
 
-fn supports_condition(text: &str, ts: &[value::T]) -> Result<MediaQuery, Problem> {
+fn supports_condition(
+    text: &str,
+    ts: &[value::T],
+    profile: TargetProfile,
+) -> Result<MediaQuery, Problem> {
     let first = &ts[0];
     if first.ident().is_some_and(|w| w.eq_ignore_ascii_case("not")) {
         let [_, c] = ts else {
             return Err(first.problem("`not` takes one condition in parentheses"));
         };
-        return Ok(MediaQuery::Not(Box::new(supports_in_parens(text, c)?)));
+        return Ok(MediaQuery::Not(Box::new(supports_in_parens(
+            text, c, profile,
+        )?)));
     }
-    let mut parts = vec![supports_in_parens(text, first)?];
+    let mut parts = vec![supports_in_parens(text, first, profile)?];
     let mut op: Option<String> = None;
     let mut i = 1;
     while i < ts.len() {
@@ -3734,6 +3870,7 @@ fn supports_condition(text: &str, ts: &[value::T]) -> Result<MediaQuery, Problem
             text,
             ts.get(i + 1)
                 .ok_or_else(|| ts[i].problem("a condition is missing"))?,
+            profile,
         )?);
         i += 2;
     }
@@ -3746,7 +3883,11 @@ fn supports_condition(text: &str, ts: &[value::T]) -> Result<MediaQuery, Problem
     })
 }
 
-fn supports_in_parens(text: &str, t: &value::T) -> Result<MediaQuery, Problem> {
+fn supports_in_parens(
+    text: &str,
+    t: &value::T,
+    profile: TargetProfile,
+) -> Result<MediaQuery, Problem> {
     let value::Tok::Func(name, args) = &t.tok else {
         return Err(t.problem("expected a condition in parentheses: `(display: grid)`"));
     };
@@ -3770,7 +3911,7 @@ fn supports_in_parens(text: &str, t: &value::T) -> Result<MediaQuery, Problem> {
                 .and_then(value::T::ident)
                 .is_some_and(|w| w.eq_ignore_ascii_case("not"))
             {
-                return supports_condition(text, &flat);
+                return supports_condition(text, &flat, profile);
             }
             let Some(colon) = inner.find(':') else {
                 return Err(t.problem("expected a declaration: `(display: grid)`"));
@@ -3784,11 +3925,24 @@ fn supports_in_parens(text: &str, t: &value::T) -> Result<MediaQuery, Problem> {
                 return Ok(MediaQuery::Any(Vec::new()));
             };
             if reads_author_var(&vts, None) {
+                if profile == TargetProfile::RnLite
+                    && !crate::profile::supports_rn_lite_prop(props::longhands_of(p).as_slice())
+                {
+                    return Ok(MediaQuery::Any(Vec::new()));
+                }
                 // Any value goes with `var()`: the property is what is asked.
                 return Ok(MediaQuery::All(Vec::new()));
             }
             Ok(match props::declaration(p, &vts) {
-                Ok(styles) => MediaQuery::Supports(styles.into_iter().map(Ext::Known).collect()),
+                Ok(styles) => {
+                    if profile == TargetProfile::RnLite
+                        && !crate::profile::supports_rn_lite_styles(prop, &styles)
+                    {
+                        MediaQuery::Any(Vec::new())
+                    } else {
+                        MediaQuery::Supports(styles.into_iter().map(Ext::Known).collect())
+                    }
+                }
                 Err(_) => MediaQuery::Any(Vec::new()),
             })
         }

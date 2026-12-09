@@ -8,9 +8,13 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["taffy"]
+taffy = ["dep:taffy"]
+
 [dependencies]
 css-schema.workspace = true
-taffy.workspace = true
+taffy = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The tests write declarations as CSS, compiled by css-compiler.

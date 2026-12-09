@@ -1,0 +1,97 @@
+import type { Diagnostic, RnLiteCompileTarget } from './compiler.d.ts'
+
+export declare const NUC_RN_LITE_METRO_ENV: 'NUC_RN_LITE_METRO_CONFIG'
+
+export interface MetroCssPreprocessorInput {
+  file: string
+  css: string
+}
+
+export interface MetroCssPreprocessorOutput {
+  css: string
+  dependencies?: string[]
+}
+
+export type MetroCssPreprocessor = (
+  input: MetroCssPreprocessorInput,
+) => Promise<MetroCssPreprocessorOutput> | MetroCssPreprocessorOutput
+
+export interface SerializedMetroConfig {
+  projectRoot: string
+  upstreamTransformerPath?: string
+  upstreamMetroWorkerPath?: string
+  input?: string
+  tailwind?: boolean | 'auto'
+  tailwindModulePath?: string
+  checkTailwindVersions?: boolean
+  silentWarnings?: boolean
+  cacheFile?: string
+}
+
+export interface CompileGlobalCssOptions {
+  file: string
+  css?: string
+  projectRoot: string
+  /** If set, rejects direct JS imports of any other `.css` file. */
+  allowedInput?: string
+  tailwind?: boolean | 'auto'
+  tailwindModulePath?: string
+  checkTailwindVersions?: boolean
+  silentWarnings?: boolean
+  target?: RnLiteCompileTarget
+  warn?: (message: string) => void
+}
+
+export interface CompileGlobalCssAsyncOptions extends CompileGlobalCssOptions {
+  preprocess?: MetroCssPreprocessor
+}
+
+export interface CompiledGlobalCssModule {
+  code: string
+  bytes: Uint8Array
+  base64: string
+  hash: string
+  rules: number
+  warnings: Diagnostic[]
+  files: string[]
+  dependencies: string[]
+}
+
+export interface MetroTransformArgs {
+  filename: string
+  src: string
+  options: {
+    projectRoot?: string
+    dev?: boolean
+    platform?: string
+    [key: string]: unknown
+  }
+  plugins?: unknown[]
+}
+
+/** Resets auto-detected single global CSS tracking (for tests). */
+export declare function resetLockedGlobalCssInput(): void
+
+/** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
+export declare function resolveTailwindMetroModule(projectRoot: string): string | undefined
+
+/** Generates the runtime JS module that registers the compiled stylesheet and accepts Hot CSS updates. */
+export declare function generateSheetModuleCode(base64: string, order?: number): string
+
+/**
+ * Synchronously compiles the single global CSS file for `@nucss/rn-lite` (used inside Metro's
+ * synchronous `babelTransformer.transform()`).
+ */
+export declare function compileGlobalCss(options: CompileGlobalCssOptions): CompiledGlobalCssModule
+
+/**
+ * Async version of `compileGlobalCss` used by the Hot CSS dev watcher and custom async preprocessors.
+ */
+export declare function compileGlobalCssAsync(
+  options: CompileGlobalCssAsyncOptions,
+): Promise<CompiledGlobalCssModule>
+
+/** Metro `babelTransformerPath` entrypoint. */
+export declare function transform(args: MetroTransformArgs): unknown
+
+export declare function getCacheKey(): string

@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '../..')
 const folder = resolve(root, process.env.NUC_TARBALLS ?? 'dist/npm')
-const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind', string>
+const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind' | 'rn-lite', string>
 const sizesPath = join(folder, 'sizes.json')
 if (existsSync(sizesPath) === false) throw new Error(`No tarballs in ${folder}: run scripts/release/pack.sh first.`)
 const sizes = JSON.parse(readFileSync(sizesPath, 'utf8')) as Record<string, { name: string; version: string; archive: string; packed: number }>
@@ -27,6 +27,7 @@ interface Manifest {
   publishConfig?: { access?: string }
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   devDependencies?: unknown
   scripts?: unknown
 }
@@ -219,6 +220,7 @@ test('no file holds a local address or an e-mail address that is not listed', ()
 
 test('the manifests: one version, exact dependencies between the packages, nothing local', () => {
   const { layout, main, tailwind } = unpacked
+  const rnLite = unpacked['rn-lite']
   for (const role of Object.keys(roles) as (keyof typeof roles)[]) {
     expect(unpacked[role].manifest.private, role).toBeUndefined()
     expect(unpacked[role].manifest.publishConfig?.access, role).toBe('public')
@@ -226,12 +228,22 @@ test('the manifests: one version, exact dependencies between the packages, nothi
   const version = main.manifest.version
   expect(layout.manifest.version).toBe(version)
   expect(tailwind.manifest.version).toBe(version)
+  expect(rnLite.manifest.version).toBe(version)
   expect(main.manifest.dependencies).toEqual({ [layout.manifest.name]: version })
   expect(tailwind.manifest.peerDependencies?.[main.manifest.name]).toBe(version)
+  expect(rnLite.manifest.dependencies).toBeUndefined()
+  expect(rnLite.manifest.peerDependencies?.[tailwind.manifest.name]).toBe(version)
+  expect(rnLite.manifest.peerDependenciesMeta?.[tailwind.manifest.name]?.optional).toBe(true)
+  expect(rnLite.manifest.peerDependencies?.react).toBe('*')
+  expect(rnLite.manifest.peerDependencies?.['react-native']).toBe('>=0.82.0')
+  for (const dep of Object.keys({ ...rnLite.manifest.dependencies, ...rnLite.manifest.peerDependencies })) {
+    expect([layout.manifest.name, main.manifest.name, 'nitro-core']).not.toContain(dep)
+    expect(dep.startsWith('nitro-ui-')).toBe(false)
+  }
   const tailwindVersion = tailwind.manifest.peerDependencies?.tailwindcss
   expect(tailwindVersion).toMatch(/^\d+\.\d+\.\d+$/)
   expect(tailwind.manifest.dependencies).toEqual({ '@tailwindcss/node': tailwindVersion!, '@tailwindcss/oxide': tailwindVersion! })
-  for (const { manifest } of [layout, main, tailwind]) {
+  for (const { manifest } of [layout, main, tailwind, rnLite]) {
     expect(manifest.devDependencies, manifest.name).toBeUndefined()
     expect(manifest.scripts, manifest.name).toBeUndefined()
     for (const range of Object.values({ ...manifest.dependencies, ...manifest.peerDependencies })) {
@@ -246,10 +258,13 @@ test('the licences are in every package and are the repository\'s', () => {
     expect(readFileSync(join(unpacked[role].directory, 'LICENSE'), 'utf8'), role).toBe(license)
     expect(readFileSync(join(root, roles[role], 'LICENSE'), 'utf8'), `${roles[role]}/LICENSE`).toBe(license)
   }
-  for (const role of ['layout', 'main'] as const) {
+  for (const role of ['layout', 'main', 'rn-lite'] as const) {
     const packed = readFileSync(join(unpacked[role].directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
     expect(packed, role).toBe(readFileSync(join(root, roles[role], 'THIRD-PARTY-NOTICES.md'), 'utf8'))
   }
+  const rnLiteNotices = readFileSync(join(unpacked['rn-lite'].directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
+  expect(rnLiteNotices).not.toMatch(/\btaffy\b/i)
+  expect(rnLiteNotices).not.toMatch(/NitroUI|margelo|@nucss\/core/i)
 })
 
 test('the engine: every slice, its architecture, its header, no debug information', () => {
@@ -294,19 +309,68 @@ test('the engine: every slice, its architecture, its header, no debug informatio
   expect(readFileSync(join(directory, 'android/include/nucss_engine.h'), 'utf8')).toBe(header)
 })
 
-test('the CSS compiler is the plugin\'s version', async () => {
-  const { directory } = unpacked.main
-  const source = readFileSync(join(directory, 'bundler/compiler.ts'), 'utf8')
-  const expected = Number.parseInt(/const ABI_VERSION = (\d+)/.exec(source)![1]!, 10)
-  const module = new WebAssembly.Module(readFileSync(join(directory, 'bundler/nuc_css.wasm')))
-  // The module's imports are the plugin's callbacks; reading the version calls none of them.
-  const imports: Record<string, Record<string, () => number>> = {}
-  for (const item of WebAssembly.Module.imports(module)) (imports[item.module] ??= {})[item.name] = () => 0
-  const instance = new WebAssembly.Instance(module, imports)
-  const version = (instance.exports.nuc_abi_version as () => number)()
-  expect(version).toBe(expected)
+test('the rn-lite runtime: every slice, its architecture, its header, no debug information, no taffy', () => {
+  const { directory } = unpacked['rn-lite']
+  const header = readFileSync(join(root, 'crates/nucss-rn/include/nucss_rn.h'), 'utf8')
+  const framework = join(directory, 'ios/NucssRnLite.xcframework')
+  const plist = readFileSync(join(framework, 'Info.plist'), 'utf8')
+  const identifiers = Array.from(plist.matchAll(/<key>LibraryIdentifier<\/key>\s*<string>([^<]+)<\/string>/g), (match) => match[1]!).sort()
+  const simulator = identifiers.find((item) => item.endsWith('-simulator'))
+  expect(identifiers).toEqual(['ios-arm64', simulator!].sort())
+  expect(['ios-arm64-simulator', 'ios-arm64_x86_64-simulator']).toContain(simulator!)
+  const expected: Record<string, Architecture[]> = {
+    'ios-arm64': ['arm64'],
+    'ios-arm64-simulator': ['arm64'],
+    'ios-arm64_x86_64-simulator': ['arm64', 'x86_64'],
+  }
+  for (const identifier of identifiers) {
+    const library = join(framework, identifier, 'libnucss_rn.a')
+    const { architectures, objects } = describe(library)
+    expect(architectures, identifier).toEqual(expected[identifier]!)
+    expect(objects.every((item) => item.format === 'macho'), identifier).toBe(true)
+    const built = objects.filter((item) => item.platform !== undefined)
+    expect(built.length, identifier).toBeGreaterThan(0)
+    for (const item of built) {
+      expect(item.platform, identifier).toBe(identifier === 'ios-arm64' ? 2 : 7)
+      expect(Number.parseFloat(item.minimum!), `${identifier} minimum iOS ${item.minimum}`).toBeLessThanOrEqual(15.1)
+    }
+    expect(objects.filter((item) => item.debug).length, `${identifier}: objects with debug information`).toBe(0)
+    expect(readFileSync(join(framework, identifier, 'Headers/nucss_rn.h'), 'utf8'), identifier).toBe(header)
+    expect(readFileSync(library).includes('taffy'), `${identifier}: unexpected taffy symbol`).toBe(false)
+  }
+  const android: Record<string, Architecture> = { 'arm64-v8a': 'arm64', x86_64: 'x86_64' }
+  expect(readdirSync(join(directory, 'android/prebuilt')).sort()).toEqual(['arm64-v8a', 'include', 'x86_64'])
+  for (const [abi, architecture] of Object.entries(android)) {
+    const library = join(directory, 'android/prebuilt', abi, 'libnucss_rn.a')
+    const { architectures, objects } = describe(library)
+    expect(architectures, abi).toEqual([architecture])
+    expect(objects.every((item) => item.format === 'elf'), abi).toBe(true)
+    expect(objects.filter((item) => item.debug).length, `${abi}: objects with debug information`).toBe(0)
+    expect(readFileSync(library).includes('taffy'), `${abi}: unexpected taffy symbol`).toBe(false)
+  }
+  expect(readFileSync(join(directory, 'android/prebuilt/include/nucss_rn.h'), 'utf8')).toBe(header)
 })
 
-test('the layout tarball stays under 15 MB', () => {
+test('the CSS compiler is the plugin\'s version', async () => {
+  const checks: Array<{ role: 'main' | 'rn-lite'; compiler: string; wasm: string }> = [
+    { role: 'main', compiler: 'bundler/compiler.ts', wasm: 'bundler/nuc_css.wasm' },
+    { role: 'rn-lite', compiler: 'metro/compiler.js', wasm: 'metro/nuc_css.wasm' },
+  ]
+  for (const item of checks) {
+    const { directory } = unpacked[item.role]
+    const source = readFileSync(join(directory, item.compiler), 'utf8')
+    const expected = Number.parseInt(/const ABI_VERSION = (\d+)/.exec(source)![1]!, 10)
+    const module = new WebAssembly.Module(readFileSync(join(directory, item.wasm)))
+    // The module's imports are the plugin's callbacks; reading the version calls none of them.
+    const imports: Record<string, Record<string, () => number>> = {}
+    for (const imp of WebAssembly.Module.imports(module)) (imports[imp.module] ??= {})[imp.name] = () => 0
+    const instance = new WebAssembly.Instance(module, imports)
+    const version = (instance.exports.nuc_abi_version as () => number)()
+    expect(version, item.role).toBe(expected)
+  }
+})
+
+test('the native tarballs stay under 15 MB', () => {
   expect(sizes.layout!.packed).toBeLessThan(15_000_000)
+  expect(sizes['rn-lite']!.packed).toBeLessThan(15_000_000)
 })

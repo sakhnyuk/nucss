@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Stages the three tarballs of a release on npm (`npm stage publish`): the layout package first (the main one depends
-# on it), then the main one, then the Tailwind one. A staged version is not public: it becomes the release when its
-# owner approves it on npmjs.com, in the same order. Run by .github/workflows/publish.yml, which has no token:
-# npm exchanges the workflow's identity (OIDC) for one, through the trusted publisher set on each package.
+# Stages the four tarballs of a release on npm (`npm stage publish`): the layout package first (the main one depends
+# on it), then the main one, then the Tailwind one, then the React Native Fabric (`rn-lite`) one. A staged version is
+# not public: it becomes the release when its owner approves it on npmjs.com, in the same order. Run by
+# .github/workflows/publish.yml, which has no token: npm exchanges the workflow's identity (OIDC) for one, through the
+# trusted publisher set on each package.
 #
 #   scripts/ci/publish.sh <folder with the tarballs and SHA256SUMS> <tag: v<version>> <dist-tag> <dry run: true|false> [registry]
 #
@@ -29,7 +30,7 @@ if command -v sha256sum >/dev/null; then (cd "$FOLDER" && sha256sum --check SHA2
 manifest_field() { tar -xzOf "$1" package/package.json | node -e 'let text = ""; process.stdin.on("data", (chunk) => { text += chunk }).on("end", () => console.log(String(JSON.parse(text)[process.argv[1]])))' "$2"; }
 
 archives=()
-for role in layout main tailwind; do
+for role in layout main tailwind rn-lite; do
   folder="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("scripts/release/packages.json", "utf8"))[process.argv[1]])' "$role")"
   name="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1] + "/package.json", "utf8")).name)' "$folder")"
   file="$(echo "$name" | sed 's/@//; s#/#-#')-$VERSION.tgz"
@@ -72,5 +73,5 @@ fi
 if [[ "$DRY_RUN" == true ]]; then
   echo "publish: dry run of $TAG with the dist-tag $DIST_TAG: nothing was sent"
 else
-  echo "publish: $TAG is staged with the dist-tag $DIST_TAG. Approve the three versions on npmjs.com in this order: layout, core, tailwind."
+  echo "publish: $TAG is staged with the dist-tag $DIST_TAG. Approve the four versions on npmjs.com in this order: layout, core, tailwind, rn-lite."
 fi

@@ -1,0 +1,225 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import withNucssRnLite, {
+  validateNucssRnLiteConfig,
+  validateNucssRnLiteOptions,
+  type ExpoConfigLike,
+} from '../app.plugin.js'
+
+const packageRoot = resolve(import.meta.dir, '..')
+const tempDirs: string[] = []
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('@nucss/rn-lite Expo Config Plugin', () => {
+  test('stock Node.js loads app.plugin.js via require() and import() directly and from node_modules/', () => {
+    const directPlugin = resolve(packageRoot, 'app.plugin.js')
+    const directScript = `
+      const cjs = require(${JSON.stringify(directPlugin)});
+      if (typeof cjs !== 'function') throw new Error('expected function from require()');
+      const out = cjs({ name: 'demo', slug: 'demo' }, { silent: true });
+      let rejected = false;
+      try { cjs({ name: 'demo', newArchEnabled: false }); } catch { rejected = true; }
+      import(${JSON.stringify(directPlugin)}).then((esm) => {
+        if (typeof esm.default !== 'function') throw new Error('expected default function from import()');
+        console.log(JSON.stringify({ cjsOk: out.name === 'demo', rejected, esmSame: esm.default === cjs }));
+      });
+    `
+    const directRun = spawnSync('node', ['-e', directScript], { encoding: 'utf8' })
+    expect(directRun.status, directRun.stderr).toBe(0)
+    expect(JSON.parse(directRun.stdout.trim())).toEqual({
+      cjsOk: true,
+      rejected: true,
+      esmSame: true,
+    })
+
+    // Physical copy inside node_modules/@nucss/rn-lite (not symlinked) proves zero
+    // ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING under stock Node.js >=22.18.
+    const projectDir = makeTempDir('nucss-rn-lite-plugin-nm-')
+    const pkgDir = join(projectDir, 'node_modules/@nucss/rn-lite')
+    mkdirSync(join(pkgDir, 'plugin'), { recursive: true })
+    cpSync(resolve(packageRoot, 'app.plugin.js'), join(pkgDir, 'app.plugin.js'))
+    cpSync(resolve(packageRoot, 'plugin/withNucssRnLite.js'), join(pkgDir, 'plugin/withNucssRnLite.js'))
+    writeFileSync(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({
+        name: '@nucss/rn-lite',
+        version: '0.1.0',
+        type: 'module',
+        exports: {
+          './app.plugin.js': './app.plugin.js',
+          './plugin': './app.plugin.js',
+        },
+      }),
+    )
+
+    const nmScript = `
+      const plugin = require('@nucss/rn-lite/app.plugin.js');
+      const viaPlugin = require('@nucss/rn-lite/plugin');
+      if (typeof plugin !== 'function' || plugin !== viaPlugin) throw new Error('unexpected export');
+      const res = plugin({ name: 'nm-app', slug: 'nm-app' }, { silent: true });
+      import('@nucss/rn-lite/app.plugin.js').then((esm) => {
+        console.log(JSON.stringify({ ok: res.name === 'nm-app', esmFn: typeof esm.default === 'function' }));
+      });
+    `
+    const nmRun = spawnSync('node', ['-e', nmScript], { cwd: projectDir, encoding: 'utf8' })
+    expect(nmRun.status, nmRun.stderr).toBe(0)
+    expect(JSON.parse(nmRun.stdout.trim())).toEqual({ ok: true, esmFn: true })
+  })
+
+  test('rejects newArchEnabled: false (top-level, ios, android) and accepts undefined/true', () => {
+    expect(() => withNucssRnLite({ name: 'a', newArchEnabled: false })).toThrow(/New Architecture/)
+    expect(() => withNucssRnLite({ name: 'a', ios: { newArchEnabled: false } })).toThrow(/New Architecture/)
+    expect(() => withNucssRnLite({ name: 'a', android: { newArchEnabled: false } })).toThrow(/New Architecture/)
+
+    const cfgDefault: ExpoConfigLike = { name: 'a', slug: 'a' }
+    const cfgTrue: ExpoConfigLike = { name: 'a', slug: 'a', newArchEnabled: true }
+    expect(withNucssRnLite(cfgDefault, { silent: true })).toEqual(cfgDefault)
+    expect(withNucssRnLite(cfgTrue, { silent: true })).toEqual(cfgTrue)
+  })
+
+  test('validates plugin option types strictly', () => {
+    expect(validateNucssRnLiteOptions()).toEqual({
+      tailwind: undefined,
+      cssInput: undefined,
+      iosDeploymentTarget: '15.1',
+      androidMinSdkVersion: 24,
+      silent: false,
+      warn: undefined,
+    })
+    expect(() => validateNucssRnLiteOptions({ tailwind: 'yes' as unknown as boolean })).toThrow(TypeError)
+    expect(() => validateNucssRnLiteOptions({ cssInput: '   ' })).toThrow(TypeError)
+    expect(() => validateNucssRnLiteOptions({ iosDeploymentTarget: 'latest' })).toThrow(TypeError)
+    expect(() => validateNucssRnLiteOptions({ androidMinSdkVersion: 24.5 })).toThrow(TypeError)
+    expect(() => validateNucssRnLiteOptions({ silent: 1 as unknown as boolean })).toThrow(TypeError)
+  })
+
+  test('warns on low iOS deploymentTarget, low Android minSdkVersion, and expo-build-properties', () => {
+    const warnings: string[] = []
+    const warn = (m: string) => warnings.push(m)
+
+    withNucssRnLite(
+      {
+        name: 'demo',
+        ios: { deploymentTarget: '14.0' },
+        android: { minSdkVersion: 21 },
+      },
+      { warn },
+    )
+    expect(warnings.some((w) => w.includes('iOS deploymentTarget "14.0"'))).toBe(true)
+    expect(warnings.some((w) => w.includes('Android minSdkVersion 21'))).toBe(true)
+
+    // Also checks expo-build-properties tuple.
+    warnings.length = 0
+    withNucssRnLite(
+      {
+        name: 'demo',
+        plugins: [
+          ['expo-build-properties', { ios: { deploymentTarget: '13.4' }, android: { minSdkVersion: 23 } }],
+        ],
+      },
+      { warn },
+    )
+    expect(warnings.some((w) => w.includes('13.4'))).toBe(true)
+    expect(warnings.some((w) => w.includes('23'))).toBe(true)
+
+    // silent: true suppresses all non-fatal warnings.
+    warnings.length = 0
+    withNucssRnLite(
+      {
+        name: 'demo',
+        ios: { deploymentTarget: '13.0' },
+        android: { minSdkVersion: 21 },
+      },
+      { silent: true, warn },
+    )
+    expect(warnings).toEqual([])
+  })
+
+  test('warns when metro.config.* or Babel config is missing, detects .babelrc / babel.config.json, and validates wiring', () => {
+    // Missing both metro.config.* and babel config emits explicit setup warnings.
+    const emptyProject = makeTempDir('nucss-rn-lite-plugin-empty-')
+    const warnings: string[] = []
+    withNucssRnLite(
+      { name: 'demo', _internal: { projectRoot: emptyProject } },
+      { cssInput: './src/app.css', warn: (m) => warnings.push(m) },
+    )
+    expect(warnings.some((w) => w.includes('No metro.config') && w.includes('./src/app.css'))).toBe(true)
+    expect(warnings.some((w) => w.includes('No Babel config'))).toBe(true)
+
+    // Unwrapped metro.config.js, unconfigured .babelrc.json, and missing @nucss/tailwind all warn.
+    const projectRoot = makeTempDir('nucss-rn-lite-plugin-proj-')
+    writeFileSync(join(projectRoot, 'metro.config.js'), 'module.exports = {};\n')
+    writeFileSync(join(projectRoot, '.babelrc.json'), '{"presets": ["babel-preset-expo"]}\n')
+
+    warnings.length = 0
+    withNucssRnLite(
+      { name: 'demo', _internal: { projectRoot } },
+      { tailwind: true, cssInput: './src/app.css', warn: (m) => warnings.push(m) },
+    )
+    expect(warnings.some((w) => w.includes('withNucss') && w.includes('./src/app.css'))).toBe(true)
+    expect(warnings.some((w) => w.includes('.babelrc.json') && w.includes('babel-preset-expo'))).toBe(true)
+    expect(warnings.some((w) => w.includes('@nucss/tailwind'))).toBe(true)
+
+    // Properly configured metro.config.js + .babelrc.json emits zero warnings.
+    writeFileSync(
+      join(projectRoot, 'metro.config.js'),
+      `const { withNucss } = require('@nucss/rn-lite/metro');\nmodule.exports = withNucss({}, { input: './src/app.css' });\n`,
+    )
+    writeFileSync(
+      join(projectRoot, '.babelrc.json'),
+      `{"presets": [["babel-preset-expo", { "jsxImportSource": "@nucss/rn-lite" }]]}\n`,
+    )
+    warnings.length = 0
+    validateNucssRnLiteConfig({ name: 'demo', _internal: { projectRoot } }, { warn: (m) => warnings.push(m) })
+    expect(warnings).toEqual([])
+
+    // Also recognizes babel.config.json and .babelrc.
+    for (const babelName of ['babel.config.json', '.babelrc']) {
+      const altProject = makeTempDir('nucss-rn-lite-plugin-babel-')
+      writeFileSync(
+        join(altProject, 'metro.config.mjs'),
+        `import { withNucss } from '@nucss/rn-lite/metro'; export default withNucss({});\n`,
+      )
+      writeFileSync(
+        join(altProject, babelName),
+        `{"presets": [["babel-preset-expo", { "jsxImportSource": "@nucss/rn-lite" }]]}\n`,
+      )
+      warnings.length = 0
+      validateNucssRnLiteConfig({ name: 'demo', _internal: { projectRoot: altProject } }, { warn: (m) => warnings.push(m) })
+      expect(warnings).toEqual([])
+    }
+  })
+
+  test('is strictly idempotent and does not mutate input config or introduce forbidden bridge tokens', () => {
+    const original: ExpoConfigLike = Object.freeze({
+      name: 'demo',
+      slug: 'demo',
+      ios: Object.freeze({ deploymentTarget: '15.1' }),
+      android: Object.freeze({ minSdkVersion: 24 }),
+    })
+    const once = withNucssRnLite(original, { silent: true })
+    const twice = withNucssRnLite(once, { silent: true })
+    expect(once).toEqual(original)
+    expect(twice).toEqual(original)
+
+    const pluginSrc =
+      readFileSync(resolve(packageRoot, 'app.plugin.js'), 'utf8') +
+      readFileSync(resolve(packageRoot, 'plugin/withNucssRnLite.js'), 'utf8')
+    expect(pluginSrc).not.toMatch(/\bbridge\b/i)
+    expect(pluginSrc).not.toMatch(/['"]@nucss\/core/)
+  })
+})

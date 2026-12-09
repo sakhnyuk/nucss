@@ -26,6 +26,8 @@ mod media;
 #[cfg(feature = "compiler")]
 mod noeffect;
 #[cfg(feature = "compiler")]
+mod profile;
+#[cfg(feature = "compiler")]
 mod select;
 #[cfg(feature = "compiler")]
 mod standing;
@@ -35,9 +37,12 @@ mod support;
 
 #[cfg(feature = "compiler")]
 pub use compile::{
-    Compiled, ImageDecl, compile, compile_locating, compile_with, parse_inline, parse_inline_all,
-    stylesheet_files, stylesheet_fonts, stylesheet_images,
+    Compiled, ImageDecl, compile, compile_for, compile_locating, compile_locating_for,
+    compile_with, compile_with_for, parse_inline, parse_inline_all, stylesheet_files,
+    stylesheet_fonts, stylesheet_images,
 };
+#[cfg(feature = "compiler")]
+pub use profile::TargetProfile;
 #[cfg(feature = "compiler")]
 pub use error::{CssError, CssWarning};
 #[cfg(feature = "compiler")]

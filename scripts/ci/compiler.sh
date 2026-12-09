@@ -14,6 +14,8 @@ step "@nucss/core bundler: tests"
 (cd packages/core/bundler && bun test test/)
 step "@nucss/tailwind: tests"
 (cd packages/tailwind && bun test test/)
+step "@nucss/rn-lite: tests"
+(cd packages/rn-lite && bun test test/)
 step "type checks"
 TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core --noEmit
@@ -21,3 +23,4 @@ TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core/test --noEmit
 "$TSC" -p packages/core/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit
+"$TSC" -p packages/rn-lite --noEmit

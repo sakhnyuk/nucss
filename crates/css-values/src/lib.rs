@@ -7,24 +7,31 @@
 //! declarations of one node, in cascade order, custom properties substituted and CSS-wide
 //! keywords resolved.
 
+mod border;
 mod calc;
 mod deps;
+mod facts;
+#[cfg(feature = "taffy")]
 mod style;
 mod units;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod test_tree;
-#[cfg(test)]
+#[cfg(all(test, feature = "taffy"))]
 mod tests;
 
-pub use calc::{CalcExpr, Calcs};
+pub use border::{MEDIUM, border_decls, no_border};
+pub use calc::CalcExpr;
+#[cfg(feature = "taffy")]
+pub use calc::Calcs;
 pub use deps::{
-    contains_out_of_flow, env_mask, is_contents, is_hidden, is_sticky, order, reads_unknown_env, uses_container, uses_em,
-    uses_viewport, z_index,
+    contains_out_of_flow, env_mask, is_contents, is_hidden, is_sticky, order, reads_unknown_env,
+    uses_container, uses_em, uses_viewport, z_index,
 };
+#[cfg(feature = "taffy")]
 pub use style::{
-    Facts, LayoutFacts, MEDIUM, apply, border_decls, css_initial, declared_overflow, facts,
-    layout_facts, layout_style, no_border, scroll_locks,
+    Facts, LayoutFacts, apply, css_initial, declared_overflow, facts, layout_facts, layout_style,
+    scroll_locks,
 };
 pub use units::{
     ALL_ENV, ENV_VARS, Env, Insets, Lens, ROOT_FONT_SIZE, Viewport, calc_at, changed_vars,

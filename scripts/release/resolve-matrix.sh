@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Does NitroUI find our packages in an app, whatever installed them? Installs the tarballs with npm, bun (hoisted and
-# isolated), pnpm and yarn, under today's names and under scoped test names (all three packages in a scope), and asks
+# isolated), pnpm and yarn, under today's names and under scoped test names (the three NitroUI packages in a scope), and asks
 # NitroUI's own CLI code at the pin (scripts/release/resolve-probe.ts) for the layout engine, the native module and
 # the bundler plugins.
 #

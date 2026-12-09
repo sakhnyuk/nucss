@@ -6,6 +6,13 @@
 # GitHub Linux runner (x86_64, glibc) `easing.txt` comes out different: the easing
 # math goes through the platform's math library. The test runs on every Mac: locally and in the macOS jobs.
 source "$(dirname "$0")/common.sh"
+step "nucss-rn: zero taffy and no-default-features crates"
+if cargo tree --locked -p nucss-rn | grep -iq taffy; then
+  echo "rust: crates/nucss-rn must not depend on taffy" >&2
+  exit 1
+fi
+cargo test --locked -p css-values --no-default-features
+cargo test --locked -p css-paint --no-default-features
 step "cargo test --workspace --all-features"
 if [[ "$(uname -s)" == Linux ]]; then
   echo "rust: on Linux without css-motion's vectors test (see this script's header)"

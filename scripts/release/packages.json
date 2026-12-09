@@ -1,5 +1,6 @@
 {
   "layout": "packages/layout",
   "main": "packages/core",
-  "tailwind": "packages/tailwind"
+  "tailwind": "packages/tailwind",
+  "rn-lite": "packages/rn-lite"
 }

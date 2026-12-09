@@ -180,6 +180,11 @@ impl Inherited {
         &self.color
     }
 
+    /// The node's computed `accent-color` (`StyleValue::Null` is `auto`).
+    pub fn accent_color(&self) -> &StyleValue {
+        &self.accent_color
+    }
+
     /// The computed value of a text style that sizes a text and inherits, for motion (the
     /// engine steps these itself): `font-size` as a number in pt, `line-height` and
     /// `letter-spacing` as the painter gets them (`Null`: `normal`).

@@ -387,6 +387,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nucss-rn"
+version = "0.0.0"
+dependencies = [
+ "css-compiler",
+ "css-match",
+ "css-motion",
+ "css-paint",
+ "css-schema",
+ "css-values",
+ "css-vars",
+ "postcard",
+]
+
+[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"

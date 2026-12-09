@@ -28,14 +28,25 @@
       "style": "./index.css"
     },
     "./index.css": "./index.css",
+    "./base.css": "./base.css",
     "./variants.css": "./variants.css",
     "./bundler": "./bundler.ts",
+    "./metro": {
+      "types": "./metro.d.ts",
+      "default": "./metro.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "index.css",
+    "base.css",
     "variants.css",
-    "bundler.ts"
+    "core.mjs",
+    "core.d.mts",
+    "core.ts",
+    "bundler.ts",
+    "metro.js",
+    "metro.d.ts"
   ],
   "dependencies": {
     "@tailwindcss/node": "4.3.5",
@@ -44,6 +55,11 @@
   "peerDependencies": {
     "@nucss/core": "0.1.0",
     "tailwindcss": "4.3.5"
+  },
+  "peerDependenciesMeta": {
+    "@nucss/core": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "tailwindcss": "4.3.5"

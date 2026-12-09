@@ -1,0 +1,224 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <type_traits>
+#include <unordered_map>
+
+#include <folly/dynamic.h>
+#include <react/renderer/components/view/ViewProps.h>
+#include <react/renderer/core/Props.h>
+#include <react/renderer/core/PropsParserContext.h>
+#include <react/renderer/core/RawProps.h>
+#include <react/renderer/core/RawPropsParser.h>
+#include <react/renderer/core/ShadowNode.h>
+#include <react/renderer/graphics/Color.h>
+#include <react/utils/ContextContainer.h>
+
+#include "nucss_rn.h"
+
+namespace nucss::rnlite {
+
+// Clones a concrete Props object (ViewProps, TextProps, ParagraphProps) across RN 0.82–0.89+.
+// RN 0.87+ enables Props(const Props&); RN 0.82–0.86 deletes it and clones via empty RawProps.
+template <typename PropsT>
+inline std::shared_ptr<PropsT> clonePropsObject(
+    const PropsT& src,
+    facebook::react::SurfaceId surfaceId) {
+  if constexpr (std::is_copy_constructible_v<PropsT>) {
+    return std::make_shared<PropsT>(src);
+  } else {
+    static const facebook::react::ContextContainer emptyContext;
+    static const facebook::react::RawPropsParser emptyParser = [] {
+      facebook::react::RawPropsParser parser;
+      parser.prepare<PropsT>();
+      return parser;
+    }();
+    facebook::react::RawProps emptyRawProps;
+    emptyRawProps.parse(emptyParser);
+    const facebook::react::PropsParserContext ctx{surfaceId, emptyContext};
+    return std::make_shared<PropsT>(ctx, src, emptyRawProps);
+  }
+}
+
+// Visual mask supported by direct UI-thread motion updates (includes transform, transformOrigin,
+// boxShadow, and filter in addition to standard ViewProps visual fields).
+constexpr uint64_t kMotionVisualFastPathMask =
+    NUC_RN_VISUAL_BACKGROUND_COLOR |
+    NUC_RN_VISUAL_BORDER_TOP_COLOR |
+    NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+    NUC_RN_VISUAL_BORDER_BOTTOM_COLOR |
+    NUC_RN_VISUAL_BORDER_LEFT_COLOR |
+    NUC_RN_VISUAL_BORDER_STYLE |
+    NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS |
+    NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
+    NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS |
+    NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS |
+    NUC_RN_VISUAL_OPACITY |
+    NUC_RN_VISUAL_TRANSFORM |
+    NUC_RN_VISUAL_TRANSFORM_ORIGIN |
+    NUC_RN_VISUAL_BOX_SHADOW |
+    NUC_RN_VISUAL_FILTER |
+    NUC_RN_VISUAL_POINTER_EVENTS |
+    NUC_RN_VISUAL_BACKFACE_VISIBILITY |
+    NUC_RN_VISUAL_OUTLINE_COLOR |
+    NUC_RN_VISUAL_OUTLINE_WIDTH |
+    NUC_RN_VISUAL_OUTLINE_STYLE |
+    NUC_RN_VISUAL_OUTLINE_OFFSET |
+    NUC_RN_VISUAL_VISIBILITY |
+    NUC_RN_VISUAL_MIX_BLEND_MODE;
+
+struct MountPropsDedupKey {
+  uint32_t componentKind{0};
+  uint8_t pristineKind{0};
+  bool wantNonCollapsable{false};
+  bool baselineCollapsable{true};
+  uint64_t styleHash{0};
+  uint64_t effPresentLayout{0};
+  uint64_t effPresentVisual{0};
+  uint64_t effPresentText{0};
+
+  bool operator==(const MountPropsDedupKey& o) const noexcept = default;
+};
+
+struct MountPropsDedupKeyHash {
+  size_t operator()(const MountPropsDedupKey& k) const noexcept {
+    uint64_t h = k.styleHash ^ (static_cast<uint64_t>(k.componentKind) * 0x9e3779b97f4a7c15ULL);
+    h ^= (static_cast<uint64_t>(k.pristineKind) << 4) ^
+         (static_cast<uint64_t>(k.wantNonCollapsable) << 1) ^
+         static_cast<uint64_t>(k.baselineCollapsable);
+    h ^= k.effPresentLayout * 0xbf58476d1ce4e5b9ULL;
+    h ^= k.effPresentVisual * 0x94d049bb133111ebULL;
+    h ^= k.effPresentText * 0x2545f4914f6cdd1dULL;
+    h ^= (h >> 30);
+    return static_cast<size_t>(h);
+  }
+};
+
+struct UpdatePropsDedupKey {
+  uint32_t componentKind{0};
+  const void* currentPropsPtr{nullptr};
+  const void* baselinePropsPtr{nullptr};
+  uint64_t styleHash{0};
+  uint64_t effPresentVisual{0};
+  uint64_t effPresentText{0};
+  uint64_t writeLayout{0};
+  uint64_t resetLayout{0};
+  uint64_t writeVisual{0};
+  uint64_t resetVisual{0};
+  uint64_t writeText{0};
+  uint64_t resetText{0};
+  bool wantNonCollapsable{false};
+  bool prevForcedNonCollapsable{false};
+  bool baselineCollapsable{true};
+
+  bool operator==(const UpdatePropsDedupKey& o) const noexcept = default;
+};
+
+struct UpdatePropsDedupKeyHash {
+  size_t operator()(const UpdatePropsDedupKey& k) const noexcept {
+    uint64_t h = k.styleHash ^ reinterpret_cast<uintptr_t>(k.currentPropsPtr);
+    h = (h * 0x9e3779b97f4a7c15ULL) ^ reinterpret_cast<uintptr_t>(k.baselinePropsPtr);
+    h ^= (k.writeLayout ^ (k.resetLayout << 1)) * 0xbf58476d1ce4e5b9ULL;
+    h ^= (k.writeVisual ^ (k.resetVisual << 1) ^ k.effPresentVisual) * 0x94d049bb133111ebULL;
+    h ^= (k.writeText ^ (k.resetText << 1) ^ k.effPresentText) * 0x2545f4914f6cdd1dULL;
+    h ^= (static_cast<uint64_t>(k.componentKind) << 3) ^
+         (static_cast<uint64_t>(k.wantNonCollapsable) << 2) ^
+         (static_cast<uint64_t>(k.prevForcedNonCollapsable) << 1) ^
+         static_cast<uint64_t>(k.baselineCollapsable);
+    h ^= (h >> 30);
+    return static_cast<size_t>(h);
+  }
+};
+
+struct CachedFastPathProps {
+  facebook::react::Props::Shared clonedProps;
+  facebook::react::Props::Shared canonicalBaseline;
+  uint64_t appliedLayout{0};
+  uint64_t appliedVisual{0};
+  uint64_t appliedText{0};
+};
+
+struct FastPathCommitCache {
+  std::unordered_map<uint32_t, facebook::react::SharedColor> colorCache;
+  std::unordered_map<MountPropsDedupKey, CachedFastPathProps, MountPropsDedupKeyHash> mountPropsCache;
+  std::unordered_map<UpdatePropsDedupKey, CachedFastPathProps, UpdatePropsDedupKeyHash> updatePropsCache;
+};
+
+struct FastPathRequest {
+  const facebook::react::ShadowNode& node;
+  const facebook::react::Props::Shared& currentProps;
+  const facebook::react::Props::Shared& baselineProps;
+  const NucRnStylePatch& patch;
+  uint32_t componentKind{NUC_RN_KIND_VIEW};
+  uint64_t effPresentLayout{0};
+  uint64_t effChangedLayout{0};
+  uint64_t effResetLayout{0};
+  uint64_t effPresentVisual{0};
+  uint64_t effChangedVisual{0};
+  uint64_t effResetVisual{0};
+  uint64_t effPresentText{0};
+  uint64_t effChangedText{0};
+  uint64_t effResetText{0};
+  bool isNewNode{false};
+  bool isFullReapply{false};
+  bool isCustomTarget{false};
+  bool wantNonCollapsable{false};
+  bool prevForcedNonCollapsable{false};
+  bool baselineCollapsable{true};
+  uint8_t pristinePropsKind{0}; // 0=none, 1=pure nucss-only View, 2=RN default Text
+  facebook::react::Props::Shared* outCanonicalBaseline{nullptr};
+};
+
+// Direct C++ ViewProps / ParagraphProps / TextProps cloning fast-path (Req #7 + Yoga layout).
+// Bypasses RawProps / RawPropsParser / convertRawProp / folly::dynamic for all supported layout,
+// visual, and text bits, and deduplicates identical immutable Props::Shared within a commit.
+// Populates outAppliedLayout / outAppliedVisual / outAppliedText with the bits actually written.
+// Returns nullptr to cleanly fall back to ComponentDescriptor::cloneProps(RawProps).
+facebook::react::Props::Shared tryFastPathCloneProps(
+    const FastPathRequest& req,
+    FastPathCommitCache& cache,
+    uint64_t& outAppliedLayout,
+    uint64_t& outAppliedVisual,
+    uint64_t& outAppliedText);
+
+// Refreshes baselineProps when React updates props on an existing node (`reactUpdatedProps`).
+// Preserves React's latest inline/default values from `incomingProps`, while retaining
+// `prevBaseline` values for fields that were previously overwritten by CSS and are not set
+// inline (preventing RuntimeShadowNodeReferenceUpdate from poisoning baselineProps with
+// prior CSS overrides).
+facebook::react::Props::Shared refreshBaselineProps(
+    const facebook::react::ShadowNode& node,
+    facebook::react::SurfaceId surfaceId,
+    const facebook::react::Props::Shared& prevBaseline,
+    const facebook::react::Props::Shared& lastAppliedProps,
+    const facebook::react::Props::Shared& incomingProps,
+    uint64_t prevAppliedLayout,
+    uint64_t prevAppliedVisual,
+    uint64_t prevAppliedText,
+    uint64_t newInlineLayoutMask,
+    uint64_t newInlineVisualMask,
+    uint64_t newInlineTextMask);
+
+// Applies visual motion patch directly onto a cloned C++ ViewProps (used by iOS CADisplayLink
+// direct UI-thread updater: zero folly::dynamic, zero RawPropsParser, zero Yoga).
+void applyVisualPatchToViewProps(
+    facebook::react::ViewProps& dst,
+    const facebook::react::ViewProps& base,
+    const NucRnStylePatch& patch,
+    uint64_t effPresentVisual,
+    uint64_t writeVisual,
+    uint64_t resetVisual,
+    FastPathCommitCache& cache,
+    uint64_t& outAppliedVisual);
+
+// Builds a minimal folly::dynamic delta containing ONLY the changed/reset visual keys for
+// Android UI-thread MountingManager.updatePropsSynchronously().
+folly::dynamic buildMotionVisualDynamic(
+    const NucRnStylePatch& patch,
+    const facebook::react::Props::Shared& baselineProps,
+    uint64_t effPresentVisual,
+    uint64_t writeVisual,
+    uint64_t resetVisual);
+
+} // namespace nucss::rnlite

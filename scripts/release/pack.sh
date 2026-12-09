@@ -42,6 +42,8 @@ bun scripts/release/set-version.ts --check
 if [[ $BUILD == 1 ]]; then
   quiet; NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-engine.sh
   quiet; ABIS="arm64-v8a x86_64" scripts/build-engine-android.sh
+  quiet; NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-lite-ios.sh
+  quiet; ABIS="arm64-v8a x86_64" scripts/build-rn-lite-android.sh
   quiet; scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
@@ -49,10 +51,12 @@ bun scripts/release/stage.ts --out "$OUT" ${STAGE[@]+"${STAGE[@]}"}
 # The archives as the compiler made them, with debug information, by target.
 rm -rf "$OUT/debug"
 mkdir -p "$OUT/debug"
-for lib in target/*/release/libnucss_engine.a target/android/*/release-android/libnucss_engine.a; do
+for lib in target/*/release/libnucss_engine.a target/android/*/release-android/libnucss_engine.a \
+           target/*/release/libnucss_rn.a target/android/*/release-android/libnucss_rn.a; do
   [[ -f "$lib" ]] || continue
+  name="$(basename "$lib" .a)"
   triple="$(basename "$(dirname "$(dirname "$lib")")")"
-  cp "$lib" "$OUT/debug/libnucss_engine-$triple.a"
+  cp "$lib" "$OUT/debug/$name-$triple.a"
 done
 echo "$(git rev-parse HEAD)$([[ -z "$(git status --porcelain)" ]] || echo -dirty)" > "$OUT/COMMIT"
 echo "pack: $(cat "$OUT/COMMIT") in $OUT"

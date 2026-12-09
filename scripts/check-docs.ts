@@ -38,12 +38,12 @@ const publicPage = (f: string) =>
 function declared(): { ours: string; names: string[]; nitro: string | undefined; tailwind: string | undefined } {
   const manifest = (folder: string) =>
     JSON.parse(readFileSync(join(root, folder, 'package.json'), 'utf8')) as { name: string; version: string; peerDependencies?: Record<string, string> }
-  const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind', string>
-  const main = manifest(roles.main)
-  const tailwind = manifest(roles.tailwind)
+  const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<string, string>
+  const main = manifest(roles.main!)
+  const tailwind = manifest(roles.tailwind!)
   return {
     ours: main.version,
-    names: [manifest(roles.layout).name, main.name, tailwind.name],
+    names: Object.values(roles).map((folder) => manifest(folder).name),
     nitro: main.peerDependencies?.['nitro-ui-renderer']?.replace(/^~/, ''),
     tailwind: tailwind.peerDependencies?.tailwindcss,
   }

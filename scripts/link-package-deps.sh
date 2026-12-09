@@ -38,4 +38,11 @@ ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$W/nod
 C=packages/bench/node_modules
 mkdir -p "$C/@types"
 for name in nitro-core nitrogen nitro-ui-renderer react @types/react; do ln -sfn "$(cd "$P/$name" && pwd -P)" "$C/$name"; done
-echo "linked into $P, $B, $C and $W/node_modules"
+# packages/rn-lite: react and types for monorepo tests and type checks (no NitroUI dependencies).
+R=packages/rn-lite/node_modules
+mkdir -p "$R/@types"
+ln -sfn "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$R/react"
+ln -sfn "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$R/@types/react"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/bun" && pwd -P)" "$R/@types/bun"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$R/@types/node"
+echo "linked into $P, $B, $C, $R and $W/node_modules"

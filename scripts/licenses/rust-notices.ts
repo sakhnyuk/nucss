@@ -17,13 +17,21 @@ const check = process.argv.includes('--check')
 const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<string, string>
 const allow = JSON.parse(readFileSync(join(root, 'scripts/licenses/allow.json'), 'utf8')) as Record<string, string[]>
 
+interface BinaryPart {
+  heading: string
+  crate: string
+  targets: string[]
+  allowed: string[]
+}
+
 interface Binary {
   output: string
   title: string
   intro: string
-  crate: string
-  targets: string[]
-  allowed: string[]
+  crate?: string
+  targets?: string[]
+  allowed?: string[]
+  parts?: BinaryPart[]
   sections: string[]
 }
 
@@ -99,6 +107,26 @@ const binaries: Binary[] = [
     allowed: allow.buildTool!,
     sections: [rustStd, nitroUI],
   },
+  {
+    output: join(roles['rn-lite']!, 'THIRD-PARTY-NOTICES.md'),
+    title: 'Third-party notices: the React Native Fabric runtime and CSS compiler',
+    intro: 'This package ships prebuilt native Fabric engine archives (`ios/NucssRnLite.xcframework`, `android/prebuilt/*/libnucss_rn.a`) linked into the app and a build-time CSS compiler (`metro/nuc_css.wasm`) that runs during Metro bundling and is not part of the app. Both are compiled from this project\'s own Rust code (MIT, see LICENSE) and from the crates listed here. Crates under MPL-2.0 are used unmodified in the build-time compiler only; their source is at the links given.',
+    parts: [
+      {
+        heading: 'Rust crates in the native runtime (`nucss-rn`)',
+        crate: 'nucss-rn',
+        targets: ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios', 'aarch64-linux-android', 'x86_64-linux-android'],
+        allowed: allow.linked!,
+      },
+      {
+        heading: 'Rust crates in the CSS compiler (`nuc-css-wasm`)',
+        crate: 'nuc-css-wasm',
+        targets: ['wasm32-unknown-unknown'],
+        allowed: allow.buildTool!,
+      },
+    ],
+    sections: [rustStd],
+  },
 ]
 
 function run(args: string[]): string {
@@ -164,23 +192,27 @@ function licenceText(directory: string, licence: string, crate: string): string 
 
 const problems: string[] = []
 
-function notice(binary: Binary): string {
+function collectPart(part: BinaryPart): {
+  rows: string[]
+  macros: string[]
+  crateTexts: Map<string, string>
+} {
   const linked = new Map<string, boolean>()
   const everything = new Map<string, boolean>()
-  for (const target of binary.targets) {
-    for (const [key, macro] of tree(binary.crate, target, 'normal,no-proc-macro')) linked.set(key, macro)
-    for (const [key, macro] of tree(binary.crate, target, 'normal')) everything.set(key, macro)
+  for (const target of part.targets) {
+    for (const [key, macro] of tree(part.crate, target, 'normal,no-proc-macro')) linked.set(key, macro)
+    for (const [key, macro] of tree(part.crate, target, 'normal')) everything.set(key, macro)
   }
-  const crates: string[] = []
+  const crateTexts = new Map<string, string>()
   const rows: string[] = []
   for (const key of Array.from(linked.keys()).sort()) {
     const item = packageOf(key)
     if (members.has(item.id)) continue
     const fork = item.source === null
     const expression = item.license ?? ''
-    const taken = choose(expression, binary.allowed)
+    const taken = choose(expression, part.allowed)
     if (taken === undefined) {
-      problems.push(`${binary.crate}: ${key} is under "${expression}", which scripts/licenses/allow.json does not allow here`)
+      problems.push(`${part.crate}: ${key} is under "${expression}", which scripts/licenses/allow.json does not allow here`)
       continue
     }
     const directory = dirname(item.manifest_path)
@@ -188,7 +220,10 @@ function notice(binary: Binary): string {
     rows.push(`| ${item.name} | ${item.version} | ${expression} | ${taken.join(', ')} |`)
     const texts = taken.map((licence) => `\`\`\`text\n${licenceText(directory, licence, key)}\n\`\`\``)
     const repository = item.repository !== null && !fork ? `, <${item.repository}>` : ''
-    crates.push(`### ${item.name} ${item.version}\n\nLicence: ${expression}${taken.join(', ') === expression ? '' : `, used under ${taken.join(' and ')}`}. Source: ${source.startsWith('https://crates.io') ? `<${source}>` : source}${repository}.\n\n${texts.join('\n\n')}`)
+    crateTexts.set(
+      key,
+      `### ${item.name} ${item.version}\n\nLicence: ${expression}${taken.join(', ') === expression ? '' : `, used under ${taken.join(' and ')}`}. Source: ${source.startsWith('https://crates.io') ? `<${source}>` : source}${repository}.\n\n${texts.join('\n\n')}`,
+    )
   }
   const macros: string[] = []
   for (const [key, macro] of Array.from(everything).sort(([a], [b]) => a.localeCompare(b))) {
@@ -196,16 +231,50 @@ function notice(binary: Binary): string {
     const item = packageOf(key)
     if (members.has(item.id)) continue
     const expression = item.license ?? ''
-    if (choose(expression, allow.buildTool!) === undefined) problems.push(`${binary.crate}: the macro ${key} is under "${expression}", which scripts/licenses/allow.json does not allow`)
+    if (choose(expression, allow.buildTool!) === undefined) problems.push(`${part.crate}: the macro ${key} is under "${expression}", which scripts/licenses/allow.json does not allow`)
     macros.push(`| ${item.name} | ${item.version} | ${expression} | <https://crates.io/crates/${item.name}/${item.version}> |`)
   }
+  return { rows, macros, crateTexts }
+}
+
+function notice(binary: Binary): string {
+  if (binary.parts !== undefined) {
+    const crateNames = binary.parts.map((part) => `\`${part.crate}\``).join(' and ')
+    const sections: string[] = [
+      `# ${binary.title}`,
+      `${binary.intro}\n\nGenerated by \`scripts/licenses/rust-notices.ts\` from the dependency graphs of ${crateNames}; do not edit.`,
+    ]
+    const allTexts = new Map<string, string>()
+    for (const part of binary.parts) {
+      const { rows, macros, crateTexts } = collectPart(part)
+      sections.push(`## ${part.heading}\n\n| Crate | Version | Licence | Used under |\n|---|---|---|---|\n${rows.join('\n')}`)
+      if (macros.length !== 0) {
+        sections.push(`Procedural macros that ran when \`${part.crate}\` was compiled (their own code is not in it):\n\n| Crate | Version | Licence | Source |\n|---|---|---|---|\n${macros.join('\n')}`)
+      }
+      for (const [key, text] of crateTexts) {
+        if (!allTexts.has(key)) allTexts.set(key, text)
+      }
+    }
+    for (const key of Array.from(allTexts.keys()).sort()) {
+      sections.push(allTexts.get(key)!)
+    }
+    sections.push(...binary.sections)
+    return `${sections.join('\n\n')}\n`
+  }
+
+  const { rows, macros, crateTexts } = collectPart({
+    heading: 'Rust crates in the binary',
+    crate: binary.crate!,
+    targets: binary.targets!,
+    allowed: binary.allowed!,
+  })
   const parts = [
     `# ${binary.title}`,
-    `${binary.intro}\n\nGenerated by \`scripts/licenses/rust-notices.ts\` from the dependency graph of \`${binary.crate}\`; do not edit.`,
+    `${binary.intro}\n\nGenerated by \`scripts/licenses/rust-notices.ts\` from the dependency graph of \`${binary.crate!}\`; do not edit.`,
     `## Rust crates in the binary\n\n| Crate | Version | Licence | Used under |\n|---|---|---|---|\n${rows.join('\n')}`,
   ]
   if (macros.length !== 0) parts.push(`Procedural macros that ran when the binary was compiled (their own code is not in it):\n\n| Crate | Version | Licence | Source |\n|---|---|---|---|\n${macros.join('\n')}`)
-  parts.push(...crates, ...binary.sections)
+  parts.push(...Array.from(crateTexts.keys()).sort().map((key) => crateTexts.get(key)!), ...binary.sections)
   return `${parts.join('\n\n')}\n`
 }
 
