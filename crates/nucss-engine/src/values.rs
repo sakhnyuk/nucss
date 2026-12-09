@@ -159,7 +159,7 @@ unsafe fn ensure_styled(n: *mut Node) -> bool {
     let mut needs = {
         // SAFETY: `doc` is the engine's own live node.
         let d = &unsafe { node::at(doc) }.css;
-        d.generation != generation || d.restyle || d.subtree || d.below
+        d.generation != generation || d.any_restyle_flag()
     };
     let mut top = n;
     loop {
@@ -168,7 +168,7 @@ unsafe fn ensure_styled(n: *mut Node) -> bool {
         }
         // SAFETY: the caller's contract (`top` is live and not pending destroy).
         let node = unsafe { node::at(top) };
-        if node.css.generation != generation || node.css.restyle || node.css.subtree || node.css.below {
+        if node.css.generation != generation || node.css.any_restyle_flag() {
             needs = true;
         }
         if node.parent.is_null() {

@@ -718,6 +718,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             bottom: scrollbar_gutter.y,
         };
     #[cfg(feature = "content_size")]
+    let needs_overflow = tree.needs_scrollable_overflow(node);
+    #[cfg(feature = "content_size")]
     let overflow_container = ScrollableOverflowContainer {
         parent_is_scroll_container: is_scroll_container,
         parent_size: Size { width: container_border_box.width - padding_box_inset.horizontal_axis_sum(), height: 0.0 },
@@ -758,6 +760,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             padding_box_inset,
             #[cfg(feature = "content_size")]
             &overflow_container,
+            #[cfg(feature = "content_size")]
+            needs_overflow,
             &mut item.oof_candidates,
         );
         item.y_position = y_position;
@@ -765,7 +769,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         item.baseline = baseline;
 
         #[cfg(feature = "content_size")]
-        {
+        if needs_overflow {
             item_overflow_rect = item_overflow_rect.union(overflow_contribution);
         }
     }
@@ -898,7 +902,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // If there are no in-flow items then return the container size and the overflow (no baseline)
     if items.is_empty() {
         #[cfg(feature = "content_size")]
-        let mut output = {
+        let mut output = if needs_overflow {
             let client_width =
                 (container_border_box.width - border.horizontal_axis_sum() - scrollbar_gutter.x).max(0.0);
             let overflow_rect = if is_scroll_container {
@@ -923,11 +927,18 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
                     is_scroll_container,
                 ),
             )
+        } else {
+            LayoutOutput::from_outer_size(container_border_box)
         };
         #[cfg(not(feature = "content_size"))]
         let mut output = LayoutOutput::from_outer_size(container_border_box);
         output.oof_candidates = oof_candidates;
         output.oof_positioning_area = oof_positioning_area;
+        if inputs.run_mode == RunMode::PerformLayout
+            && (inputs.known_dimensions.height.is_none() || !inputs.known_dimensions_are_definite.height)
+        {
+            output.depended_on_indefinite_height = true;
+        }
         return output;
     }
 
@@ -956,7 +967,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // overflow region, so it is included in the in-flow overflow rect. Boxes that are not
     // scroll containers do not extend their overflow region by their own padding.
     #[cfg(feature = "content_size")]
-    let scrollable_overflow_rect = {
+    let scrollable_overflow_rect = if needs_overflow {
         let client_width = (container_border_box.width - border.horizontal_axis_sum() - scrollbar_gutter.x).max(0.0);
         let overflow_rect = if is_scroll_container {
             item_overflow_rect.union(Rect {
@@ -974,6 +985,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             Point { x: direction.is_rtl(), y: false },
             is_scroll_container,
         )
+    } else {
+        crate::tree::ScrollableOverflow::ZERO
     };
     #[cfg(not(feature = "content_size"))]
     let scrollable_overflow_rect = crate::tree::ScrollableOverflow::ZERO;
@@ -985,6 +998,11 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     );
     output.oof_candidates = oof_candidates;
     output.oof_positioning_area = oof_positioning_area;
+    if inputs.run_mode == RunMode::PerformLayout
+        && (inputs.known_dimensions.height.is_none() || !inputs.known_dimensions_are_definite.height)
+    {
+        output.depended_on_indefinite_height = true;
+    }
     output
 }
 

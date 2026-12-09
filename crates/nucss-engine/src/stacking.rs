@@ -19,7 +19,7 @@
 
 use css_paint::StyleValue;
 use css_schema::StyleProp;
-use taffy::{Display, Position};
+use taffy::{CoreStyle as _, Display, Position};
 
 use crate::css::Engine;
 use crate::node::{self, Node};
@@ -85,7 +85,7 @@ pub(crate) fn inputs(n: &Node) -> Inputs {
             .css
             .computed
             .as_deref()
-            .is_some_and(|s| s.position != Position::Static),
+            .is_some_and(|s| s.position() != Position::Static),
         items: lays_out_items(n),
     }
 }
@@ -94,11 +94,11 @@ pub(crate) fn inputs(n: &Node) -> Inputs {
 /// children out as the scroll view's.
 fn lays_out_items(n: &Node) -> bool {
     let mut n = n;
-    while (n.css.anonymous || n.css.contents()) && !n.parent.is_null() {
+    while (n.css.anonymous() || n.css.contents()) && !n.parent.is_null() {
         // SAFETY: a node's parent is live while it is.
         n = unsafe { &*n.parent };
     }
-    matches!(n.styled().display, Display::Flex | Display::Grid)
+    matches!(n.styled().display(), Display::Flex | Display::Grid)
 }
 
 /// After a node's style changed: its parent orders it again when it became positioned or static,
@@ -172,7 +172,7 @@ pub(crate) unsafe fn children_changed(e: &mut Engine, parent: *mut Node, child: 
         }
         return;
     }
-    if restacked || inputs(c).positioned || z_of(e, child).is_some() || c.css.order != 0 {
+    if restacked || inputs(c).positioned || z_of(e, child).is_some() || c.css.order() != 0 {
         mark(e, parent);
     }
 }
@@ -199,10 +199,10 @@ fn key(e: &Engine, c: *const Node, items: bool) -> (i32, u8, i32) {
     let Some(s) = child.css.computed.as_deref() else {
         return (0, 1, 0);
     };
-    let positioned = s.position != Position::Static;
-    let out_of_flow = matches!(s.position, Position::Absolute | Position::Fixed);
+    let positioned = s.position() != Position::Static;
+    let out_of_flow = matches!(s.position(), Position::Absolute | Position::Fixed);
     let z = if positioned || items { z_of(e, c) } else { None };
-    let order = if items && !out_of_flow { child.css.order } else { 0 };
+    let order = if items && !out_of_flow { child.css.order() } else { 0 };
     match z {
         Some(z) if z < 0 => (z, 0, order),
         Some(z) if z > 0 => (z, 3, order),
@@ -309,7 +309,7 @@ pub(crate) unsafe fn off_changed(e: &mut Engine, n: *mut Node, before: bool) {
     e.hit_dirty.push(n);
     for c in &node.children {
         // SAFETY: a node's children are live while it is.
-        if unsafe { &**c }.css.anonymous {
+        if unsafe { &**c }.css.anonymous() {
             e.hit_dirty.push(*c);
         }
     }

@@ -2,10 +2,20 @@
 //! weighs is paid at every creation and in the memory a tree holds (docs/internals/TAFFY-PERF.md).
 
 #[test]
-fn a_node_weighs_at_most_about_a_kilobyte() {
-    let size = std::mem::size_of::<nucss_engine::Node>();
-    // 2,208 bytes before the `layout` prop's style and the place-dependent style went out of line;
-    // the out-of-flow and `order` lists went out of line too when the attributes and reader bits of
-    // CSS selectors' matching (+24 bytes in `CssNode`) came in.
-    assert!(size <= 1_120, "Node is {size} bytes");
+fn a_node_stays_compact() {
+    let node_size = std::mem::size_of::<nucss_engine::Node>();
+    let cache_size = std::mem::size_of::<taffy::Cache>();
+    let style_size = std::mem::size_of::<taffy::LayoutStyle>();
+    assert!(
+        cache_size <= 128,
+        "taffy::Cache is {cache_size} bytes (expected <= 128)"
+    );
+    assert!(
+        style_size <= 160,
+        "taffy::LayoutStyle is {style_size} bytes (expected <= 160)"
+    );
+    assert!(
+        node_size <= 464,
+        "Node is {node_size} bytes (expected <= 464)"
+    );
 }

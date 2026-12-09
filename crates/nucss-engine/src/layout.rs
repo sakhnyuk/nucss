@@ -7,9 +7,10 @@ use std::ffi::c_int;
 
 use taffy::{
     AvailableSpace, BlockContext, CacheTree, CalcHandle, CoreStyle, DetailedGridInfo,
-    DetailedLayoutInfo, Display, Layout, LayoutBlockContainer, LayoutContainingBlock,
-    LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
-    MaybeResolve, NodeId, ResolveOrZero, RunMode, Size, Style, TraversePartialTree, TraverseTree,
+    DetailedLayoutInfo, Display, FlexboxContainerStyle, Layout, LayoutBlockContainer,
+    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
+    LayoutPartialTree, LayoutStyle, MaybeResolve, NodeId, RunMode, Size, StyleFlags,
+    TraversePartialTree, TraverseTree,
 };
 
 use crate::ffi::{NLMeasureAtMost, NLMeasureExactly, NLMeasureUndefined, NLSize};
@@ -42,20 +43,35 @@ pub(crate) unsafe fn solve(root: *mut Node, width: f32, height: f32) {
         }
         // SAFETY: the caller's contract.
         let r = unsafe { node::at(root) };
-        let mut root_style = r.styled().clone();
-        if root_style.size.width.is_auto() && width.is_finite() {
-            root_style.size.width = taffy::Dimension::length(width);
-        }
-        if root_style.size.height.is_auto() && height.is_finite() {
-            root_style.size.height = taffy::Dimension::length(height);
-        }
+        let root_styled = r.styled();
+        let root_size = root_styled.size();
+        let root_style = if (root_size.width.is_auto() && width.is_finite())
+            || (root_size.height.is_auto() && height.is_finite())
+        {
+            let mut s = root_styled.to_style();
+            if s.size.width.is_auto() && width.is_finite() {
+                s.size.width = taffy::Dimension::length(width);
+            }
+            if s.size.height.is_auto() && height.is_finite() {
+                s.size.height = taffy::Dimension::length(height);
+            }
+            LayoutStyle::from_style(s)
+        } else {
+            root_styled.clone()
+        };
         let available = Size {
             width: space(width),
             height: space(height),
         };
+        let root_needs_overflow = r.scroll_content().is_some();
+        let allow_speculative = !node::any_non_css_attached();
         let mut run = Run {
             root: id(root),
             root_style,
+            parent_needs_overflow: false,
+            current_needs_overflow: root_needs_overflow,
+            allow_semantic_hit: allow_speculative,
+            allow_speculative,
         };
         // `calc-size()` (CSS Values 5): the size of each basis keyword before the layout, from the
         // boxes of the last one; after it, from this one's, and the tree laid out once more if one
@@ -96,7 +112,17 @@ fn space(v: f32) -> AvailableSpace {
 /// A layout run. The root's style is the one it lays out with: a root fills the viewport.
 struct Run {
     root: NodeId,
-    root_style: Style,
+    root_style: LayoutStyle,
+    /// Whether the parent currently being laid out needs scrollable overflow from its children.
+    parent_needs_overflow: bool,
+    /// Whether the node currently being laid out needs its own `scrollable_overflow_rect`.
+    current_needs_overflow: bool,
+    /// Whether semantic indefinite-height cache hits are allowed (`false` when any non-CSS /
+    /// Yoga node is attached, or during `measure_basis` / `size_containment`).
+    allow_semantic_hit: bool,
+    /// Whether speculative indefinite-height `PerformLayout` probes are allowed (`false` when any
+    /// non-CSS / Yoga node is attached, or during `measure_basis` / `size_containment`).
+    allow_speculative: bool,
 }
 
 impl Run {
@@ -111,12 +137,12 @@ impl Run {
         unsafe { &mut *node::ptr(n) }
     }
 
-    fn style(&self, n: NodeId) -> &Style {
+    fn style(&self, n: NodeId) -> &LayoutStyle {
         if n == self.root {
             &self.root_style
         } else {
             let node = self.node(n);
-            match node.effective.as_deref() {
+            match node.effective() {
                 Some(effective) => effective,
                 None => node.styled(),
             }
@@ -138,13 +164,13 @@ impl Run {
         }
         let pid = id(parent);
         // SAFETY: a live node of this tree.
-        let fit = unsafe { &*parent }.fit;
+        let fit = unsafe { &*parent }.fit();
         let ps = self.style(pid);
-        if ps.display != Display::Flex {
+        if ps.display() != Display::Flex {
             return inputs;
         }
-        let row = crate::style::is_row(ps.flex_direction);
-        let scroll = ps.overflow.x == taffy::Overflow::Scroll;
+        let row = crate::style::is_row(ps.flex_direction());
+        let scroll = ps.overflow().x == taffy::Overflow::Scroll;
         let open = |a: AvailableSpace| a == AvailableSpace::MaxContent;
         // The bound is the child's margin box; its own maximum size lowers it
         // (`constrainMaxSizeForMode`). A percentage maximum is of the parent's inner size; while
@@ -152,14 +178,13 @@ impl Run {
         let style = self.style(n);
         let basis = inputs.parent_size.width;
         let zero = |_: CalcHandle, _: f32| 0.0;
-        let margin = style.margin.resolve_or_zero(basis, zero);
-        let max_w = style
-            .max_size
+        let margin = style.resolved_margin(basis, zero);
+        let style_max = style.max_size();
+        let max_w = style_max
             .width
             .maybe_resolve(inputs.parent_size.width.or(fit.width), zero)
             .map(|m| m + margin.left + margin.right);
-        let max_h = style
-            .max_size
+        let max_h = style_max
             .height
             .maybe_resolve(inputs.parent_size.height.or(fit.height), zero)
             .map(|m| m + margin.top + margin.bottom);
@@ -184,12 +209,24 @@ impl Run {
     /// Records what a container offers its children (see [`Run::fit_to_parent`]): its inner
     /// size, known or bounded by the space it is laid out in.
     fn record_fit(&mut self, n: NodeId, inputs: &LayoutInput) {
+        // Only allocate/write `YogaExtras::fit` on containers that actually lay out a non-CSS
+        // child (or already hold `YogaExtras`), so CSS-only subtrees in mixed trees pay nothing.
+        let node = self.node(n);
+        if node.yoga.is_none()
+            && !node
+                .layout_children()
+                .iter()
+                // SAFETY: a node's layout children are live during the solve.
+                .any(|&c| !unsafe { &*c }.follows_css())
+        {
+            return;
+        }
         let style = self.style(n);
         let basis = inputs.parent_size.width;
         let zero = |_: CalcHandle, _: f32| 0.0;
-        let pad = style.padding.resolve_or_zero(basis, zero);
-        let border = style.border.resolve_or_zero(basis, zero);
-        let margin = style.margin.resolve_or_zero(basis, zero);
+        let pad = style.resolved_padding(basis, zero);
+        let border = style.resolved_border(basis, zero);
+        let margin = style.resolved_margin(basis, zero);
         let outer = |known: Option<f32>, available: AvailableSpace, margins: f32| {
             known.or(match available {
                 AvailableSpace::Definite(v) => Some(v - margins),
@@ -208,7 +245,7 @@ impl Run {
         );
         let inner_w = pad.left + pad.right + border.left + border.right;
         let inner_h = pad.top + pad.bottom + border.top + border.bottom;
-        self.node_mut(n).fit = Size {
+        self.node_mut(n).yoga_mut().fit = Size {
             width: w.map(|v| (v - inner_w).max(0.0)),
             height: h.map(|v| (v - inner_h).max(0.0)),
         };
@@ -248,9 +285,11 @@ impl Run {
         let bounded = inputs.run_mode == RunMode::ComputeSize && !self.node(n).follows_css();
         if bounded
             && let Some(size) = sized(
-                &self.node(n).bounded,
+                self.node(n).bounded(),
                 &inputs,
-                !height_reads_parent(self.style(n)),
+                self.style(n)
+                    .style_flags()
+                    .contains(StyleFlags::NO_PERCENT_HEIGHT),
             )
         {
             crate::trace::count!(crate::trace::Counter::BoundedReuse);
@@ -277,14 +316,14 @@ impl Run {
             let layout_children = self.node(n).layout_children();
             if !layout_children.is_empty() {
                 let s = self.style(n);
-                let can_canonicalize = !height_reads_parent(s)
-                    && match s.display {
+                let can_canonicalize = s.style_flags().contains(StyleFlags::NO_PERCENT_HEIGHT)
+                    && match s.display() {
                         Display::Block | Display::FlowRoot => true,
                         Display::Flex => {
                             matches!(
-                                s.flex_direction,
+                                s.flex_direction(),
                                 taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
-                            ) && s.flex_wrap == taffy::FlexWrap::NoWrap
+                            ) && s.flex_wrap() == taffy::FlexWrap::NoWrap
                                 && (!node::any_non_css_attached()
                                     || layout_children.iter().all(|&c| {
                                         // SAFETY: `solve`'s contract: every child of a live node is live.
@@ -300,9 +339,31 @@ impl Run {
         }
         #[cfg(feature = "trace")]
         let mut ran = crate::trace::Answer::Cache;
+        let self_needs = self.node(n).scroll_content().is_some();
+        let node_needs = if self_needs {
+            true
+        } else if self.parent_needs_overflow {
+            let s = self.style(n);
+            let overflow = s.overflow();
+            let is_scroll_container =
+                overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
+            !is_scroll_container
+                && !s.contain().contains_scrollable_overflow()
+                && (overflow.x == taffy::Overflow::Visible
+                    || overflow.y == taffy::Overflow::Visible)
+        } else {
+            false
+        };
+        let saved_parent_needs = self.parent_needs_overflow;
+        let saved_current_needs = self.current_needs_overflow;
+        self.parent_needs_overflow = node_needs;
+        self.current_needs_overflow = node_needs;
+        let had_spec_final = cached_inputs.run_mode == RunMode::PerformLayout
+            && cached_inputs.known_dimensions.height.is_some()
+            && self.node(n).cache.had_speculative_final();
         let output = taffy::compute_cached_layout(self, n, cached_inputs, |run, n, inputs| {
             let inputs = run.size_containment(n, inputs);
-            let display = run.style(n).display;
+            let display = run.style(n).display();
             let has_children = !run.node(n).layout_children().is_empty();
             #[cfg(feature = "trace")]
             {
@@ -351,20 +412,33 @@ impl Run {
                 }
             };
             if inputs.run_mode == RunMode::PerformLayout
-                && (!output.oof_candidates.is_empty()
-                    || run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()))
+                && (!output.oof_candidates.is_empty() || !run.node(n).hoisted().is_empty())
             {
                 crate::trace::span_if!(
-                    run.node(n).hoisted.as_ref().is_some_and(|h| !h.is_empty()),
+                    !run.node(n).hoisted().is_empty(),
                     crate::trace::Phase::OutOfFlow,
                     k
                 );
                 taffy::compute_oof_layout(run, n, &mut output);
             }
+            if inputs.run_mode == RunMode::PerformLayout {
+                if !run.allow_semantic_hit {
+                    output.depended_on_indefinite_height = true;
+                }
+                if had_spec_final
+                    || (cached_inputs.known_dimensions.height.is_none()
+                        && (output.depended_on_indefinite_height
+                            || !output.oof_candidates.is_empty()))
+                {
+                    run.node_mut(n).set_speculation_failed(true);
+                }
+            }
             output
         });
+        self.parent_needs_overflow = saved_parent_needs;
+        self.current_needs_overflow = saved_current_needs;
         if bounded {
-            let kept = &mut self.node_mut(n).bounded;
+            let kept = &mut self.node_mut(n).yoga_mut().bounded;
             if kept.len() == MEASURED {
                 kept.remove(0);
             }
@@ -384,7 +458,7 @@ impl Run {
     /// laid out at that size.
     fn size_containment(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutInput {
         use css_schema::ContainerType as C;
-        let (w, h) = match self.node(n).css.container {
+        let (w, h) = match self.node(n).css.container() {
             C::Size => (true, true),
             C::InlineSize => (true, false),
             _ => return inputs,
@@ -397,6 +471,10 @@ impl Run {
         if !open_w && !open_h {
             return inputs;
         }
+        let saved_spec = self.allow_speculative;
+        let saved_sem = self.allow_semantic_hit;
+        self.allow_speculative = false;
+        self.allow_semantic_hit = false;
         let empty = taffy::compute_leaf_layout(
             LayoutInput {
                 run_mode: RunMode::ComputeSize,
@@ -407,6 +485,8 @@ impl Run {
             |_, _| Size::ZERO,
         )
         .size;
+        self.allow_speculative = saved_spec;
+        self.allow_semantic_hit = saved_sem;
         let mut inputs = inputs;
         if open_w {
             inputs.known_dimensions.width = Some(empty.width);
@@ -419,15 +499,17 @@ impl Run {
 
     /// A leaf: its native measure function, if it has one, gives its content size.
     fn measure_leaf(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
-        let Some(m) = self.node(n).measure else {
-            return taffy::compute_leaf_layout(
+        let needs_overflow = self.current_needs_overflow;
+        let Some(m) = self.node(n).measure_callback() else {
+            return taffy::compute_leaf_layout_with_overflow(
                 inputs,
                 self.style(n),
                 crate::css::resolve_calc,
                 |_, _| Size::ZERO,
+                needs_overflow,
             );
         };
-        let min_content = self.node(n).min_content;
+        let min_content = self.node(n).min_content_callback();
         let node = node::ptr(n);
         let style = self.style(n);
         // A text's layout run asks for its content size in its laid-out box (Taffy's leaf, for the
@@ -440,7 +522,7 @@ impl Run {
             && inputs.known_dimensions.width.is_some()
             && inputs.known_dimensions.height.is_some()
             && min_content.is_some();
-        taffy::compute_leaf_layout(
+        let mut output = taffy::compute_leaf_layout_with_overflow(
             inputs,
             style,
             crate::css::resolve_calc,
@@ -500,7 +582,12 @@ impl Run {
                     }
                 }
             },
-        )
+            needs_overflow,
+        );
+        if inputs.run_mode == RunMode::PerformLayout && inputs.known_dimensions.height.is_none() {
+            output.depended_on_indefinite_height = true;
+        }
+        output
     }
 }
 
@@ -509,10 +596,11 @@ impl Run {
 /// against: both its providers reuse them so), else a call of its callback, remembered.
 fn measured(node: *mut Node, m: Measure, w: f32, wm: c_int, h: f32, hm: c_int) -> NLSize {
     // SAFETY: a live node of the tree being laid out; nothing else holds it during the call.
-    let measured = unsafe { &mut (*node).measured };
-    if let Some(hit) = measured.iter().find(|e| {
-        compatible(wm, w, e.width_mode, e.width, e.size.0)
-            && compatible(hm, h, e.height_mode, e.height, e.size.1)
+    if let Some(hit) = unsafe { (*node).measure.as_deref() }.and_then(|ms| {
+        ms.find(|e| {
+            compatible(wm, w, e.width_mode, e.width, e.size.0)
+                && compatible(hm, h, e.height_mode, e.height, e.size.1)
+        })
     }) {
         crate::trace::count!(crate::trace::Counter::MeasureReused);
         crate::trace::log_event!(crate::trace::Event::Measure {
@@ -539,17 +627,15 @@ fn measured(node: *mut Node, m: Measure, w: f32, wm: c_int, h: f32, hm: c_int) -
         unsafe { (m.callback)(m.context, w, wm, h, hm) }
     };
     // SAFETY: as above; the callback may not change the tree.
-    let measured = unsafe { &mut (*node).measured };
-    if measured.len() == MEASURED {
-        measured.remove(0);
+    if let Some(ms) = unsafe { (*node).measure.as_deref_mut() } {
+        ms.push(Measured {
+            width: w,
+            width_mode: wm,
+            height: h,
+            height_mode: hm,
+            size: (size.width, size.height),
+        });
     }
-    measured.push(Measured {
-        width: w,
-        width_mode: wm,
-        height: h,
-        height_mode: hm,
-        size: (size.width, size.height),
-    });
     crate::trace::log_event!(crate::trace::Event::Measure {
         node: node as usize,
         width: w,
@@ -572,8 +658,7 @@ fn as_wide(node: *mut Node, w: f32, wm: c_int, h: f32, hm: c_int) -> Option<NLSi
         return None;
     }
     // SAFETY: a live node of the tree being laid out; nothing else holds it during the call.
-    let measured = unsafe { &(*node).measured };
-    let hit = measured.iter().find(|e| {
+    let hit = unsafe { (*node).measure.as_deref() }?.find(|e| {
         e.width_mode == NLMeasureExactly
             && (e.width - w).abs() < 0.0001
             && e.size.1.is_finite()
@@ -628,16 +713,6 @@ fn sized(
         };
         (fit_before && size.height <= bound).then_some(*size)
     })
-}
-
-/// Whether a style's height, minimum or maximum height can resolve against the parent's height:
-/// anything but a length or `auto` (a percentage, `calc()`, a sizing keyword with one).
-fn height_reads_parent(style: &Style) -> bool {
-    use taffy::CompactLength as C;
-    let absolute = |c: C| matches!(c.tag(), C::LENGTH_TAG | C::AUTO_TAG);
-    !(absolute(style.size.height.into_raw())
-        && absolute(style.min_size.height.into_raw())
-        && absolute(style.max_size.height.into_raw()))
 }
 
 /// The measurements a node keeps (Yoga keeps 16).
@@ -714,12 +789,12 @@ impl TraversePartialTree for Run {
 /// (CSS Position 3 §2.1). Everything else is the style's.
 #[derive(Clone, Copy)]
 pub(crate) struct ContainerStyle<'a> {
-    style: &'a Style,
+    style: &'a LayoutStyle,
     contains_oof: bool,
 }
 
 impl CoreStyle for ContainerStyle<'_> {
-    type CustomIdent = <Style as CoreStyle>::CustomIdent;
+    type CustomIdent = <LayoutStyle as CoreStyle>::CustomIdent;
 
     fn box_generation_mode(&self) -> taffy::style::BoxGenerationMode {
         self.style.box_generation_mode()
@@ -754,7 +829,10 @@ impl CoreStyle for ContainerStyle<'_> {
     fn is_containing_block(&self) -> taffy::style::ContainingBlockClaims {
         let own = self.style.is_containing_block();
         if self.contains_oof {
-            taffy::style::ContainingBlockClaims { absolute: true, fixed: true }
+            taffy::style::ContainingBlockClaims {
+                absolute: true,
+                fixed: true,
+            }
         } else {
             own
         }
@@ -783,6 +861,38 @@ impl CoreStyle for ContainerStyle<'_> {
     fn contain(&self) -> taffy::style::Contain {
         self.style.contain()
     }
+    #[inline(always)]
+    fn has_precomputed_flags(&self) -> bool {
+        self.style.has_precomputed_flags()
+    }
+    #[inline(always)]
+    fn style_flags(&self) -> StyleFlags {
+        self.style.style_flags()
+    }
+    #[inline(always)]
+    fn resolved_padding(
+        &self,
+        parent_width: Option<f32>,
+        calc: impl Fn(CalcHandle, f32) -> f32,
+    ) -> taffy::Rect<f32> {
+        self.style.resolved_padding(parent_width, calc)
+    }
+    #[inline(always)]
+    fn resolved_border(
+        &self,
+        parent_width: Option<f32>,
+        calc: impl Fn(CalcHandle, f32) -> f32,
+    ) -> taffy::Rect<f32> {
+        self.style.resolved_border(parent_width, calc)
+    }
+    #[inline(always)]
+    fn resolved_margin(
+        &self,
+        parent_width: Option<f32>,
+        calc: impl Fn(CalcHandle, f32) -> f32,
+    ) -> taffy::Rect<f32> {
+        self.style.resolved_margin(parent_width, calc)
+    }
 }
 
 impl TraverseTree for Run {}
@@ -797,9 +907,12 @@ impl Run {
             let n = id(*owner);
             let handle = css_values::Calcs::handle(*index);
             let style = self.style(n);
-            let is = |d: taffy::Dimension| d.into_raw().is_plain_calc() && d.into_raw().calc_value() == handle;
-            let vertical = is(style.size.height);
-            let horizontal = is(style.size.width);
+            let is = |d: taffy::Dimension| {
+                d.into_raw().is_plain_calc() && d.into_raw().calc_value() == handle
+            };
+            let style_size = style.size();
+            let vertical = is(style_size.height);
+            let horizontal = is(style_size.width);
             if !vertical && !horizontal {
                 continue;
             }
@@ -818,7 +931,12 @@ impl Run {
     /// last width (CSS Sizing 3 §5.1: one size in the block axis); `auto` across a block
     /// container is `stretch`; `stretch` fills the parent's content box less the margins.
     /// `None` before the node was laid out.
-    fn measure_basis(&mut self, n: NodeId, vertical: bool, basis: css_schema::SizeBasis) -> Option<f32> {
+    fn measure_basis(
+        &mut self,
+        n: NodeId,
+        vertical: bool,
+        basis: css_schema::SizeBasis,
+    ) -> Option<f32> {
         use css_schema::SizeBasis as B;
         let node = self.node(n);
         let parent = node.parent;
@@ -829,12 +947,25 @@ impl Run {
         // SAFETY: a live node of this tree, the parent of one.
         let p = unsafe { node::at(parent) }.layout;
         let content = Size {
-            width: (p.size.width - p.padding.left - p.padding.right - p.border.left - p.border.right).max(0.0),
-            height: (p.size.height - p.padding.top - p.padding.bottom - p.border.top - p.border.bottom).max(0.0),
+            width: (p.size.width
+                - p.padding.left
+                - p.padding.right
+                - p.border.left
+                - p.border.right)
+                .max(0.0),
+            height: (p.size.height
+                - p.padding.top
+                - p.padding.bottom
+                - p.border.top
+                - p.border.bottom)
+                .max(0.0),
         };
-        let style = self.style(n).clone();
-        let margin = style.margin.map(|m| m.resolve_or_zero(Some(content.width), crate::css::resolve_calc));
-        let parent_block = matches!(self.style(id(parent)).display, Display::Block | Display::FlowRoot);
+        let style = self.style(n);
+        let margin = style.resolved_margin(Some(content.width), crate::css::resolve_calc);
+        let parent_block = matches!(
+            self.style(id(parent)).display(),
+            Display::Block | Display::FlowRoot
+        );
         let stretch_w = (content.width - margin.left - margin.right).max(0.0);
         let stretch_h = (content.height - margin.top - margin.bottom).max(0.0);
         if basis == B::Stretch {
@@ -849,12 +980,18 @@ impl Run {
             B::FitContent => taffy::Dimension::fit_content(),
             _ => taffy::Dimension::auto(),
         };
-        let mut measured = style;
+        let mut measured = style.to_style();
         let (known, available) = if vertical {
             measured.size.height = taffy::Dimension::auto();
             (
-                Size { width: Some(last.size.width), height: None },
-                Size { width: AvailableSpace::Definite(last.size.width), height: AvailableSpace::MaxContent },
+                Size {
+                    width: Some(last.size.width),
+                    height: None,
+                },
+                Size {
+                    width: AvailableSpace::Definite(last.size.width),
+                    height: AvailableSpace::MaxContent,
+                },
             )
         } else {
             measured.size.width = keyword;
@@ -864,31 +1001,59 @@ impl Run {
                 _ => AvailableSpace::Definite(stretch_w),
             };
             (
-                Size { width: None, height: None },
-                Size { width: space, height: AvailableSpace::MaxContent },
+                Size {
+                    width: None,
+                    height: None,
+                },
+                Size {
+                    width: space,
+                    height: AvailableSpace::MaxContent,
+                },
             )
         };
         // The node lays out with the basis in the axis for this one measure: its style for the run is swapped
         // (and put back), so the hot `style` reads no extra state.
-        let saved = self.node_mut(n).effective.replace(Box::new(measured));
+        let saved = self
+            .node_mut(n)
+            .replace_effective(Some(Box::new(LayoutStyle::from_style(measured))));
+        let saved_spec = self.allow_speculative;
+        let saved_sem = self.allow_semantic_hit;
+        self.allow_speculative = false;
+        self.allow_semantic_hit = false;
         let output = self.compute_node(
             n,
             LayoutInput {
                 run_mode: RunMode::ComputeSize,
                 sizing_mode: taffy::SizingMode::InherentSize,
-                axis: if vertical { taffy::RequestedAxis::Vertical } else { taffy::RequestedAxis::Horizontal },
+                axis: if vertical {
+                    taffy::RequestedAxis::Vertical
+                } else {
+                    taffy::RequestedAxis::Horizontal
+                },
                 known_dimensions: known,
-                parent_size: Size { width: Some(content.width), height: Some(content.height) },
+                parent_size: Size {
+                    width: Some(content.width),
+                    height: Some(content.height),
+                },
                 available_space: available,
                 vertical_margins_are_collapsible: taffy::Line::FALSE,
-                known_dimensions_are_definite: Size { width: true, height: true },
+                known_dimensions_are_definite: Size {
+                    width: true,
+                    height: true,
+                },
             },
             None,
         );
-        self.node_mut(n).effective = saved;
+        self.allow_speculative = saved_spec;
+        self.allow_semantic_hit = saved_sem;
+        self.node_mut(n).set_effective(saved);
         // What it measured is the basis's size, not the node's: the node's cache forgets it.
         self.cache_clear(n);
-        Some(if vertical { output.size.height } else { output.size.width })
+        Some(if vertical {
+            output.size.height
+        } else {
+            output.size.width
+        })
     }
 }
 
@@ -898,7 +1063,7 @@ impl LayoutPartialTree for Run {
     where
         Self: 'a;
 
-    type CustomIdent = <Style as CoreStyle>::CustomIdent;
+    type CustomIdent = <LayoutStyle as CoreStyle>::CustomIdent;
 
     fn get_core_container_style(&self, n: NodeId) -> Self::CoreContainerStyle<'_> {
         ContainerStyle {
@@ -909,7 +1074,7 @@ impl LayoutPartialTree for Run {
 
     fn set_unrounded_layout(&mut self, n: NodeId, layout: &Layout) {
         let node = self.node_mut(n);
-        node.dirty = false;
+        node.set_dirty(false);
         if node.layout != *layout {
             node.layout = *layout;
             // SAFETY: a live node of this tree.
@@ -930,11 +1095,22 @@ impl LayoutPartialTree for Run {
     fn compute_child_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
         self.compute_node(n, inputs, None)
     }
+
+    #[inline(always)]
+    fn needs_scrollable_overflow(&self, _node_id: NodeId) -> bool {
+        self.current_needs_overflow
+    }
+
+    #[inline(always)]
+    fn child_is_measure_leaf(&self, n: NodeId) -> bool {
+        let node = self.node(n);
+        node.layout_children().is_empty() && node.has_measure()
+    }
 }
 
 impl LayoutContainingBlock for Run {
     type OofItemStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
 
@@ -943,50 +1119,55 @@ impl LayoutContainingBlock for Run {
     }
 
     fn clear_hoisted_children(&mut self, n: NodeId) {
-        if let Some(h) = &mut self.node_mut(n).hoisted {
-            h.clear();
-        }
+        self.node_mut(n).clear_hoisted();
     }
 
     fn add_hoisted_children(&mut self, n: NodeId, hoisted: &[NodeId]) {
-        if !hoisted.is_empty() {
-            self.node_mut(n)
-                .hoisted
-                .get_or_insert_with(Box::default)
-                .extend_from_slice(hoisted);
-        }
+        self.node_mut(n).extend_hoisted(hoisted);
     }
 
     fn get_detailed_layout_info(&self, n: NodeId) -> &DetailedLayoutInfo {
-        &self.node(n).detailed
+        self.node(n).detailed_info()
     }
 }
 
 impl CacheTree for Run {
     fn cache_get(&self, n: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        let hit = self.node(n).cache.get(input);
+        let hit = self.node(n).cache.get_with_options(
+            input,
+            self.current_needs_overflow,
+            self.allow_semantic_hit,
+        );
         crate::trace::cache!(input.run_mode, hit.is_some());
         hit
     }
 
     fn cache_store(&mut self, n: NodeId, input: &LayoutInput, output: LayoutOutput) {
-        self.node_mut(n).cache.store(input, output);
+        let has_overflow = self.current_needs_overflow;
+        let populate_measure = self.allow_semantic_hit;
+        self.node_mut(n).cache.store_with_options(
+            input,
+            output,
+            has_overflow,
+            populate_measure,
+        );
     }
 
     fn cache_clear(&mut self, n: NodeId) {
         let node = self.node_mut(n);
         node.cache.clear();
-        node.bounded.clear();
+        node.clear_bounded();
+        node.set_speculation_failed(false);
     }
 }
 
 impl LayoutBlockContainer for Run {
     type BlockContainerStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
     type BlockItemStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
 
@@ -1010,11 +1191,11 @@ impl LayoutBlockContainer for Run {
 
 impl LayoutFlexboxContainer for Run {
     type FlexboxContainerStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
     type FlexboxItemStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
 
@@ -1030,15 +1211,49 @@ impl LayoutFlexboxContainer for Run {
     fn block_axis_min_equals_max(&self) -> bool {
         true
     }
+
+    #[inline(always)]
+    fn allow_speculative_layout(&self) -> bool {
+        self.allow_speculative
+    }
+
+    #[inline]
+    fn can_speculate_child(&self, child: NodeId) -> bool {
+        if !self.allow_speculative {
+            return false;
+        }
+        let node = self.node(child);
+        if node.speculation_failed()
+            || node.layout_children().is_empty()
+            || !node.follows_css()
+            || node.css.container() != css_schema::ContainerType::Normal
+        {
+            return false;
+        }
+        let style = self.style(child);
+        const SAFE_SPEC_FLAGS: StyleFlags =
+            StyleFlags::NO_PERCENT_HEIGHT.union(StyleFlags::NO_ASPECT_RATIO);
+        if !style.style_flags().contains(SAFE_SPEC_FLAGS) {
+            return false;
+        }
+        if !style.min_size().height.is_auto() || !style.max_size().height.is_auto() {
+            return false;
+        }
+        match style.display() {
+            Display::Flex => style.flex_wrap() == taffy::FlexWrap::NoWrap,
+            Display::Block | Display::FlowRoot => true,
+            _ => false,
+        }
+    }
 }
 
 impl LayoutGridContainer for Run {
     type GridContainerStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
     type GridItemStyle<'a>
-        = &'a Style
+        = &'a LayoutStyle
     where
         Self: 'a;
 
@@ -1051,6 +1266,7 @@ impl LayoutGridContainer for Run {
     }
 
     fn set_detailed_grid_info(&mut self, n: NodeId, info: DetailedGridInfo) {
-        self.node_mut(n).detailed = DetailedLayoutInfo::Grid(Box::new(info));
+        self.node_mut(n)
+            .set_detailed_info(DetailedLayoutInfo::Grid(Box::new(info)));
     }
 }

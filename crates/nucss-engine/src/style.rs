@@ -6,9 +6,12 @@
 //! children stretched across. Minimum sizes default to 0, as in Yoga and React Native: there is
 //! no automatic (content-based) minimum size.
 
+use std::sync::OnceLock;
+
 use taffy::{
-    AlignContent, AlignItems, Dimension, Display, FlexDirection, FlexWrap, JustifyContent,
-    LengthPercentage, LengthPercentageAuto, Overflow, Point, Position, Size, Style,
+    AlignContent, AlignItems, CoreStyle, Dimension, Display, FlexDirection, FlexWrap,
+    JustifyContent, LayoutStyle, LengthPercentage, LengthPercentageAuto, Overflow, Point, Position,
+    Size, Style,
 };
 
 use crate::ffi::{
@@ -36,7 +39,7 @@ pub(crate) const fn nitro_default() -> Style {
     s
 }
 
-/// [`nitro_default`], shared: what a node without a `layout` prop is laid out with.
+/// [`nitro_default`], shared as a full [`Style`] for cold-path prop diffing.
 pub(crate) fn nitro_default_ref() -> &'static Style {
     /// A `Style` is not `Sync` because a length may hold a `calc()` handle (a pointer).
     struct Shared(Style);
@@ -45,6 +48,19 @@ pub(crate) fn nitro_default_ref() -> &'static Style {
     unsafe impl Sync for Shared {}
     static DEFAULT: Shared = Shared(nitro_default());
     &DEFAULT.0
+}
+
+/// [`nitro_default`], shared as a compact [`LayoutStyle`]: what a node without a `layout` prop
+/// is laid out with.
+pub(crate) fn nitro_default_layout_ref() -> &'static LayoutStyle {
+    struct Shared(LayoutStyle);
+    // SAFETY: holds no `calc()` handle and is never mutated after initialization.
+    unsafe impl Send for Shared {}
+    unsafe impl Sync for Shared {}
+    static DEFAULT: OnceLock<Shared> = OnceLock::new();
+    &DEFAULT
+        .get_or_init(|| Shared(LayoutStyle::from_style(nitro_default())))
+        .0
 }
 
 /// A size: NaN is `auto`.
@@ -229,11 +245,12 @@ pub(crate) fn merge_props(css: &mut Style, props: &Style, mask: Option<u64>, imp
 /// The `overflow` of the `layout` prop where [`merge_props`] takes it over the CSS value, per axis (the prop sets
 /// both): `None` where the CSS value stays.
 pub(crate) fn inline_overflow(
-    props: &Style,
+    props: &LayoutStyle,
     mask: Option<u64>,
     important: u64,
 ) -> (Option<Overflow>, Option<Overflow>) {
     let d = nitro_default_ref();
+    let overflow = props.overflow();
     let axis = |imp: u32, value: Overflow, default: Overflow| {
         let set = match mask {
             Some(m) => m & (1u64 << field::OVERFLOW) != 0,
@@ -242,8 +259,8 @@ pub(crate) fn inline_overflow(
         (set && important & (1u64 << imp) == 0).then_some(value)
     };
     (
-        axis(field::OVERFLOW_X, props.overflow.x, d.overflow.x),
-        axis(field::OVERFLOW_Y, props.overflow.y, d.overflow.y),
+        axis(field::OVERFLOW_X, overflow.x, d.overflow.x),
+        axis(field::OVERFLOW_Y, overflow.y, d.overflow.y),
     )
 }
 

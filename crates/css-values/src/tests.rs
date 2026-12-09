@@ -2,7 +2,10 @@
 
 use css_schema::catalog::component;
 use css_schema::{self as schema, Style as Decl, StyleProp};
-use taffy::style::{self as ts, Dimension, LengthPercentage, LengthPercentageAuto};
+use taffy::style::{
+    self as ts, BlockContainerStyle as _, CoreStyle as _, Dimension, FlexboxContainerStyle,
+    FlexboxItemStyle as _, LengthPercentage, LengthPercentageAuto, OofItemStyle,
+};
 
 use crate::test_tree::Tree;
 use crate::*;
@@ -20,7 +23,7 @@ fn lens() -> Lens {
 }
 
 /// The Taffy style of `text` over the CSS initial values.
-fn styled(text: &str, lens: &Lens, calcs: &mut Calcs) -> ts::Style {
+fn styled(text: &str, lens: &Lens, calcs: &mut Calcs) -> ts::LayoutStyle {
     layout_style(css_initial(), &css(text), lens, calcs)
 }
 
@@ -214,9 +217,9 @@ fn em_and_rem() {
     assert_eq!(em, Some(30.0));
     let lens = parent.with_em(em.unwrap_or(parent.em));
     let s = layout_style(css_initial(), &decls, &lens, &mut Calcs::default());
-    assert_eq!(s.size.width, Dimension::length(60.0));
-    assert_eq!(s.padding.left, LengthPercentage::length(20.0));
-    assert_eq!(s.margin.top, LengthPercentageAuto::length(-15.0));
+    assert_eq!(s.size().width, Dimension::length(60.0));
+    assert_eq!(s.padding().left, LengthPercentage::length(20.0));
+    assert_eq!(s.margin().top, LengthPercentageAuto::length(-15.0));
     assert!(uses_em(&decls));
     assert!(!uses_em(&css("font-size: 2em; width: 2rem")));
     assert!(uses_em(&css("width: calc(100% - 1em)")));
@@ -247,9 +250,9 @@ fn fit_content_of_an_expression() {
         lens,
         calcs,
     );
-    assert_eq!(s.size.height, Dimension::fit_content_px(35.0));
-    assert_eq!(s.flex_basis, Dimension::fit_content_px(0.0));
-    let w: taffy::CompactLength = s.size.width.into_raw();
+    assert_eq!(s.size().height, Dimension::fit_content_px(35.0));
+    assert_eq!(s.flex_basis(), Dimension::fit_content_px(0.0));
+    let w: taffy::CompactLength = s.size().width.into_raw();
     assert!(w.is_fit_content_calc());
     assert_eq!(calcs.resolve(w.calc_value(), 300.0), 140.0);
     // Below 0 at layout time: 0.
@@ -259,7 +262,10 @@ fn fit_content_of_an_expression() {
 #[test]
 fn a_border_takes_space_only_with_a_style() {
     let calcs = &mut Calcs::default();
-    let widths = |s: &ts::Style| [s.border.top, s.border.right, s.border.bottom, s.border.left];
+    let widths = |s: &ts::LayoutStyle| {
+        let b = s.border();
+        [b.top, b.right, b.bottom, b.left]
+    };
     let all = |v: f32| [LengthPercentage::length(v); 4];
 
     let s = styled("border: 2px solid", &lens(), calcs);
@@ -275,11 +281,11 @@ fn a_border_takes_space_only_with_a_style() {
         &lens(),
         calcs,
     );
-    assert_eq!(s.border.left, LengthPercentage::length(0.0));
-    assert_eq!(s.border.top, LengthPercentage::length(2.0));
+    assert_eq!(s.border().left, LengthPercentage::length(0.0));
+    assert_eq!(s.border().top, LengthPercentage::length(2.0));
     let s = styled("border-top: 4px dotted", &lens(), calcs);
-    assert_eq!(s.border.top, LengthPercentage::length(4.0));
-    assert_eq!(s.border.bottom, LengthPercentage::length(0.0));
+    assert_eq!(s.border().top, LengthPercentage::length(4.0));
+    assert_eq!(s.border().bottom, LengthPercentage::length(0.0));
 
     // The border box of a content-box node grows by it.
     let mut tree = Tree::default();
@@ -351,7 +357,7 @@ fn aspect_ratio() {
         &lens(),
         &mut Calcs::default(),
     );
-    assert_eq!(s.size.width, Dimension::length(100.0));
+    assert_eq!(s.size().width, Dimension::length(100.0));
 }
 
 #[test]
@@ -384,12 +390,15 @@ fn flex_properties() {
         &lens(),
         &mut Calcs::default(),
     );
-    assert_eq!(s.flex_direction, ts::FlexDirection::ColumnReverse);
-    assert_eq!(s.flex_wrap, ts::FlexWrap::Wrap);
-    assert_eq!(s.justify_content, ts::AlignContent::SPACE_BETWEEN);
-    assert_eq!(s.align_content, ts::AlignContent::CENTER);
-    assert_eq!(s.justify_items, ts::AlignItems::END);
-    assert_eq!(s.justify_self, Some(ts::AlignItems::START));
+    assert_eq!(s.flex_direction(), ts::FlexDirection::ColumnReverse);
+    assert_eq!(s.flex_wrap(), ts::FlexWrap::Wrap);
+    assert_eq!(s.justify_content(), ts::AlignContent::SPACE_BETWEEN);
+    assert_eq!(
+        FlexboxContainerStyle::align_content(&s),
+        ts::AlignContent::CENTER
+    );
+    assert_eq!(s.justify_items(), ts::AlignItems::END);
+    assert_eq!(OofItemStyle::justify_self(&s), Some(ts::AlignItems::START));
 }
 
 #[test]
@@ -411,9 +420,9 @@ fn position_and_insets() {
     // Sticky: in flow, no insets for Taffy (nothing pins it yet).
     let decls = css("position: sticky; top: 1rem; left: 5px");
     let s = layout_style(css_initial(), &decls, &lens(), &mut Calcs::default());
-    assert_eq!(s.position, ts::Position::Relative);
-    assert_eq!(s.inset.top, LengthPercentageAuto::auto());
-    assert_eq!(s.inset.left, LengthPercentageAuto::auto());
+    assert_eq!(s.position(), ts::Position::Relative);
+    assert_eq!(s.inset().top, LengthPercentageAuto::auto());
+    assert_eq!(s.inset().left, LengthPercentageAuto::auto());
     assert!(is_sticky(&decls));
 }
 
@@ -422,12 +431,12 @@ fn overflow_computes_like_css() {
     let calcs = &mut Calcs::default();
     let s = styled("overflow-y: scroll", &lens(), calcs);
     assert_eq!(
-        (s.overflow.x, s.overflow.y),
+        (s.overflow().x, s.overflow().y),
         (ts::Overflow::Hidden, ts::Overflow::Scroll)
     );
     let s = styled("overflow: clip", &lens(), calcs);
     assert_eq!(
-        (s.overflow.x, s.overflow.y),
+        (s.overflow().x, s.overflow().y),
         (ts::Overflow::Clip, ts::Overflow::Clip)
     );
 }
@@ -466,12 +475,12 @@ fn env_and_viewport_lengths() {
     assert!(uses_container(&css("width: 50cqw")));
     let calcs = &mut Calcs::default();
     let s = layout_style(css_initial(), &decls, &lens, calcs);
-    assert_eq!(s.padding.bottom, LengthPercentage::length(34.0));
-    assert_eq!(s.padding.top, LengthPercentage::length(47.0));
-    assert_eq!(s.size.height, Dimension::length(422.0));
+    assert_eq!(s.padding().bottom, LengthPercentage::length(34.0));
+    assert_eq!(s.padding().top, LengthPercentage::length(47.0));
+    assert_eq!(s.size().height, Dimension::length(422.0));
     use taffy::MaybeResolve;
     let w = s
-        .size
+        .size()
         .width
         .maybe_resolve(Some(200.0), |h, b| calcs.resolve(h, b));
     assert_eq!(w, Some(161.0));
@@ -511,11 +520,11 @@ fn stretch_limits() {
         calcs,
     );
     // 400 - 10% - 0 (auto).
-    assert_eq!(lim(s.min_size.width.into_raw(), 400.0, calcs), Some(360.0));
+    assert_eq!(lim(s.min_size().width.into_raw(), 400.0, calcs), Some(360.0));
     // 300 - 10 - 5.
-    assert_eq!(lim(s.max_size.height.into_raw(), 300.0, calcs), Some(285.0));
+    assert_eq!(lim(s.max_size().height.into_raw(), 300.0, calcs), Some(285.0));
     // Never below 0.
-    assert_eq!(lim(s.min_size.width.into_raw(), 0.0, calcs), Some(0.0));
+    assert_eq!(lim(s.min_size().width.into_raw(), 0.0, calcs), Some(0.0));
     // Content box: less padding and border too.
     let s = layout_style(
         css_initial(),
@@ -524,7 +533,7 @@ fn stretch_limits() {
         calcs,
     );
     assert_eq!(
-        lim(s.min_size.width.into_raw(), 100.0, calcs),
+        lim(s.min_size().width.into_raw(), 100.0, calcs),
         Some(100.0 - 8.0 - 10.0 - 4.0)
     );
     // A percentage in the block axis: unset.
@@ -534,7 +543,7 @@ fn stretch_limits() {
         lens,
         calcs,
     );
-    assert!(s.min_size.height.is_auto());
+    assert!(s.min_size().height.is_auto());
     // A later declaration wins as always.
     let s = layout_style(
         css_initial(),
@@ -542,7 +551,7 @@ fn stretch_limits() {
         lens,
         calcs,
     );
-    assert_eq!(s.min_size.width, LengthPercentageAuto::length(7.0));
+    assert_eq!(s.min_size().width, LengthPercentageAuto::length(7.0));
 }
 
 /// An inline-level box (`inline-block`, `inline-flex`, `inline-grid`, `inline`) is its
@@ -562,8 +571,8 @@ fn inline_level_boxes() {
         ("display: inline-flex; position: absolute", ts::Display::Flex, false),
     ] {
         let style = s(text);
-        assert_eq!(style.display, display, "{text}");
-        assert_eq!(style.item_is_table, shrinks, "{text}");
+        assert_eq!(style.display(), display, "{text}");
+        assert_eq!(OofItemStyle::is_table(&style), shrinks, "{text}");
     }
 }
 
@@ -628,7 +637,7 @@ fn layout_facts_matches_separate_functions_over_corpus() {
     let lf = layout_facts(css_initial(), &wide_contents, &l, &mut Calcs::default());
     assert!(!lf.contents);
     assert!(!lf.hidden);
-    assert!(!lf.style.item_is_table);
+    assert!(!OofItemStyle::is_table(&lf.style));
     assert_eq!(lf.z_index, Some(9));
     assert_layout_facts_eq("wide_contents", &wide_contents, &l);
 
@@ -636,16 +645,16 @@ fn layout_facts_matches_separate_functions_over_corpus() {
     wide_inline.push(Decl::Wide(StyleProp::Display, schema::CssWide::Inherit));
     let lf = layout_facts(css_initial(), &wide_inline, &l, &mut Calcs::default());
     assert!(!lf.hidden);
-    assert!(!lf.style.item_is_table);
+    assert!(!OofItemStyle::is_table(&lf.style));
     assert_layout_facts_eq("wide_inline", &wide_inline, &l);
 
     let mut wide_border = css("border: 4px solid");
     wide_border.push(Decl::Wide(StyleProp::BorderTopWidth, schema::CssWide::Initial));
     wide_border.push(Decl::Wide(StyleProp::BorderLeftStyle, schema::CssWide::Initial));
     let lf = layout_facts(css_initial(), &wide_border, &l, &mut Calcs::default());
-    assert_eq!(lf.style.border.top, LengthPercentage::length(MEDIUM));
-    assert_eq!(lf.style.border.left, LengthPercentage::length(0.0));
-    assert_eq!(lf.style.border.right, LengthPercentage::length(4.0));
+    assert_eq!(lf.style.border().top, LengthPercentage::length(MEDIUM));
+    assert_eq!(lf.style.border().left, LengthPercentage::length(0.0));
+    assert_eq!(lf.style.border().right, LengthPercentage::length(4.0));
     assert_layout_facts_eq("wide_border", &wide_border, &l);
 
     fn assert_layout_facts_eq(label: &str, decls: &[Decl], l: &Lens) {
@@ -685,9 +694,9 @@ fn non_finite_calc_respects_property_range_clamp() {
         Decl::Calc(StyleProp::MarginLeft, C::px(-1e38).scale(10.0)),
     ];
     let s = layout_style(css_initial(), &decls, &l, calcs);
-    assert_eq!(s.size.width, Dimension::length(f32::MAX));
-    assert_eq!(s.size.height, Dimension::length(0.0));
-    assert_eq!(s.margin.left, LengthPercentageAuto::length(-f32::MAX));
+    assert_eq!(s.size().width, Dimension::length(f32::MAX));
+    assert_eq!(s.size().height, Dimension::length(0.0));
+    assert_eq!(s.margin().left, LengthPercentageAuto::length(-f32::MAX));
 }
 
 #[test]
@@ -700,16 +709,16 @@ fn fit_content_calc_on_min_max_makes_no_handle() {
         Decl::FitContentCalc(StyleProp::MaxHeight, C::Percent(25.0)),
     ];
     let s = layout_style(css_initial(), &decls, &l, &mut calcs);
-    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
-    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(s.min_size().width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size().height, LengthPercentageAuto::auto());
     assert_eq!(calcs.live(), 0);
     assert!(calcs.take_pending().is_empty());
 
     // Also via compiled CSS `fit-content(calc(...))` on `min-*` / `max-*`.
     let compiled = css("min-width: fit-content(calc(50% - 4px)); max-height: fit-content(calc(25% + 2px))");
     let s = layout_style(css_initial(), &compiled, &l, &mut calcs);
-    assert_eq!(s.min_size.width, LengthPercentageAuto::auto());
-    assert_eq!(s.max_size.height, LengthPercentageAuto::auto());
+    assert_eq!(s.min_size().width, LengthPercentageAuto::auto());
+    assert_eq!(s.max_size().height, LengthPercentageAuto::auto());
     assert_eq!(calcs.live(), 0);
     assert!(calcs.take_pending().is_empty());
 

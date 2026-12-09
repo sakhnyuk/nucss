@@ -215,6 +215,28 @@ pub trait LayoutPartialTree: TraversePartialTree {
 
     /// Compute the specified node's size or full layout given the specified constraints
     fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput;
+
+    /// Whether the caller needs `scrollable_overflow_rect` computed for `node_id`.
+    ///
+    /// Algorithms only query the node currently being laid out (so implementations may answer from
+    /// per-pass recursion state rather than looking up `node_id`). Defaults to `true` so standalone
+    /// trees compute overflow unconditionally. Trees that only consume scrollable overflow on scroll
+    /// containers (and their propagating descendants) may return `false` elsewhere to skip overflow
+    /// contribution and finalization work.
+    #[inline(always)]
+    fn needs_scrollable_overflow(&self, _node_id: NodeId) -> bool {
+        true
+    }
+
+    /// Whether `node_id` is a leaf with a custom/native measure callback whose height may depend on
+    /// `available_space.height` (e.g. clamping under `AtMost` vs `Undefined`).
+    ///
+    /// Used by row and block layout to mark `LayoutOutput::depended_on_indefinite_height` when
+    /// measuring a child without a known height, even if the child's `ComputeSize` call hits cache.
+    #[inline(always)]
+    fn child_is_measure_leaf(&self, _node_id: NodeId) -> bool {
+        false
+    }
 }
 
 /// Extends [`LayoutPartialTree`] with the operations needed by the out-of-flow positioning pass
@@ -341,6 +363,22 @@ pub trait LayoutFlexboxContainer: LayoutPartialTree {
     /// Defaults to `false` so standalone trees preserve distinct column min/max probes.
     #[inline(always)]
     fn block_axis_min_equals_max(&self) -> bool {
+        false
+    }
+
+    /// Whether the tree enables speculative `RunMode::PerformLayout` (instead of `ComputeSize`)
+    /// during flexbox sizing when a child's width is already finalized and its height is not yet
+    /// known. Defaults to `false` so standalone trees keep standard two-pass sizing.
+    #[inline(always)]
+    fn allow_speculative_layout(&self) -> bool {
+        false
+    }
+
+    /// Whether `child_node_id` is eligible for a speculative indefinite-height `PerformLayout`
+    /// probe. Only consulted when [`allow_speculative_layout`](Self::allow_speculative_layout)
+    /// returns `true`.
+    #[inline(always)]
+    fn can_speculate_child(&self, _child_node_id: NodeId) -> bool {
         false
     }
 }

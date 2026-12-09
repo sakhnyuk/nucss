@@ -458,8 +458,8 @@ pub fn compute_block_layout(
         || style.align_content().keyword != AlignContentKeyword::Normal
         || contain.establishes_independent_formatting_context();
     let aspect_ratio = style.aspect_ratio();
-    let padding = style.padding().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
-    let border = style.border().resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
+    let padding = style.resolved_padding(parent_size.width, |val, basis| tree.calc(val, basis));
+    let border = style.resolved_border(parent_size.width, |val, basis| tree.calc(val, basis));
     let padding_border_size = (padding + border).sum_axes();
     let box_sizing_adjustment =
         if style.box_sizing() == BoxSizing::ContentBox { padding_border_size } else { Size::ZERO };
@@ -581,9 +581,24 @@ fn compute_inner(
     } = inputs;
 
     let style = tree.get_block_container_style(node_id);
-    let raw_padding = style.padding();
-    let raw_border = style.border();
-    let raw_margin = style.margin();
+    let style_flags = if style.has_precomputed_flags() { style.style_flags() } else { crate::style::StyleFlags::NONE };
+    let raw_padding = if parent_size.width.is_none() && !style_flags.contains(crate::style::StyleFlags::SIMPLE_PADDING)
+    {
+        Some(style.padding())
+    } else {
+        None
+    };
+    let raw_border = if parent_size.width.is_none() && !style_flags.contains(crate::style::StyleFlags::SIMPLE_BORDER) {
+        Some(style.border())
+    } else {
+        None
+    };
+    let resolved_margin_fast = if style_flags.contains(crate::style::StyleFlags::SIMPLE_MARGIN) {
+        Some(style.resolved_margin(parent_size.width, |val, basis| tree.calc(val, basis)))
+    } else {
+        None
+    };
+    let raw_margin = if resolved_margin_fast.is_none() { Some(style.margin()) } else { None };
     let aspect_ratio = resolved.aspect_ratio;
     let padding = resolved.padding;
     let border = resolved.border;
@@ -751,11 +766,19 @@ fn compute_inner(
         (padding, border)
     } else {
         (
-            raw_padding.resolve_or_zero(Some(container_outer_width), |val, basis| tree.calc(val, basis)),
-            raw_border.resolve_or_zero(Some(container_outer_width), |val, basis| tree.calc(val, basis)),
+            match raw_padding {
+                Some(raw) => raw.resolve_or_zero(Some(container_outer_width), |val, basis| tree.calc(val, basis)),
+                None => padding,
+            },
+            match raw_border {
+                Some(raw) => raw.resolve_or_zero(Some(container_outer_width), |val, basis| tree.calc(val, basis)),
+                None => border,
+            },
         )
     };
     let resolved_content_box_inset = resolved_padding + resolved_border + scrollbar_gutter;
+    #[cfg(feature = "content_size")]
+    let needs_overflow = tree.needs_scrollable_overflow(node_id);
     #[cfg_attr(not(feature = "content_size"), allow(unused_mut))]
     let (
         mut inflow_overflow_rect,
@@ -763,6 +786,7 @@ fn compute_inner(
         first_child_top_margin_set,
         last_child_bottom_margin_set,
         mut first_baseline,
+        child_depended_on_indefinite_height,
     ) = perform_final_layout_on_in_flow_children(
         tree,
         run_mode,
@@ -781,6 +805,8 @@ fn compute_inner(
         children_margins_adjoin_own_edges,
         #[cfg(feature = "content_size")]
         is_scroll_container,
+        #[cfg(feature = "content_size")]
+        needs_overflow,
         block_ctx,
     );
 
@@ -833,7 +859,7 @@ fn compute_inner(
         let any_in_flow = items.iter().any(|item| item.final_layout.is_some());
         if any_in_flow {
             #[cfg(feature = "content_size")]
-            {
+            if needs_overflow {
                 inflow_overflow_rect = Rect::ZERO;
                 let overflow_container = ScrollableOverflowContainer {
                     parent_is_scroll_container: is_scroll_container,
@@ -879,6 +905,26 @@ fn compute_inner(
         && container_outer_height == 0.0
         && all_in_flow_children_can_be_collapsed_through;
 
+    let height_is_indefinite =
+        inputs.known_dimensions.height.is_none() || !inputs.known_dimensions_are_definite.height;
+    #[cfg(feature = "float_layout")]
+    let has_float_contribution = block_ctx.floated_content_height_contribution() > f32::NEG_INFINITY;
+    #[cfg(not(feature = "float_layout"))]
+    let has_float_contribution = false;
+    let depended_on_indefinite_height = run_mode == RunMode::PerformLayout
+        && height_is_indefinite
+        && (child_depended_on_indefinite_height
+            || has_float_contribution
+            || !style_flags.contains(crate::style::StyleFlags::NO_PERCENT_HEIGHT)
+            || aspect_ratio.is_some()
+            || min_size.height.is_some()
+            || max_size.height.is_some()
+            || (inputs.sizing_mode == SizingMode::InherentSize && size.height.is_some())
+            || align_content.keyword != AlignContentKeyword::Normal
+            || vertical_margins_are_collapsible.start
+            || vertical_margins_are_collapsible.end
+            || can_be_collapsed_through);
+
     let mut output = LayoutOutput {
         size: final_outer_size,
         #[cfg(feature = "content_size")]
@@ -887,17 +933,25 @@ fn compute_inner(
         top_margin: if own_margins_collapse_with_children.start {
             first_child_top_margin_set
         } else {
-            let margin_top = raw_margin.top.resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
+            let margin_top = match resolved_margin_fast {
+                Some(m) => m.top,
+                None => raw_margin.unwrap().top.resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis)),
+            };
             CollapsibleMarginSet::from_margin(margin_top)
         },
         bottom_margin: if own_bottom_margin_collapses_with_children {
             last_child_bottom_margin_set
         } else {
-            let margin_bottom =
-                raw_margin.bottom.resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis));
+            let margin_bottom = match resolved_margin_fast {
+                Some(m) => m.bottom,
+                None => {
+                    raw_margin.unwrap().bottom.resolve_or_zero(parent_size.width, |val, basis| tree.calc(val, basis))
+                }
+            };
             CollapsibleMarginSet::from_margin(margin_bottom)
         },
         margins_can_collapse_through: can_be_collapsed_through,
+        depended_on_indefinite_height,
         oof_candidates: OofCandidates::NONE,
         oof_positioning_area: None,
     };
@@ -965,7 +1019,7 @@ fn compute_inner(
         Some(OofPositioningArea { size: absolute_position_area, offset: absolute_position_offset });
 
     #[cfg(feature = "content_size")]
-    {
+    if needs_overflow {
         let client_width =
             (final_outer_size.width - resolved_border.horizontal_axis_sum() - scrollbar_gutter.horizontal_axis_sum())
                 .max(0.0);
@@ -1039,13 +1093,10 @@ fn generate_item_list(
         order += 1;
 
         let aspect_ratio = child_style.aspect_ratio();
-        let padding =
-            child_style.padding().resolve_or_zero(node_inner_size.width, |val, basis| tree.calc(val, basis));
-        let border =
-            child_style.border().resolve_or_zero(node_inner_size.width, |val, basis| tree.calc(val, basis));
+        let padding = child_style.resolved_padding(node_inner_size.width, |val, basis| tree.calc(val, basis));
+        let border = child_style.resolved_border(node_inner_size.width, |val, basis| tree.calc(val, basis));
         let pb_sum = (padding + border).sum_axes();
-        let box_sizing_adjustment =
-            if child_style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
+        let box_sizing_adjustment = if child_style.box_sizing() == BoxSizing::ContentBox { pb_sum } else { Size::ZERO };
 
         let position = child_style.position();
         let overflow = child_style.overflow();
@@ -1356,8 +1407,9 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
     own_margins_collapse_with_children: Line<bool>,
     children_margins_adjoin_own_edges: Line<bool>,
     #[cfg(feature = "content_size")] is_scroll_container: bool,
+    #[cfg(feature = "content_size")] needs_overflow: bool,
     block_ctx: &mut BlockContext<'_>,
-) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>) {
+) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>, bool) {
     // Resolve container_inner_width for sizing child nodes using initial content_box_inset
     let container_inner_width = (container_outer_width - resolved_content_box_inset.horizontal_axis_sum()).max(0.0);
     #[cfg(feature = "content_size")]
@@ -1415,6 +1467,7 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
     let mut has_active_floats = block_ctx.has_active_floats(committed_y_offset);
     #[cfg(not(feature = "float_layout"))]
     let has_active_floats = false;
+    let mut any_dep_indefinite_height = has_active_floats;
 
     for item in items.iter_mut() {
         if item.position.is_out_of_flow() {
@@ -1439,6 +1492,7 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
             #[cfg(feature = "float_layout")]
             if let Some(float_direction) = item.float.float_direction() {
                 has_active_floats = true;
+                any_dep_indefinite_height = true;
 
                 // A float with `width: auto` is shrink-to-fit (fit-content) sized: the available
                 // space clamped between its min-content and max-content sizes.
@@ -1534,7 +1588,7 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
                 });
 
                 #[cfg(feature = "content_size")]
-                {
+                if needs_overflow {
                     // TODO: Should the overflow of floated boxes count as "inflow_overflow_rect"
                     // or should it be counted separately?
                     let contribution_location = Point {
@@ -1779,6 +1833,20 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
             } else {
                 tree.compute_child_layout(item.node_id, inputs)
             };
+            if run_mode == RunMode::PerformLayout && !any_dep_indefinite_height {
+                const CHILD_SAFE_FLAGS: crate::style::StyleFlags = crate::style::StyleFlags::NO_PERCENT_HEIGHT
+                    .union(crate::style::StyleFlags::NO_ASPECT_RATIO)
+                    .union(crate::style::StyleFlags::NO_RELATIVE_INSET);
+                let child_flags = tree.get_block_child_style(item.node_id).style_flags();
+                if item_layout.depended_on_indefinite_height
+                    || !child_flags.contains(CHILD_SAFE_FLAGS)
+                    || item_non_auto_margin.top < 0.0
+                    || item_non_auto_margin.bottom < 0.0
+                    || (inputs.known_dimensions.height.is_none() && tree.child_is_measure_leaf(item.node_id))
+                {
+                    any_dep_indefinite_height = true;
+                }
+            }
             item.oof_candidates = item_layout.oof_candidates.take();
             let final_size = item_layout.size;
 
@@ -2017,7 +2085,7 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
             });
 
             #[cfg(feature = "content_size")]
-            {
+            if needs_overflow {
                 let contribution_location = Point {
                     x: location.x - resolved_content_box_inset.left + resolved_padding.left,
                     y: location.y - resolved_border.top,
@@ -2104,5 +2172,12 @@ fn perform_final_layout_on_in_flow_children<Tree: LayoutBlockContainer>(
 
     committed_y_offset += resolved_content_box_inset.bottom + bottom_y_margin_offset;
     let content_height = f32_max(0.0, committed_y_offset);
-    (inflow_overflow_rect, content_height, first_child_top_margin_set, last_child_bottom_margin_set, first_baseline)
+    (
+        inflow_overflow_rect,
+        content_height,
+        first_child_top_margin_set,
+        last_child_bottom_margin_set,
+        first_baseline,
+        any_dep_indefinite_height,
+    )
 }

@@ -3,7 +3,7 @@
 
 use taffy::{
     AvailableSpace, Cache, CacheTree, CalcHandle, Display, Layout, LayoutInput, LayoutOutput,
-    NodeId, RunMode, Size, Style, compute_block_layout, compute_cached_layout,
+    LayoutStyle, NodeId, RunMode, Size, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
     compute_oof_layout, compute_root_layout,
 };
@@ -11,7 +11,7 @@ use taffy::{
 use crate::calc::Calcs;
 
 struct Node {
-    style: Style,
+    style: LayoutStyle,
     cache: Cache,
     layout: Layout,
     children: Vec<usize>,
@@ -28,7 +28,7 @@ pub(crate) struct Tree {
 
 impl Tree {
     /// A node with `style`; it owns the handles made since the last node.
-    pub(crate) fn add(&mut self, style: Style, children: &[usize]) -> usize {
+    pub(crate) fn add(&mut self, style: LayoutStyle, children: &[usize]) -> usize {
         let owned = self.calcs.take_pending();
         self.nodes.push(Node {
             style,
@@ -42,7 +42,7 @@ impl Tree {
     }
 
     /// Gives a node another style; its old handles are released.
-    pub(crate) fn set_style(&mut self, node: usize, style: Style) {
+    pub(crate) fn set_style(&mut self, node: usize, style: LayoutStyle) {
         let owned = self.calcs.take_pending();
         let n = &mut self.nodes[node];
         n.style = style;
@@ -108,9 +108,9 @@ impl taffy::TraverseTree for Tree {}
 
 impl taffy::LayoutPartialTree for Tree {
     type CustomIdent = String;
-    type CoreContainerStyle<'a> = &'a Style;
+    type CoreContainerStyle<'a> = &'a LayoutStyle;
 
-    fn get_core_container_style(&self, node: NodeId) -> &Style {
+    fn get_core_container_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 
@@ -128,7 +128,7 @@ impl taffy::LayoutPartialTree for Tree {
         }
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let n = tree.node(node);
-            let mut out = match (n.style.display, n.children.is_empty()) {
+            let mut out = match (n.style.display(), n.children.is_empty()) {
                 (Display::None, _) => compute_hidden_layout(tree, node),
                 (Display::Block, false) => compute_block_layout(tree, node, inputs, None),
                 (Display::FlowRoot, false) => compute_block_layout(tree, node, inputs, None),
@@ -153,9 +153,9 @@ impl taffy::LayoutPartialTree for Tree {
 }
 
 impl taffy::LayoutContainingBlock for Tree {
-    type OofItemStyle<'a> = &'a Style;
+    type OofItemStyle<'a> = &'a LayoutStyle;
 
-    fn get_oof_item_style(&self, node: NodeId) -> &Style {
+    fn get_oof_item_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 
@@ -183,40 +183,40 @@ impl CacheTree for Tree {
 }
 
 impl taffy::LayoutFlexboxContainer for Tree {
-    type FlexboxContainerStyle<'a> = &'a Style;
-    type FlexboxItemStyle<'a> = &'a Style;
+    type FlexboxContainerStyle<'a> = &'a LayoutStyle;
+    type FlexboxItemStyle<'a> = &'a LayoutStyle;
 
-    fn get_flexbox_container_style(&self, node: NodeId) -> &Style {
+    fn get_flexbox_container_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 
-    fn get_flexbox_child_style(&self, node: NodeId) -> &Style {
+    fn get_flexbox_child_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 }
 
 impl taffy::LayoutGridContainer for Tree {
-    type GridContainerStyle<'a> = &'a Style;
-    type GridItemStyle<'a> = &'a Style;
+    type GridContainerStyle<'a> = &'a LayoutStyle;
+    type GridItemStyle<'a> = &'a LayoutStyle;
 
-    fn get_grid_container_style(&self, node: NodeId) -> &Style {
+    fn get_grid_container_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 
-    fn get_grid_child_style(&self, node: NodeId) -> &Style {
+    fn get_grid_child_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 }
 
 impl taffy::LayoutBlockContainer for Tree {
-    type BlockContainerStyle<'a> = &'a Style;
-    type BlockItemStyle<'a> = &'a Style;
+    type BlockContainerStyle<'a> = &'a LayoutStyle;
+    type BlockItemStyle<'a> = &'a LayoutStyle;
 
-    fn get_block_container_style(&self, node: NodeId) -> &Style {
+    fn get_block_container_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 
-    fn get_block_child_style(&self, node: NodeId) -> &Style {
+    fn get_block_child_style(&self, node: NodeId) -> &LayoutStyle {
         &self.node(node).style
     }
 }

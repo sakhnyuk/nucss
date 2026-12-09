@@ -56,16 +56,14 @@ unsafe fn visit(
     // Only what changed since the last delivery: a node no layout, owner or paint touched, with
     // nothing touched below and its parent where it was, keeps its frames.
     let hoisted_base = !bases.is_empty() && bases.contains_key(&id(n));
-    if !forced && !node.touched && !node.touched_below && !hoisted_base {
+    if !forced && !node.touched() && !node.touched_below() && !hoisted_base {
         return;
     }
-    let deliver = forced || node.touched || hoisted_base;
-    let below = node.touched_below;
-    node.touched = false;
-    node.touched_below = false;
-    node.dirty = false;
+    let deliver = forced || node.touched() || hoisted_base;
+    let below = node.touched_below();
+    node.clear_delivery_flags();
     let mut rtl_scroll_x = 0.0;
-    if node.css.anonymous && !node.parent.is_null() {
+    if node.css.anonymous() && !node.parent.is_null() {
         // A scroll view's content has no box in the layout: it spans the scroll view's
         // scrollable overflow, from its padding box's corner (CSS Overflow 3 §2.2) — along the
         // axes the user can scroll. Along an axis its `overflow` closes (`hidden`, `clip`) it is
@@ -120,7 +118,7 @@ unsafe fn visit(
     } else {
         // SAFETY: as above.
         let p = unsafe { node::at(node.parent) };
-        if p.css.anonymous {
+        if p.css.anonymous() {
             let rtl_x = if !p.parent.is_null() {
                 // SAFETY: as above.
                 let scroller = unsafe { node::at(p.parent) };
@@ -159,15 +157,15 @@ unsafe fn visit(
     // keeps every descendant's `abs` (and any hoisted out-of-flow descendant at any depth) in
     // unshifted document coordinates, and forces child redelivery whenever `rtl_scroll_x` changes.
     let child_abs = (abs.0 - rtl_scroll_x, abs.1);
-    for h in node.hoisted.iter().flat_map(|h| h.iter()) {
-        bases.insert(*h, abs);
+    for &h in node.hoisted() {
+        bases.insert(h, abs);
     }
     // Its children's frames are snapped against its position: they follow when it moves or when
     // an RTL scroll content's overflow shift changes (even if `abs` and `rtl_scroll_x` cancel out).
     let rtl_shift_f32 = rtl_scroll_x as f32;
-    let moved = child_abs != node.delivered_abs || rtl_shift_f32 != node.delivered_rtl_scroll_x;
+    let moved = child_abs != node.delivered_abs || rtl_shift_f32 != node.delivered_rtl_scroll_x();
     node.delivered_abs = child_abs;
-    node.delivered_rtl_scroll_x = rtl_shift_f32;
+    node.set_delivered_rtl_scroll_x(rtl_shift_f32);
     if !deliver {
         if moved || below {
             // SAFETY: as above.
@@ -175,6 +173,7 @@ unsafe fn visit(
         }
         return;
     }
+    let has_measure = node.has_measure();
     node.frame = snap(
         left,
         top,
@@ -182,7 +181,7 @@ unsafe fn visit(
         f64::from(layout.size.height),
         parent_abs,
         f64::from(node.scale),
-        node.measure.is_some(),
+        has_measure,
     );
     // A text styled by CSS has the size it measured, rounded up to the pixel, wherever it is.
     // By the rule above its size is the difference of its rounded edges, so a text that only
@@ -190,7 +189,7 @@ unsafe fn visit(
     // but a `UILabel` given another size lays its text out again and redraws it. Where the rule
     // of edges would have given a pixel more, its box is that pixel shorter: seen only on a
     // text with a background or a border of its own. A text no CSS styles keeps Yoga's size.
-    if node.measure.is_some() && node.follows_css() && node.scale != 0.0 {
+    if has_measure && node.follows_css() && node.scale != 0.0 {
         let scale = f64::from(node.scale);
         node.frame.width = up(f64::from(layout.size.width), scale);
         node.frame.height = up(f64::from(layout.size.height), scale);
@@ -246,7 +245,7 @@ unsafe fn visit_children(
         // SAFETY: as above.
         let c = unsafe { node::at(child) };
         // Neither has a box of the layout's: they follow their parent.
-        let follows = c.css.anonymous || (node::any_flagged() && c.css.contents());
+        let follows = c.css.anonymous() || (node::any_flagged() && c.css.contents());
         // SAFETY: as above.
         unsafe { visit(child, root, abs, bases, forced || follows) };
         i += 1;

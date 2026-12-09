@@ -6,11 +6,29 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
+use std::sync::Mutex;
 
 use nucss_engine::Node;
 use nucss_engine::css_ffi::*;
 use nucss_engine::ffi::*;
 use nucss_engine::trace::{self, Answer, Event, Phase};
+
+/// Serialize tests sharing the process-global trace log, stylesheet, and non-CSS node counter.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn destroy_tree(n: *mut Node) {
+    unsafe {
+        loop {
+            let child = NLFirstChild(n);
+            if child.is_null() {
+                break;
+            }
+            NLRemoveChild(n, child);
+            destroy_tree(child);
+        }
+        NLDestroy(n);
+    }
+}
 
 const VIEW: u16 = 1;
 const TEXT: u16 = 2;
@@ -141,14 +159,17 @@ fn tally(events: &[Event]) -> (HashMap<usize, u32>, HashMap<usize, u32>) {
 
 #[test]
 fn the_log_is_off_unless_started() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     load(CSS);
     let c = cards_with(false);
     unsafe { NLSolve(c.root, 500.0, 900.0) };
     assert!(trace::log_take().is_empty());
+    destroy_tree(c.root);
 }
 
 #[test]
 fn a_first_layout_of_a_card_with_classes() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for text in [false, true] {
         load(CSS);
         let c = cards_with(text);
@@ -156,24 +177,22 @@ fn a_first_layout_of_a_card_with_classes() {
         unsafe { NLSolve(c.root, 500.0, 900.0) };
         let events = trace::log_take();
         let (runs, measures) = tally(&events);
-        // The card: its size as a column item (flex basis), then its layout.
-        assert_eq!(runs[&(c.card as usize)], 2);
+        // The card: laid out speculatively in the column's Step E (`known.height = None`) and
+        // reused via a semantic cache hit when the column's final pass supplies its own height.
+        assert_eq!(runs[&(c.card as usize)], 1);
         // The avatar (`width: 40px; height: 40px; flex-shrink: 0`): automatic minimum main size is
         // deferred (bounded by flex basis) and never forced, so it runs only its final layout.
         assert_eq!(runs[&(c.avatar as usize)], 1);
-        // The column: its height under the card's size pass (available height open) is reused on
-        // the card's layout pass (definite available height canonicalized to MaxContent), then its
-        // layout.
-        assert_eq!(runs[&(c.col as usize)], 2);
+        // The column: laid out speculatively during the card's hypothetical cross-size pass and
+        // reused via a semantic cache hit in the card's final pass (single flex pass total).
+        assert_eq!(runs[&(c.col as usize)], 1);
         for t in c.texts {
-            // Measured at its width for its height; its layout run asks again for its content size
-            // in its box (Taffy's leaf, for the scrollable overflow): a text that tells its
-            // min-content width (our `Text`) answers it from the first measurement (the text rule),
-            // NitroUI's own label is measured again.
-            let expected = if text { 1 } else { 2 };
+            // Measured once at its width for its height; its layout run has known dimensions and no
+            // scroll container above it (`!needs_overflow`), so Taffy's leaf returns early without
+            // asking for content size a second time for either `Text` or NitroUI's own `Label`.
             assert_eq!(
                 measures[&(t as usize)],
-                expected,
+                1,
                 "measure callbacks of a text ({text})"
             );
             assert_eq!(runs[&(t as usize)], 2, "leaf runs of a text");
@@ -189,7 +208,8 @@ fn a_first_layout_of_a_card_with_classes() {
                 _ => None,
             })
             .collect();
-        assert_eq!(laid, [Phase::Flex; 2]);
+        assert_eq!(laid, [Phase::Flex; 1]);
+        destroy_tree(c.root);
     }
 }
 
@@ -255,6 +275,7 @@ fn prop_cards() -> Card {
 
 #[test]
 fn a_first_layout_of_a_card_with_the_layout_prop() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     load(CSS);
     let c = prop_cards();
     trace::log_start();
@@ -267,10 +288,11 @@ fn a_first_layout_of_a_card_with_the_layout_prop() {
     // now has a height the column's style doesn't read.
     assert_eq!(runs[&(c.col as usize)], 3);
     for t in c.texts {
-        // Its height at the bound width, its width, its height at the column's width, its
-        // content size in its layout.
-        assert_eq!(measures[&(t as usize)], 4, "measure callbacks of a text");
+        // Its height at the bound width, its width, and its height at the column's final width;
+        // its layout run has known dimensions and `!needs_overflow`, skipping the 4th measure.
+        assert_eq!(measures[&(t as usize)], 3, "measure callbacks of a text");
     }
     let card = c.card as usize;
     assert!(runs[&card] >= 2);
+    destroy_tree(c.root);
 }

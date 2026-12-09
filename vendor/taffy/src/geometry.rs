@@ -246,6 +246,22 @@ where
     pub(crate) fn cross_axis_sum(&self, direction: FlexDirection) -> U {
         if direction.is_row() { self.vertical_axis_sum() } else { self.horizontal_axis_sum() }
     }
+
+    /// The sum of the two fields of the [`Rect`] representing the main axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn main_axis_sum_const<const IS_ROW: bool>(&self) -> U {
+        if IS_ROW { self.horizontal_axis_sum() } else { self.vertical_axis_sum() }
+    }
+
+    /// The sum of the two fields of the [`Rect`] representing the cross axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn cross_axis_sum_const<const IS_ROW: bool>(&self) -> U {
+        if IS_ROW { self.vertical_axis_sum() } else { self.horizontal_axis_sum() }
+    }
 }
 
 impl<T> Rect<T>
@@ -274,6 +290,38 @@ where
     #[cfg(feature = "flexbox")]
     pub(crate) const fn cross_end(&self, direction: FlexDirection) -> T {
         if direction.is_row() { self.bottom } else { self.right }
+    }
+
+    /// The `left` or `top` value of the [`Rect`] along the main axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) const fn main_start_const<const IS_ROW: bool>(&self) -> T {
+        if IS_ROW { self.left } else { self.top }
+    }
+
+    /// The `right` or `bottom` value of the [`Rect`] along the main axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) const fn main_end_const<const IS_ROW: bool>(&self) -> T {
+        if IS_ROW { self.right } else { self.bottom }
+    }
+
+    /// The `top` or `left` value of the [`Rect`] along the cross axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) const fn cross_start_const<const IS_ROW: bool>(&self) -> T {
+        if IS_ROW { self.top } else { self.left }
+    }
+
+    /// The `bottom` or `right` value of the [`Rect`] along the cross axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) const fn cross_end_const<const IS_ROW: bool>(&self) -> T {
+        if IS_ROW { self.bottom } else { self.right }
     }
 }
 
@@ -542,6 +590,66 @@ impl<T> Size<T> {
         if direction.is_row() { self.height } else { self.width }
     }
 
+    /// Gets the extent of the main layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn main_const<const IS_ROW: bool>(self) -> T {
+        if IS_ROW { self.width } else { self.height }
+    }
+
+    /// Gets the extent of the cross layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn cross_const<const IS_ROW: bool>(self) -> T {
+        if IS_ROW { self.height } else { self.width }
+    }
+
+    /// Sets the extent of the main layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn set_main_const<const IS_ROW: bool>(&mut self, value: T) {
+        if IS_ROW {
+            self.width = value;
+        } else {
+            self.height = value;
+        }
+    }
+
+    /// Sets the extent of the cross layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn set_cross_const<const IS_ROW: bool>(&mut self, value: T) {
+        if IS_ROW {
+            self.height = value;
+        } else {
+            self.width = value;
+        }
+    }
+
+    /// Creates a new `Size` with the main axis set to `value`, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn with_main_const<const IS_ROW: bool>(mut self, value: T) -> Self {
+        if IS_ROW {
+            self.width = value;
+        } else {
+            self.height = value;
+        }
+        self
+    }
+
+    /// Creates a new `Size` with the cross axis set to `value`, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[inline(always)]
+    pub(crate) fn with_cross_const<const IS_ROW: bool>(mut self, value: T) -> Self {
+        if IS_ROW {
+            self.height = value;
+        } else {
+            self.width = value;
+        }
+        self
+    }
+
     /// Gets the extent of the specified layout axis
     /// Whether this is the width or height depends on the `GridAxis` provided
     #[cfg(feature = "grid")]
@@ -785,6 +893,22 @@ impl<T> Point<T> {
     #[cfg(feature = "flexbox")]
     pub(crate) fn cross(self, direction: FlexDirection) -> T {
         if direction.is_row() { self.y } else { self.x }
+    }
+
+    /// Gets the component in the main layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn main_const<const IS_ROW: bool>(self) -> T {
+        if IS_ROW { self.x } else { self.y }
+    }
+
+    /// Gets the component in the cross layout axis, specialized by `IS_ROW`.
+    #[cfg(feature = "flexbox")]
+    #[allow(dead_code)]
+    #[inline(always)]
+    pub(crate) fn cross_const<const IS_ROW: bool>(self) -> T {
+        if IS_ROW { self.y } else { self.x }
     }
 }
 

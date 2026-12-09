@@ -8,6 +8,7 @@ mod apply;
 mod css;
 pub mod css_ffi;
 pub mod ffi;
+mod intern;
 mod layout;
 mod motion;
 pub mod motion_ffi;
@@ -51,6 +52,29 @@ pub fn texts_with_runs() -> u32 {
 #[doc(hidden)]
 pub fn non_css_attached_nodes() -> u32 {
     node::non_css_attached_count()
+}
+
+/// Number of live class-list slots in the engine's interner (including permanent empty slot 0): for tests.
+#[doc(hidden)]
+pub fn interned_class_lists() -> usize {
+    css::interned_class_lists()
+}
+
+/// Number of nodes with pending paint entries in `Engine::paint_pending`: for tests.
+#[doc(hidden)]
+pub fn pending_paint_nodes() -> usize {
+    css::pending_paint_nodes()
+}
+
+/// Whether `node.css.rare` is `None` (zero rare-CSS heap allocation): for tests and audits.
+///
+/// # Safety
+///
+/// `n` is live, on this thread.
+#[doc(hidden)]
+pub unsafe fn css_rare_is_none(n: *mut Node) -> bool {
+    // SAFETY: the caller's contract.
+    unsafe { node::at(n) }.css.rare.is_none()
 }
 
 /// The engine's version as a NUL-terminated string with static lifetime.
