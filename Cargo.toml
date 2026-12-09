@@ -20,7 +20,7 @@ css-vars = { path = "crates/css-vars" }
 css-values = { path = "crates/css-values" }
 css-paint = { path = "crates/css-paint" }
 css-motion = { path = "crates/css-motion" }
-# Our fork of Taffy 0.16.1 with patches 0001–0012 (vendor/taffy/FORK.md).
+# Our fork of Taffy 0.16.1 (vendor/taffy/FORK.md).
 taffy = { path = "vendor/taffy", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "content_size", "calc"] }
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.229", features = ["derive"] }
