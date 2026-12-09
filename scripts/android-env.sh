@@ -6,13 +6,7 @@
 # The shared Rust toolchain in ~/.rustup is not touched: RUSTUP_HOME and CARGO_HOME point at `.tools`, which has
 # the same channel (rust-toolchain.toml) with `aarch64-linux-android`.
 
-if [ -z "${NUC_TOOLS:-}" ]; then
-  # This checkout's .tools; in a git worktree without one, the main checkout's.
-  NUC_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
-  NUC_TOOLS="$NUC_ROOT/.tools"
-  [ -e "$NUC_TOOLS" ] || NUC_TOOLS="$(dirname "$(git -C "$NUC_ROOT" rev-parse --path-format=absolute --git-common-dir)")/.tools"
-fi
-export NUC_TOOLS
+source "$(dirname "${BASH_SOURCE[0]:-$0}")/tools-dir.sh"
 # Where a tool is not in .tools (a CI runner brings its own JDK and Rust), what the environment has is used.
 [ -d "$NUC_TOOLS/jdk-17/Contents/Home" ] && export JAVA_HOME="$NUC_TOOLS/jdk-17/Contents/Home"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"

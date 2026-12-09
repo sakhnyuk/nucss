@@ -26,7 +26,7 @@ else
   BUNDLE_PREFIX="${BUNDLE_PREFIX:?set BUNDLE_PREFIX, e.g. com.example.nucss}"
 fi
 APP=bench
-export PATH="$PWD/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 
 scripts/build-engine.sh
 restore() { scripts/bench-setup.sh >/dev/null; }

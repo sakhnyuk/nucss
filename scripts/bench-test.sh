@@ -32,7 +32,7 @@ while [[ $# -gt 0 ]]; do
 done
 SUITE=bench/harness
 [[ $KIT == 1 ]] && SUITE=bench/harness/kit
-[[ -d .tools/venv/bin ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 [[ "$PLATFORM" == android ]] && source scripts/android-env.sh >/dev/null
 [[ "$(bun -e 'console.log(require("./bench/app.json").layoutEngine ?? "")' 2>/dev/null)" == @nucss/layout ]] \
   || { echo "bench-test: bench/ is not set up as the css flavor; run scripts/bench-setup.sh" >&2; exit 2; }

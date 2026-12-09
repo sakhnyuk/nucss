@@ -29,7 +29,7 @@ DIR="${2:-$OWN}"
 UPSTREAM=https://github.com/margelo/nitro-ui.git
 die() { echo "nitro-checkout: $1" >&2; exit "${2:-1}"; }
 abs() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
-[[ -d .tools/venv/bin ]] && export PATH="$ROOT/.tools/venv/bin:$PATH" # cmake and ninja for NitroUI's bun install
+source scripts/tools-dir.sh # cmake and ninja for NitroUI's bun install
 
 # The clone: its git directory and its main working tree (whose submodules lend their objects).
 if [[ -n "${NITRO_UI_CLONE:-}" ]]; then

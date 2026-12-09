@@ -34,7 +34,7 @@ wait_lock() { [[ -z "${NUC_BENCH_LOCK:-}" ]] && return 0; while [[ -f "$NUC_BENC
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT TERM
-[[ -d .tools/venv/bin ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 out_args=()
 [[ -n "$json" ]] && out_args=(--json "$json")
 

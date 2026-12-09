@@ -33,7 +33,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -d "$T/packages/nitro-ui-cli" ]] || { echo "bench-setup: no NitroUI at $T; run scripts/nitro-checkout.sh" >&2; exit 2; }
-[[ -d .tools/venv/bin ]] && export PATH="$ROOT/.tools/venv/bin:$PATH"
+source scripts/tools-dir.sh
 
 # app.json: the flavor's entries over `base`.
 bun -e '

@@ -1,3 +1,3 @@
 # The NitroUI commit nucss is built and tested against (docs/internals/NITRO-UI.md). Read by scripts/nitro-checkout.sh
 # and scripts/nitro-canary.sh: the first line that is not a comment, a full sha.
-2d2f0b0d660b5bcaec847f90eaa08d903fdc6355
+0d462c76e77fdb9225004b9da276f9e939e2ec42

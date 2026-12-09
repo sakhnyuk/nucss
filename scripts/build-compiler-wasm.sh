@@ -11,7 +11,7 @@
 #   NUC_TOOLS=<dir>   where the project's tools live (default: .tools of this checkout)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NUC_TOOLS="${NUC_TOOLS:-$PWD/.tools}"
+source scripts/tools-dir.sh
 CHANNEL=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 TARGET=wasm32-unknown-unknown
 OUT=packages/core/bundler/nuc_css.wasm

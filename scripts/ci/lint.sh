@@ -9,19 +9,19 @@ scripts/ci/clean-tree.sh
 step "the docs' links and pages"
 bun scripts/check-docs.ts
 VERSION=1.7.9
-BIN="$ROOT/.tools/actionlint/actionlint"
+BIN="$NUC_TOOLS/actionlint/actionlint"
 if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then
   os="$(uname -s | tr 'A-Z' 'a-z')"
   arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
   file="actionlint_${VERSION}_${os}_${arch}.tar.gz"
   base="https://github.com/rhysd/actionlint/releases/download/v$VERSION"
-  mkdir -p "$ROOT/.tools/actionlint"
-  curl -fsSL "$base/$file" -o "$ROOT/.tools/actionlint/$file"
+  mkdir -p "$NUC_TOOLS/actionlint"
+  curl -fsSL "$base/$file" -o "$NUC_TOOLS/actionlint/$file"
   expected="$(curl -fsSL "$base/actionlint_${VERSION}_checksums.txt" | grep " $file\$" | cut -d' ' -f1)"
-  actual="$(if command -v sha256sum >/dev/null; then sha256sum "$ROOT/.tools/actionlint/$file"; else shasum -a 256 "$ROOT/.tools/actionlint/$file"; fi | cut -d' ' -f1)"
+  actual="$(if command -v sha256sum >/dev/null; then sha256sum "$NUC_TOOLS/actionlint/$file"; else shasum -a 256 "$NUC_TOOLS/actionlint/$file"; fi | cut -d' ' -f1)"
   [[ -n "$expected" && "$expected" == "$actual" ]] || { echo "lint: checksum of $file does not match" >&2; exit 1; }
-  tar -xzf "$ROOT/.tools/actionlint/$file" -C "$ROOT/.tools/actionlint" actionlint
-  rm "$ROOT/.tools/actionlint/$file"
+  tar -xzf "$NUC_TOOLS/actionlint/$file" -C "$NUC_TOOLS/actionlint" actionlint
+  rm "$NUC_TOOLS/actionlint/$file"
 fi
 step "actionlint $("$BIN" -version | head -1)"
 # xcode-27 is a GitHub-hosted image label actionlint's list may not know yet; nucss-macos is the self-hosted Mac Mini label.
