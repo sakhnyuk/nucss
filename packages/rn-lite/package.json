@@ -1,6 +1,6 @@
 {
   "name": "@nucss/rn-lite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Real CSS and Tailwind CSS 4 for stock React Native Fabric (0.82+): cascade, inheritance, CSS variables, :has(), states, and Hot CSS reload",
   "keywords": [
     "react-native",
@@ -112,7 +112,7 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "peerDependencies": {
-    "@nucss/tailwind": "0.1.0",
+    "@nucss/tailwind": "0.2.0",
     "react": "*",
     "react-native": ">=0.82.0"
   },

@@ -43,7 +43,7 @@ bun run nitro-ui prepare
 The same with nucss from this checkout's tarballs, through a registry on localhost, and NitroUI from npm:
 
 ```sh
-scripts/release/pack.sh --publishable --out dist/npm         # nucss's three packages, every binary built from scratch
+scripts/release/pack.sh --publishable --out dist/npm         # nucss's four packages, every binary built from scratch
 scripts/showcase-setup.sh --packages dist/npm                # bun install from the tarballs
 ```
 
@@ -145,7 +145,6 @@ What the kit needs and nucss or NitroUI does not do. Each page that meets a gap 
 | A `repeating-linear-gradient` over a tall box loses its first lines and softens the rest | Day: the hour lines | The engine |
 | Android: a view moved by `transform` takes presses at its untransformed box | Boarding pass: a press on a peeking pass (the trip list switches passes) | The engine |
 | Android: an icon goes blank in a `List` cell that is reused for another row | Weather: some hours scrolled into view | The engine |
-| A value from data in a paint property (an inline custom property, as `style={{ '--p': 0.72 }}` on the web) | Training: today's arcs are written in its CSS | The engine |
 | `headerTintColor` gives the navigation bar a background at the top too; a transparent bar | Weather: the title keeps the system's color over a haze | NitroUI |
 | Android, Samsung's One UI: the navigation bar's title keeps its color when the app sets the color scheme itself | Every stack: the title takes the theme's text color through `headerTintColor` (`src/App.tsx`) | NitroUI |
 | Starting a `ScrollView` at its end, or scrolling it there | Chat: the thread is a `List` with an anchor | NitroUI |

@@ -1,7 +1,7 @@
 {
   "name": "@nucss/tailwind",
-  "version": "0.1.0",
-  "description": "Tailwind CSS 4 for NitroUI apps: Tailwind's own compiler in front of nucss's",
+  "version": "0.2.0",
+  "description": "Tailwind CSS 4 for nucss (NitroUI and React Native Fabric): Tailwind's own compiler in front of nucss's",
   "keywords": [
     "nitro-ui",
     "css",
@@ -53,7 +53,7 @@
     "@tailwindcss/oxide": "4.3.5"
   },
   "peerDependencies": {
-    "@nucss/core": "0.1.0",
+    "@nucss/core": "0.2.0",
     "tailwindcss": "4.3.5"
   },
   "peerDependenciesMeta": {

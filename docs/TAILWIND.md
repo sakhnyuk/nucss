@@ -120,7 +120,7 @@ as uncompared, because Chrome has no such color.
 | Negative conic gradients | Paint differs from Chrome |
 | `checked:`, `indeterminate:`, `invalid:` | Select nothing, with a warning. Use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
 | `disabled:`, `enabled:`, `read-only:`, `read-write:` | Follow a `View` given `disabled` and a `TextInput` ([selectors](SELECTORS.md#form-states)) |
-| `aria-*:`, `inert:` | Match the props. `aria-*` doesn't reach accessibility, and an `inert` element still takes touches |
+| `aria-*:`, `inert:` | Match the props, forward supported `aria-*` attributes and `role` to VoiceOver and TalkBack, and `inert` hides the subtree from screen readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)) |
 | `hover:` | Never applies on a touch screen, as Tailwind writes it |
 | `contrast-more:`, `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS. On Android, and for `contrast-less:`, never applies |
 | Preflight (`@import "tailwindcss"`) | Its universal rule applies to every view. Its cost on a device is not measured |

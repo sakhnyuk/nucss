@@ -17,7 +17,7 @@ the result.
 | unobserved | The fixture looks the same in Chrome with and without the class: nothing to compare |
 | warning | nucss compiled the class with a warning that it has no effect. Counted in the other columns too |
 
-- Versions: Tailwind CSS 4.3.5, Chrome/158.0.8127.108, NitroUI 2d2f0b0d660b.
+- Versions: Tailwind CSS 4.3.5, Chrome/158.0.8127.88, NitroUI 0d462c76e77f.
 - Tolerance: 0.05 px for frames and lengths, 1 / 255 for a color channel.
 - Pointer: Chrome's page has `hover: none` and `pointer: coarse`; the engine has `hover: none` and `pointer: coarse`.
 - 2127 arbitrary-value probes are left out: Chrome does not accept the value for the property.

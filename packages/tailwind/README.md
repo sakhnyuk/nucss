@@ -1,6 +1,6 @@
 # @nucss/tailwind
 
-Tailwind CSS 4 in a NitroUI app. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
+Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-lite`) apps. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
 [nucss](https://github.com/sakhnyuk/nucss) runs that CSS as written.
 
 ```tsx
@@ -40,6 +40,8 @@ Tailwind CSS 4 in a NitroUI app. Tailwind's own compiler finds the classes in yo
    ```
 
 With the dev server running, a class added in a TSX file is on screen when the file is saved, without a reload.
+
+With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` and `tailwindcss@4.3.5` beside `@nucss/rn-lite` and wrap `metro.config.js` with `withNucss` from `@nucss/rn-lite/metro` ([setup](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md)).
 
 ## What the import is
 
@@ -92,7 +94,7 @@ dev server restarts.
 | `ios:` `android:` | the platform the app runs on |
 | `hover:` | never on a touch screen: Tailwind writes it inside `@media (hover: hover)`, as on the mobile web. Use `active:` |
 | `data-*:` `aria-*:` `inert:` | the components' `data-*` / `aria-*` props and `inert` |
-| `rtl:` | never applies (`ltr:` always does): layout is left to right |
+| `rtl:` `ltr:` | HTML directionality from `dir="rtl"` / `dir="ltr"` / `dir="auto"` and `documentElement.dir` (`:dir(rtl)` / `:dir(ltr)`) |
 | `before:` `after:` `marker:` `file:` `backdrop:` `print:` `visited:` `open:` … | compile and select nothing: a native screen has nothing they could select |
 
 ## What works

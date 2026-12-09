@@ -57,6 +57,7 @@ changes nothing CSS does not declare.
 | Components and the JS runtime | `packages/core/src` |
 | Painters | `packages/core/ios`, `packages/core/android` |
 | The provider package NitroUI loads | `packages/layout` |
+| React Native Fabric engine and package (stock Yoga, C++20 Fabric commit hook, Metro/Expo/Web) | `crates/nucss-rn`, `packages/rn-lite` ([guide](../RN-LITE.md)) |
 | Test tools: a benchmark without a screen, and the paint records as JSON | `crates/nuc-bench`, `crates/nuc-paint-dump` |
 
 ## What crosses the C interface
