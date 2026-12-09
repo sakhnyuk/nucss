@@ -127,11 +127,23 @@ unsafe fn restyle(n: NLNodeRef, prop: taffy::LayoutProp) {
         unsafe { crate::css::mark(n, false) };
     }
     // The node's place-dependent style, and its children's, which depend on this one.
+    // `refresh(child)` only reads the parent's `display`, `flex_direction`, and `align_items`,
+    // and returns immediately for CSS nodes.
     // SAFETY: as above.
     unsafe {
         node::refresh(n);
-        for child in node::at(n).children.clone() {
-            node::refresh(child);
+        if matches!(
+            prop,
+            taffy::LayoutProp::Display(_)
+                | taffy::LayoutProp::FlexDirection(_)
+                | taffy::LayoutProp::AlignItems(_)
+        ) && node::at(n).non_css_below > 0
+        {
+            let len = node::at(n).children.len();
+            for i in 0..len {
+                let child = node::at(n).children[i];
+                node::refresh(child);
+            }
         }
         node::mark_dirty(n);
     }
@@ -247,14 +259,19 @@ unsafe fn destroy_now(n: NLNodeRef) {
     // SAFETY: the contract's precondition.
     unsafe {
         node::detach(n);
+        let mut detached_non_css = 0u32;
         for child in std::mem::take(&mut node::at(n).children) {
             let c = node::at(child);
             if !c.parent.is_null() {
                 c.parent = ptr::null_mut();
-                if !c.follows_css() {
-                    node::dec_non_css_attached();
+                if c.counted_non_css() {
+                    c.set_counted_non_css(false);
+                    detached_non_css += 1;
                 }
             }
+        }
+        if detached_non_css != 0 {
+            node::dec_non_css_attached_by(detached_non_css);
         }
         crate::css::forget(n);
         drop(Box::from_raw(n.cast::<node::Owned>()));
@@ -396,9 +413,7 @@ pub unsafe extern "C" fn NLNextSibling(n: NLNodeRef) -> NLNodeRef {
     }
     // SAFETY: as above.
     let siblings = &unsafe { node::at(parent) }.children;
-    siblings
-        .iter()
-        .position(|c| *c == n)
+    unsafe { node::find_child_index(siblings, n) }
         .and_then(|i| siblings.get(i + 1).copied())
         .unwrap_or(ptr::null_mut())
 }
@@ -422,13 +437,9 @@ pub unsafe extern "C" fn NLAppendChild(parent: NLNodeRef, child: NLNodeRef) {
     if p.children.last() == Some(&child) {
         return;
     }
-    // Taken from its place first, so the end is counted without it.
+    // `insert` detaches `child` from its previous parent and clamps `usize::MAX` to the end.
     // SAFETY: as above.
-    unsafe { node::detach(child) };
-    // SAFETY: as above.
-    let end = unsafe { node::at(parent) }.children.len();
-    // SAFETY: as above.
-    unsafe { node::insert(parent, child, end) };
+    unsafe { node::insert(parent, child, usize::MAX) };
 }
 
 #[unsafe(no_mangle)]
@@ -448,11 +459,7 @@ pub unsafe extern "C" fn NLInsertBefore(parent: NLNodeRef, child: NLNodeRef, bef
     // SAFETY: as above.
     unsafe { node::detach(child) };
     // SAFETY: as above.
-    let index = unsafe { node::at(parent) }
-        .children
-        .iter()
-        .position(|c| *c == before)
-        .unwrap_or(0);
+    let index = unsafe { node::find_child_index(&node::at(parent).children, before) }.unwrap_or(0);
     // SAFETY: as above.
     unsafe { node::insert(parent, child, index) };
 }
@@ -710,4 +717,11 @@ pub unsafe extern "C" fn NLSetBorder(n: NLNodeRef, e: c_int, points: f32) {
             taffy::LayoutProp::Border(layout_edge(e), taffy::LengthPercentage::length(width)),
         )
     };
+}
+
+/// Test-only hook to disable speculative indefinite-height layout and semantic cache hits
+/// on the current thread so reference solves run over an identical DOM.
+#[doc(hidden)]
+pub fn set_speculative_disabled_for_test(disabled: bool) {
+    layout::set_speculative_disabled(disabled);
 }

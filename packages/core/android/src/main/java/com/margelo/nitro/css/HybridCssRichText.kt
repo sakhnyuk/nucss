@@ -52,6 +52,9 @@ private constructor(
   init {
     nativeState.bind(this)
     AndroidHost.register(this)
+    NucNative.install()
+    NodeViews.add(this)
+    NucNative.initText(NodeViews.nodeOf(this))
   }
 
   // Content.

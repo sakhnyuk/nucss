@@ -117,6 +117,7 @@ pub extern "C" fn nuc_set_painter(
     let painter = match (paint, resized, text_changed) {
         (Some(paint), Some(resized), Some(text_changed)) => Some(css::Painter {
             paint,
+            paint_batch: None,
             resized,
             text_changed,
             by_node: None,
@@ -140,10 +141,12 @@ pub extern "C" fn nuc_set_node_painter(
     let painter = match (paint, resized, text_changed) {
         (Some(paint), Some(resized), Some(text_changed)) => Some(css::Painter {
             paint: unused_owner_paint,
+            paint_batch: None,
             resized: unused_owner_hook,
             text_changed: unused_owner_hook,
             by_node: Some(css::NodePainter {
                 paint,
+                paint_batch: None,
                 resized,
                 text_changed,
             }),
@@ -151,6 +154,28 @@ pub extern "C" fn nuc_set_node_painter(
         _ => None,
     };
     css::set_painter(painter);
+}
+
+pub use crate::css::NUCPaintItem;
+
+/// Registers an optional zero-copy batch paint hook for an owner-addressed painter
+/// (`nuc_set_painter`). Passing NULL disables batching and falls back to per-node hooks.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_set_paint_batch(
+    paint_batch: Option<unsafe extern "C" fn(*const NUCPaintItem, usize)>,
+) {
+    css::set_paint_batch(paint_batch);
+}
+
+/// Registers an optional zero-copy batch paint hook for a node-addressed painter
+/// (`nuc_set_node_painter`). Passing NULL disables batching and falls back to per-node hooks.
+#[unsafe(no_mangle)]
+pub extern "C" fn nuc_set_node_paint_batch(
+    paint_batch: Option<
+        unsafe extern "C" fn(*const NUCPaintItem, usize, *mut u32, usize) -> usize,
+    >,
+) {
+    css::set_node_paint_batch(paint_batch);
 }
 
 /// The owner hooks of a painter addressed by node: never called.

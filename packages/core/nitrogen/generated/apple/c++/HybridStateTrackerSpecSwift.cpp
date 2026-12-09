@@ -55,6 +55,13 @@ namespace margelo::nitro::css {
     }
   }
 
+  void HybridStateTrackerSpecSwift::initText(const ::NitroUIRenderer::HybridViewSpec_cxx& view) {
+    auto __result = _swiftPart.initText(view);
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+  }
+
   // Constructor
 
   ::NitroCss::HybridStateTrackerSpec_cxx HybridStateTrackerSpecSwift::constructor() {
@@ -72,6 +79,7 @@ namespace margelo::nitro::css {
       clazz.registerHybridMethod("trackFocus", &HybridStateTrackerSpecSwift::trackFocus);
       clazz.registerHybridMethod("setReadOnly", &HybridStateTrackerSpecSwift::setReadOnly);
       clazz.registerHybridMethod("trackMinContent", &HybridStateTrackerSpecSwift::trackMinContent);
+      clazz.registerHybridMethod("initText", &HybridStateTrackerSpecSwift::initText);
       clazz.registerHybridConstructor(&HybridStateTrackerSpecSwift::constructor);
     });
     return hybridClass;

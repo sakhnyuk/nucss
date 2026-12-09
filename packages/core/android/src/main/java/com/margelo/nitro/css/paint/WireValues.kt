@@ -39,21 +39,34 @@ internal sealed class ReadError : Exception(null, null, false, false) {
  * A bounds-checked little-endian cursor over borrowed bytes: those of [bytes] from its position to
  * its limit, read with absolute gets (the buffer's own position is not moved). Nothing is aligned.
  */
-internal class ByteCursor(bytes: ByteBuffer) {
-  private val base: ByteBuffer = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-  private val start: Int = base.position()
-  private val end: Int = base.limit() - start
+internal class ByteCursor(bytes: ByteBuffer, offset: Int = bytes.position(), length: Int = bytes.limit() - offset) {
+  private var base: ByteBuffer =
+    if (bytes.order() === ByteOrder.LITTLE_ENDIAN) bytes else bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+  private var start: Int = offset
+  private var end: Int = length
 
   var pos: Int = 0
     private set
 
   val remaining: Int get() = end - pos
 
+  /** Rebinds this cursor to another buffer slice without allocating when `bytes` is already little-endian. */
+  fun reset(bytes: ByteBuffer, offset: Int = bytes.position(), length: Int = bytes.limit() - offset) {
+    base = if (bytes.order() === ByteOrder.LITTLE_ENDIAN) bytes else bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+    start = offset
+    end = length
+    pos = 0
+  }
+
   private fun need(size: Int): Int {
     if (remaining < size) throw ReadError.Truncated
     val at = start + pos
     pos += size
     return at
+  }
+
+  fun skip(size: Int) {
+    need(size)
   }
 
   fun u8(): Int = base.get(need(1)).toInt() and 0xFF
@@ -180,6 +193,24 @@ internal sealed class StyleValue {
   val isColor: Boolean
     get() = when (this) {
       is Rgba, is ColorRole, is P3, is Mix, is From -> true
+      else -> false
+    }
+
+  /** Whether resolving this value depends on the active theme / appearance traits. */
+  val isTraitDependent: Boolean
+    get() = when (this) {
+      is ColorRole, is ColorSet, is Mix, is From, is TextStyle -> true
+      is Shadows -> shadows.any { it.color.isTraitDependent }
+      is Layers -> layers.any { layer -> layer.stops.any { it.color.isTraitDependent } }
+      is Filters -> filters.any {
+        when (it) {
+          is Filter.DropShadow -> it.color.isTraitDependent
+          is Filter.Material -> it.tint?.isTraitDependent == true
+          is Filter.Amount -> false
+        }
+      }
+      is Records -> records.any { it.value.isTraitDependent }
+      is Runs -> spans.any { span -> span.styles.any { it.value.isTraitDependent } }
       else -> false
     }
 }
@@ -407,8 +438,21 @@ internal fun readRecords(bytes: ByteBuffer): ReadRecords {
 
 /** The reader of one style value and the readers it uses. */
 internal object StyleValueReader {
-  fun styleValue(c: ByteCursor): StyleValue {
-    val tag = c.u8()
+  fun styleValue(c: ByteCursor): StyleValue = styleValueWithTag(c.u8(), c)
+
+  /** Advances past a style value whose tag was already read, with the same validation as [styleValueWithTag]. */
+  fun skipValue(tag: Int, c: ByteCursor) {
+    when (tag) {
+      0 -> {}
+      1, 2, 4, 9 -> c.skip(4)
+      3, 5, 6 -> c.skip(2)
+      10 -> c.skip(8)
+      13 -> c.skip(16)
+      else -> styleValueWithTag(tag, c)
+    }
+  }
+
+  fun styleValueWithTag(tag: Int, c: ByteCursor): StyleValue {
     when (tag) {
       0 -> return StyleValue.Null
       1 -> return StyleValue.Number(c.f32())

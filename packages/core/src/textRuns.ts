@@ -4,9 +4,8 @@ import { hasLive, notifyLiveTextChanged } from './accessibility'
 import { Flag, setViewFlags, withAttributes } from './attributes'
 import { CssRichText } from './CssRichText.nitro'
 import { CssTextRun } from './CssTextRun.nitro'
-import { Element, engine, followEnvironment } from './engine'
+import { engine, followEnvironment } from './engine'
 import { applyInlineVars, type CSSVars } from './inlineVars'
-import { tracker } from './tracker'
 
 /**
  * Nested texts. A `Text` inside a `Text` is a run of the outer text's paragraph: one label, one measurement, native
@@ -217,11 +216,7 @@ declare module 'nitro-ui-renderer' {
 /** The host of a text inside a text: a run. No view on screen; its text draws its characters. */
 export const TextRunHost = registerView(
   'CssTextRun',
-  () => {
-    const run = new CssTextRun()
-    engine.setElement(run.layoutNodePtr, Element.TextRun)
-    return run
-  },
+  () => new CssTextRun(),
   withAttributes(
     {
       className(view: CssTextRun, value: string | undefined) {
@@ -290,8 +285,5 @@ export const richTextSetters = {
 /** A new label that takes run children, known to the engine as a text. */
 export function newRichText(): CssRichText {
   followEnvironment()
-  const label = new CssRichText()
-  engine.setElement(label.layoutNodePtr, Element.Text)
-  tracker.trackMinContent(label)
-  return label
+  return new CssRichText()
 }

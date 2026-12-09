@@ -57,6 +57,32 @@ private typealias BoxPaths = CssPaint.BoxPaths
         let g = BoxGeometry(width: 10, height: 10, widths: [8, 8, 8, 8])
         #expect(g.inner.width == 0 && g.inner.height == 0)
     }
+
+    @Test func fittedUniformRadiusMatchesBoxGeometryFitBitForBitAcrossMaskedCorners() {
+        let sizes: [(Double, Double)] = [
+            (0, 0), (10, 0), (0, 10), (1, 1), (20, 60), (60, 20), (100, 40), (37.5, 19.25), (300, 300),
+        ]
+        let radiiValues: [Double] = [0, 4, 8, 12.5, 25, 50, 100, 9999]
+        for mask in 0..<16 {
+            for rVal in radiiValues {
+                let r = CornerRadius(rVal)
+                let corners: [CornerRadius] = [
+                    (mask & 1) != 0 ? r : .zero,
+                    (mask & 2) != 0 ? r : .zero,
+                    (mask & 4) != 0 ? r : .zero,
+                    (mask & 8) != 0 ? r : .zero,
+                ]
+                for (w, h) in sizes {
+                    let expected = CGFloat(BoxGeometry(width: w, height: h, radii: corners).radii.map(\.x).max() ?? 0)
+                    let actual = BoxGeometry.fittedUniformRadius(corners, width: w, height: h)
+                    #expect(
+                        actual.bitPattern == expected.bitPattern,
+                        "mask=\(mask) r=\(rVal) size=(\(w),\(h)): actual=\(actual) expected=\(expected)"
+                    )
+                }
+            }
+        }
+    }
 }
 
 /// The elements of a path: one letter per element (`m`, `l`, `q`, `c`, `z`).

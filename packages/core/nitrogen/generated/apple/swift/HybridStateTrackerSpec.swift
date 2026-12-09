@@ -22,6 +22,7 @@ public protocol HybridStateTrackerSpec_protocol: HybridStateTrackerSpec_base, Hy
   func trackFocus(view: (any HybridViewSpec)) throws -> Void
   func setReadOnly(view: (any HybridViewSpec), readOnly: Bool) throws -> Void
   func trackMinContent(view: (any HybridViewSpec)) throws -> Void
+  func initText(view: (any HybridViewSpec)) throws -> Void
 
   // Static Properties
 

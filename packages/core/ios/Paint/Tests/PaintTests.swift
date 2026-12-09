@@ -299,4 +299,80 @@ private func fn(_ op: P.CssTransform3Op, _ args: [Float]) -> CATransform3D {
     apply(v, [(SID.backgroundImage, .null)])
     #expect(v.layer.sublayers?.contains { $0.name == "css.box.layers" } != true)
 }
+
+@MainActor @Test func staticViewsSkipTraitObservationAndSubscribeLazilyWhenDynamic() {
+    let v = box(100, 50)
+    apply(v, [(SID.backgroundColor, gray), (SID.borderRadius.lowerBound, .number(8))])
+    #expect(P.ViewPaint.existing(v)?.observesTraits == false)
+    // Transitioning to a dynamic color role subscribes lazily.
+    apply(v, [(SID.backgroundColor, .colorRole(0))])
+    #expect(P.ViewPaint.existing(v)?.observesTraits == true)
+
+    let l = UILabel(frame: CGRect(x: 0, y: 0, width: 100, height: 30))
+    l.text = "Hello"
+    apply(l, [(SID.color, red), (SID.fontSize, .number(14))])
+    #expect(P.ViewPaint.existing(l)?.observesTraits == false)
+    apply(l, [(SID.fontSize, .textStyle(4))])
+    #expect(P.ViewPaint.existing(l)?.observesTraits == true)
+}
+
+@MainActor @Test func boundsChangedFastPathKeepsExactCornerRadius() {
+    let v = box(200, 100)
+    let r = P.StyleValue.number(12)
+    apply(v, [
+        (SID.backgroundColor, gray),
+        (SID.borderRadius.lowerBound, r),
+        (SID.borderRadius.lowerBound + 1, r),
+        (SID.borderRadius.lowerBound + 2, r),
+        (SID.borderRadius.lowerBound + 3, r),
+    ])
+    #expect(v.layer.cornerRadius == 12)
+    // Growing to 250x120 keeps fitted radius 12 (fast path).
+    v.bounds = CGRect(x: 0, y: 0, width: 250, height: 120)
+    P.resized(v)
+    #expect(v.layer.cornerRadius == 12)
+    // Shrinking to 20x10 clamps fitted radius to 5.
+    v.bounds = CGRect(x: 0, y: 0, width: 20, height: 10)
+    P.resized(v)
+    #expect(v.layer.cornerRadius == 5)
+}
+
+@MainActor @Test func labelTextDeclaredBitmaskMatchesStylesOneToOne() {
+    var union: UInt64 = 0
+    for sid in P.LabelText.styles {
+        let bit = P.LabelText.declaredBit(for: sid)
+        #expect(bit != 0 && bit.nonzeroBitCount == 1, "SID \(sid) must map to a single bit")
+        #expect((union & bit) == 0, "SID \(sid) collides with another bit")
+        union |= bit
+    }
+    #expect(union.nonzeroBitCount == P.LabelText.styles.count)
+    #expect(P.LabelText.declaredBit(for: SID.backgroundColor) == 0)
+}
+
+@MainActor @Test func labelTextFastPathPreservesParagraphStyleAndCachesStaticColorsAndFonts() {
+    let l = UILabel(frame: CGRect(x: 0, y: 0, width: 120, height: 30))
+    l.text = "Plain"
+    apply(l, [(SID.color, red), (SID.fontSize, .number(15)), (SID.fontWeight, .number(600))])
+    let attrs = l.attributedText?.attributes(at: 0, effectiveRange: nil)
+    #expect(attrs?[.paragraphStyle] is NSParagraphStyle)
+    // Static rgba color uses the cached UIColor instance.
+    let c1 = P.ColorRoles.color(.rgba(r: 10, g: 20, b: 30, a: 255))
+    let c2 = P.ColorRoles.color(.rgba(r: 10, g: 20, b: 30, a: 255))
+    #expect(c1 != nil && c1 === c2)
+    // Dynamic color resolves through traits to suppress vibrancy.
+    apply(l, [(SID.color, .colorRole(0))])
+    let dynAttrs = l.attributedText?.attributes(at: 0, effectiveRange: nil)
+    #expect(dynAttrs?[.foregroundColor] is UIColor)
+    // FontCache hit and clear.
+    var spec = P.TextSpec()
+    spec.fontSize = .number(15)
+    spec.fontWeight = .number(600)
+    let base = UIFont.systemFont(ofSize: 17)
+    let f1 = spec.font(base: base, category: .large)
+    let f2 = spec.font(base: base, category: .large)
+    #expect(f1 === f2)
+    P.FontCache.clear()
+    let f3 = spec.font(base: base, category: .large)
+    #expect(f3.pointSize == 15)
+}
 #endif

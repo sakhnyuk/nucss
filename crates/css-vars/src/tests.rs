@@ -999,3 +999,68 @@ fn raw_relative_length_is_not_confused_with_px_initial() {
     assert!(!child.ptr_eq(&parent));
     assert_eq!(get(&child, "--gap"), Some(vec![px(2.0)]));
 }
+
+#[test]
+fn small_and_large_resolve_paths_are_equivalent() {
+    let vars = compute(
+        None,
+        &[
+            decl("--a", vec![px(12.0)]),
+            decl("--bad", vec![ident("nope")]),
+            decl("--b", vec![var("--a", None)]),
+        ],
+        &[],
+        false,
+    );
+    let base_decls = vec![
+        Style::Opacity(0.5),
+        pending(StyleProp::Width, "width", vec![var("--bad", None)]),
+        pending(StyleProp::Height, "height", vec![var("--bad", None)]),
+        pending(StyleProp::Width, "width", vec![var("--b", None)]),
+        Style::Wide(StyleProp::Opacity, CssWide::Unset),
+        Style::Wide(StyleProp::Color, CssWide::Initial),
+        Style::Wide(StyleProp::BackgroundColor, CssWide::Inherit),
+    ];
+    assert!(base_decls.len() <= 16);
+    let small = resolve(&base_decls, &vars, false);
+
+    // Pad with 16 unrelated declarations so `decls.len() > 16` takes the `PropHead` path.
+    let mut padded = Vec::with_capacity(base_decls.len() + 16);
+    for i in 0..16 {
+        padded.push(Style::ZIndex(Some(i)));
+    }
+    padded.extend(base_decls.iter().cloned());
+    let large = resolve(&padded, &vars, false);
+
+    assert_eq!(&large.decls[16..], small.decls.as_ref());
+    assert_eq!(large.invalid, small.invalid);
+    assert_eq!(large.reads_vars, small.reads_vars);
+    assert_eq!(large.reads_scheme, small.reads_scheme);
+    assert_eq!(small.invalid, [StyleProp::Height]);
+}
+
+#[test]
+fn small_and_large_vars_compute_paths_are_equivalent() {
+    let mut decls_small = vec![
+        decl("--a", vec![px(4.0)]),
+        decl("--b", vec![var("--a", None)]),
+        decl("--a", vec![px(8.0)]),
+        decl("--cyc1", vec![var("--cyc2", None)]),
+        decl("--cyc2", vec![var("--cyc1", None)]),
+    ];
+    let small = compute(None, &decls_small, &[], false);
+    assert_eq!(get(&small, "--a"), Some(vec![px(8.0)]));
+    assert_eq!(get(&small, "--b"), Some(vec![px(8.0)]));
+    assert_eq!(get(&small, "--cyc1"), None);
+    assert_eq!(get(&small, "--cyc2"), None);
+
+    // Force `Large` (> 8 declarations) with extra unrelated variables and verify identical values.
+    for i in 0..6 {
+        decls_small.push(decl(&format!("--extra-{i}"), vec![px(i as f32)]));
+    }
+    let large = compute(None, &decls_small, &[], false);
+    assert_eq!(get(&large, "--a"), get(&small, "--a"));
+    assert_eq!(get(&large, "--b"), get(&small, "--b"));
+    assert_eq!(get(&large, "--cyc1"), get(&small, "--cyc1"));
+    assert_eq!(get(&large, "--cyc2"), get(&small, "--cyc2"));
+}

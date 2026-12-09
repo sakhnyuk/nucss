@@ -27,6 +27,8 @@ private constructor(
 ) : HybridCssTextRunSpec(), NativeView, ViewOperations by nativeState, TextContentHolder {
   init {
     nativeState.bind(this)
+    NucNative.install()
+    NucNative.initElement(NodeViews.nodeOf(this), 7)
   }
 
   override val runs: MutableList<WeakReference<HybridCssTextRun>> = ArrayList()

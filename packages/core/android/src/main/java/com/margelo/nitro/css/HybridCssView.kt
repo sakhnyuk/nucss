@@ -34,10 +34,13 @@ private constructor(
 
   init {
     nativeState.bind(this)
+    NucNative.install()
     // The painter finds the view by its node from the start, in whatever window it is shown.
     NodeViews.add(this)
-    (nativeState.view as CssViewGroup).resized = {
-      if (gradient != null) CssPaint.setInline(nativeState.view, listOf(SID.BACKGROUND_IMAGE to gradientValue()))
+    val node = NodeViews.nodeOf(this)
+    val states = NucNative.initElement(node, 1)
+    if ((states and (1 or 16)) != 0) {
+      StateObservers.track(nativeState.view, node)
     }
   }
 
@@ -46,6 +49,7 @@ private constructor(
     nativeState.setBackgroundColor(color)
     if (gradient != null) {
       gradient = null
+      (nativeState.view as CssViewGroup).resized = null
       CssPaint.setInline(nativeState.view, listOf(SID.BACKGROUND_IMAGE to null))
     }
   }
@@ -67,6 +71,9 @@ private constructor(
     // NitroUI's rule: the gradient replaces the background color.
     nativeState.setBackgroundColor(null)
     this.gradient = gradient
+    (nativeState.view as CssViewGroup).resized = {
+      if (this.gradient != null) CssPaint.setInline(nativeState.view, listOf(SID.BACKGROUND_IMAGE to gradientValue()))
+    }
     CssPaint.setInline(nativeState.view, listOf(SID.BACKGROUND_IMAGE to gradientValue()))
   }
 

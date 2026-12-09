@@ -63,6 +63,16 @@ class HybridStateTracker : HybridStateTrackerSpec() {
     NucNative.trackMinContent(NodeViews.nodeOf(view))
   }
 
+  override fun initText(view: HybridViewSpec) {
+    NodeViews.add(view)
+    val node = NodeViews.nodeOf(view)
+    if (NodeViews.androidView(view) is TextView) {
+      NucNative.initText(node)
+    } else {
+      NucNative.initElement(node, 2)
+    }
+  }
+
   companion object : HybridStateTrackerSpec.Companion {
     override fun constructor() = HybridStateTracker()
   }

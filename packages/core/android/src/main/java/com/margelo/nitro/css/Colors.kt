@@ -45,18 +45,23 @@ internal object Colors {
   @Volatile var appContext: Context? = null
     private set
 
+  /** Active views with an explicit CSS `color-scheme` override; zero skips the ancestor walk in [traits]. */
+  internal var colorSchemeOverrides: Int = 0
+
   fun traits(view: View): Traits {
     if (appContext == null) appContext = view.context.applicationContext
     // `color-scheme` of the view or its nearest ancestor that sets one (style 79): light or dark forced, or the
     // system's again.
-    var v: View? = view
-    while (v != null) {
-      when (CssPaint.existing(v)?.scheme) {
-        CssColorScheme.LIGHT.code -> return traits(view.context, false)
-        CssColorScheme.DARK.code -> return traits(view.context, true)
-        CssColorScheme.FOLLOW.code -> break
+    if (colorSchemeOverrides > 0) {
+      var v: View? = view
+      while (v != null) {
+        when (CssPaint.existing(v)?.scheme) {
+          CssColorScheme.LIGHT.code -> return traits(view.context, false)
+          CssColorScheme.DARK.code -> return traits(view.context, true)
+          CssColorScheme.FOLLOW.code -> break
+        }
+        v = v.parent as? View
       }
-      v = v.parent as? View
     }
     // The scheme of the view's context, not of `view.resources`: a View keeps the Resources it was created with,
     // and NitroUI moves its views to a recreated Activity (a night mode switch) behind a context wrapper whose

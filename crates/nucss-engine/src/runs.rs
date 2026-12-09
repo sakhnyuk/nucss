@@ -482,7 +482,20 @@ pub(crate) mod phase {
 }
 
 pub(crate) fn set_listener(listener: Option<PressListener>) {
-    ENGINE.with(|e| e.borrow_mut().runs.listener = listener);
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.runs.listener.is_some() || listener.is_none() {
+            // Replacing or removing a listener starts a fresh JS id space (e.g. a reloaded bundle):
+            // drop stale press registrations and queued dead-id notifications so late GC of nodes
+            // from the previous bundle cannot delete or trigger handlers in the new registry.
+            e.runs.press.clear();
+            e.runs.dead.clear();
+            for text in e.runs.by_node.values_mut() {
+                text.pressed = None;
+            }
+        }
+        e.runs.listener = listener;
+    });
 }
 
 /// Tells the listener of the pressable elements that are gone.

@@ -51,6 +51,10 @@ abstract class HybridStateTrackerSpec: HybridObject() {
   @Keep
   abstract fun trackMinContent(view: com.margelo.nitro.renderer.HybridViewSpec): Unit
 
+  @DoNotStrip
+  @Keep
+  abstract fun initText(view: com.margelo.nitro.renderer.HybridViewSpec): Unit
+
   // Default implementation of `HybridObject.toString()`
   override fun toString(): String {
     return "[HybridObject StateTracker]"

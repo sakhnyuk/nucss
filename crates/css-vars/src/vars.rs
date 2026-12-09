@@ -139,12 +139,33 @@ pub fn compute_with<D: Borrow<CustomDecl>>(
     if declared.is_empty() {
         return base;
     }
-    let mut own: BTreeMap<&str, &CustomDecl> = BTreeMap::new();
-    for d in declared {
-        let d = d.borrow();
-        own.insert(d.name.as_str(), d);
-    }
+    let small = declared.len() <= 8;
+    let own = if small {
+        let mut entries: Vec<(&str, &CustomDecl)> = Vec::with_capacity(declared.len());
+        for d in declared {
+            let d = d.borrow();
+            let name = d.name.as_str();
+            if let Some(slot) = entries.iter_mut().find(|(k, _)| *k == name) {
+                slot.1 = d;
+            } else {
+                entries.push((name, d));
+            }
+        }
+        OwnDecls::Small(entries)
+    } else {
+        let mut map: BTreeMap<&str, &CustomDecl> = BTreeMap::new();
+        for d in declared {
+            let d = d.borrow();
+            map.insert(d.name.as_str(), d);
+        }
+        OwnDecls::Large(map)
+    };
     let delta: Vec<(&str, Option<Rc<[Component]>>)> = {
+        let done = if small {
+            DoneMap::Small(Vec::with_capacity(own.len()))
+        } else {
+            DoneMap::Large(BTreeMap::new())
+        };
         let mut r = Resolver {
             own: &own,
             parent,
@@ -152,13 +173,14 @@ pub fn compute_with<D: Borrow<CustomDecl>>(
             registered,
             dark,
             len,
-            done: BTreeMap::new(),
+            done,
             stack: Vec::new(),
         };
-        for &name in own.keys() {
+        own.for_each_key(|name| {
             r.value(name);
-        }
+        });
         r.done
+            .into_vec()
             .into_iter()
             .filter(|(name, val)| match (base.0.get(*name), val) {
                 (None, None) => false,
@@ -263,9 +285,103 @@ fn initial_of(p: &PropertyRule, dark: bool) -> Option<Rc<[Component]>> {
     Subst::new(&mut none, Some(dark)).run(v).map(Rc::from)
 }
 
+/// A node's own custom property declarations: linear slice for `<= 8` entries, `BTreeMap` above.
+enum OwnDecls<'d> {
+    Small(Vec<(&'d str, &'d CustomDecl)>),
+    Large(BTreeMap<&'d str, &'d CustomDecl>),
+}
+
+impl<'d> OwnDecls<'d> {
+    fn len(&self) -> usize {
+        match self {
+            OwnDecls::Small(v) => v.len(),
+            OwnDecls::Large(m) => m.len(),
+        }
+    }
+
+    fn get_key(&self, name: &str) -> Option<&'d str> {
+        match self {
+            OwnDecls::Small(v) => v.iter().find(|(k, _)| *k == name).map(|(k, _)| *k),
+            OwnDecls::Large(m) => m.get_key_value(name).map(|(&k, _)| k),
+        }
+    }
+
+    fn get(&self, name: &str) -> &'d CustomDecl {
+        match self {
+            OwnDecls::Small(v) => v.iter().find(|(k, _)| *k == name).expect("declared").1,
+            OwnDecls::Large(m) => m[name],
+        }
+    }
+
+    fn for_each_key(&self, mut f: impl FnMut(&'d str)) {
+        match self {
+            OwnDecls::Small(v) => {
+                for &(k, _) in v {
+                    f(k);
+                }
+            }
+            OwnDecls::Large(m) => {
+                for &k in m.keys() {
+                    f(k);
+                }
+            }
+        }
+    }
+}
+
+/// Resolved custom properties for one node: linear vec for `<= 8` entries, `BTreeMap` above.
+enum DoneMap<'d> {
+    Small(Vec<(&'d str, Option<Rc<[Component]>>)>),
+    Large(BTreeMap<&'d str, Option<Rc<[Component]>>>),
+}
+
+impl<'d> DoneMap<'d> {
+    fn get(&self, name: &str) -> Option<&Option<Rc<[Component]>>> {
+        match self {
+            DoneMap::Small(v) => v.iter().find(|(k, _)| *k == name).map(|(_, val)| val),
+            DoneMap::Large(m) => m.get(name),
+        }
+    }
+
+    fn insert(&mut self, name: &'d str, val: Option<Rc<[Component]>>) {
+        match self {
+            DoneMap::Small(v) => {
+                if let Some(slot) = v.iter_mut().find(|(k, _)| *k == name) {
+                    slot.1 = val;
+                } else {
+                    v.push((name, val));
+                }
+            }
+            DoneMap::Large(m) => {
+                m.insert(name, val);
+            }
+        }
+    }
+
+    fn extend_marks(&mut self, marks: Vec<(&'d str, Option<Rc<[Component]>>)>) {
+        match self {
+            DoneMap::Small(_) => {
+                for (k, v) in marks {
+                    self.insert(k, v);
+                }
+            }
+            DoneMap::Large(m) => {
+                m.extend(marks);
+            }
+        }
+    }
+
+    fn into_vec(self) -> Vec<(&'d str, Option<Rc<[Component]>>)> {
+        match self {
+            DoneMap::Small(v) => v,
+            DoneMap::Large(m) => m.into_iter().collect(),
+        }
+    }
+}
+
 /// The resolution of one node's declarations.
 struct Resolver<'d, 'v> {
-    own: &'v BTreeMap<&'d str, &'d CustomDecl>,
+    own: &'v OwnDecls<'d>,
     /// The real parent: what `inherit` reads.
     parent: Option<&'v Vars>,
     /// The parent's values with the registered resets: what an undeclared name reads, and what a
@@ -275,7 +391,7 @@ struct Resolver<'d, 'v> {
     dark: bool,
     len: Option<&'v dyn Fn(Length) -> f32>,
     /// Names resolved so far; `None` is the guaranteed-invalid value.
-    done: BTreeMap<&'d str, Option<Rc<[Component]>>>,
+    done: DoneMap<'d>,
     /// The names being resolved, outermost first.
     stack: Vec<&'d str>,
 }
@@ -305,8 +421,8 @@ impl<'d> Resolver<'d, '_> {
 
     /// The value of a name referenced by a `var()` on this node.
     fn lookup(&mut self, name: &str) -> Option<Rc<[Component]>> {
-        match self.own.get_key_value(name) {
-            Some((&n, _)) => self.value(n),
+        match self.own.get_key(name) {
+            Some(n) => self.value(n),
             None => self.base.value(name),
         }
     }
@@ -323,16 +439,16 @@ impl<'d> Resolver<'d, '_> {
                 .iter()
                 .map(|n| (*n, self.invalid(n)))
                 .collect();
-            self.done.extend(marks);
+            self.done.extend_marks(marks);
             return self.done.get(name).cloned().flatten();
         }
         if self.stack.len() >= MAX_DEPTH {
             // A chain too long to follow: every property on it is invalid.
             let marks: Vec<_> = self.stack.iter().map(|n| (*n, self.invalid(n))).collect();
-            self.done.extend(marks);
+            self.done.extend_marks(marks);
             return self.invalid(name);
         }
-        let decl = self.own[name];
+        let decl = self.own.get(name);
         let reg = self.registration(name).cloned();
         // A CSS-wide keyword alone (CSS Cascade 5 §7.3).
         if let [Component::Ident(k)] = decl.value.as_slice()

@@ -10,13 +10,16 @@ import com.margelo.nitro.css.motion.MotionSchedule
 import com.margelo.nitro.css.motion.ViewMotion
 import com.margelo.nitro.css.motion.Wake
 import com.margelo.nitro.css.motion.readMotion
+import com.margelo.nitro.css.paint.ByteCursor
 import com.margelo.nitro.css.paint.CssDirection
 import com.margelo.nitro.css.paint.PaintReport
+import com.margelo.nitro.css.paint.ReadError
 import com.margelo.nitro.css.paint.SID
-import com.margelo.nitro.css.view.CssHitTarget
-import com.margelo.nitro.css.paint.StyleRecord
 import com.margelo.nitro.css.paint.StyleValue
-import com.margelo.nitro.css.paint.readRecords
+import com.margelo.nitro.css.paint.StyleValueReader
+import com.margelo.nitro.css.text.CssTextView
+import com.margelo.nitro.css.view.CssHitTarget
+import com.margelo.nitro.css.view.CssViewGroup
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.WeakHashMap
@@ -30,22 +33,96 @@ import java.util.WeakHashMap
  * Everything runs on the main thread.
  */
 internal object CssPaint {
-  private val paints = WeakHashMap<View, ViewPaint>()
+  /** Paints for NitroUI's own view classes (our `CssViewGroup` / `CssTextView` keep a direct field). */
+  private val otherPaints = WeakHashMap<View, ViewPaint>()
+  /** Views whose painted values or active motion depend on theme / configuration traits. */
+  private val dynamicPaints = WeakHashMap<View, ViewPaint>()
+  /** Reusable single-slot cursor on the main thread (re-entrant calls allocate their own). */
+  private var pooledCursor: ByteCursor? = null
+  private val emptyBuffer: ByteBuffer = ByteBuffer.allocate(0).order(java.nio.ByteOrder.LITTLE_ENDIAN)
 
   init {
     PaintReport.sink = ::report
   }
 
-  /** Applies a batch of records to a view. */
+  private fun paintOf(view: View): ViewPaint =
+    when (view) {
+      is CssViewGroup -> view.viewPaint ?: ViewPaint().also { view.viewPaint = it }
+      is CssTextView -> view.viewPaint ?: ViewPaint().also { view.viewPaint = it }
+      else -> otherPaints.getOrPut(view) { ViewPaint() }
+    }
+
+  private fun trackDynamic(view: View, paint: ViewPaint) {
+    if (!paint.inDynamic && paint.needsTraits) {
+      paint.inDynamic = true
+      dynamicPaints[view] = paint
+    }
+  }
+
+  /** Applies a batch of records to a view directly from the wire buffer. */
   fun apply(records: ByteBuffer, view: View) {
-    val read = readRecords(records)
-    read.error?.let { report("a batch stopped at $it after ${read.records.size} records") }
-    if (read.records.isEmpty()) return
-    val paint = paints.getOrPut(view) { ViewPaint(view) }
-    paint.apply(read.records, view)
+    if (!records.hasRemaining()) return
+    val cursor = pooledCursor?.also { pooledCursor = null } ?: ByteCursor(records)
+    cursor.reset(records)
+    try {
+      applyCursor(cursor, view)
+    } finally {
+      cursor.reset(emptyBuffer)
+      pooledCursor = cursor
+    }
+  }
+
+  /** Applies records from an already-bound [ByteCursor] to a view without borrowing global cursor state. */
+  fun applyCursor(cursor: ByteCursor, view: View) {
+    if (cursor.remaining <= 0) return
+    var paint = existing(view)
+    var appliedCount = 0
+    var state = 0
+    try {
+      while (cursor.remaining > 0) {
+        val id = cursor.u16()
+        val tag = cursor.u8()
+        if (paint != null && paint.isInline(id)) {
+          StyleValueReader.skipValue(tag, cursor)
+          appliedCount++
+          continue
+        }
+        if (tag <= 4) {
+          var floatVal = 0f
+          var intVal = 0
+          when (tag) {
+            0 -> {}
+            1 -> floatVal = cursor.f32()
+            2 -> intVal = cursor.u32().toInt()
+            3 -> intVal = cursor.u16()
+            4 -> {
+              val r = cursor.u8()
+              val g = cursor.u8()
+              val b = cursor.u8()
+              val a = cursor.u8()
+              intVal = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+          }
+          val p = paint ?: paintOf(view).also { paint = it }
+          state = state or p.applyPrimitiveRecord(id, tag, floatVal, intVal, view)
+          appliedCount++
+          continue
+        }
+        val value = StyleValueReader.styleValueWithTag(tag, cursor)
+        val p = paint ?: paintOf(view).also { paint = it }
+        state = state or p.applyRecord(id, value, view)
+        appliedCount++
+      }
+    } catch (e: ReadError) {
+      report("a batch stopped at $e after $appliedCount records")
+    }
+    val p = paint ?: return
+    if (appliedCount == 0) return
+    p.finishBatch(state, view)
     // What is in motion shows where it is, over the model the batch just set.
-    paint.showMotion(view)
-    PaintBridge.sync(view, paint)
+    p.showMotion(view)
+    trackDynamic(view, p)
+    PaintBridge.sync(view, p)
   }
 
   /**
@@ -53,8 +130,9 @@ internal object CssPaint {
    * shadows, drawn by this painter over the view's CSS ([ViewPaint.setInline]).
    */
   fun setInline(view: View, changes: List<Pair<Int, StyleValue?>>) {
-    val paint = paints.getOrPut(view) { ViewPaint(view) }
+    val paint = paintOf(view)
     paint.setInline(changes, view)
+    trackDynamic(view, paint)
     PaintBridge.sync(view, paint)
   }
 
@@ -66,15 +144,16 @@ internal object CssPaint {
     val read = readMotion(records)
     read.error?.let { report("motion: $it after ${read.records.size} records") }
     if (read.records.isEmpty()) return
-    val paint = paints.getOrPut(view) { ViewPaint(view) }
+    val paint = paintOf(view)
     paint.motionRecords(read.records, view)
+    trackDynamic(view, paint)
     PaintBridge.sync(view, paint)
   }
 
   /** The view got a new size: size-dependent paint follows. */
   fun resized(view: View) {
     if (MotionStats.on) MotionStats.resized++
-    val paint = paints[view] ?: return
+    val paint = existing(view) ?: return
     paint.resized(view)
     paint.showMotion(view)
     PaintBridge.sync(view, paint)
@@ -82,7 +161,7 @@ internal object CssPaint {
 
   /** NitroUI set a label's text again: the CSS text styles go back over it. */
   fun textChanged(view: View) {
-    val paint = paints[view] ?: return
+    val paint = existing(view) ?: return
     // A text field's hint set again: its placeholder's font goes back on.
     if (view is android.widget.EditText) paint.placeholder?.apply(view)
     val label = view as? TextView ?: return
@@ -95,18 +174,23 @@ internal object CssPaint {
   /** The configuration changed (light / dark): colors are resolved again. */
   fun traitsChanged() {
     Colors.invalidate()
-    for ((view, paint) in paints.entries.toList()) {
+    for ((view, paint) in dynamicPaints.entries.toList()) {
       paint.traitsChanged(view)
       paint.showMotion(view)
     }
   }
 
-  fun existing(view: View): ViewPaint? = paints[view]
+  fun existing(view: View): ViewPaint? =
+    when (view) {
+      is CssViewGroup -> view.viewPaint
+      is CssTextView -> view.viewPaint
+      else -> otherPaints[view]
+    }
 
   /** A view's `color-scheme` changed: the painted views of its subtree resolve their colors again. */
   fun schemeChanged(view: View) {
     fun walk(v: View) {
-      if (v !== view) paints[v]?.let {
+      if (v !== view) existing(v)?.let {
         it.traitsChanged(v)
         it.showMotion(v)
       }
@@ -128,9 +212,11 @@ internal object CssPaint {
  * shows now (docs/internals/MOTION.md, "Android"): a style in a running transition or keyframe animation is
  * drawn at the value [ViewMotion] gives for the frame's time, by the same parts that draw the model.
  */
-internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
-  /** The view, for the clock's frames; not held (the paints are kept by their views). */
-  private val owner = WeakReference(view)
+internal class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
+  /** The view, for the clock's frames; created lazily when motion starts. */
+  private var owner: WeakReference<View>? = null
+  /** Whether this paint is registered in [CssPaint.dynamicPaints]. */
+  internal var inDynamic: Boolean = false
   var box: BoxStyle? = null
     private set
   var text: LabelText? = null
@@ -146,9 +232,9 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
   /** A text field's `::placeholder` (style 194). */
   var placeholder: PlaceholderStyle? = null
     private set
-  private val transform = Transforms.ViewTransform()
+  private var transform: Transforms.ViewTransform? = null
   /** The view's place among its siblings (`-nuc-stack`). */
-  private val stack = Stacking()
+  private var stack: Stacking? = null
   /** How the view takes presses (`-nuc-hit` bits: 1 not itself, 2 nor its subtree), for `:active` (HitTarget.kt). */
   var hit = 0
     private set
@@ -157,7 +243,11 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
   private var concealment: Concealment? = null
 
   /** `transform-origin` as set, dp from the top left (empty: the centre): for nuc-bench's probe, which reads the matrix from the view. */
-  val transformOrigin: List<Float> get() = transform.origin
+  val transformOrigin: List<Float> get() = transform?.origin ?: emptyList()
+
+  /** Whether this view must be revisited on theme / configuration changes (including active motion). */
+  val needsTraits: Boolean
+    get() = motion != null || placeholder != null || filter.isTraitDependent || box?.needsTraits == true || text?.needsTraits == true
   /** The transform is the view's animation matrix (a skew or a perspective: not hit-tested by Android). */
   private var platformMatrix: Boolean = false
   /** The transform is the view's translation, rotation and scale (pivot at its top left): Android hit-tests it. */
@@ -182,128 +272,213 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
    * view's paint mask), and a batch's record for one that holds an inline value — the `null` of a CSS value going
    * away as the inline one comes — is dropped.
    */
-  private val inline = HashMap<Int, StyleValue>()
+  private var inline: HashMap<Int, StyleValue>? = null
+
+  /** Whether [id] is currently overridden by an inline value from NitroUI's `style` prop. */
+  fun isInline(id: Int): Boolean = inline?.containsKey(id) == true
 
   /** Sets (a value) or removes (`null`) inline values and draws them; a removed one draws as `null`. */
   fun setInline(changes: List<Pair<Int, StyleValue?>>, view: View) {
-    val records = ArrayList<StyleRecord>()
-    for ((id, value) in changes) {
+    var state = 0
+    var changed = false
+    for (i in 0 until changes.size) {
+      val (id, value) = changes[i]
       if (value != null) {
-        if (inline[id] == value) continue
-        inline[id] = value
-        records.add(StyleRecord(id, value))
-      } else if (inline.remove(id) != null) {
-        records.add(StyleRecord(id, StyleValue.Null))
+        val map = inline ?: HashMap<Int, StyleValue>().also { inline = it }
+        if (map[id] == value) continue
+        map[id] = value
+        state = state or applyRecord(id, value, view)
+        changed = true
+      } else if (inline?.remove(id) != null) {
+        state = state or applyRecord(id, StyleValue.Null, view)
+        changed = true
       }
     }
-    if (records.isNotEmpty()) applyRecords(records, view)
+    if (changed) finishBatch(state, view)
   }
 
-  fun apply(records: List<StyleRecord>, view: View) {
-    applyRecords(if (inline.isEmpty()) records else records.filter { it.id !in inline }, view)
-  }
-
-  private fun applyRecords(records: List<StyleRecord>, view: View) {
-    var textChanged = false
-    var transformChanged = false
-    var alphaChanged = false
-    var visibilityChanged = false
-    var schemeChanged = false
-    for (r in records) {
-      if (r.id in BoxStyle.styles) {
-        val b = box ?: BoxStyle().also { box = it }
-        b.apply(r.id, r.value, view)
-        // A label's `text-overflow` follows its `overflow`.
-        if ((r.id == SID.OVERFLOW || r.id == SID.OVERFLOW_Y) && text != null && view is TextView) textChanged = true
-        continue
+  /** Zero-allocation dispatch for primitive wire tags (0 Null, 1 Number, 2 IntValue, 3 Keyword, 4 Rgba). */
+  fun applyPrimitiveRecord(id: Int, tag: Int, floatVal: Float, intVal: Int, view: View): Int {
+    if (BoxStyle.handles(id)) {
+      val b = box ?: BoxStyle().also { box = it }
+      if (!b.applyPrimitive(id, tag, floatVal, intVal, view)) {
+        b.apply(id, materializePrimitive(tag, floatVal, intVal), view)
       }
-      if (r.id == SID.DIRECTION) {
-        if (view is TextView) {
-          val t = text ?: LabelText().also { text = it }
-          t.set(r.id, r.value)
-          textChanged = true
-        } else if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
-          val rtl = (r.value as? StyleValue.Keyword)?.code == CssDirection.RTL.code
-          scrollRtl = rtl
-          ScrollBox.syncDirection(view, rtl)
-        }
-        continue
-      }
-      if (r.id in LabelText.styles) {
-        // A text style on anything but a label has nothing to draw (the engine sends the styles a
-        // label inherits to the label itself).
-        if (view !is TextView) continue
+      return if ((id == SID.OVERFLOW || id == SID.OVERFLOW_Y) && text != null && view is TextView) FLAG_TEXT else 0
+    }
+    if (id == SID.DIRECTION) {
+      if (view is TextView) {
         val t = text ?: LabelText().also { text = it }
-        t.set(r.id, r.value)
-        textChanged = true
-        continue
+        if (!t.setPrimitive(id, tag, floatVal, intVal)) {
+          t.set(id, materializePrimitive(tag, floatVal, intVal))
+        }
+        return FLAG_TEXT
+      } else if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
+        val rtl = tag == 3 && intVal == CssDirection.RTL.code
+        scrollRtl = rtl
+        ScrollBox.syncDirection(view, rtl)
       }
-      when (r.id) {
-        SID.OPACITY -> {
-          opacity = (r.value as? StyleValue.Number)?.value?.coerceIn(0f, 1f)
-          alphaChanged = true
+      return 0
+    }
+    if (LabelText.handles(id)) {
+      if (view !is TextView) return 0
+      val t = text ?: LabelText().also { text = it }
+      if (!t.setPrimitive(id, tag, floatVal, intVal)) {
+        t.set(id, materializePrimitive(tag, floatVal, intVal))
+      }
+      return FLAG_TEXT
+    }
+    when (id) {
+      SID.OPACITY -> {
+        opacity = if (tag == 1) floatVal.coerceIn(0f, 1f) else null
+        return FLAG_ALPHA
+      }
+      SID.FILTER -> if (tag == 0) {
+        filter = StyleValue.Null
+        filterOpacity = 1f
+        return FLAG_ALPHA
+      }
+      SID.OBJECT_FIT -> {
+        objectFit = if (tag == 3) intVal else null
+        objectFitTouched = true
+        return 0
+      }
+      SID.COLOR_SCHEME -> {
+        val next = if (tag == 3) intVal else null
+        if (next != scheme) {
+          if (scheme == null && next != null) Colors.colorSchemeOverrides++
+          else if (scheme != null && next == null) Colors.colorSchemeOverrides = maxOf(0, Colors.colorSchemeOverrides - 1)
+          scheme = next
+          return FLAG_SCHEME
         }
-        SID.FILTER -> {
-          filter = r.value
-          filterOpacity = Effects.filterOpacity(r.value, view)
-          alphaChanged = true
-        }
-        SID.TRANSFORM, SID.TRANSLATE, SID.ROTATE, SID.SCALE, SID.TRANSFORM_ORIGIN, SID.PERSPECTIVE,
-        SID.PERSPECTIVE_ORIGIN -> {
-          transform.set(r.id, r.value)
-          if (r.id == SID.PERSPECTIVE && r.value != StyleValue.Null) {
-            CssPaint.report("perspective on a view's children isn't drawn on Android yet")
-          }
-          transformChanged = true
-        }
-        SID.OBJECT_FIT -> {
-          objectFit = (r.value as? StyleValue.Keyword)?.code
-          objectFitTouched = true
-        }
-        SID.COLOR_SCHEME -> {
-          val next = (r.value as? StyleValue.Keyword)?.code
-          if (next != scheme) {
-            scheme = next
-            schemeChanged = true
-          }
-        }
-        SID.MIX_BLEND_MODE ->
-          if (r.value != StyleValue.Null) CssPaint.report("mix-blend-mode isn't drawn on Android yet")
-        SID.OBJECT_POSITION ->
-          if (r.value != StyleValue.Null) CssPaint.report("object-position isn't drawn yet")
-        SID.BACKDROP_FILTER ->
-          if (r.value != StyleValue.Null) CssPaint.report("backdrop-filter isn't drawn yet")
-        SID.TRANSFORM_STYLE, SID.BACKFACE_VISIBILITY ->
-          if (r.value != StyleValue.Null) CssPaint.report("transform-style and backface-visibility aren't drawn yet")
-        SID.VISIBILITY -> {
-          // `collapse` comes as `hidden`; `visible` as `Null`.
-          hidden = r.value != StyleValue.Null
-          visibilityChanged = true
-          alphaChanged = true
-        }
-        SID.PLACEHOLDER ->
-          if (view is android.widget.EditText) (placeholder ?: PlaceholderStyle().also { placeholder = it }).set(r.value, view)
-        SID.STACK -> stack.set((r.value as? StyleValue.IntValue)?.value, view)
-        SID.HIT -> {
-          hit = (r.value as? StyleValue.IntValue)?.value ?: 0
-          applyHit(view)
-        }
-        else -> CssPaint.report("style #${r.id} isn't a painted style")
+        return 0
+      }
+      SID.VISIBILITY -> {
+        hidden = tag != 0
+        return FLAG_VISIBILITY or FLAG_ALPHA
+      }
+      SID.STACK -> {
+        (stack ?: Stacking().also { stack = it }).set(if (tag == 2) intVal else null, view)
+        return 0
+      }
+      SID.HIT -> {
+        hit = if (tag == 2) intVal else 0
+        applyHit(view)
+        return 0
       }
     }
-    if (alphaChanged) {
+    return applyRecord(id, materializePrimitive(tag, floatVal, intVal), view)
+  }
+
+  private fun materializePrimitive(tag: Int, floatVal: Float, intVal: Int): StyleValue =
+    when (tag) {
+      0 -> StyleValue.Null
+      1 -> StyleValue.Number(floatVal)
+      2 -> StyleValue.IntValue(intVal)
+      3 -> StyleValue.Keyword(intVal)
+      4 -> StyleValue.Rgba((intVal shr 16) and 0xFF, (intVal shr 8) and 0xFF, intVal and 0xFF, (intVal ushr 24) and 0xFF)
+      else -> StyleValue.Null
+    }
+
+  /** Applies one decoded style record and returns a bitmask of changed subsystems for [finishBatch]. */
+  fun applyRecord(id: Int, value: StyleValue, view: View): Int {
+    if (BoxStyle.handles(id)) {
+      val b = box ?: BoxStyle().also { box = it }
+      b.apply(id, value, view)
+      // A label's `text-overflow` follows its `overflow`.
+      return if ((id == SID.OVERFLOW || id == SID.OVERFLOW_Y) && text != null && view is TextView) FLAG_TEXT else 0
+    }
+    if (id == SID.DIRECTION) {
+      if (view is TextView) {
+        val t = text ?: LabelText().also { text = it }
+        t.set(id, value)
+        return FLAG_TEXT
+      } else if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
+        val rtl = (value as? StyleValue.Keyword)?.code == CssDirection.RTL.code
+        scrollRtl = rtl
+        ScrollBox.syncDirection(view, rtl)
+      }
+      return 0
+    }
+    if (LabelText.handles(id)) {
+      // A text style on anything but a label has nothing to draw (the engine sends the styles a
+      // label inherits to the label itself).
+      if (view !is TextView) return 0
+      val t = text ?: LabelText().also { text = it }
+      t.set(id, value)
+      return FLAG_TEXT
+    }
+    when (id) {
+      SID.OPACITY -> {
+        opacity = (value as? StyleValue.Number)?.value?.coerceIn(0f, 1f)
+        return FLAG_ALPHA
+      }
+      SID.FILTER -> {
+        filter = value
+        filterOpacity = Effects.filterOpacity(value, view)
+        return FLAG_ALPHA
+      }
+      SID.TRANSFORM, SID.TRANSLATE, SID.ROTATE, SID.SCALE, SID.TRANSFORM_ORIGIN, SID.PERSPECTIVE,
+      SID.PERSPECTIVE_ORIGIN -> {
+        (transform ?: Transforms.ViewTransform().also { transform = it }).set(id, value)
+        if (id == SID.PERSPECTIVE && value != StyleValue.Null) {
+          CssPaint.report("perspective on a view's children isn't drawn on Android yet")
+        }
+        return FLAG_TRANSFORM
+      }
+      SID.OBJECT_FIT -> {
+        objectFit = (value as? StyleValue.Keyword)?.code
+        objectFitTouched = true
+      }
+      SID.COLOR_SCHEME -> {
+        val next = (value as? StyleValue.Keyword)?.code
+        if (next != scheme) {
+          if (scheme == null && next != null) Colors.colorSchemeOverrides++
+          else if (scheme != null && next == null) Colors.colorSchemeOverrides = maxOf(0, Colors.colorSchemeOverrides - 1)
+          scheme = next
+          return FLAG_SCHEME
+        }
+      }
+      SID.MIX_BLEND_MODE ->
+        if (value != StyleValue.Null) CssPaint.report("mix-blend-mode isn't drawn on Android yet")
+      SID.OBJECT_POSITION ->
+        if (value != StyleValue.Null) CssPaint.report("object-position isn't drawn yet")
+      SID.BACKDROP_FILTER ->
+        if (value != StyleValue.Null) CssPaint.report("backdrop-filter isn't drawn yet")
+      SID.TRANSFORM_STYLE, SID.BACKFACE_VISIBILITY ->
+        if (value != StyleValue.Null) CssPaint.report("transform-style and backface-visibility aren't drawn yet")
+      SID.VISIBILITY -> {
+        // `collapse` comes as `hidden`; `visible` as `Null`.
+        hidden = value != StyleValue.Null
+        return FLAG_VISIBILITY or FLAG_ALPHA
+      }
+      SID.PLACEHOLDER ->
+        if (view is android.widget.EditText) (placeholder ?: PlaceholderStyle().also { placeholder = it }).set(value, view)
+      SID.STACK -> (stack ?: Stacking().also { stack = it }).set((value as? StyleValue.IntValue)?.value, view)
+      SID.HIT -> {
+        hit = (value as? StyleValue.IntValue)?.value ?: 0
+        applyHit(view)
+      }
+      else -> CssPaint.report("style #$id isn't a painted style")
+    }
+    return 0
+  }
+
+  /** Flushes deferred per-batch work after all records of a batch have been applied. */
+  fun finishBatch(state: Int, view: View) {
+    if ((state and FLAG_ALPHA) != 0) {
       applyAlpha(view)
       applyFilterShadow(view)
     }
     // The view and what it holds resolve their role colors in its scheme now (this batch's colors included: they
     // are applied below with the new traits).
-    if (schemeChanged) CssPaint.schemeChanged(view)
-    if (transformChanged) applyTransform(view)
+    if ((state and FLAG_SCHEME) != 0) CssPaint.schemeChanged(view)
+    if ((state and FLAG_TRANSFORM) != 0) applyTransform(view)
     box?.finish(view)
     if (shadowState != null) applyFilterShadow(view)
-    if (visibilityChanged) Accessibility.setCssHidden(view, hidden)
-    if (visibilityChanged || hidden) conceal(view)
-    if (textChanged && view is TextView) {
+    if ((state and FLAG_VISIBILITY) != 0) Accessibility.setCssHidden(view, hidden)
+    if ((state and FLAG_VISIBILITY) != 0 || hidden) conceal(view)
+    if ((state and FLAG_TEXT) != 0 && view is TextView) {
       text?.let {
         it.clipsInline = box?.clipsX ?: false
         it.apply(view)
@@ -391,7 +566,8 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
    * own properties as NitroUI's `translation`, `scale` and `rotation` left them, which CSS shares on both platforms.
    */
   private fun applyTransform(view: View) {
-    val t = if (shown.isEmpty()) transform else transform.with(shown)
+    val base = transform ?: Transforms.ViewTransform().also { transform = it }
+    val t = if (shown.isEmpty()) base else base.with(shown)
     if (t.isEmpty) {
       clearMatrix(view)
       clearProperties(view)
@@ -442,6 +618,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
 
   /** Takes the view's motion records, at the clock's time, before the paint batch they belong to. */
   fun motionRecords(records: List<MotionRecord>, view: View) {
+    if (owner?.get() !== view) owner = WeakReference(view)
     val m = motion ?: ViewMotion(this).also { motion = it }
     m.records(records, MotionClock.now())
     if (!watchesAttach) {
@@ -470,10 +647,10 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
 
   // MotionSchedule.Client: a frame of the clock.
 
-  override val alive: Boolean get() = owner.get()?.isAttachedToWindow == true
+  override val alive: Boolean get() = owner?.get()?.isAttachedToWindow == true
 
   override fun sample(now: Double): Double {
-    val view = owner.get() ?: return Wake.NEVER
+    val view = owner?.get() ?: return Wake.NEVER
     val wake = sampleInto(view, now)
     PaintBridge.sync(view, this)
     return wake
@@ -501,7 +678,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     var decorationChanged = false
     fun changed(style: Int) {
       when {
-        style in BoxStyle.styles -> boxChanged = true
+        BoxStyle.handles(style) -> boxChanged = true
         style == SID.OPACITY || style == SID.FILTER -> alphaChanged = true
         style == SID.COLOR -> colorChanged = true
         style == SID.TEXT_DECORATION_COLOR -> decorationChanged = true
@@ -539,16 +716,16 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
     when {
       style == SID.OPACITY -> opacity?.let { StyleValue.Number(it) } ?: StyleValue.Null
       style == SID.FILTER -> filter
-      style in BoxStyle.styles -> box?.model(style) ?: StyleValue.Null
-      style in LabelText.styles -> text?.model(style) ?: StyleValue.Null
-      else -> transform.value(style)
+      BoxStyle.handles(style) -> box?.model(style) ?: StyleValue.Null
+      LabelText.handles(style) -> text?.model(style) ?: StyleValue.Null
+      else -> transform?.value(style) ?: StyleValue.Null
     }
 
   override fun base(style: Int): StyleValue = resolved(style, model(style))
 
   override fun resolved(style: Int, value: StyleValue): StyleValue {
     if (value != StyleValue.Null) return value
-    val view = owner.get() ?: return value
+    val view = owner?.get() ?: return value
     return when {
       // Not set is the view's own alpha: what it had before CSS first changed it.
       style == SID.OPACITY -> StyleValue.Number(platformAlpha ?: view.alpha)
@@ -572,7 +749,7 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
   }
 
   override fun argb(value: StyleValue): Int? {
-    val view = owner.get() ?: return null
+    val view = owner?.get() ?: return null
     return Colors.color(value, Colors.traits(view))
   }
 
@@ -581,5 +758,11 @@ internal class ViewPaint(view: View) : ViewMotion.Host, MotionSchedule.Client {
   private companion object {
     /** The styles in motion of a view that has none: shared, never written. */
     val NOTHING = HashMap<Int, StyleValue>(0)
+
+    const val FLAG_TEXT = 1
+    const val FLAG_TRANSFORM = 2
+    const val FLAG_ALPHA = 4
+    const val FLAG_VISIBILITY = 8
+    const val FLAG_SCHEME = 16
   }
 }

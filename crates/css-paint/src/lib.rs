@@ -26,7 +26,10 @@ mod tests;
 use css_schema::{Style as Decl, StyleProp};
 
 pub use paint::{Geom, Paint};
-pub use style::{Inherited, NodeKind, PaintEnv, ROOT_COLOR, RUN, used_dark};
+pub use style::{
+    Inherited, NodeKind, PaintEnv, ROOT_COLOR, RUN, RadiiSpec, decl_affects_paint, radii_spec,
+    used_dark,
+};
 pub use value::{RunSpan, Runs, StyleValue};
 pub use wire::{DecodeError, decode, encode, encode_into, write_style_value};
 
@@ -76,18 +79,12 @@ pub fn radii_for_size(
     style::radii_for_size(decls, parent, env, size)
 }
 
-/// [`compute_in_box`] for a node whose declarations need only its size ([`BoxNeeds::Radii`]):
-/// `before`, its [`compute`] result, with the used radii of a box of `size` put in. The same
-/// list as `compute_in_box`, without computing everything else again (CSS Backgrounds 3 §5.5:
-/// only the radii follow the size).
-pub fn with_radii_for_size(
+/// Merges pre-computed corner `radii` into `before` (replacing any existing radius records and
+/// preserving ascending `StyleProp::code` order).
+pub fn merge_radii(
     before: &[(StyleProp, StyleValue)],
-    decls: &[Decl],
-    parent: &Inherited,
-    env: &PaintEnv,
-    size: (f32, f32),
+    mut radii: [(StyleProp, Option<StyleValue>); 4],
 ) -> Vec<(StyleProp, StyleValue)> {
-    let mut radii = radii_for_size(decls, parent, env, size);
     let mut out: Vec<(StyleProp, StyleValue)> = Vec::with_capacity(before.len() + 4);
     let mut ri = 0;
     for (p, v) in before {
@@ -108,6 +105,20 @@ pub fn with_radii_for_size(
         }
     }
     out
+}
+
+/// [`compute_in_box`] for a node whose declarations need only its size ([`BoxNeeds::Radii`]):
+/// `before`, its [`compute`] result, with the used radii of a box of `size` put in. The same
+/// list as `compute_in_box`, without computing everything else again (CSS Backgrounds 3 §5.5:
+/// only the radii follow the size).
+pub fn with_radii_for_size(
+    before: &[(StyleProp, StyleValue)],
+    decls: &[Decl],
+    parent: &Inherited,
+    env: &PaintEnv,
+    size: (f32, f32),
+) -> Vec<(StyleProp, StyleValue)> {
+    merge_radii(before, radii_for_size(decls, parent, env, size))
 }
 
 /// What a node's visual styles need of its boxes.

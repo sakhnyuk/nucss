@@ -117,7 +117,6 @@ impl StyleFlags {
     pub(super) const FLEX_CONTAINER_REQ: u32 = Self::SIMPLE_PADDING.0
         | Self::SIMPLE_BORDER.0
         | Self::SIMPLE_GAP.0
-        | Self::IS_LTR.0
         | Self::NO_ASPECT_RATIO.0
         | Self::NO_SCROLLBAR.0
         | Self::NO_CALC.0
@@ -132,8 +131,7 @@ impl StyleFlags {
         | Self::NO_ASPECT_RATIO.0
         | Self::NO_CALC.0
         | Self::NO_KEYWORDS.0
-        | Self::NO_SCROLLBAR.0
-        | Self::IS_LTR.0;
+        | Self::NO_SCROLLBAR.0;
 
     /// Returns `true` if no bits are set.
     #[inline(always)]

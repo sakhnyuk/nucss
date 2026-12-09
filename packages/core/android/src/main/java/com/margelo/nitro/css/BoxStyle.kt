@@ -75,9 +75,30 @@ internal class BoxStyle {
         for (r in listOf(SID.BORDER_WIDTH, SID.BORDER_COLOR, SID.BORDER_RADIUS, SID.BORDER_STYLE)) addAll(r)
       }
 
+    private val styleMask = BooleanArray(SID.MAX_SID + 1).apply { for (id in styles) this[id] = true }
+
+    /** O(1) unboxed membership check for box style IDs. */
+    fun handles(id: Int): Boolean = id in 0..SID.MAX_SID && styleMask[id]
+
     /** The color roles used as defaults: `label` (a border's `currentColor` stand-in) and `tint`. */
     private const val ROLE_LABEL = 0
     private const val ROLE_TINT = 6
+
+    private val SOLID_STYLES = intArrayOf(0, 0, 0, 0)
+    private val EMPTY_INTS = IntArray(0)
+    private var cachedDefaultBorderColor = Color.BLACK
+    private var cachedDefaultBorderColors = intArrayOf(Color.BLACK, Color.BLACK, Color.BLACK, Color.BLACK)
+
+    private fun defaultBorderColors(color: Int): IntArray {
+      if (color == cachedDefaultBorderColor) return cachedDefaultBorderColors
+      cachedDefaultBorderColor = color
+      val arr = intArrayOf(color, color, color, color)
+      cachedDefaultBorderColors = arr
+      return arr
+    }
+
+    private fun argbToRgba(argb: Int): StyleValue.Rgba =
+      StyleValue.Rgba((argb shr 16) and 0xFF, (argb shr 8) and 0xFF, argb and 0xFF, (argb ushr 24) and 0xFF)
 
     /** A used radius: one length, or the horizontal and vertical ones. */
     fun radius(v: StyleValue): CornerRadius =
@@ -116,14 +137,17 @@ internal class BoxStyle {
   var clipsContent: Boolean? = null
     private set
 
-  private val widths = MutableList(4) { 0.0 }
-  /** The border colors as sent (resolved when drawn). */
-  private val colorValues = MutableList<StyleValue>(4) { StyleValue.Null }
-  /** Per corner, the horizontal and vertical radius. */
-  private val radii = MutableList(4) { CornerRadius.ZERO }
+  private val widths = DoubleArray(4)
+  /** The border colors as sent (resolved when drawn); `null` until a border color is set. */
+  private var colorValues: Array<StyleValue>? = null
+  /** Per corner, the horizontal and vertical radius; `null` until a radius is set. */
+  private var radii: Array<CornerRadius>? = null
   private var radiiTouched = false
-  /** `background-color` as sent (`Null`: none). */
-  private var background: StyleValue = StyleValue.Null
+  /** Static sRGB `background-color` stored as packed ARGB (avoids `StyleValue.Rgba` allocation). */
+  private var hasBackgroundArgb = false
+  private var backgroundArgb = 0
+  /** Non-sRGB / dynamic `background-color` as sent (`Null`: none or stored in [backgroundArgb]). */
+  private var backgroundDynamic: StyleValue = StyleValue.Null
   /** `overflow-x` / `overflow-y`: `visible` 0, `hidden` 1, `clip` 2, `scroll` 3. */
   private var overflow = 0
   private var overflowY = 0
@@ -133,8 +157,8 @@ internal class BoxStyle {
   private var squircle = false
   /** `box-shadow`, the first on top. */
   private var shadows: List<Shadow> = emptyList()
-  /** `border-*-style` per side (`LineStyle` codes; `solid` for `null`). */
-  private val borderStyles = IntArray(4)
+  /** `border-*-style` per side (`LineStyle` codes; `null`: all solid). */
+  private var borderStyles: IntArray? = null
   private var outlineWidth = 0.0
   private var outlineWidthSet = false
   /** `LineStyle`; `none` until a style comes. */
@@ -166,7 +190,33 @@ internal class BoxStyle {
   /** The box's styles in motion and what each shows now; empty: the model is what is drawn. */
   private var motion: Map<Int, StyleValue> = emptyMap()
 
-  private val shownBackground: StyleValue get() = motion[SID.BACKGROUND_COLOR] ?: background
+  private fun hasNonZeroWidth(): Boolean = widths[0] > 0.0 || widths[1] > 0.0 || widths[2] > 0.0 || widths[3] > 0.0
+
+  private fun widthsList(): List<Double> =
+    if (!hasNonZeroWidth()) Geometry.ZERO_WIDTHS else listOf(widths[0], widths[1], widths[2], widths[3])
+
+  private fun colorValue(side: Int): StyleValue = colorValues?.get(side) ?: StyleValue.Null
+
+  private fun radiusAt(corner: Int): CornerRadius = radii?.get(corner) ?: CornerRadius.ZERO
+
+  private fun shownRadius(corner: Int): CornerRadius =
+    if (motion.isEmpty()) radiusAt(corner) else motion[SID.BORDER_RADIUS.first + corner]?.let(::radius) ?: radiusAt(corner)
+
+  private fun shownRadiiList(): List<CornerRadius> {
+    if (!anyRadius) return Geometry.ZERO_RADII
+    return listOf(shownRadius(0), shownRadius(1), shownRadius(2), shownRadius(3))
+  }
+
+  private val hasBackground: Boolean
+    get() = motion[SID.BACKGROUND_COLOR]?.let { it != StyleValue.Null } ?: (hasBackgroundArgb || backgroundDynamic != StyleValue.Null)
+
+  private fun shownBackgroundArgb(traits: Colors.Traits): Int? {
+    val m = motion[SID.BACKGROUND_COLOR]
+    if (m != null) return Colors.color(m, traits)
+    if (hasBackgroundArgb) return backgroundArgb
+    return Colors.color(backgroundDynamic, traits)
+  }
+
   private val shownOutlineColor: StyleValue get() = motion[SID.OUTLINE_COLOR] ?: outlineColor
   private val shownOutlineWidth: Double get() = motion[SID.OUTLINE_WIDTH]?.let(::number) ?: outlineWidth
   private val shownOutlineOffset: Double
@@ -178,22 +228,44 @@ internal class BoxStyle {
         is StyleValue.Shadows -> v.shadows
         else -> emptyList()
       }
-  private val shownRadii: List<CornerRadius>
-    get() = if (motion.isEmpty()) radii else List(4) { i -> motion[SID.BORDER_RADIUS.first + i]?.let(::radius) ?: radii[i] }
 
-  private fun shownColor(side: Int): StyleValue = motion[SID.BORDER_COLOR.first + side] ?: colorValues[side]
+  private fun shownColor(side: Int): StyleValue =
+    if (motion.isEmpty()) colorValue(side) else motion[SID.BORDER_COLOR.first + side] ?: colorValue(side)
+
+  /** Whether any active color/border/outline/shadow/layer depends on the current theme traits. */
+  val needsTraits: Boolean
+    get() {
+      if (!hasBackgroundArgb && backgroundDynamic.isTraitDependent) return true
+      val cv = colorValues
+      for (i in 0 until 4) {
+        val c = cv?.get(i) ?: StyleValue.Null
+        if (c.isTraitDependent || (widths[i] > 0.0 && c == StyleValue.Null)) return true
+      }
+      if (hasOutline && (outlineColor == StyleValue.Null || outlineColor.isTraitDependent)) return true
+      if (outlineColor.isTraitDependent) return true
+      for (i in 0 until shadows.size) if (shadows[i].color.isTraitDependent) return true
+      for (i in 0 until layers.size) {
+        val stops = layers[i].stops
+        for (j in 0 until stops.size) if (stops[j].color.isTraitDependent) return true
+      }
+      for (i in 0 until maskLayers.size) {
+        val stops = maskLayers[i].stops
+        for (j in 0 until stops.size) if (stops[j].color.isTraitDependent) return true
+      }
+      return false
+    }
 
   /** The style as it was set by a paint batch (`Null`: not set), for the motion that starts from or ends at it. */
   fun model(style: Int): StyleValue =
     when (style) {
-      SID.BACKGROUND_COLOR -> background
+      SID.BACKGROUND_COLOR -> if (hasBackgroundArgb) argbToRgba(backgroundArgb) else backgroundDynamic
       SID.OUTLINE_COLOR -> outlineColor
       SID.OUTLINE_WIDTH -> if (outlineWidthSet) StyleValue.Number(outlineWidth.toFloat()) else StyleValue.Null
       SID.OUTLINE_OFFSET -> if (outlineOffset != 0.0) StyleValue.Number(outlineOffset.toFloat()) else StyleValue.Null
       SID.BOX_SHADOW -> if (shadows.isEmpty()) StyleValue.Null else StyleValue.Shadows(shadows)
-      in SID.BORDER_COLOR -> colorValues[style - SID.BORDER_COLOR.first]
+      in SID.BORDER_COLOR -> colorValue(style - SID.BORDER_COLOR.first)
       in SID.BORDER_RADIUS -> {
-        val r = radii[style - SID.BORDER_RADIUS.first]
+        val r = radiusAt(style - SID.BORDER_RADIUS.first)
         if (r.x == r.y) StyleValue.Number(r.x.toFloat()) else StyleValue.Pair(r.x.toFloat(), r.y.toFloat())
       }
       in SID.BORDER_WIDTH -> StyleValue.Number(widths[style - SID.BORDER_WIDTH.first].toFloat())
@@ -207,7 +279,7 @@ internal class BoxStyle {
   fun show(values: Map<Int, StyleValue>, view: View) {
     var mine: HashMap<Int, StyleValue>? = null
     for ((style, value) in values) {
-      if (style !in styles) continue
+      if (!handles(style)) continue
       (mine ?: HashMap<Int, StyleValue>().also { mine = it })[style] = value
       // A radius in motion on a box whose CSS sets none: from now on the corner radius is CSS's.
       if (style in SID.BORDER_RADIUS) radiiTouched = true
@@ -225,18 +297,131 @@ internal class BoxStyle {
 
   /** No box style is set: the view shows its own. */
   private val isEmpty: Boolean
-    get() = motion.isEmpty() && background == StyleValue.Null && widths.all { it == 0.0 } && radii.all { it.isZero } &&
+    get() = motion.isEmpty() && !hasBackgroundArgb && backgroundDynamic == StyleValue.Null && !hasNonZeroWidth() && !anyRadius &&
       shadows.isEmpty() && layers.isEmpty() && !hasOutline && !clipPathSet && !maskSet && overflow == 0 && overflowY == 0
 
   /** Every rounded corner the same circular radius, all four rounded: what NitroUI's `cornerRadius` draws. */
   private val uniformCircular: Boolean
-    get() = shownRadii.let { r -> r.all { !it.isZero && it.x == it.y && it == r[0] } }
+    get() {
+      val r0 = shownRadius(0)
+      if (r0.isZero || r0.x != r0.y) return false
+      for (i in 1 until 4) {
+        val ri = shownRadius(i)
+        if (ri.isZero || ri.x != r0.x || ri.y != r0.x) return false
+      }
+      return true
+    }
 
-  private val anyRadius: Boolean get() = shownRadii.any { !it.isZero }
+  private val anyRadius: Boolean
+    get() = !shownRadius(0).isZero || !shownRadius(1).isZero || !shownRadius(2).isZero || !shownRadius(3).isZero
+
+  /**
+   * Zero-allocation fast path for primitive wire tags (0 Null, 1 Number, 3 Keyword, 4 Rgba).
+   * Returns `true` if handled; `false` asks the caller to decode the full [StyleValue] and call [apply].
+   */
+  fun applyPrimitive(style: Int, tag: Int, floatVal: Float, intVal: Int, view: View): Boolean {
+    when (style) {
+      SID.BACKGROUND_COLOR -> when (tag) {
+        0 -> {
+          hasBackgroundArgb = false
+          backgroundArgb = 0
+          backgroundDynamic = StyleValue.Null
+        }
+        4 -> {
+          hasBackgroundArgb = true
+          backgroundArgb = intVal
+          backgroundDynamic = StyleValue.Null
+        }
+        else -> return false
+      }
+      SID.OVERFLOW, SID.OVERFLOW_Y -> when (tag) {
+        0, 3 -> {
+          if (platformClips == null) platformClips = (view.tag as? ViewState)?.clipsToBounds ?: false
+          val k = if (tag == 3) intVal else 0
+          if (style == SID.OVERFLOW) overflow = k else overflowY = k
+        }
+        else -> return false
+      }
+      SID.CORNER_SHAPE -> when (tag) {
+        0 -> squircle = false
+        3 -> squircle = intVal == 1
+        else -> return false
+      }
+      SID.OUTLINE_WIDTH -> when (tag) {
+        0 -> {
+          outlineWidth = 0.0
+          outlineWidthSet = false
+        }
+        1 -> {
+          outlineWidth = maxOf(floatVal, 0f).toDouble()
+          outlineWidthSet = true
+        }
+        else -> return false
+      }
+      SID.OUTLINE_STYLE -> when (tag) {
+        0 -> outlineStyle = CssLineStyle.NONE.code
+        3 -> outlineStyle = intVal
+        else -> return false
+      }
+      SID.OUTLINE_OFFSET -> when (tag) {
+        0 -> outlineOffset = 0.0
+        1 -> outlineOffset = floatVal.toDouble()
+        else -> return false
+      }
+      SID.BACKGROUND_IMAGE -> if (tag == 0) layers = emptyList() else return false
+      SID.BOX_SHADOW -> if (tag == 0) shadows = emptyList() else return false
+      SID.OUTLINE_COLOR -> if (tag == 0) outlineColor = StyleValue.Null else return false
+      SID.CLIP_PATH -> if (tag == 0) clipPathSet = false else return false
+      SID.MASK_IMAGE -> if (tag == 0) maskLayers = emptyList() else return false
+      else -> when (style) {
+        in SID.BORDER_WIDTH -> when (tag) {
+          0 -> widths[style - SID.BORDER_WIDTH.first] = 0.0
+          1 -> widths[style - SID.BORDER_WIDTH.first] = maxOf(floatVal, 0f).toDouble()
+          else -> return false
+        }
+        in SID.BORDER_RADIUS -> when (tag) {
+          0 -> {
+            radii?.set(style - SID.BORDER_RADIUS.first, CornerRadius.ZERO)
+            radiiTouched = true
+          }
+          1 -> {
+            val rv = maxOf(floatVal, 0f).toDouble()
+            val r = if (rv == 0.0) CornerRadius.ZERO else CornerRadius(rv)
+            val arr = radii ?: if (r.isZero) null else Array(4) { CornerRadius.ZERO }.also { radii = it }
+            if (arr != null) arr[style - SID.BORDER_RADIUS.first] = r
+            radiiTouched = true
+          }
+          else -> return false
+        }
+        in SID.BORDER_STYLE -> when (tag) {
+          0, 3 -> {
+            val code = if (tag == 3) intVal else CssLineStyle.SOLID.code
+            val arr = borderStyles ?: if (code == CssLineStyle.SOLID.code) null else IntArray(4).also { borderStyles = it }
+            if (arr != null) arr[style - SID.BORDER_STYLE.first] = code
+          }
+          else -> return false
+        }
+        in SID.BORDER_COLOR -> if (tag == 0) colorValues?.set(style - SID.BORDER_COLOR.first, StyleValue.Null) else return false
+        else -> return false
+      }
+    }
+    dirty = true
+    return true
+  }
 
   fun apply(style: Int, value: StyleValue, view: View) {
     when (style) {
-      SID.BACKGROUND_COLOR -> background = value
+      SID.BACKGROUND_COLOR -> {
+        if (value is StyleValue.Rgba) {
+          hasBackgroundArgb = true
+          backgroundArgb = Color.argb(value.a, value.r, value.g, value.b)
+          backgroundDynamic = StyleValue.Null
+        } else {
+          hasBackgroundArgb = false
+          backgroundArgb = 0
+          backgroundDynamic = value
+        }
+      }
       SID.BACKGROUND_IMAGE -> layers = (value as? StyleValue.Layers)?.layers ?: emptyList()
       SID.OUTLINE_WIDTH -> {
         outlineWidth = number(value)
@@ -259,12 +444,20 @@ internal class BoxStyle {
       SID.CORNER_SHAPE -> squircle = (value as? StyleValue.Keyword)?.code == 1
       else ->
         when (style) {
-          in SID.BORDER_STYLE ->
-            borderStyles[style - SID.BORDER_STYLE.first] = (value as? StyleValue.Keyword)?.code ?: CssLineStyle.SOLID.code
+          in SID.BORDER_STYLE -> {
+            val code = (value as? StyleValue.Keyword)?.code ?: CssLineStyle.SOLID.code
+            val arr = borderStyles ?: if (code == CssLineStyle.SOLID.code) null else IntArray(4).also { borderStyles = it }
+            if (arr != null) arr[style - SID.BORDER_STYLE.first] = code
+          }
           in SID.BORDER_WIDTH -> widths[style - SID.BORDER_WIDTH.first] = number(value)
-          in SID.BORDER_COLOR -> colorValues[style - SID.BORDER_COLOR.first] = value
+          in SID.BORDER_COLOR -> {
+            val arr = colorValues ?: if (value == StyleValue.Null) null else Array<StyleValue>(4) { StyleValue.Null }.also { colorValues = it }
+            if (arr != null) arr[style - SID.BORDER_COLOR.first] = value
+          }
           in SID.BORDER_RADIUS -> {
-            radii[style - SID.BORDER_RADIUS.first] = radius(value)
+            val r = radius(value)
+            val arr = radii ?: if (r.isZero) null else Array(4) { CornerRadius.ZERO }.also { radii = it }
+            if (arr != null) arr[style - SID.BORDER_RADIUS.first] = r
             radiiTouched = true
           }
           else -> return
@@ -303,14 +496,14 @@ internal class BoxStyle {
    */
   private fun updateChildClip(view: View) {
     val group = view as? CssViewGroup
-    val clips = clipsContent == true && (widths.any { it > 0 } || anyRadius)
+    val clips = clipsContent == true && (hasNonZeroWidth() || anyRadius)
     if (group == null || !clips || view.width <= 0 || view.height <= 0) {
       clipping?.childClip = null
       clipping = null
       return
     }
     val d = view.resources.displayMetrics.density
-    val g = Geometry(view.width / d.toDouble(), view.height / d.toDouble(), widths.toList(), shownRadii.toList())
+    val g = Geometry(view.width / d.toDouble(), view.height / d.toDouble(), widthsList(), shownRadiiList())
     group.childClip = AndroidPathSink.path(BoxPaths.innerShape(g, squircle), d)
     clipping = group
   }
@@ -339,20 +532,22 @@ internal class BoxStyle {
     val traits = Colors.traits(view)
     val density = view.resources.displayMetrics.density
     val clipPlatform = anyRadius && (!uniformCircular || squircle)
-    val drawsBox = shownBackground != StyleValue.Null || widths.any { it > 0 } || shownShadows.isNotEmpty() || layers.isNotEmpty() || clipPlatform
+    val drawsBox = hasBackground || hasNonZeroWidth() || shownShadows.isNotEmpty() || layers.isNotEmpty() || clipPlatform
     if (drawsBox) installBox(view).spec = boxSpec(traits, density, clipPlatform) else removeBox(view)
     if (hasOutline) installOutline(view).spec = outlineSpec(traits, density) else removeOutline(view)
     if (maskSet) installMask(view).spec = maskSpec(traits, density) else removeMask(view)
     updateChildClip(view)
-    ScrollBox.sync(view, widths)
+    if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
+      ScrollBox.sync(view, widthsList())
+    }
     reportLimits(view)
   }
 
   private fun maskSpec(traits: Colors.Traits, density: Float): MaskSpec =
     MaskSpec(
       density = density,
-      widths = widths.toList(),
-      radii = shownRadii.toList(),
+      widths = widthsList(),
+      radii = shownRadiiList(),
       continuous = squircle,
       layers = maskLayers,
       layerStops = maskLayers.map { layer -> layer.stops.map { GradientRamp.Stop(it.position.toDouble(), stopColor(it.color, traits)) } },
@@ -390,10 +585,18 @@ internal class BoxStyle {
     if (!uniformCircular) return 0f
     // Radii that don't fit the box scale down as CSS says (the engine sends used radii; this keeps a
     // stale one from drawing a pill of the wrong size).
-    val d = view.resources.displayMetrics.density
-    val r = shownRadii
-    if (view.width <= 0 || view.height <= 0) return r[0].x.toFloat()
-    return Geometry.fit(r, view.width / d.toDouble(), view.height / d.toDouble())[0].x.toFloat()
+    val r0 = shownRadius(0).x
+    if (view.width <= 0 || view.height <= 0) return r0.toFloat()
+    val d = view.resources.displayMetrics.density.toDouble()
+    val sum = r0 + r0
+    var f = 1.0
+    if (sum > 0.0) {
+      val fw = (view.width / d) / sum
+      if (fw < f) f = fw
+      val fh = (view.height / d) / sum
+      if (fh < f) f = fh
+    }
+    return if (f < 1.0) (r0 * f).toFloat() else r0.toFloat()
   }
 
   private fun clipsFor(): Boolean? {
@@ -417,20 +620,33 @@ internal class BoxStyle {
   private fun boxSpec(traits: Colors.Traits, density: Float, clipPlatform: Boolean): BoxSpec {
     val label = Colors.role(ROLE_LABEL, traits) ?: Color.BLACK
     val shadows = shownShadows
+    val stylesArr = borderStyles?.copyOf() ?: SOLID_STYLES
+    val colorsArr =
+      if (colorValues == null && motion.isEmpty()) defaultBorderColors(label)
+      else IntArray(4) { Colors.color(shownColor(it), traits) ?: label }
+    val shadowColorsArr =
+      if (shadows.isEmpty()) EMPTY_INTS
+      else IntArray(shadows.size) { Colors.color(shadows[it].color, traits) ?: Color.BLACK }
+    val layerStops =
+      if (layers.isEmpty()) emptyList()
+      else layers.map { layer -> layer.stops.map { GradientRamp.Stop(it.position.toDouble(), stopColor(it.color, traits)) } }
+    val imageGens =
+      if (layers.isEmpty()) emptyList()
+      else layers.mapNotNull { (it.image as? LayerImage.Image)?.let { img -> CssImages.loadedGeneration(img.index.toInt()) } }
     return BoxSpec(
       density = density,
-      widths = widths.toList(),
-      radii = shownRadii.toList(),
+      widths = widthsList(),
+      radii = shownRadiiList(),
       continuous = squircle,
       clipPlatform = clipPlatform,
-      background = Colors.color(shownBackground, traits),
-      borderStyles = borderStyles.copyOf(),
-      borderColors = IntArray(4) { Colors.color(shownColor(it), traits) ?: label },
+      background = shownBackgroundArgb(traits),
+      borderStyles = stylesArr,
+      borderColors = colorsArr,
       shadows = shadows,
-      shadowColors = IntArray(shadows.size) { Colors.color(shadows[it].color, traits) ?: Color.BLACK },
+      shadowColors = shadowColorsArr,
       layers = layers,
-      layerStops = layers.map { layer -> layer.stops.map { GradientRamp.Stop(it.position.toDouble(), stopColor(it.color, traits)) } },
-      imageGenerations = layers.mapNotNull { (it.image as? LayerImage.Image)?.let { img -> CssImages.loadedGeneration(img.index.toInt()) } },
+      layerStops = layerStops,
+      imageGenerations = imageGens,
     )
   }
 
@@ -450,7 +666,7 @@ internal class BoxStyle {
     val fallback = Colors.role(if (outlineStyle == CssLineStyle.AUTO.code) ROLE_TINT else ROLE_LABEL, traits) ?: Color.BLACK
     return OutlineSpec(
       density = density,
-      radii = shownRadii.toList(),
+      radii = shownRadiiList(),
       continuous = squircle,
       width = shownOutlineWidth,
       offset = shownOutlineOffset,
@@ -523,7 +739,9 @@ internal class BoxStyle {
 
   /** Every box style is `null` again: the drawables go and the view's own come back. */
   private fun restorePlatform(view: View) {
-    ScrollBox.sync(view, List(4) { 0.0 })
+    if (view is android.widget.ScrollView || view is android.widget.HorizontalScrollView) {
+      ScrollBox.sync(view, Geometry.ZERO_WIDTHS)
+    }
     removeBox(view)
     removeOutline(view)
     removeMask(view)

@@ -13,9 +13,16 @@ private func nuc_set_painter(
   _ resized: @convention(c) (UnsafeMutableRawPointer?) -> Void,
   _ textChanged: @convention(c) (UnsafeMutableRawPointer?) -> Void)
 
+/// Batched delivery of `NUCPaintItem` (`{ void* target; const uint8_t* records; size_t length; }`)
+/// from `nucss_engine.h`, passed as `UnsafeRawPointer?` because Swift structs are not `@convention(c)`.
+@_silgen_name("nuc_set_paint_batch")
+private func nuc_set_paint_batch(
+  _ paintBatch: @convention(c) (UnsafeRawPointer?, Int) -> Void)
+
 /// The painter's work as signpost intervals (Instruments' os_signpost instrument; nuc-bench, docs/internals/BENCH.md):
-/// `paint` and `resized` per view. A dynamic-tracing category is off until a tool records it, and each interval
-/// first checks that: ~11 ns a call when off (on a Mac), where an always-on category costs ~490 ns.
+/// one `paint` interval per delivered batch (or per view on the non-batched fallback path). A dynamic-tracing
+/// category is off until a tool records it, and each interval first checks that: ~11 ns a call when off (on a Mac),
+/// where an always-on category costs ~490 ns.
 private let signposter = OSSignposter(subsystem: "nucss", category: .dynamicTracing)
 
 enum PaintBridge {
@@ -30,19 +37,25 @@ enum PaintBridge {
         guard let host = PaintBridge.host(of: owner), let bytes else { return }
         let interval = signposter.isEnabled ? signposter.beginInterval("paint") : nil
         defer { if let interval { signposter.endInterval("paint", interval) } }
-        CssPaint.apply(records: UnsafeRawBufferPointer(start: bytes, count: length), to: host.view)
-        PaintBridge.syncCorners(host)
-        PaintBridge.syncTextAlign(host)
-        PaintBridge.syncObjectFit(host)
-        PaintBridge.syncRunTouches(host)
+        MainActor.assumeIsolated {
+          guard let paint = CssPaint.applyAndReturn(records: UnsafeRawBufferPointer(start: bytes, count: length), to: host.view) else {
+            return
+          }
+          PaintBridge.syncCorners(host, paint: paint)
+          PaintBridge.syncTextAlign(host, paint: paint)
+          PaintBridge.syncObjectFit(host, paint: paint)
+          PaintBridge.syncRunTouches(host, paint: paint)
+        }
       },
       { owner in
         guard let host = PaintBridge.host(of: owner) else { return }
         let interval = signposter.isEnabled ? signposter.beginInterval("resized") : nil
         defer { if let interval { signposter.endInterval("resized", interval) } }
-        CssPaint.resized(host.view)
-        PaintBridge.syncCorners(host)
-        PaintBridge.syncObjectFit(host)
+        MainActor.assumeIsolated {
+          guard let paint = CssPaint.resizedAndReturn(host.view) else { return }
+          PaintBridge.syncCorners(host, paint: paint)
+          PaintBridge.syncObjectFit(host, paint: paint)
+        }
       },
       { owner in
         // NitroUI's label built its text from its props again: the CSS text styles go back over it; a text field
@@ -54,15 +67,46 @@ enum PaintBridge {
           CssPaint.reapplyPlaceholder(host.view)
         }
       })
+    nuc_set_paint_batch { raw, count in
+      guard let raw, count > 0 else { return }
+      let interval = signposter.isEnabled ? signposter.beginInterval("paint") : nil
+      defer { if let interval { signposter.endInterval("paint", interval) } }
+      let word = MemoryLayout<Int>.size
+      let itemStride = 3 * word
+      MainActor.assumeIsolated {
+        for i in 0..<count {
+          let base = raw.advanced(by: i * itemStride)
+          let target = base.load(as: UnsafeMutableRawPointer?.self)
+          let records = base.load(fromByteOffset: word, as: UnsafePointer<UInt8>?.self)
+          let length = base.load(fromByteOffset: 2 * word, as: Int.self)
+          guard let host = PaintBridge.host(of: target) else { continue }
+          if length == 0 {
+            guard let paint = CssPaint.resizedAndReturn(host.view) else { continue }
+            PaintBridge.syncCorners(host, paint: paint)
+            PaintBridge.syncObjectFit(host, paint: paint)
+          } else if let bytes = records {
+            guard let paint = CssPaint.applyAndReturn(
+              records: UnsafeRawBufferPointer(start: bytes, count: length),
+              to: host.view
+            ) else { continue }
+            PaintBridge.syncCorners(host, paint: paint)
+            PaintBridge.syncTextAlign(host, paint: paint)
+            PaintBridge.syncObjectFit(host, paint: paint)
+            PaintBridge.syncRunTouches(host, paint: paint)
+          }
+        }
+      }
+    }
   }
 
   /// NitroUI's container sets its layer's corner radius again on every layout, from its
   /// `cornerRadius` prop: the radius the paint chose goes to that prop too, as the `style` prop's
   /// `cornerRadius` would (CSS sets it only where the `style` prop doesn't).
-  private static func syncCorners(_ host: any NitroUIRenderer.View) {
+  @MainActor
+  private static func syncCorners(_ host: any NitroUIRenderer.View, paint: CssPaint.ViewPaint) {
     // Our own view's corners are the painter's alone (its inline radius is the painter's too).
     if host.view is CssUIView { return }
-    guard let radius = CssPaint.layerCornerRadius(host.view),
+    guard let radius = paint.box?.layerCornerRadius,
           let spec = host as? any HybridViewSpec,
           spec.cornerRadius != Double(radius) else { return }
     spec.cornerRadius = Double(radius)
@@ -73,10 +117,12 @@ enum PaintBridge {
   /// itself would (CSS sets it only where the inline prop doesn't). Physical `left`/`right` and
   /// CSS-directional `start`/`end` are mapped onto NitroUI's `TextAlignment` relative to the label's
   /// UIKit layout direction.
-  private static func syncTextAlign(_ host: any NitroUIRenderer.View) {
-    guard let label = host.view as? UILabel, let state = CssPaint.textAlignState(label) else { return }
-    let cssRtl = state.direction == .rtl
-    let viewRtl = state.direction != nil ? cssRtl : (label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
+  @MainActor
+  private static func syncTextAlign(_ host: any NitroUIRenderer.View, paint: CssPaint.ViewPaint) {
+    guard let label = host.view as? UILabel, let text = paint.text, text.alignTouched || text.directionTouched else { return }
+    let alignCode: UInt16? = if case .keyword(let k)? = text.align { k } else { nil }
+    let cssRtl = text.direction == .rtl
+    let viewRtl = text.direction != nil ? cssRtl : (label.effectiveUserInterfaceLayoutDirection == .rightToLeft)
 
     func mapRich(_ kw: CssPaint.CssTextAlign) -> CssTextAlignment {
       switch kw {
@@ -103,24 +149,24 @@ enum PaintBridge {
     // A text with runs is a label of our own class, with the same prop and the same rule.
     if let rich = host as? HybridCssRichText {
       let want: CssTextAlignment?
-      if let k = state.align, let kw = CssPaint.CssTextAlign(rawValue: k) {
-        CssPaint.setSyncedAlignForDirection(label, false)
+      if let k = alignCode, let kw = CssPaint.CssTextAlign(rawValue: k) {
+        text.syncedAlignForDirection = false
         want = mapRich(kw)
-      } else if state.alignTouched {
+      } else if text.alignTouched {
         if cssRtl {
-          CssPaint.setSyncedAlignForDirection(label, true)
+          text.syncedAlignForDirection = true
           want = mapRich(.start)
         } else {
-          CssPaint.setSyncedAlignForDirection(label, false)
+          text.syncedAlignForDirection = false
           want = nil
         }
       } else {
-        guard rich.textAlign == nil || state.syncedForDirection else { return }
+        guard rich.textAlign == nil || text.syncedAlignForDirection else { return }
         if cssRtl {
-          CssPaint.setSyncedAlignForDirection(label, true)
+          text.syncedAlignForDirection = true
           want = mapRich(.start)
         } else {
-          CssPaint.setSyncedAlignForDirection(label, false)
+          text.syncedAlignForDirection = false
           want = nil
         }
       }
@@ -133,24 +179,24 @@ enum PaintBridge {
     }
     guard let spec = host as? any HybridLabelSpec else { return }
     let want: TextAlignment?
-    if let k = state.align, let kw = CssPaint.CssTextAlign(rawValue: k) {
-      CssPaint.setSyncedAlignForDirection(label, false)
+    if let k = alignCode, let kw = CssPaint.CssTextAlign(rawValue: k) {
+      text.syncedAlignForDirection = false
       want = mapLabel(kw)
-    } else if state.alignTouched {
+    } else if text.alignTouched {
       if cssRtl {
-        CssPaint.setSyncedAlignForDirection(label, true)
+        text.syncedAlignForDirection = true
         want = mapLabel(.start)
       } else {
-        CssPaint.setSyncedAlignForDirection(label, false)
+        text.syncedAlignForDirection = false
         want = nil
       }
     } else {
-      guard spec.textAlign == nil || state.syncedForDirection else { return }
+      guard spec.textAlign == nil || text.syncedAlignForDirection else { return }
       if cssRtl {
-        CssPaint.setSyncedAlignForDirection(label, true)
+        text.syncedAlignForDirection = true
         want = mapLabel(.start)
       } else {
-        CssPaint.setSyncedAlignForDirection(label, false)
+        text.syncedAlignForDirection = false
         want = nil
       }
     }
@@ -164,12 +210,13 @@ enum PaintBridge {
   }
 
   /// A text that can be pressed, or whose runs can be or read `:active`, takes touches (`TextHit`); another doesn't.
-  private static func syncRunTouches(_ host: any NitroUIRenderer.View) {
+  @MainActor
+  private static func syncRunTouches(_ host: any NitroUIRenderer.View, paint: CssPaint.ViewPaint) {
     guard let label = host.view as? UILabel else { return }
-    let takes = CssPaint.textTakesTouches(label)
+    let takes = paint.text?.runs?.takesTouches ?? false
     guard takes || label.gestureRecognizers?.contains(where: { $0 is RunTouchObserver }) == true else { return }
     let node = OpaquePointer(bitPattern: UInt(host.layoutNodePtr.bitPattern))
-    MainActor.assumeIsolated { TextHit.sync(label, node: node, takesTouches: takes) }
+    TextHit.sync(label, node: node, takesTouches: takes)
   }
 
   /// `object-fit` through NitroUI's image view's `resizeMode` prop, as the prop itself would (CSS
@@ -177,10 +224,11 @@ enum PaintBridge {
   /// SHORTCUT: `scale-down` is `contain`, right for a picture larger than its box; one smaller is
   /// scaled up instead of shown at its size. Deciding needs the picture's natural size, which
   /// NitroUI's loader doesn't give (it decodes the picture to the view's size and mode).
-  private static func syncObjectFit(_ host: any NitroUIRenderer.View) {
-    guard let imageView = host.view as? UIImageView, let keyword = CssPaint.objectFit(imageView),
+  @MainActor
+  private static func syncObjectFit(_ host: any NitroUIRenderer.View, paint: CssPaint.ViewPaint) {
+    guard paint.objectFitTouched, host.view is UIImageView,
           let spec = host as? any HybridImageViewSpec else { return }
-    let want: ResizeMode? = switch keyword.flatMap({ CssPaint.CssObjectFit(rawValue: $0) }) {
+    let want: ResizeMode? = switch paint.objectFit.flatMap({ CssPaint.CssObjectFit(rawValue: $0) }) {
     case .fill?: .stretch
     case .contain?: .contain
     case .cover?: .cover

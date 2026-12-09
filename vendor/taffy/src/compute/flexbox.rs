@@ -309,72 +309,71 @@ impl<'a> core::ops::DerefMut for FlexLines<'a> {
     }
 }
 
-/// Maximum number of `Vec<FlexItem>` scratch buffers kept per thread (caps recursion depth pooling).
-#[cfg(feature = "std")]
+/// Maximum number of `Vec<FlexItem>` scratch buffers kept per pass (caps recursion depth pooling).
 const MAX_POOLED_FLEX_BUFFERS: usize = 24;
 /// Maximum capacity of a pooled `Vec<FlexItem>` buffer (prevents huge containers from being retained).
-#[cfg(feature = "std")]
 const MAX_POOLED_FLEX_CAPACITY: usize = 64;
 
-#[cfg(feature = "std")]
-std::thread_local! {
-    static FLEX_ITEMS_POOL: core::cell::RefCell<Vec<Vec<FlexItem>>> =
-        const { core::cell::RefCell::new(Vec::new()) };
+/// Pass-scoped scratch buffers reused across all flexbox containers in a layout pass.
+///
+/// Trees that own a `FlexScratch` and expose it via [`LayoutFlexboxContainer::flex_scratch_mut`]
+/// enable the zero-stack-buffer `flexbox_fast` paths and avoid per-container TLS pool lookups
+/// in full flexbox layout.
+#[derive(Default)]
+pub struct FlexScratch {
+    pub(crate) row_items: Vec<super::flexbox_fast::FastRowItem>,
+    pub(crate) col_items: Vec<super::flexbox_fast::FastColItem>,
+    pub(crate) col_flex: Vec<super::flexbox_fast::FastColFlex>,
+    pub(crate) child_ids: Vec<NodeId>,
+    full_pool: Vec<Vec<FlexItem>>,
 }
 
-/// RAII-guarded `Vec<FlexItem>` borrowed from the thread-local scratch pool and always cleared
-/// and returned on drop (including early returns).
-struct FlexItemsScratch(Vec<FlexItem>);
-
-impl FlexItemsScratch {
-    #[inline]
-    fn take() -> Self {
-        #[cfg(feature = "std")]
-        {
-            let buf = FLEX_ITEMS_POOL
-                .try_with(|pool| pool.try_borrow_mut().ok().and_then(|mut p| p.pop()))
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            Self(buf)
+impl FlexScratch {
+    /// Create an empty scratch buffer set.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            row_items: Vec::new(),
+            col_items: Vec::new(),
+            col_flex: Vec::new(),
+            child_ids: Vec::new(),
+            full_pool: Vec::new(),
         }
-        #[cfg(not(feature = "std"))]
-        {
-            Self(Vec::new())
-        }
     }
-}
 
-impl core::ops::Deref for FlexItemsScratch {
-    type Target = [FlexItem];
-
-    #[inline(always)]
-    fn deref(&self) -> &[FlexItem] {
-        &self.0
-    }
-}
-
-impl core::ops::DerefMut for FlexItemsScratch {
-    #[inline(always)]
-    fn deref_mut(&mut self) -> &mut [FlexItem] {
-        &mut self.0
-    }
-}
-
-impl Drop for FlexItemsScratch {
+    /// Append child node identifiers into the pass-scoped child buffer.
     #[inline]
-    fn drop(&mut self) {
-        self.0.clear();
-        #[cfg(feature = "std")]
-        if self.0.capacity() > 0 && self.0.capacity() <= MAX_POOLED_FLEX_CAPACITY {
-            let buf = core::mem::take(&mut self.0);
-            let _ = FLEX_ITEMS_POOL.try_with(|pool| {
-                if let Ok(mut p) = pool.try_borrow_mut() {
-                    if p.len() < MAX_POOLED_FLEX_BUFFERS {
-                        p.push(buf);
-                    }
-                }
-            });
+    pub fn extend_child_ids(&mut self, iter: impl IntoIterator<Item = NodeId>) {
+        self.child_ids.extend(iter);
+    }
+
+    /// Clear all scratch buffers and shrink oversized allocations so a single huge container does
+    /// not retain unbounded memory across layout passes.
+    pub fn reset_and_shrink(&mut self, max_cap: usize) {
+        self.row_items.clear();
+        if self.row_items.capacity() > max_cap {
+            self.row_items.shrink_to(max_cap);
+        }
+        self.col_items.clear();
+        if self.col_items.capacity() > max_cap {
+            self.col_items.shrink_to(max_cap);
+        }
+        self.col_flex.clear();
+        if self.col_flex.capacity() > max_cap {
+            self.col_flex.shrink_to(max_cap);
+        }
+        self.child_ids.clear();
+        if self.child_ids.capacity() > max_cap {
+            self.child_ids.shrink_to(max_cap);
+        }
+        if self.full_pool.len() > MAX_POOLED_FLEX_BUFFERS {
+            self.full_pool.truncate(MAX_POOLED_FLEX_BUFFERS);
+        }
+        for buf in &mut self.full_pool {
+            buf.clear();
+            if buf.capacity() > MAX_POOLED_FLEX_CAPACITY {
+                buf.shrink_to(MAX_POOLED_FLEX_CAPACITY);
+            }
         }
     }
 }
@@ -450,6 +449,9 @@ struct AlgoConstants {
     has_definite_main_size: bool,
     /// Whether the node has a known cross size which is definite
     has_definite_cross_size: bool,
+    /// Whether `align-self: stretch` items receive a definite cross size during Step E when the
+    /// container's own cross size is unknown (`true` for CSS, `false` for Yoga `FitContent`).
+    stretch_in_unknown_cross: bool,
 
     /// The size of the virtual container containing the flex items.
     container_size: Size<f32>,
@@ -644,6 +646,26 @@ pub(super) fn compute_preliminary_full(
     inputs: LayoutInput,
     resolved: &ResolvedContainerBox,
 ) -> LayoutOutput {
+    let mut flex_items = tree.flex_scratch_mut().and_then(|s| s.full_pool.pop()).unwrap_or_default();
+    let output = compute_preliminary_full_with_buf(tree, node, inputs, resolved, &mut flex_items);
+    flex_items.clear();
+    if flex_items.capacity() > 0 && flex_items.capacity() <= MAX_POOLED_FLEX_CAPACITY {
+        if let Some(scratch) = tree.flex_scratch_mut() {
+            if scratch.full_pool.len() < MAX_POOLED_FLEX_BUFFERS {
+                scratch.full_pool.push(flex_items);
+            }
+        }
+    }
+    output
+}
+
+fn compute_preliminary_full_with_buf(
+    tree: &mut impl LayoutFlexboxContainer,
+    node: NodeId,
+    inputs: LayoutInput,
+    resolved: &ResolvedContainerBox,
+    flex_items: &mut Vec<FlexItem>,
+) -> LayoutOutput {
     let LayoutInput { known_dimensions, parent_size, available_space, run_mode, .. } = inputs;
 
     // Define some general constants we will need for the remainder of the algorithm.
@@ -683,8 +705,8 @@ pub(super) fn compute_preliminary_full(
 
     // 1. Generate anonymous flex items as described in §4 Flex Items.
     debug_log!("generate_anonymous_flex_items");
-    let (mut flex_items, has_oof_children, has_hidden_children) =
-        generate_anonymous_flex_items(tree, node, &constants, check_dep_height, &mut dep_indefinite_height);
+    let (has_oof_children, has_hidden_children) =
+        generate_anonymous_flex_items(tree, node, &constants, check_dep_height, &mut dep_indefinite_height, flex_items);
 
     // 9.2. Line Length Determination
 
@@ -694,7 +716,7 @@ pub(super) fn compute_preliminary_full(
 
     // 3. Determine the flex base size and hypothetical main size of each item.
     debug_log!("determine_flex_base_size");
-    determine_flex_base_size(tree, &constants, available_space, &mut flex_items, run_mode, &mut dep_indefinite_height);
+    determine_flex_base_size(tree, &constants, available_space, flex_items, run_mode, &mut dep_indefinite_height);
 
     #[cfg(feature = "debug")]
     for item in flex_items.iter() {
@@ -714,12 +736,12 @@ pub(super) fn compute_preliminary_full(
     debug_log!("collect_flex_lines");
     #[cfg(feature = "flexbox_balance")]
     let mut flex_lines = if constants.is_balance {
-        collect_balanced_flex_lines(&constants, available_space, &mut flex_items)
+        collect_balanced_flex_lines(&constants, available_space, flex_items)
     } else {
-        collect_flex_lines(&constants, available_space, &mut flex_items)
+        collect_flex_lines(&constants, available_space, flex_items)
     };
     #[cfg(not(feature = "flexbox_balance"))]
-    let mut flex_lines = collect_flex_lines(&constants, available_space, &mut flex_items);
+    let mut flex_lines = collect_flex_lines(&constants, available_space, flex_items);
 
     // If container size is undefined, determine the container's main size
     // and then re-resolve gaps based on newly determined size
@@ -1218,6 +1240,7 @@ fn compute_constants(
         known_cross_size_is_definite,
         has_definite_main_size,
         has_definite_cross_size,
+        stretch_in_unknown_cross: tree.stretch_in_unknown_cross(node),
         container_size,
         inner_container_size,
     }
@@ -1257,7 +1280,8 @@ fn generate_anonymous_flex_items(
     constants: &AlgoConstants,
     check_dep_height: bool,
     dep_indefinite_height: &mut bool,
-) -> (FlexItemsScratch, bool, bool) {
+    flex_items: &mut Vec<FlexItem>,
+) -> (bool, bool) {
     // Percentage sizes of items resolve against the container's inner size, but only if that size
     // is definite. A known size which is derived from the container's own content is treated as
     // indefinite here. (Only a height can be indefinite: a known width is always definite.)
@@ -1269,9 +1293,9 @@ fn generate_anonymous_flex_items(
         percent_resolution_size.set_cross(constants.dir, None);
     }
 
-    // Reuse a pooled scratch buffer (or reserve once for the child count when the first item is generated)
+    // Reuse the caller-provided scratch buffer (reserving once when the first item is generated).
     let child_count = tree.child_count(node);
-    let mut flex_items = FlexItemsScratch::take();
+    flex_items.clear();
     let mut has_oof_children = false;
     let mut has_hidden_children = false;
 
@@ -1414,12 +1438,12 @@ fn generate_anonymous_flex_items(
             overflow: child_style.overflow(),
             contain: child_style.contain(),
         };
-        if flex_items.0.is_empty() && flex_items.0.capacity() < child_count {
-            flex_items.0.reserve(child_count);
+        if flex_items.is_empty() && flex_items.capacity() < child_count {
+            flex_items.reserve(child_count);
         }
-        flex_items.0.push(item);
+        flex_items.push(item);
     }
-    (flex_items, has_oof_children, has_hidden_children)
+    (has_oof_children, has_hidden_children)
 }
 
 /// Determine the available main and cross space for the flex items.
@@ -1574,6 +1598,7 @@ fn compute_child_cross_context(
             && !child.flags.has_cross_auto_margin(constants.dir)
             && ckd.cross(dir).is_none()
             && cross_keyword.is_none()
+            && (cross_axis_parent_size.is_some() || constants.stretch_in_unknown_cross)
         {
             ckd.set_cross(dir, cross_axis_available_space.into_option());
             // The cross size of a stretched item is definite if the container has a definite
@@ -2466,7 +2491,10 @@ fn determine_container_main_size(
                                             transferred_max_size.cross(dir),
                                         ),
                                     );
-                                    if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
+                                    if item.align_self == AlignSelf::STRETCH
+                                        && ckd.cross(dir).is_none()
+                                        && (cross_axis_parent_size.is_some() || constants.stretch_in_unknown_cross)
+                                    {
                                         ckd.set_cross(dir, cross_axis_available_space.into_option());
                                     }
                                     ckd

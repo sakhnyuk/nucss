@@ -2,10 +2,10 @@
 //! and semantic `Cache` hits (`taffy-p3b` / 3B).
 //!
 //! Every scenario compares the speculative CSS solve bit-for-bit (`to_bits()`) against a
-//! non-speculative reference solve (attaching a disconnected non-CSS prop node pair so
-//! `any_non_css_attached()` disables speculative layout and semantic cache hits) and asserts
-//! explicit CSS geometry. Under `--features trace`, call-count invariants (O(D) depth-20 chain,
-//! own hoisted OOF single-pass speculation, and B4 non-CSS gating) are verified directly.
+//! non-speculative reference solve (using `set_speculative_disabled_for_test` over an identical
+//! DOM) and asserts explicit CSS geometry. Under `--features trace`, call-count invariants (O(D)
+//! depth-20 chain, own hoisted OOF single-pass speculation, and mixed-tree per-subtree gating)
+//! are verified directly.
 
 #[cfg(feature = "trace")]
 use std::collections::HashMap;
@@ -148,29 +148,20 @@ fn destroy_tree(n: *mut Node) {
     }
 }
 
-/// RAII guard that attaches a disconnected non-CSS node pair so `any_non_css_attached()` becomes
-/// `true` (disabling speculative layout and semantic cache hits) and cleans up on drop.
-struct DisableSpeculationGuard {
-    parent: *mut Node,
-    child: *mut Node,
-}
+/// RAII guard that disables speculative layout and semantic cache hits on the current thread
+/// so reference solves run over an identical DOM.
+struct DisableSpeculationGuard;
 
 impl DisableSpeculationGuard {
     fn new() -> Self {
-        let parent = NLCreate(1.0);
-        let child = NLCreate(1.0);
-        unsafe { NLAppendChild(parent, child) };
-        Self { parent, child }
+        set_speculative_disabled_for_test(true);
+        Self
     }
 }
 
 impl Drop for DisableSpeculationGuard {
     fn drop(&mut self) {
-        unsafe {
-            NLRemoveChild(self.parent, self.child);
-            NLDestroy(self.child);
-            NLDestroy(self.parent);
-        }
+        set_speculative_disabled_for_test(false);
     }
 }
 
@@ -944,7 +935,7 @@ fn b2_measure_leaf_negative_margin_and_b4_non_css_gating() {
         (root, vec![row1, leaf1, tall1, row2, leaf2])
     });
 
-    // B4: verify attaching a non-CSS node disables speculative layout on CSS trees.
+    // B4: verify explicit speculative disable guard disables speculation on CSS trees.
     #[cfg(feature = "trace")]
     {
         load_sheet(
@@ -968,8 +959,237 @@ fn b2_measure_leaf_negative_margin_and_b4_non_css_gating() {
         nucss_engine::trace::log_start();
         unsafe { NLSolve(root, 320.0, 600.0) };
         let runs = count_flex_runs(&nucss_engine::trace::log_take());
-        // With a non-CSS node attached, speculation is off so `card` runs twice (ComputeSize + PerformLayout).
+        // With speculation disabled, `card` runs twice (ComputeSize + PerformLayout).
         assert_eq!(runs[&(card as usize)], 2);
         destroy_tree(root);
     }
+}
+
+// ============================================================================
+// 12. Per-subtree `non_css_below` gating in mixed trees & mutation invariants
+// ============================================================================
+
+#[test]
+fn mixed_tree_css_cards_under_non_css_root_and_scroll_speculate() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let css = "
+        .list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+        .card { display: flex; flex-direction: row; align-items: center; padding: 12px; gap: 10px; }
+        .avatar { width: 40px; height: 40px; flex-shrink: 0; }
+        .col { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+        .txt { font-size: 16px; }
+    ";
+
+    // Mixed tree #1: CSS list of cards inside a non-CSS root and a non-CSS ScrollView.
+    let _frames = assert_bit_equal_vs_reference(css, 320.0, 600.0, || {
+        let root = NLCreate(1.0); // non-CSS root (no element)
+        let scroll = NLCreate(1.0); // non-CSS ScrollView
+        let content = NLCreate(1.0);
+        unsafe {
+            NLSetFlexDirection(root, 0); // Column
+            NLSetFlexDirection(scroll, 0);
+            NLSetOverflow(scroll, 2); // Scroll
+            NLSetFlexGrow(scroll, 1.0);
+            nuc_node_set_element(content, SCROLL_CONTENT);
+            NLAppendChild(scroll, content);
+            NLAppendChild(root, scroll);
+        }
+        let list = css_view("list");
+        let mut tracked = vec![root, scroll, content, list];
+        for _ in 0..4 {
+            let card = css_view("card");
+            let avatar = css_view("avatar");
+            let col = css_view("col");
+            let txt = css_text("txt", 6);
+            unsafe {
+                NLAppendChild(col, txt);
+                NLAppendChild(card, avatar);
+                NLAppendChild(card, col);
+                NLAppendChild(list, card);
+            }
+            tracked.extend([card, avatar, col, txt]);
+        }
+        unsafe { NLAppendChild(content, list) };
+        (root, tracked)
+    });
+
+    // Under trace, CSS cards & cols under a non-CSS root MUST speculate in 1 flex run each,
+    // and an unrelated attached non-CSS node pair in the process MUST NOT disable speculation.
+    #[cfg(feature = "trace")]
+    {
+        load_sheet(css);
+        let unrelated_p = NLCreate(1.0);
+        let unrelated_c = NLCreate(1.0);
+        unsafe { NLAppendChild(unrelated_p, unrelated_c) };
+
+        let root = NLCreate(1.0); // non-CSS root
+        let list = css_view("list");
+        let card = css_view("card");
+        let col = css_view("col");
+        let txt = css_text("txt", 5);
+        unsafe {
+            NLSetFlexDirection(root, 0);
+            NLAppendChild(col, txt);
+            NLAppendChild(card, col);
+            NLAppendChild(list, card);
+            NLAppendChild(root, list);
+        }
+        nucss_engine::trace::log_start();
+        unsafe { NLSolve(root, 320.0, 600.0) };
+        let runs = count_flex_runs(&nucss_engine::trace::log_take());
+        assert_eq!(runs[&(card as usize)], 1, "CSS card under non-CSS root must speculate");
+        assert_eq!(runs[&(col as usize)], 1, "CSS col inside CSS card must speculate");
+        destroy_tree(root);
+        destroy_tree(unrelated_p);
+    }
+}
+
+#[test]
+fn mixed_tree_non_css_descendant_blocks_only_its_ancestors() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let css = "
+        .list { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+        .card { display: flex; flex-direction: row; align-items: center; padding: 12px; gap: 10px; }
+        .col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+        .txt { font-size: 16px; }
+    ";
+
+    // Mixed tree #3: card_mixed contains a non-CSS wrapping label (needs Yoga fit_to_parent),
+    // while sibling card_css is pure CSS.
+    let _frames = assert_bit_equal_vs_reference(css, 240.0, 600.0, || {
+        let root = css_view("list");
+
+        let card_mixed = css_view("card");
+        let col_mixed = css_view("col");
+        let non_css_label = NLCreate(1.0);
+        unsafe {
+            NLSetMeasureCallback(non_css_label, 12 as *mut c_void, Some(label_measure));
+            NLAppendChild(col_mixed, non_css_label);
+            NLAppendChild(card_mixed, col_mixed);
+            NLAppendChild(root, card_mixed);
+        }
+
+        let card_css = css_view("card");
+        let col_css = css_view("col");
+        let css_lbl = css_text("txt", 12);
+        unsafe {
+            NLAppendChild(col_css, css_lbl);
+            NLAppendChild(card_css, col_css);
+            NLAppendChild(root, card_css);
+        }
+
+        (
+            root,
+            vec![card_mixed, col_mixed, non_css_label, card_css, col_css, css_lbl],
+        )
+    });
+
+    #[cfg(feature = "trace")]
+    {
+        load_sheet(css);
+        let root = css_view("list");
+
+        let card_mixed = css_view("card");
+        let col_mixed = css_view("col");
+        let non_css_label = NLCreate(1.0);
+        unsafe {
+            NLSetMeasureCallback(non_css_label, 12 as *mut c_void, Some(label_measure));
+            NLAppendChild(col_mixed, non_css_label);
+            NLAppendChild(card_mixed, col_mixed);
+            NLAppendChild(root, card_mixed);
+        }
+
+        let card_css = css_view("card");
+        let col_css = css_view("col");
+        let css_lbl = css_text("txt", 12);
+        unsafe {
+            NLAppendChild(col_css, css_lbl);
+            NLAppendChild(card_css, col_css);
+            NLAppendChild(root, card_css);
+        }
+
+        nucss_engine::trace::log_start();
+        unsafe { NLSolve(root, 240.0, 600.0) };
+        let runs = count_flex_runs(&nucss_engine::trace::log_take());
+        assert_eq!(
+            runs[&(card_mixed as usize)], 2,
+            "CSS card with non-CSS descendant must not speculate"
+        );
+        assert_eq!(
+            runs[&(card_css as usize)], 1,
+            "pure-CSS sibling card in mixed list must speculate"
+        );
+        destroy_tree(root);
+    }
+}
+
+#[test]
+fn non_css_below_invariants_across_element_toggle_contents_reparent_and_destroy() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let css = "
+        .root { display: flex; flex-direction: column; width: 240px; gap: 6px; }
+        .card { display: flex; flex-direction: row; align-items: center; padding: 8px; }
+        .contents { display: contents; }
+        .col { display: flex; flex-direction: column; flex: 1; }
+        .box { height: 24px; }
+    ";
+    load_sheet(css);
+    let baseline = nucss_engine::non_css_attached_nodes();
+
+    // 1. Toggle `nuc_node_set_element` in both directions on an attached node (and under display: contents).
+    let root = css_view("root");
+    let card = css_view("card");
+    let wrap = css_view("contents");
+    let leaf = NLCreate(1.0); // starts non-CSS
+    unsafe {
+        NLSetMeasureCallback(leaf, 10 as *mut c_void, Some(label_measure));
+        NLAppendChild(wrap, leaf);
+        NLAppendChild(card, wrap);
+        NLAppendChild(root, card);
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 1);
+    unsafe { NLSolve(root, 240.0, 400.0) };
+
+    // Switch attached leaf from non-CSS -> CSS.
+    unsafe {
+        nuc_node_set_element(leaf, TEXT);
+        nuc_node_set_class_name(leaf, "box".as_ptr().cast(), 3);
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline);
+    unsafe { NLSolve(root, 240.0, 400.0) };
+
+    // Switch back CSS -> non-CSS under `display: contents`.
+    unsafe {
+        nuc_node_set_element(leaf, 0);
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 1);
+    unsafe { NLSolve(root, 240.0, 400.0) };
+
+    // 2. Reparent a CSS subtree containing a non-CSS descendant into another root.
+    let root2 = css_view("root");
+    unsafe {
+        NLAppendChild(root2, card);
+        NLSolve(root, 240.0, 400.0);
+        NLSolve(root2, 240.0, 400.0);
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 1);
+
+    // 3. `destroy_now` on a parent whose child holds a non-CSS grandchild:
+    //    destroying `card` detaches `wrap` (leaving `leaf` still attached to `wrap`),
+    //    then re-attaching `wrap` to `root` must preserve `non_css_below == 1` on `root`.
+    unsafe {
+        NLDestroy(card);
+    }
+    // `leaf` is still attached to `wrap`, so NON_CSS_ATTACHED stays `baseline + 1`.
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 1);
+    unsafe {
+        NLSolve(root2, 240.0, 400.0);
+        NLAppendChild(root, wrap);
+        NLSolve(root, 240.0, 400.0);
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 1);
+
+    destroy_tree(root);
+    destroy_tree(root2);
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline);
 }

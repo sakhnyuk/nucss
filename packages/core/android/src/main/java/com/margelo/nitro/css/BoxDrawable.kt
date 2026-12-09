@@ -60,8 +60,8 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
       field = value
       built = false
       if (value == null) {
-        unscheduleSelf(settle)
-        bgGate.reset()
+        settle?.let(::unscheduleSelf)
+        bgGate?.reset()
       }
       invalidateSelf()
     }
@@ -72,21 +72,19 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
   private var hasBox = false
   private var hasRadii = false
   private var hasInner = false
-  private val outerPath = Path()
-  private val innerPath = Path()
-  private val innerBounds = RectF()
-  private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private var outerPath: Path? = null
+  private var innerPath: Path? = null
+  private var innerBounds: RectF? = null
   /** In drawing order (the last shadow first). */
-  private val outerShadows = ArrayList<ShadowDraw>()
-  private val innerShadows = ArrayList<ShadowDraw>()
+  private var outerShadows: ArrayList<ShadowDraw>? = null
+  private var innerShadows: ArrayList<ShadowDraw>? = null
   /** In drawing order (the bottom layer first). */
-  private val layers = ArrayList<LayerDraw>()
+  private var layers: ArrayList<LayerDraw>? = null
   private var blends = false
   private var cacheBackgroundKey: BackgroundLayerKey? = null
-  private val bgGate = CacheStabilityGate<BackgroundLayerKey>()
-  private val settle = Runnable { invalidateSelf() }
-  private val cachePaint = Paint(Paint.FILTER_BITMAP_FLAG)
-  private val pieces = ArrayList<PieceDraw>()
+  private var bgGate: CacheStabilityGate<BackgroundLayerKey>? = null
+  private var settle: Runnable? = null
+  private var pieces: ArrayList<PieceDraw>? = null
 
   /**
    * Hooks the wrapped drawable to this one again: the view clears the callback of the background it
@@ -135,16 +133,18 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
     val save = canvas.save()
     canvas.translate(left, top)
     // Outer shadows: outside the border edge only.
-    if (hasBox && outerShadows.isNotEmpty()) {
+    val outShadows = outerShadows
+    val op = outerPath
+    if (hasBox && !outShadows.isNullOrEmpty() && op != null) {
       val clip = canvas.save()
-      canvas.clipOutPath(outerPath)
-      for (shadow in outerShadows) shadow.draw(canvas)
+      canvas.clipOutPath(op)
+      for (i in 0 until outShadows.size) outShadows[i].draw(canvas)
       canvas.restoreToCount(clip)
     }
     // The view's own background, in its own bounds.
     if (inner != null) {
       val clip = canvas.save()
-      if (s.clipPlatform && hasBox && hasRadii) canvas.clipPath(outerPath)
+      if (s.clipPlatform && hasBox && hasRadii && op != null) canvas.clipPath(op)
       canvas.translate(-left, -top)
       inner.draw(canvas)
       canvas.restoreToCount(clip)
@@ -159,37 +159,44 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
       val w = b.width()
       val h = b.height()
       val now = SystemClock.uptimeMillis()
+      val gate = bgGate ?: CacheStabilityGate<BackgroundLayerKey>().also { bgGate = it }
+      val settleRunnable = settle ?: Runnable { invalidateSelf() }.also { settle = it }
       val hit = GradientCache.getBackgroundIfPresent(bgKey)
       val baked = if (hit != null) {
-        bgGate.record(bgKey, now)
-        unscheduleSelf(settle)
+        gate.record(bgKey, now)
+        unscheduleSelf(settleRunnable)
         hit
-      } else if (bgGate.record(bgKey, now)) {
-        unscheduleSelf(settle)
+      } else if (gate.record(bgKey, now)) {
+        unscheduleSelf(settleRunnable)
         GradientCache.getBackground(bgKey) { c ->
           drawBackgroundStack(c, s, w.toFloat(), h.toFloat(), skipConicTileCache = true, isolateBlend = false)
         }
       } else {
-        unscheduleSelf(settle)
-        scheduleSelf(settle, now + CacheStabilityGate.DEFAULT_STABLE_MS)
+        unscheduleSelf(settleRunnable)
+        scheduleSelf(settleRunnable, now + CacheStabilityGate.DEFAULT_STABLE_MS)
         null
       }
       if (baked != null) {
-        canvas.drawBitmap(baked, 0f, 0f, cachePaint)
+        canvas.drawBitmap(baked, 0f, 0f, sharedCachePaint)
       } else {
         drawBackgroundStack(canvas, s, w.toFloat(), h.toFloat(), skipConicTileCache = false, isolateBlend = true)
       }
     } else {
-      unscheduleSelf(settle)
-      if (bgKey == null) bgGate.reset()
+      settle?.let(::unscheduleSelf)
+      if (bgKey == null) bgGate?.reset()
       drawBackgroundStack(canvas, s, b.width().toFloat(), b.height().toFloat(), skipConicTileCache = false, isolateBlend = true)
     }
-    for (piece in pieces) piece.draw(canvas)
+    val pieceList = pieces
+    if (pieceList != null) {
+      for (i in 0 until pieceList.size) pieceList[i].draw(canvas)
+    }
     // Inset shadows: inside the padding edge.
-    if (hasInner && innerShadows.isNotEmpty()) {
+    val inShadows = innerShadows
+    val ip = innerPath
+    if (hasInner && !inShadows.isNullOrEmpty() && ip != null) {
       val clip = canvas.save()
-      canvas.clipPath(innerPath)
-      for (shadow in innerShadows) shadow.draw(canvas)
+      canvas.clipPath(ip)
+      for (i in 0 until inShadows.size) inShadows[i].draw(canvas)
       canvas.restoreToCount(clip)
     }
     canvas.restoreToCount(save)
@@ -204,10 +211,16 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
     isolateBlend: Boolean,
   ) {
     val isolated = if (isolateBlend && blends && Build.VERSION.SDK_INT >= 29) canvas.saveLayer(0f, 0f, width, height, null) else -1
-    if (s.background != null && hasBox) {
-      if (hasRadii) canvas.drawPath(outerPath, backgroundPaint) else canvas.drawRect(0f, 0f, width, height, backgroundPaint)
+    val bg = s.background
+    if (bg != null && hasBox) {
+      sharedBackgroundPaint.color = bg
+      val op = if (hasRadii) outerPath else null
+      if (op != null) canvas.drawPath(op, sharedBackgroundPaint) else canvas.drawRect(0f, 0f, width, height, sharedBackgroundPaint)
     }
-    for (layer in layers) layer.draw(canvas, skipConicTileCache = skipConicTileCache)
+    val layerList = layers
+    if (layerList != null) {
+      for (i in 0 until layerList.size) layerList[i].draw(canvas, skipConicTileCache = skipConicTileCache)
+    }
     if (isolated >= 0) canvas.restoreToCount(isolated)
   }
 
@@ -217,50 +230,90 @@ internal class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
     built = true
     builtWidth = w
     builtHeight = h
+    outerShadows?.clear()
+    innerShadows?.clear()
+    layers?.clear()
+    pieces?.clear()
+
     val d = s.density
     val g = BoxGeometry(w / d.toDouble(), h / d.toDouble(), s.widths, s.radii)
     val c = s.continuous
     hasBox = w > 0 && h > 0
     hasRadii = g.radii.any { !it.isZero }
-    AndroidPathSink.fill(outerPath, BoxPaths.outerShape(g, c), d)
-    val inner = BoxPaths.innerShape(g, c)
-    AndroidPathSink.fill(innerPath, inner, d)
-    hasInner = !inner.isEmpty
-    innerPath.computeBounds(innerBounds, true)
-    s.background?.let { backgroundPaint.color = it }
-
-    outerShadows.clear()
-    innerShadows.clear()
-    for (i in s.shadows.indices.reversed()) {
-      val shadow = s.shadows[i]
-      val path = AndroidPathSink.path(ShadowPaths.path(g, shadow, c), d)
-      if (path.isEmpty) continue
-      // CSS's blur radius is twice the deviation.
-      val sigma = max(shadow.blur, 0f) * d / 2
-      val draw = ShadowDraw(
-        path,
-        s.shadowColors[i],
-        sigma,
-        if (shadow.inset) innerBounds else null,
-        if (shadow.inset) null else ShadowPaths.shape(g, shadow, c, d.toDouble()),
-      )
-      if (shadow.inset) innerShadows.add(draw) else outerShadows.add(draw)
+    var hasOuterShadow = false
+    var hasInsetShadow = false
+    for (i in 0 until s.shadows.size) {
+      if (s.shadows[i].inset) hasInsetShadow = true else hasOuterShadow = true
     }
-
-    layers.clear()
-    val boxes = LayerBoxes(g, List(4) { 0.0 }, c)
-    layers.addAll(LayerDraw.build(s.layers, s.layerStops, boxes, d, callback as? android.view.View, mask = false))
-    blends = layers.any { it.blends }
-    val hasImage = s.layers.any { it.image is LayerImage.Image }
-    val multiRepeating = s.layers.size >= 2 && s.layers.any { it.repeating }
-    cacheBackgroundKey = if (hasBox && !hasImage && (blends || multiRepeating)) {
-      BackgroundLayerKey.of(w, h, d, s.widths, s.radii, c, s.background, s.layers, s.layerStops)
-        .takeIf { it.fitsBudget(GradientCache.budgetBytes) }
+    if (hasRadii || hasOuterShadow) {
+      val op = outerPath ?: Path().also { outerPath = it }
+      AndroidPathSink.fill(op, BoxPaths.outerShape(g, c), d)
+    }
+    if (hasInsetShadow) {
+      val inner = BoxPaths.innerShape(g, c)
+      hasInner = !inner.isEmpty
+      val ip = innerPath ?: Path().also { innerPath = it }
+      val ib = innerBounds ?: RectF().also { innerBounds = it }
+      AndroidPathSink.fill(ip, inner, d)
+      ip.computeBounds(ib, true)
     } else {
-      null
+      hasInner = false
     }
 
-    pieces.clear()
-    for (piece in BorderPieces.border(g, s.borderStyles, s.borderColors, c)) pieces.add(PieceDraw(piece, d))
+    if (s.shadows.isNotEmpty()) {
+      for (i in s.shadows.indices.reversed()) {
+        val shadow = s.shadows[i]
+        val path = AndroidPathSink.path(ShadowPaths.path(g, shadow, c), d)
+        if (path.isEmpty) continue
+        // CSS's blur radius is twice the deviation.
+        val sigma = max(shadow.blur, 0f) * d / 2
+        val draw = ShadowDraw(
+          path,
+          s.shadowColors[i],
+          sigma,
+          if (shadow.inset) innerBounds else null,
+          if (shadow.inset) null else ShadowPaths.shape(g, shadow, c, d.toDouble()),
+        )
+        if (shadow.inset) {
+          (innerShadows ?: ArrayList<ShadowDraw>().also { innerShadows = it }).add(draw)
+        } else {
+          (outerShadows ?: ArrayList<ShadowDraw>().also { outerShadows = it }).add(draw)
+        }
+      }
+    }
+
+    if (s.layers.isNotEmpty()) {
+      val boxes = LayerBoxes(g, BoxGeometry.ZERO_WIDTHS, c)
+      val builtLayers = LayerDraw.build(s.layers, s.layerStops, boxes, d, callback as? android.view.View, mask = false)
+      val list = layers ?: ArrayList<LayerDraw>(builtLayers.size).also { layers = it }
+      list.addAll(builtLayers)
+      blends = list.any { it.blends }
+      val hasImage = s.layers.any { it.image is LayerImage.Image }
+      val multiRepeating = s.layers.size >= 2 && s.layers.any { it.repeating }
+      cacheBackgroundKey = if (hasBox && !hasImage && (blends || multiRepeating)) {
+        BackgroundLayerKey.of(w, h, d, s.widths, s.radii, c, s.background, s.layers, s.layerStops)
+          .takeIf { it.fitsBudget(GradientCache.budgetBytes) }
+      } else {
+        null
+      }
+    } else {
+      blends = false
+      cacheBackgroundKey = null
+    }
+
+    if (s.widths.any { it > 0.0 }) {
+      val borderPieces = BorderPieces.border(g, s.borderStyles, s.borderColors, c)
+      if (borderPieces.isNotEmpty()) {
+        val list = pieces ?: ArrayList<PieceDraw>(borderPieces.size).also { pieces = it }
+        for (piece in borderPieces) list.add(PieceDraw(piece, d))
+      }
+    }
+  }
+
+  private companion object {
+    /** Main-thread-only shared Paint; color is set immediately before each drawPath/drawRect. */
+    val sharedBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /** Main-thread-only immutable Paint for drawing baked gradient bitmaps. */
+    val sharedCachePaint = Paint(Paint.FILTER_BITMAP_FLAG)
   }
 }

@@ -101,6 +101,9 @@ internal object SID {
   const val RUNS = 195
   /** Writing direction (`direction: ltr | rtl`). */
   const val DIRECTION = 196
+
+  /** Highest style id handled by this package (bounds for lookup tables). */
+  const val MAX_SID = DIRECTION
 }
 
 /** `u16` codes. */

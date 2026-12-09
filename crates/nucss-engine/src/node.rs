@@ -224,7 +224,12 @@ pub struct Node {
     pub(crate) applied_insets: NLInsets,
     /// Pixels per point: frames are snapped to this grid.
     pub(crate) scale: f32,
-    /// Packed boolean flags (`LAYOUT_PROP`, `TOUCHED`, `TOUCHED_BELOW`, `DIRTY`, `SPECULATION_FAILED`; bits 5..7 free).
+    /// Number of non-CSS (`!follows_css()`) nodes among this node's strict DOM descendants.
+    pub(crate) non_css_below: u32,
+    /// Hint for this node's index in `parent.children` (saturates at `u16::MAX`).
+    pub(crate) child_index_hint: u16,
+    /// Packed boolean flags (`LAYOUT_PROP`, `TOUCHED`, `TOUCHED_BELOW`, `DIRTY`,
+    /// `SPECULATION_FAILED`, `COUNTED_NON_CSS`; bits 6..7 free).
     pub(crate) node_flags: u8,
 }
 
@@ -241,6 +246,9 @@ impl Node {
     /// missed a subsequent semantic hit; persists across solves until `mark_dirty` or
     /// `cache_clear` to prevent exponential `2^D` re-speculation.
     pub(crate) const FLAG_SPECULATION_FAILED: u8 = 1 << 4;
+    /// Exact mirror of whether this node is currently counted as `+1` in `NON_CSS_ATTACHED` and
+    /// its DOM ancestors' `non_css_below` counters (always `false` when `parent.is_null()`).
+    pub(crate) const FLAG_COUNTED_NON_CSS: u8 = 1 << 5;
 
     #[inline(always)]
     pub(crate) fn layout_prop(&self) -> bool {
@@ -300,6 +308,18 @@ impl Node {
             self.node_flags |= Self::FLAG_SPECULATION_FAILED;
         } else {
             self.node_flags &= !Self::FLAG_SPECULATION_FAILED;
+        }
+    }
+    #[inline(always)]
+    pub(crate) fn counted_non_css(&self) -> bool {
+        self.node_flags & Self::FLAG_COUNTED_NON_CSS != 0
+    }
+    #[inline(always)]
+    pub(crate) fn set_counted_non_css(&mut self, on: bool) {
+        if on {
+            self.node_flags |= Self::FLAG_COUNTED_NON_CSS;
+        } else {
+            self.node_flags &= !Self::FLAG_COUNTED_NON_CSS;
         }
     }
     #[inline(always)]
@@ -1098,15 +1118,8 @@ pub(crate) fn runs_count() -> u32 {
     WITH_RUNS.load(Relaxed)
 }
 
-/// How many live attached nodes (`!parent.is_null()`) do not follow CSS (`!follows_css()`): while
-/// none does, layout skips Yoga's `fit_to_parent` and `record_fit` work completely.
+/// How many live attached nodes (`!parent.is_null()`) do not follow CSS (`!follows_css()`).
 static NON_CSS_ATTACHED: AtomicU32 = AtomicU32::new(0);
-
-/// Whether any live attached node does not follow CSS.
-#[inline]
-pub(crate) fn any_non_css_attached() -> bool {
-    NON_CSS_ATTACHED.load(Relaxed) != 0
-}
 
 pub(crate) fn non_css_attached_count() -> u32 {
     NON_CSS_ATTACHED.load(Relaxed)
@@ -1121,6 +1134,12 @@ pub(crate) fn inc_non_css_attached() {
 pub(crate) fn dec_non_css_attached() {
     let prev = NON_CSS_ATTACHED.fetch_sub(1, Relaxed);
     debug_assert!(prev > 0, "NON_CSS_ATTACHED underflow");
+}
+
+#[inline]
+pub(crate) fn dec_non_css_attached_by(count: u32) {
+    let prev = NON_CSS_ATTACHED.fetch_sub(count, Relaxed);
+    debug_assert!(prev >= count, "NON_CSS_ATTACHED underflow");
 }
 
 thread_local! {
@@ -1159,20 +1178,32 @@ impl Node {
     /// The children as layout takes them: in `order`-modified document order in a flex or grid
     /// container, the only ones whose items `order` applies to (CSS Display 3 §5.1), else in
     /// document order.
+    #[inline(always)]
     pub(crate) fn layout_children(&self) -> &[*mut Node] {
+        if !any_runs() && self.rare.is_none() && self.children.len() != 1 {
+            return &self.children;
+        }
+        self.layout_children_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn layout_children_slow(&self) -> &[*mut Node] {
         // A text's runs are no boxes: the text is a leaf, measured as a whole.
         if any_runs() && self.css.has_runs() {
             return &[];
         }
-        let ordering = matches!(
-            self.styled().display(),
-            taffy::Display::Flex | taffy::Display::Grid
-        );
         let from = self.scroll_content().unwrap_or(self);
-        match from.ordered() {
-            Some(ordered) if ordering || (any_flagged() && from.css.flat()) => ordered,
-            _ => &from.children,
+        if let Some(ordered) = from.ordered()
+            && ((any_flagged() && from.css.flat())
+                || matches!(
+                    self.styled().display(),
+                    taffy::Display::Flex | taffy::Display::Grid
+                ))
+        {
+            return ordered;
         }
+        &from.children
     }
 
     /// A scroll view's anonymous content node, when it is the node's only child.
@@ -1259,6 +1290,8 @@ impl Node {
             applied: NLFrame::UNSET,
             applied_insets: NLInsets::ZERO,
             scale,
+            non_css_below: 0,
+            child_index_hint: 0,
             node_flags: Self::FLAG_TOUCHED | Self::FLAG_DIRTY,
         }
     }
@@ -1313,15 +1346,94 @@ pub(crate) unsafe fn at<'a>(node: *mut Node) -> &'a mut Node {
     unsafe { &mut *node }
 }
 
+/// Adds `delta` to `non_css_below` on `start` and all of its DOM ancestors.
+///
+/// # Safety
+///
+/// `start` (if non-null) and all of its DOM ancestors are live nodes on this thread.
+unsafe fn add_non_css_below_ancestors(mut start: *mut Node, delta: u32) {
+    while !start.is_null() {
+        // SAFETY: live ancestors.
+        let n = unsafe { at(start) };
+        n.non_css_below += delta;
+        start = n.parent;
+    }
+}
+
+/// Subtracts `delta` from `non_css_below` on `start` and all of its DOM ancestors.
+///
+/// # Safety
+///
+/// `start` (if non-null) and all of its DOM ancestors are live nodes on this thread.
+unsafe fn sub_non_css_below_ancestors(mut start: *mut Node, delta: u32) {
+    while !start.is_null() {
+        // SAFETY: live ancestors.
+        let n = unsafe { at(start) };
+        debug_assert!(n.non_css_below >= delta, "non_css_below underflow");
+        n.non_css_below -= delta;
+        start = n.parent;
+    }
+}
+
+/// Verifies the per-subtree `non_css_below` and `FLAG_COUNTED_NON_CSS` invariants over the
+/// entire subtree rooted at `root`.
+///
+/// # Safety
+///
+/// `root` and every node below it are live nodes on this thread.
+#[cfg(test)]
+pub(crate) unsafe fn debug_assert_non_css_below(root: *mut Node) -> u32 {
+    // SAFETY: live tree.
+    let n = unsafe { &*root };
+    let expected_counted = !n.parent.is_null() && !n.follows_css();
+    debug_assert_eq!(
+        n.counted_non_css(),
+        expected_counted,
+        "FLAG_COUNTED_NON_CSS out of sync with follows_css()/parent"
+    );
+    let mut below = 0u32;
+    for &child in &n.children {
+        // SAFETY: live child.
+        let c = unsafe { &*child };
+        debug_assert_eq!(c.parent, root, "child.parent mismatch");
+        below += unsafe { debug_assert_non_css_below(child) };
+    }
+    debug_assert_eq!(
+        n.non_css_below, below,
+        "non_css_below mismatch: stored={}, actual={below}",
+        n.non_css_below
+    );
+    below + u32::from(!n.follows_css())
+}
+
 /// Says a node's layout is outdated: its cache and those of its ancestors are cleared.
+///
+/// Also keeps ancestors' `non_css_below` synchronized when `nuc_node_set_element` toggles
+/// `follows_css()` on an already-attached node (which unconditionally calls `mark_dirty(n)`
+/// right after updating `css.element`/`css.anonymous` and `NON_CSS_ATTACHED`).
 ///
 /// # Safety
 ///
 /// As [`at`], for the node and its ancestors.
 pub(crate) unsafe fn mark_dirty(node: *mut Node) {
-    // Its content changed: what it measured before no longer holds.
     // SAFETY: live nodes, see above.
-    unsafe { at(node) }.clear_measured();
+    let n_ref = unsafe { at(node) };
+    if !n_ref.parent.is_null() {
+        let want = !n_ref.follows_css();
+        let had = n_ref.counted_non_css();
+        if want != had {
+            n_ref.set_counted_non_css(want);
+            if want {
+                // SAFETY: live ancestors.
+                unsafe { add_non_css_below_ancestors(n_ref.parent, 1) };
+            } else {
+                // SAFETY: live ancestors.
+                unsafe { sub_non_css_below_ancestors(n_ref.parent, 1) };
+            }
+        }
+    }
+    // Its content changed: what it measured before no longer holds.
+    n_ref.clear_measured();
     let mut at_node = node;
     while !at_node.is_null() {
         // SAFETY: live nodes, see above.
@@ -1366,6 +1478,46 @@ pub(crate) unsafe fn touch(node: *mut Node) {
     }
 }
 
+/// Finds `child`'s index in `children`, checking O(1) fast paths first (`last`,
+/// `child_index_hint`, `hint ± 1`, `first`) before falling back to `rposition` (and refreshing
+/// the hint on fallback).
+///
+/// # Safety
+///
+/// `child` is a live node on this thread.
+#[inline]
+pub(crate) unsafe fn find_child_index(children: &[*mut Node], child: *mut Node) -> Option<usize> {
+    let len = children.len();
+    if len == 0 {
+        return None;
+    }
+    if children[len - 1] == child {
+        return Some(len - 1);
+    }
+    // SAFETY: live node.
+    let h = unsafe { &*child }.child_index_hint as usize;
+    if h < len && children[h] == child {
+        return Some(h);
+    }
+    if h > 0 && h - 1 < len && children[h - 1] == child {
+        // SAFETY: live node.
+        unsafe { at(child) }.child_index_hint = (h - 1).min(u16::MAX as usize) as u16;
+        return Some(h - 1);
+    }
+    if h + 1 < len && children[h + 1] == child {
+        // SAFETY: live node.
+        unsafe { at(child) }.child_index_hint = (h + 1).min(u16::MAX as usize) as u16;
+        return Some(h + 1);
+    }
+    if children[0] == child {
+        return Some(0);
+    }
+    let idx = children.iter().rposition(|n| *n == child)?;
+    // SAFETY: live node.
+    unsafe { at(child) }.child_index_hint = idx.min(u16::MAX as usize) as u16;
+    Some(idx)
+}
+
 /// Takes a node out of its parent's children.
 ///
 /// # Safety
@@ -1379,15 +1531,29 @@ pub(crate) unsafe fn detach(child: *mut Node) {
         return;
     }
     c.parent = ptr::null_mut();
-    if !c.follows_css() {
+    let was_counted = c.counted_non_css();
+    c.set_counted_non_css(false);
+    // Avoid stale speculation_failed surviving subtree reparenting into a different context.
+    c.set_speculation_failed(false);
+    if was_counted {
         dec_non_css_attached();
+    }
+    let delta = c.non_css_below + u32::from(was_counted);
+    if delta != 0 {
+        // SAFETY: live ancestors.
+        unsafe { sub_non_css_below_ancestors(parent, delta) };
     }
     // SAFETY: a parent outlives the links to its children (the contract's ownership).
     let p = unsafe { at(parent) };
-    let Some(index) = p.children.iter().position(|n| *n == child) else {
+    // SAFETY: `child` is live and distinct from `parent`.
+    let Some(index) = (unsafe { find_child_index(&p.children, child) }) else {
         return;
     };
-    p.children.remove(index);
+    if index + 1 == p.children.len() {
+        p.children.pop();
+    } else {
+        p.children.remove(index);
+    }
     let reordered = p.ordered().is_some();
     let in_contents = p.css.contents();
     // SAFETY: as above.
@@ -1427,8 +1593,16 @@ pub(crate) unsafe fn insert(parent: *mut Node, child: *mut Node, index: usize) {
     // SAFETY: as above.
     let child_node = unsafe { at(child) };
     child_node.parent = parent;
-    if !child_node.follows_css() {
+    child_node.child_index_hint = index.min(u16::MAX as usize) as u16;
+    let is_non_css = !child_node.follows_css();
+    child_node.set_counted_non_css(is_non_css);
+    if is_non_css {
         inc_non_css_attached();
+    }
+    let delta = child_node.non_css_below + u32::from(is_non_css);
+    if delta != 0 {
+        // SAFETY: live ancestors.
+        unsafe { add_non_css_below_ancestors(parent, delta) };
     }
     // A child in the default order joins a parent's default order as it is.
     // SAFETY: as above.

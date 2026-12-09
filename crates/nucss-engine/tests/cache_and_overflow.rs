@@ -925,3 +925,230 @@ fn stylesheet_switch_simple_to_complex_matches_ancestor_selectors() {
 
     destroy_all(&[child, parent]);
 }
+
+// ============================================================================
+// P0.2: FLAG_FINAL_PARENT_H_FREE (parent_size.height independence on known-size PerformLayout)
+// ============================================================================
+
+#[test]
+fn parent_height_free_reuses_props_card_and_misses_on_percent_or_calc_height() {
+    use std::cell::Cell;
+    use std::ffi::c_int;
+
+    const POINT: i32 = 0;
+    thread_local! {
+        static CARD_MEASURES: Cell<usize> = const { Cell::new(0) };
+    }
+    unsafe extern "C" fn measure_card_label(
+        _: *mut c_void,
+        w: f32,
+        wm: c_int,
+        _: f32,
+        _: c_int,
+    ) -> NLSize {
+        CARD_MEASURES.with(|c| c.set(c.get() + 1));
+        let width = match wm {
+            1 => w,
+            2 => 100.0_f32.min(w),
+            _ => 100.0,
+        };
+        NLSize { width, height: 24.0 }
+    }
+
+    // 1. Non-CSS props list (auto-height column) grows when a card is appended:
+    //    existing cards receive a new `parent_size.height` in PerformLayout but must keep exact
+    //    geometry and reuse their final cache entry without re-measuring.
+    let list = NLCreate(1.0);
+    let card1 = NLCreate(1.0);
+    let lbl1 = NLCreate(1.0);
+    let card2 = NLCreate(1.0);
+    let box2 = NLCreate(1.0);
+    unsafe {
+        NLSetFlexDirection(list, 0); // Column
+        NLSetWidth(list, 300.0, POINT);
+        NLSetFlexDirection(card1, 1); // Row
+        NLSetPadding(card1, 2, 10.0, POINT);
+        NLSetPadding(card1, 3, 10.0, POINT);
+        NLSetMeasureCallback(lbl1, std::ptr::null_mut(), Some(measure_card_label));
+        NLAppendChild(card1, lbl1);
+        NLAppendChild(list, card1);
+
+        NLSetFlexDirection(card2, 1);
+        NLSetHeight(box2, 80.0, POINT);
+        NLSetWidth(box2, 100.0, POINT);
+        NLAppendChild(card2, box2);
+    }
+    CARD_MEASURES.with(|c| c.set(0));
+    solve_and_apply(list, 300.0, f32::NAN);
+    assert_eq!(frame_of(card1), [0.0, 0.0, 300.0, 44.0]);
+    let measures_initial = CARD_MEASURES.with(Cell::get);
+
+    // Append card2 -> `list` height grows from 44 -> 124 (parent_size.height of card1 changes!).
+    unsafe { NLAppendChild(list, card2) };
+    solve_and_apply(list, 300.0, f32::NAN);
+    assert_eq!(frame_of(card1), [0.0, 0.0, 300.0, 44.0]);
+    assert_eq!(frame_of(card2), [0.0, 44.0, 300.0, 80.0]);
+    assert_eq!(
+        CARD_MEASURES.with(Cell::get),
+        measures_initial,
+        "untouched props card must reuse its cached layout when parent height grows"
+    );
+    destroy_all(&[box2, card2, lbl1, card1, list]);
+
+    // 2. Children with height/min-height/max-height using `%` or `calc()` MUST NOT ignore
+    //    `parent_size.height` when their container resizes vertically.
+    load_sheet(
+        "
+        .parent-a { display: flex; flex-direction: column; width: 200px; height: 200px; }
+        .parent-b { display: flex; flex-direction: column; width: 200px; height: 400px; }
+        .h-pct { height: 50%; flex-shrink: 0; }
+        .min-pct { min-height: 50%; flex-shrink: 0; }
+        .max-pct { height: 300px; max-height: 50%; flex-shrink: 0; }
+        .calc-pct { height: calc(50% + 4px); flex-shrink: 0; }
+        ",
+    );
+    for (cls, h_at_200, h_at_400) in [
+        ("h-pct", 100.0, 200.0),
+        ("min-pct", 100.0, 200.0),
+        ("max-pct", 100.0, 200.0),
+        ("calc-pct", 104.0, 204.0),
+    ] {
+        let parent = css_view("parent-a");
+        let child = css_view(cls);
+        unsafe { NLAppendChild(parent, child) };
+        solve_and_apply(parent, 200.0, 500.0);
+        assert_eq!(frame_of(child)[3], h_at_200, "{cls} at parent height 200");
+
+        set_class(parent, "parent-b");
+        solve_and_apply(parent, 200.0, 500.0);
+        assert_eq!(frame_of(child)[3], h_at_400, "{cls} at parent height 400");
+        destroy_all(&[child, parent]);
+    }
+}
+
+#[test]
+fn parent_height_free_disabled_when_subtree_bubbles_position_fixed() {
+    // M2: A subtree that bubbles a `position: fixed` candidate produces non-empty `oof_candidates`
+    // and must NOT set `FLAG_FINAL_PARENT_H_FREE`, so resizing the viewport / parent height
+    // repositions the fixed child accurately even when the wrapper's own box stays fixed-size.
+    load_sheet(
+        "
+        .root { display: flex; flex-direction: column; width: 300px; }
+        .wrap { display: flex; flex-direction: column; width: 300px; height: 100px; flex-shrink: 0; }
+        .fixed { position: fixed; left: 0; bottom: 0; width: 100%; height: 20px; }
+        ",
+    );
+    let root = css_view("root");
+    let wrap = css_view("wrap");
+    let fixed = css_view("fixed");
+    unsafe {
+        NLAppendChild(wrap, fixed);
+        NLAppendChild(root, wrap);
+    }
+
+    solve_and_apply(root, 300.0, 400.0);
+    assert_eq!(frame_of(wrap), [0.0, 0.0, 300.0, 100.0]);
+    assert_eq!(frame_of(fixed), [0.0, 380.0, 300.0, 20.0]);
+
+    // Grow viewport height from 400 -> 600: `wrap` still gets known 300x100, only parent height
+    // changes; `fixed` must move to y = 580.
+    solve_and_apply(root, 300.0, 600.0);
+    assert_eq!(frame_of(wrap), [0.0, 0.0, 300.0, 100.0]);
+    assert_eq!(frame_of(fixed), [0.0, 580.0, 300.0, 20.0]);
+
+    destroy_all(&[fixed, wrap, root]);
+}
+
+// ============================================================================
+// P0.4: Known-size PerformLayout leaf bypass outside overflow
+// ============================================================================
+
+#[test]
+fn leaf_cache_bypass_preserves_box_model_collapse_scroll_hoisted_and_hidden() {
+    load_sheet(
+        "
+        .root { display: flex; flex-direction: column; width: 300px; }
+        .leaf-box { width: 40px; height: 20px; padding: 5px; border: 2px solid #000; min-width: 60px; max-height: 50px; }
+        .leaf-ar { width: 80px; aspect-ratio: 2; }
+        .leaf-hidden { display: none; width: 40px; height: 40px; }
+        .blk { display: block; width: 200px; }
+        .b1 { display: block; height: 20px; margin-bottom: 10px; }
+        .empty-collapse { display: block; margin-top: 30px; margin-bottom: 15px; }
+        .b2 { display: block; height: 20px; margin-top: 12px; }
+        .scroll { width: 120px; height: 60px; overflow: scroll; }
+        .cb { position: relative; width: 100px; height: 50px; }
+        .abs { position: absolute; left: 5px; top: 5px; width: 20px; height: 20px; }
+        ",
+    );
+
+    let root = css_view("root");
+    let leaf_box = css_view("leaf-box");
+    let leaf_ar = css_view("leaf-ar");
+    let leaf_hidden = css_view("leaf-hidden");
+
+    // Block collapse-through empty leaf.
+    let blk = css_view("blk");
+    let b1 = css_view("b1");
+    let empty_collapse = css_view("empty-collapse");
+    let b2 = css_view("b2");
+
+    // Empty ScrollView (layout_children().is_empty(), but scroll_content().is_some()).
+    let (empty_scroll, empty_content) = css_scroll("scroll");
+
+    // Container that initially holds a hoisted OOF child and later becomes a leaf.
+    let cb = css_view("cb");
+    let abs = css_view("abs");
+
+    unsafe {
+        NLAppendChild(blk, b1);
+        NLAppendChild(blk, empty_collapse);
+        NLAppendChild(blk, b2);
+        NLAppendChild(cb, abs);
+        NLAppendChild(root, leaf_box);
+        NLAppendChild(root, leaf_ar);
+        NLAppendChild(root, leaf_hidden);
+        NLAppendChild(root, blk);
+        NLAppendChild(root, empty_scroll);
+        NLAppendChild(root, cb);
+    }
+
+    solve_and_apply(root, 300.0, 500.0);
+    // content-box min-width 60 + padding 10 + border 4 = 74; height 20 + 10 + 4 = 34.
+    assert_eq!(frame_of(leaf_box)[2..], [74.0, 34.0]);
+    assert_eq!(frame_of(leaf_ar)[2..], [80.0, 40.0]);
+    assert_eq!(frame_of(leaf_hidden)[2..], [0.0, 0.0]);
+    // Block margin collapse through `empty_collapse`: 20 + max(10, 30, 15, 12) + 20 = 70.
+    assert_eq!(frame_of(b2)[1], 50.0);
+    assert_eq!(frame_of(blk)[3], 70.0);
+    assert_eq!(frame_of(empty_content)[2..], [120.0, 60.0]);
+    assert_eq!(frame_of(abs), [5.0, 5.0, 20.0, 20.0]);
+
+    // Remove `abs` so `cb` becomes a known-size leaf with stale `hoisted`: must still clear `hoisted`!
+    unsafe { NLRemoveChild(cb, abs) };
+    solve_and_apply(root, 300.0, 500.0);
+    assert_eq!(frame_of(cb)[2..], [100.0, 50.0]);
+
+    // Toggle `leaf_box` to `display: none` and back: must zero out and restore.
+    set_class(leaf_box, "leaf-hidden");
+    solve_and_apply(root, 300.0, 500.0);
+    assert_eq!(frame_of(leaf_box)[2..], [0.0, 0.0]);
+
+    set_class(leaf_box, "leaf-box");
+    solve_and_apply(root, 300.0, 500.0);
+    assert_eq!(frame_of(leaf_box)[2..], [74.0, 34.0]);
+
+    destroy_all(&[
+        abs,
+        cb,
+        empty_content,
+        empty_scroll,
+        b2,
+        empty_collapse,
+        b1,
+        blk,
+        leaf_hidden,
+        leaf_ar,
+        leaf_box,
+        root,
+    ]);
+}

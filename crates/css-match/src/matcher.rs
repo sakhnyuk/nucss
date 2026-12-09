@@ -6,7 +6,7 @@ use css_schema::{
     AttrCase, AttrOp, AttrSelector, Combinator, Compound, Nth, Pseudo, Relative, Selector, StyleSheet,
 };
 
-use crate::sheet::{attribute_key, bloom_bit, class_key, component_key};
+use crate::sheet::{attribute_key, bloom_add, class_key, component_key};
 use crate::tree::MatchTree;
 
 /// The bloom bits of a node's ancestors' classes and components.
@@ -14,16 +14,12 @@ pub(crate) fn bloom_of<T: MatchTree + ?Sized>(t: &T, n: T::Key) -> [u64; 4] {
     let mut out = [0u64; 4];
     let mut a = t.parent(n);
     while let Some(p) = a {
-        let mut add = |key| {
-            let (i, m) = bloom_bit(key);
-            out[i] |= m;
-        };
-        add(component_key(t.component(p)));
+        bloom_add(&mut out, component_key(t.component(p)));
         for c in t.classes(p) {
-            add(class_key(c));
+            bloom_add(&mut out, class_key(c));
         }
         for (k, _) in t.attributes(p) {
-            add(attribute_key(k));
+            bloom_add(&mut out, attribute_key(k));
         }
         a = t.parent(p);
     }
@@ -94,9 +90,37 @@ impl<'a, T: MatchTree> Matcher<'a, T> {
         } else {
             &sel.rest[k - 1].1
         };
-        if !self.compound(c, n, subject && k == 0, depth) {
+        let deferred = subject && k == 0;
+        if !self.compound_cheap(c, n, deferred) {
             return false;
         }
+        // When `c` has pseudo-classes (e.g. `:last-of-type`, `:nth-child`) and is joined to its
+        // parent by `>`, reject non-matching parents with cheap checks before computing sibling
+        // indices or evaluating nested lists on `n`.
+        if !c.pseudo.is_empty()
+            && let Some((Combinator::Child, parent_c)) = sel.rest.get(k)
+        {
+            let Some(p) = self.tree.parent(n) else {
+                return false;
+            };
+            if !self.compound_cheap(parent_c, p, false) {
+                return false;
+            }
+            if !self.compound_pseudo(c, n, depth) {
+                return false;
+            }
+            if !self.compound_pseudo(parent_c, p, depth) {
+                return false;
+            }
+            return self.chain_after(sel, k + 1, p, depth);
+        }
+        if !self.compound_pseudo(c, n, depth) {
+            return false;
+        }
+        self.chain_after(sel, k, n, depth)
+    }
+
+    fn chain_after(&mut self, sel: &Selector, k: usize, n: T::Key, depth: u32) -> bool {
         let Some((comb, _)) = sel.rest.get(k) else {
             return true;
         };
@@ -134,6 +158,11 @@ impl<'a, T: MatchTree> Matcher<'a, T> {
     /// Whether node `n` is the compound. `deferred`: the compound is the subject of the rule,
     /// whose own state bits are left to the caller.
     fn compound(&mut self, c: &Compound, n: T::Key, deferred: bool, depth: u32) -> bool {
+        self.compound_cheap(c, n, deferred) && self.compound_pseudo(c, n, depth)
+    }
+
+    /// O(1) checks of a compound (component, `:root`, classes, text exclusion, states).
+    fn compound_cheap(&mut self, c: &Compound, n: T::Key, deferred: bool) -> bool {
         self.visits += 1;
         let t = self.tree;
         if c.component.is_some_and(|k| k != t.component(n)) {
@@ -155,6 +184,11 @@ impl<'a, T: MatchTree> Matcher<'a, T> {
         if !deferred && c.states & !t.states(n) != 0 {
             return false;
         }
+        true
+    }
+
+    /// Pseudo-class checks of a compound.
+    fn compound_pseudo(&mut self, c: &Compound, n: T::Key, depth: u32) -> bool {
         c.pseudo.iter().all(|p| match p.known() {
             Some(p) => self.pseudo(p, n, depth),
             None => false,

@@ -13,6 +13,9 @@ final class CssUIView: UIView, CssHitTarget {
   /// When `true` (`inert`), this view and its subtree take no touches.
   var isInert: Bool = false
 
+  /// Direct reference to this view's `ViewPaint`, avoiding associated-object lookups on the hot path.
+  var viewPaint: CssPaint.ViewPaint?
+
   /// Called after a layout that changed the view's size.
   var resized: ((CssUIView) -> Void)?
   private var laidOutSize: CGSize = .zero

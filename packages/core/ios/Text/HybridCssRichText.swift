@@ -49,6 +49,8 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
       }
       return NLSize(width: measuredWidth, height: measuredHeight)
     }
+    nuc_node_set_element(layoutNode.ref, 2)
+    TextMinContent.track(view, node: layoutNode.ref)
   }
 
   func setFrame(frame: Frame) throws {

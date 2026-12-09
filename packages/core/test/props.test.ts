@@ -159,3 +159,68 @@ describe("NitroUI's props that nucss's components leave out", () => {
     expect(String(warnings[0]![0])).toContain('androidBoxShadowRenderer')
   })
 })
+
+describe('paintMask and inlinePaint fast-path', () => {
+  test('Text without inline paint props does not set inlinePaint on mount', () => {
+    expect(propsAtHost('CssText', createElement(nucss.Text, { className: 'title' }, 'hello'))).toEqual(['className', 'text'])
+    expect(propsAtHost('CssImage', createElement(nucss.Image, { className: 'pic' } as never))).toEqual(['className'])
+  })
+
+  test('Text removing an inline text prop clears inlinePaint on update', () => {
+    const inlinePaintCalls: Array<string | undefined> = []
+    const own = setters.CssText!
+    const origInlinePaint = own.inlinePaint!
+    setters.CssText = {
+      ...own,
+      inlinePaint(view, value, previous) {
+        inlinePaintCalls.push(value as string | undefined)
+        origInlinePaint(view, value, previous)
+      },
+    }
+    try {
+      const root = fakeNative()
+      const renderer = createNitroRenderer(root as never)
+      const container = renderer.reconciler.createContainer(
+        { rootView: root },
+        1,
+        null,
+        false,
+        false,
+        'test-',
+        console.error,
+        console.error,
+        console.error,
+        () => {},
+        null,
+      )
+      renderer.flushSync(() =>
+        renderer.reconciler.updateContainer(createElement(nucss.Text, { color: 0xff0000ff }, 'hi'), container),
+      )
+      expect(inlinePaintCalls).toEqual(['color'])
+      renderer.flushSync(() =>
+        renderer.reconciler.updateContainer(createElement(nucss.Text, {}, 'hi'), container),
+      )
+      expect(inlinePaintCalls).toEqual(['color', undefined])
+    } finally {
+      setters.CssText = own
+    }
+  })
+
+  test('paintMask, textPaintMask and imagePaintMask match and ignore prototype properties', async () => {
+    const { paintMask, textPaintMask, imagePaintMask } = await import('../src/paintMask')
+    expect(paintMask(undefined)).toBe('')
+    expect(paintMask({ background: undefined })).toBe('')
+    expect(textPaintMask({})).toBe('')
+    expect(textPaintMask({ color: 0xff0000ff })).toBe('color')
+    expect(textPaintMask({ color: 0xff0000ff, numberOfLines: 2 })).toBe('color,line-clamp')
+    expect(textPaintMask({ style: { opacity: 0.5, scale: 2, scaleX: 2 }, fontSize: 14 })).toBe('opacity,transform,scale,font-size')
+    expect(imagePaintMask(undefined, undefined)).toBe('')
+    expect(imagePaintMask(undefined, 'cover')).toBe('object-fit')
+    expect(imagePaintMask({ opacity: 0.5, filter: [] }, 'contain')).toBe('opacity,object-fit,filter')
+    const proto = { background: 0xffffffff, color: 0xffffffff }
+    const emptyChild = Object.create(proto)
+    expect(paintMask(emptyChild, emptyChild)).toBe('')
+    expect(textPaintMask({ style: emptyChild })).toBe('')
+    expect(imagePaintMask(emptyChild, undefined)).toBe('')
+  })
+})

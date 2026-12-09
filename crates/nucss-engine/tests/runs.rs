@@ -544,6 +544,44 @@ fn destroyed_elements_leave_nothing_behind_and_their_press_ids_are_told() {
 }
 
 #[test]
+fn replacing_press_listener_drops_stale_ids_from_previous_bundle() {
+    setup(".r { color: #ff0000 }");
+    nuc_set_press_listener(Some(pressed));
+    let (root1, p1, b1, link1) = paragraph("", "r", "r");
+    unsafe {
+        nuc_node_set_press(b1, 1);
+        nuc_node_set_press(p1, 2);
+        // Destroy b1 before the next bundle loads so its id (1) is queued in `dead`.
+        NLRemoveChild(p1, b1);
+        NLDestroy(b1);
+    }
+    // A new JS bundle replaces the listener and reuses ids starting from 1.
+    nuc_set_press_listener(Some(pressed));
+    let (root2, p2, b2, link2) = paragraph("", "r", "r");
+    unsafe {
+        nuc_node_set_press(b2, 1);
+        // Late GC of p1 (previous bundle's id 2) must not queue a dead notification either.
+        NLDestroy(link1);
+        NLDestroy(p1);
+        NLDestroy(root1);
+    }
+    solve(root2);
+    assert!(unsafe { nuc_text_touch(p2, 14, 0) });
+    assert!(unsafe { nuc_text_touch(p2, 14, 2) });
+    assert_eq!(
+        PRESSED.with(|f| std::mem::take(&mut *f.borrow_mut())),
+        vec![(1, false)],
+        "stale dead ids from the previous listener must not leak into the new one",
+    );
+    unsafe {
+        NLDestroy(b2);
+        NLDestroy(link2);
+        NLDestroy(p2);
+        NLDestroy(root2);
+    }
+}
+
+#[test]
 fn a_run_under_a_view_styles_nothing_and_breaks_no_layout() {
     setup(".box { padding: 5px }");
     let root = NLCreate(1.0);

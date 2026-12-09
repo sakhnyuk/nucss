@@ -10,6 +10,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 pub struct FxHasher(u64);
 
 impl Hasher for FxHasher {
+    #[inline]
     fn write(&mut self, bytes: &[u8]) {
         let mut chunks = bytes.chunks_exact(8);
         for chunk in &mut chunks {
@@ -25,22 +26,27 @@ impl Hasher for FxHasher {
         }
     }
 
+    #[inline]
     fn write_u64(&mut self, v: u64) {
         self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
     }
 
+    #[inline]
     fn write_u32(&mut self, v: u32) {
         self.write_u64(u64::from(v));
     }
 
+    #[inline]
     fn write_u16(&mut self, v: u16) {
         self.write_u64(u64::from(v));
     }
 
+    #[inline]
     fn write_u8(&mut self, v: u8) {
         self.write_u64(u64::from(v));
     }
 
+    #[inline]
     fn write_usize(&mut self, v: usize) {
         self.write_u64(v as u64);
     }
@@ -48,6 +54,7 @@ impl Hasher for FxHasher {
     /// The state rotated (as rustc-hash 2 does): the table takes its bucket from the low bits, and the product's low
     /// bits depend only on the key's low bits — all zero for an aligned pointer, which put every node in one
     /// bucket chain.
+    #[inline]
     fn finish(&self) -> u64 {
         self.0.rotate_left(26)
     }

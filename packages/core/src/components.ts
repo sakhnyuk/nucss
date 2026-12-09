@@ -10,11 +10,11 @@ import { Label, type View as NativeView } from 'nitro-ui-renderer/hybrids'
 import { CssView } from './CssView.nitro'
 import { createElement, useContext, type ReactNode, type RefAttributes } from 'react'
 import { warnOnce } from './dev'
-import { Element, engine, followEnvironment } from './engine'
+import { engine, followEnvironment } from './engine'
 import { applyInlineVars, stripVars, type CSSVars } from './inlineVars'
 import { layoutMask } from './layoutMask'
 import { motionEventSetters, type MotionEventProps } from './motionEvents'
-import { paintMask } from './paintMask'
+import { paintMask, textPaintMask } from './paintMask'
 import { accessibility, hasLive, notifyLiveTextChanged } from './accessibility'
 import { controlSetters, Flag, setViewFlags, withAttributes, type AttributeProps, type DisabledProps } from './attributes'
 import { firstStrongRtl, textDirAutoRtl } from './dir'
@@ -137,19 +137,6 @@ function trackStates(view: { layoutNodePtr: number }, states: number): void {
   if ((states & (PRESSED | HOVER)) !== 0) tracker.track(view as ContainerView)
 }
 
-/**
- * Native observers for a new view: its states (see {@link trackStates}); the window (size, safe
- * area, text size) from the first views on (each window is observed once natively; a few early
- * calls cover a view created before it is in a window).
- */
-function observe(view: ContainerView, states: number): void {
-  trackStates(view, states)
-  if (windowObserved < 8) {
-    windowObserved++
-    tracker.observeWindow(view)
-  }
-}
-
 /** The `style` prop: NitroUI's setter (with `--*` filtered out), inline custom properties, then paint mask. */
 export const style = (
   view: Parameters<NonNullable<typeof viewPropsSetters.style>>[0],
@@ -225,7 +212,10 @@ export const View = registerView(
   () => {
     followEnvironment()
     const view = new CssView()
-    observe(view, engine.setElement(view.layoutNodePtr, Element.View))
+    if (windowObserved < 8) {
+      windowObserved++
+      tracker.observeWindow(view)
+    }
     return view
   },
   viewSetters,
@@ -241,9 +231,8 @@ const CssText = registerView(
   () => {
     followEnvironment()
     const label = new Label()
-    engine.setElement(label.layoutNodePtr, Element.Text)
-    // Its min-content width (its widest word), which CSS keeps it from shrinking below.
-    tracker.trackMinContent(label)
+    // Marks the node as a CSS Text element and registers its min-content width callback natively.
+    tracker.initText(label)
     return label
   },
   withAttributes({
@@ -343,7 +332,7 @@ export function Text({ children, ...given }: TextProps) {
   }
   // The `ref` goes on to whichever host this text is: each has a native class of its own.
   const props = given as TextHostProps
-  const isAutoDir = typeof props.dir === 'string' && props.dir.toLowerCase() === 'auto'
+  const isAutoDir = props.dir !== undefined && typeof props.dir === 'string' && props.dir.toLowerCase() === 'auto'
   if (slot !== undefined) {
     const { color, fontSize, fontWeight, text, ...run } = props
     const { content, elements } = split(children ?? text)
@@ -354,15 +343,19 @@ export function Text({ children, ...given }: TextProps) {
       ...elements,
     )
   }
-  const { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode } = props
-  const own = { color, fontSize, fontWeight, font, textAlign, lineHeight, numberOfLines, ellipsizeMode }
-  const inlinePaint = paintMask(props.style, own)
-  if (!hasElement(children)) {
-    const plain = joined(children) ?? props.text
-    const autoDirRtl = isAutoDir && firstStrongRtl(plain ?? '')
-    return createElement(CssText, { ...props, text: plain, inlinePaint, ...(autoDirRtl ? { autoDirRtl: true } : null) })
+  const inlinePaint = textPaintMask(props)
+  if (typeof children === 'string' || !hasElement(children)) {
+    const plain = typeof children === 'string' ? children : (joined(children) ?? props.text)
+    const host = props as CssTextProps
+    host.text = plain
+    if (inlinePaint !== '') host.inlinePaint = inlinePaint
+    if (isAutoDir && firstStrongRtl(plain ?? '')) host.autoDirRtl = true
+    return createElement(CssText, host)
   }
   const { content, elements } = split(children)
-  const autoDirRtl = isAutoDir && textDirAutoRtl(children, props.text)
-  return createElement(CssRichTextHost, { ...props, content, inlinePaint, ...(autoDirRtl ? { autoDirRtl: true } : null) }, ...elements)
+  const host = props as CssRichTextProps
+  host.content = content
+  if (inlinePaint !== '') host.inlinePaint = inlinePaint
+  if (isAutoDir && textDirAutoRtl(children, props.text)) host.autoDirRtl = true
+  return createElement(CssRichTextHost, host, ...elements)
 }

@@ -247,4 +247,109 @@ class WireValuesTests {
       out.records,
     )
   }
+
+  @Test
+  fun cursorResetHandlesLittleAndBigEndianWithoutCorruptingPosition() {
+    val w = Bytes()
+    w.record(SID.BACKGROUND_COLOR, StyleValue.Rgba(10, 20, 30, 255))
+    w.record(SID.FONT_SIZE, StyleValue.Number(16.5f))
+    val leBuf = ByteBuffer.wrap(w.b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    val beBuf = ByteBuffer.wrap(w.b).order(java.nio.ByteOrder.BIG_ENDIAN)
+    val cursor = ByteCursor(leBuf)
+    assertEquals(SID.BACKGROUND_COLOR, cursor.u16())
+    assertEquals(StyleValue.Rgba(10, 20, 30, 255), StyleValueReader.styleValue(cursor))
+    assertEquals(SID.FONT_SIZE, cursor.u16())
+    assertEquals(StyleValue.Number(16.5f), StyleValueReader.styleValue(cursor))
+    assertEquals(0, cursor.remaining)
+    assertEquals(0, leBuf.position())
+
+    cursor.reset(beBuf)
+    assertEquals(SID.BACKGROUND_COLOR, cursor.u16())
+    assertEquals(StyleValue.Rgba(10, 20, 30, 255), StyleValueReader.styleValue(cursor))
+    assertEquals(SID.FONT_SIZE, cursor.u16())
+    assertEquals(StyleValue.Number(16.5f), StyleValueReader.styleValue(cursor))
+    assertEquals(0, cursor.remaining)
+    assertEquals(0, beBuf.position())
+  }
+
+  @Test
+  fun skipValueMatchesStyleValueForEveryRustVector() = expecting {
+    val lines = vectorLines()
+    val cursor = ByteCursor(ByteBuffer.allocate(0))
+    for (v in lines.filter { it.kind == "value" }) {
+      val buf = ByteBuffer.wrap(v.record).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      cursor.reset(buf)
+      try {
+        cursor.u16()
+        val tag = cursor.u8()
+        StyleValueReader.skipValue(tag, cursor)
+        that(cursor.remaining == 0) { "${v.text}: skipValue left ${cursor.remaining} bytes" }
+      } catch (e: ReadError) {
+        issue("${v.text}: skipValue threw $e")
+      }
+    }
+    for (r in lines.filter { it.kind == "reject" }) {
+      val buf = ByteBuffer.wrap(r.record).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      cursor.reset(buf)
+      var threw = false
+      try {
+        cursor.u16()
+        val tag = cursor.u8()
+        StyleValueReader.skipValue(tag, cursor)
+      } catch (e: ReadError.UnknownTag) {
+        threw = true
+      } catch (e: ReadError) {
+        issue("${r.text}: skipValue threw $e instead of UnknownTag")
+        continue
+      }
+      that(threw) { "${r.text}: skipValue did not reject" }
+    }
+  }
+
+  @Test
+  fun cursorResetSlicesPackedBatchWithoutMutatingBuffer() {
+    val first = Bytes().apply { record(SID.BACKGROUND_COLOR, StyleValue.Rgba(1, 2, 3, 255)) }.b
+    val second = Bytes().apply { record(SID.OPACITY, StyleValue.Number(0.5f)) }.b
+    val total = (12 + first.size) + 12 + (12 + second.size)
+    val batch = ByteBuffer.allocateDirect(total + 32).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    batch.putLong(0x1111L)
+    batch.putInt(first.size)
+    batch.put(first)
+    // Resized entry (len == 0).
+    batch.putLong(0x2222L)
+    batch.putInt(0)
+    batch.putLong(0x3333L)
+    batch.putInt(second.size)
+    batch.put(second)
+    batch.position(0)
+
+    val cursor = ByteCursor(batch, 0, 0)
+    var pos = 0
+    val seen = ArrayList<Pair<Long, StyleRecord?>>()
+    for (i in 0 until 3) {
+      val node = batch.getLong(pos)
+      val len = batch.getInt(pos + 8)
+      val payloadOffset = pos + 12
+      pos = payloadOffset + len
+      if (len == 0) {
+        seen.add(node to null)
+      } else {
+        cursor.reset(batch, payloadOffset, len)
+        val id = cursor.u16()
+        val value = StyleValueReader.styleValue(cursor)
+        assertEquals(0, cursor.remaining)
+        seen.add(node to StyleRecord(id, value))
+      }
+    }
+    assertEquals(total, pos)
+    assertEquals(0, batch.position())
+    assertEquals(
+      listOf(
+        0x1111L to StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(1, 2, 3, 255)),
+        0x2222L to null,
+        0x3333L to StyleRecord(SID.OPACITY, StyleValue.Number(0.5f)),
+      ),
+      seen,
+    )
+  }
 }

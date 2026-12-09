@@ -96,7 +96,55 @@ pub const RUN: &[StyleProp] = &[
     StyleProp::FontKerning,
 ];
 
+const fn prop_mask(props: &[StyleProp]) -> [u64; 4] {
+    let mut mask = [0u64; 4];
+    let mut i = 0;
+    while i < props.len() {
+        let code = props[i].code() as usize;
+        mask[code >> 6] |= 1u64 << (code & 63);
+        i += 1;
+    }
+    mask
+}
+
+#[inline]
+const fn mask_has(mask: &[u64; 4], p: StyleProp) -> bool {
+    let code = p.code() as usize;
+    code < 256 && (mask[code >> 6] & (1u64 << (code & 63))) != 0
+}
+
+const MASK_BOX: [u64; 4] = prop_mask(styles::BOX);
+const MASK_SCROLL: [u64; 4] = prop_mask(styles::SCROLL);
+const MASK_TEXT: [u64; 4] = prop_mask(styles::TEXT);
+const MASK_IMAGE: [u64; 4] = prop_mask(styles::IMAGE);
+const MASK_RUN: [u64; 4] = prop_mask(RUN);
+const MASK_TEXT_FIELD: [u64; 4] = prop_mask(styles::TEXT_FIELD);
+const MASK_TEXT_FIELD_CUSTOM: [u64; 4] = prop_mask(styles::TEXT_FIELD_CUSTOM);
+
 impl NodeKind {
+    fn accepted_mask<'a>(self, get: impl Fn(StyleProp) -> Option<&'a StyleValue>) -> [u64; 4] {
+        match self {
+            NodeKind::Box => MASK_BOX,
+            NodeKind::Scroll => MASK_SCROLL,
+            NodeKind::Text => MASK_TEXT,
+            NodeKind::Image => MASK_IMAGE,
+            NodeKind::Run => MASK_RUN,
+            NodeKind::TextField => {
+                let none = StyleValue::Keyword(schema::Appearance::None.code());
+                if get(StyleProp::Appearance) == Some(&none)
+                    || styles::TEXT_FIELD_CUSTOM.iter().any(|p| {
+                        !mask_has(&MASK_TEXT_FIELD, *p)
+                            && get(*p).is_some_and(|v| *v != StyleValue::Null)
+                    })
+                {
+                    MASK_TEXT_FIELD_CUSTOM
+                } else {
+                    MASK_TEXT_FIELD
+                }
+            }
+        }
+    }
+
     fn accepted_by<'a>(
         self,
         get: impl Fn(StyleProp) -> Option<&'a StyleValue>,
@@ -255,12 +303,48 @@ impl Inherited {
     }
 
     /// Whether the node's computed `text-wrap-mode` is `nowrap` (`white-space: nowrap`): its text is one line.
+    #[inline]
     pub fn nowrap(&self) -> bool {
         self.text.as_ref().is_some_and(|t| {
             let code = StyleProp::TextWrapMode.code();
             t.0.binary_search_by_key(&code, |(p, _)| p.code())
                 .is_ok_and(|i| t.0[i].1 != StyleValue::Null)
         })
+    }
+
+    /// `true` when `parent.text` has no `TextDecorationLine` or already carries a non-null
+    /// `TextDecorationColor`, so a layout-only box does not synthesize `TextDecorationColor`.
+    #[inline]
+    fn decoration_color_settled(&self) -> bool {
+        let Some(t) = &self.text else {
+            return true;
+        };
+        let has_line = t
+            .0
+            .binary_search_by_key(&StyleProp::TextDecorationLine.code(), |(p, _)| p.code())
+            .is_ok_and(|i| t.0[i].1 != StyleValue::Null);
+        if !has_line {
+            return true;
+        }
+        t.0.binary_search_by_key(&StyleProp::TextDecorationColor.code(), |(p, _)| p.code())
+            .is_ok_and(|i| t.0[i].1 != StyleValue::Null)
+    }
+
+    /// `true` when a `NodeKind::Box` with no paint-affecting declarations emits an empty paint list
+    /// and does not alter `Inherited::text`.
+    #[inline]
+    pub fn has_no_box_output(&self) -> bool {
+        self.behaviour[0] == 0
+            && self.behaviour[1] == 0
+            && self.behaviour[2] == 0
+            && self.decoration_color_settled()
+    }
+
+    /// `true` when a `NodeKind::Box` with no paint-affecting declarations produces an empty paint
+    /// list and an `Inherited` equal to `self` (so the caller can reuse `Rc::clone(&parent.paint)`).
+    #[inline]
+    pub fn is_box_transparent(&self, em: f32) -> bool {
+        self.has_no_box_output() && self.own.is_none() && self.em == em
     }
 
     /// Whether the node's computed `pointer-events` is `none`.
@@ -288,6 +372,29 @@ impl Inherited {
             own: None,
         }
     }
+}
+
+/// Whether declaration `d` is read by `compute_visual` (visual/paint properties, borders,
+/// overflow, `direction`, `color-scheme`, `interpolate-size`, or any unresolved `Pending`).
+#[inline]
+pub fn decl_affects_paint(d: &Decl) -> bool {
+    if matches!(d, Decl::Pending { .. }) {
+        return true;
+    }
+    let p = d.prop().to_physical(false);
+    p.is_visual()
+        || matches!(
+            p,
+            StyleProp::OverflowX
+                | StyleProp::OverflowY
+                | StyleProp::BorderTopWidth
+                | StyleProp::BorderRightWidth
+                | StyleProp::BorderBottomWidth
+                | StyleProp::BorderLeftWidth
+                | StyleProp::Direction
+                | StyleProp::ColorScheme
+                | StyleProp::InterpolateSize
+        )
 }
 
 /// The initial value of an inherited property: the platform's label color for `color`, the body
@@ -941,24 +1048,97 @@ fn radius_decl(d: &Decl, rf: Units) -> Option<(usize, (Rad<'_>, Rad<'_>))> {
     Some((i, (h, v)))
 }
 
-/// The used radii of a box of `size`, for the corners that are
-/// declared: percentages are of the box's width (horizontal) and height (vertical), and when
-/// the radii of two corners on a side add up to more than the side, all are scaled down by
-/// CSS's rule. A corner whose radii are equal is a `Number`, otherwise a `Pair`.
-fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Option<StyleValue>; 4] {
-    let (w, h) = (size.0.max(0.0), size.1.max(0.0));
-    let mut r = [(0.0f32, 0.0f32); 4];
-    for (slot, s) in r.iter_mut().zip(spec) {
-        if let Some((rh, rv)) = s {
-            let (x, y) = (rh.resolve(w), rv.resolve(h));
-            // A corner with a zero radius is square.
-            *slot = if x > 0.0 && y > 0.0 {
-                (x, y)
-            } else {
-                (0.0, 0.0)
-            };
+/// Pre-parsed corner radii (top-left, top-right, bottom-right, bottom-left) for a single
+/// `PaintInput`, computed once after `substitute_inherit` and `env.lens`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RadiiSpec {
+    /// Every declared corner uses fixed lengths (no `%` or `calc()`).
+    /// Each `Some((x, y))` is normalized (`x > 0 && y > 0`, else `(0.0, 0.0)`).
+    Fixed {
+        raw: [Option<(f32, f32)>; 4],
+        min_w: f32,
+        min_h: f32,
+    },
+    /// At least one declared corner depends on box size (`%` or `calc()`).
+    Dynamic,
+}
+
+impl RadiiSpec {
+    /// Whether `size` is finite and large enough that clamping factor `f == 1.0`.
+    #[inline]
+    pub fn is_unclamped(&self, size: (f32, f32)) -> bool {
+        matches!(
+            self,
+            RadiiSpec::Fixed { min_w, min_h, .. }
+                if size.0.is_finite()
+                    && size.1.is_finite()
+                    && size.0 >= *min_w
+                    && size.1 >= *min_h
+        )
+    }
+
+    /// Computes the 4 corner styles for a [`RadiiSpec::Fixed`] at `size`, using the same
+    /// clamping and rounding as [`radii_for_size`].
+    pub fn resolve_fixed(
+        raw: &[Option<(f32, f32)>; 4],
+        size: (f32, f32),
+    ) -> [(StyleProp, Option<StyleValue>); 4] {
+        let [a, b, c, d] = resolve_used_radii(raw, size);
+        [
+            (CORNERS[0], a),
+            (CORNERS[1], b),
+            (CORNERS[2], c),
+            (CORNERS[3], d),
+        ]
+    }
+}
+
+/// Pre-parses the corner radii of `decls` once (resolving `inherit` and `env.lens`).
+pub fn radii_spec(decls: &[Decl], parent: &Inherited, env: &PaintEnv) -> RadiiSpec {
+    let decls = substitute_inherit(decls, parent);
+    let mut spec: [Option<(Rad<'_>, Rad<'_>)>; 4] = [None; 4];
+    for d in decls.iter() {
+        if let Some((i, r)) = radius_decl(d, env.lens) {
+            spec[i] = Some(r);
         }
     }
+    let mut raw: [Option<(f32, f32)>; 4] = [None; 4];
+    for (slot, s) in raw.iter_mut().zip(&spec) {
+        if let Some((rh, rv)) = s {
+            match (*rh, *rv) {
+                (Rad::Pt(x), Rad::Pt(y)) => {
+                    let x = if x.is_finite() { x.max(0.0) } else { 0.0 };
+                    let y = if y.is_finite() { y.max(0.0) } else { 0.0 };
+                    *slot = Some(if x > 0.0 && y > 0.0 {
+                        (x, y)
+                    } else {
+                        (0.0, 0.0)
+                    });
+                }
+                _ => return RadiiSpec::Dynamic,
+            }
+        }
+    }
+    let tl = raw[0].unwrap_or((0.0, 0.0));
+    let tr = raw[1].unwrap_or((0.0, 0.0));
+    let br = raw[2].unwrap_or((0.0, 0.0));
+    let bl = raw[3].unwrap_or((0.0, 0.0));
+    let min_w = (tl.0 + tr.0).max(bl.0 + br.0);
+    let min_h = (tl.1 + bl.1).max(tr.1 + br.1);
+    RadiiSpec::Fixed { raw, min_w, min_h }
+}
+
+fn resolve_used_radii(
+    raw: &[Option<(f32, f32)>; 4],
+    size: (f32, f32),
+) -> [Option<StyleValue>; 4] {
+    let (w, h) = (size.0.max(0.0), size.1.max(0.0));
+    let r = [
+        raw[0].unwrap_or((0.0, 0.0)),
+        raw[1].unwrap_or((0.0, 0.0)),
+        raw[2].unwrap_or((0.0, 0.0)),
+        raw[3].unwrap_or((0.0, 0.0)),
+    ];
     let [tl, tr, br, bl] = r;
     let mut f = 1.0f32;
     for (side, sum) in [
@@ -978,7 +1158,7 @@ fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Opti
         if r.is_finite() { r } else { 0.0 }
     };
     let mut out = [None, None, None, None];
-    for (i, s) in spec.iter().enumerate() {
+    for (i, s) in raw.iter().enumerate() {
         if s.is_some() {
             let (x, y) = (clean(r[i].0), clean(r[i].1));
             out[i] = Some(if x == y {
@@ -989,6 +1169,27 @@ fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Opti
         }
     }
     out
+}
+
+/// The used radii of a box of `size`, for the corners that are
+/// declared: percentages are of the box's width (horizontal) and height (vertical), and when
+/// the radii of two corners on a side add up to more than the side, all are scaled down by
+/// CSS's rule. A corner whose radii are equal is a `Number`, otherwise a `Pair`.
+fn used_radii(spec: &[Option<(Rad<'_>, Rad<'_>)>; 4], size: (f32, f32)) -> [Option<StyleValue>; 4] {
+    let (w, h) = (size.0.max(0.0), size.1.max(0.0));
+    let mut raw: [Option<(f32, f32)>; 4] = [None; 4];
+    for (slot, s) in raw.iter_mut().zip(spec) {
+        if let Some((rh, rv)) = s {
+            let (x, y) = (rh.resolve(w), rv.resolve(h));
+            // A corner with a zero radius is square.
+            *slot = Some(if x > 0.0 && y > 0.0 {
+                (x, y)
+            } else {
+                (0.0, 0.0)
+            });
+        }
+    }
+    resolve_used_radii(&raw, size)
 }
 
 const BORDER_STYLES: [StyleProp; 4] = [
@@ -1009,16 +1210,15 @@ struct Values {
 }
 
 impl Values {
-    #[cfg(test)]
     fn new() -> Self {
-        Self::with_capacity(0)
-    }
-
-    fn with_capacity(cap: usize) -> Self {
         Self {
-            list: Vec::with_capacity(cap),
+            list: Vec::new(),
             at: [0; VALUE_SLOTS],
         }
+    }
+
+    fn into_list(self) -> Vec<(StyleProp, StyleValue)> {
+        self.list
     }
 
     fn len(&self) -> usize {
@@ -1261,9 +1461,42 @@ pub(crate) fn compute_visual(
     env: &PaintEnv,
     paint: Option<&crate::paint::Paint<'_>>,
 ) -> (Vec<(StyleProp, StyleValue)>, Inherited) {
+    if paint.is_none()
+        && kind == NodeKind::Box
+        && parent.has_no_box_output()
+        && !decls.iter().any(decl_affects_paint)
+    {
+        let fast = (
+            Vec::new(),
+            Inherited {
+                own: None,
+                em: env.lens.em,
+                ..parent.clone()
+            },
+        );
+        #[cfg(debug_assertions)]
+        {
+            let full = compute_visual_full(kind, decls, parent, env, paint);
+            debug_assert_eq!(
+                fast, full,
+                "compute_visual early-exit diverged from full path"
+            );
+        }
+        return fast;
+    }
+    compute_visual_full(kind, decls, parent, env, paint)
+}
+
+fn compute_visual_full(
+    kind: NodeKind,
+    decls: &[Decl],
+    parent: &Inherited,
+    env: &PaintEnv,
+    paint: Option<&crate::paint::Paint<'_>>,
+) -> (Vec<(StyleProp, StyleValue)>, Inherited) {
     let decls = substitute_inherit(decls, parent);
     let decls: &[Decl] = &decls;
-    let mut computed = Values::with_capacity(decls.len().min(VALUE_SLOTS));
+    let mut computed = Values::new();
     // The background's longhands and the transform properties: most nodes declare none, so
     // their state is made at the first.
     let mut ext: Option<Box<Extras<'_>>> = None;
@@ -1843,16 +2076,10 @@ pub(crate) fn compute_visual(
         em: units.em,
         own,
     };
-    let accepted = kind.accepted_by(|p| computed.get(p));
-    let mut out: Vec<(StyleProp, StyleValue)> = Vec::with_capacity(computed.len());
-    for &p in accepted {
-        if computed.len() == 0 {
-            break;
-        }
-        let Some(v) = computed.take(p) else {
-            continue;
-        };
-        if v == StyleValue::Null {
+    let mask = kind.accepted_mask(|p| computed.get(p));
+    let mut out: Vec<(StyleProp, StyleValue)> = Vec::new();
+    for (p, v) in computed.into_list() {
+        if !mask_has(&mask, p) || v == StyleValue::Null {
             continue;
         }
         let v = match (p, v) {
@@ -1889,17 +2116,13 @@ pub(crate) fn compute_visual(
         };
         out.push((p, v));
     }
-    if accepted
-        .binary_search_by_key(&StyleProp::ColorScheme.code(), |p| p.code())
-        .is_ok()
-    {
+    if out.len() > 1 {
+        out.sort_unstable_by_key(|(p, _)| p.code());
+    }
+    if mask_has(&mask, StyleProp::ColorScheme) {
         with_scheme(&mut out, parent, &inherited);
     }
-    if direction_explicit
-        && accepted
-            .binary_search_by_key(&StyleProp::Direction.code(), |p| p.code())
-            .is_ok()
-    {
+    if direction_explicit && mask_has(&mask, StyleProp::Direction) {
         out.push((StyleProp::Direction, StyleValue::Keyword(direction.code())));
     }
     (out, inherited)
