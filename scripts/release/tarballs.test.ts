@@ -198,20 +198,36 @@ test('no file holds a local address or an e-mail address that is not listed', ()
   const identity = Bun.spawnSync(['git', 'config', 'user.email'], { cwd: root }).stdout.toString().trim()
   const own = [identity, process.env.GIT_AUTHOR_EMAIL, process.env.GIT_COMMITTER_EMAIL].filter((item): item is string => item !== undefined && item.length > 3)
   const words = [/localhost/i]
-  const email = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+  // Anchor scans on `@` bytes (SIMD memchr) so large static archives cannot trigger quadratic regex scanning.
+  const email = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/
+  const isLocal = (c: number) =>
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45
+  const isDomain = (c: number) =>
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 45
   const found: string[] = []
   for (const role of Object.keys(roles) as (keyof typeof roles)[]) {
     for (const file of unpacked[role].files) {
-      const text = readFileSync(join(unpacked[role].directory, file)).toString('latin1')
+      const bytes = readFileSync(join(unpacked[role].directory, file))
+      for (const address of own) if (bytes.includes(address)) found.push(`${role}: ${file} contains this machine's git address`)
+      const text = bytes.toString('latin1')
       for (const word of words) {
         const match = word.exec(text)
         if (match !== null) found.push(`${role}: ${file} contains ${JSON.stringify(text.slice(Math.max(0, match.index - 20), match.index + 30))}`)
       }
-      for (const address of own) if (text.includes(address)) found.push(`${role}: ${file} contains this machine's git address`)
-      for (const match of text.matchAll(email)) {
-        // A file name with a scale (`icon@2x.png`) is not an address.
-        if (/@\d+x\./.test(match[0]) || listed.has(match[0])) continue
-        found.push(`${role}: ${file} contains the address ${match[0]}`)
+      let pos = 0
+      while ((pos = bytes.indexOf(0x40, pos)) !== -1) {
+        let start = pos
+        while (start > 0 && isLocal(bytes[start - 1]!)) start -= 1
+        let end = pos + 1
+        while (end < bytes.length && isDomain(bytes[end]!)) end += 1
+        if (start < pos && end > pos + 1) {
+          const match = email.exec(bytes.subarray(start, end).toString('latin1'))
+          // A file name with a scale (`icon@2x.png`) is not an address.
+          if (match !== null && /@\d+x\./.test(match[0]) === false && listed.has(match[0]) === false) {
+            found.push(`${role}: ${file} contains the address ${match[0]}`)
+          }
+        }
+        pos = end
       }
     }
   }

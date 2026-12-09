@@ -105,8 +105,8 @@ jobs:
     name: Chrome and provider harnesses
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # macOS: the harness's text measures are the Mac's (no Xcode 27 / simulator needed).
-    runs-on: macos-15
+    # macOS: the harness's text measures are the Mac's.
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -129,8 +129,8 @@ jobs:
     name: nuc-bench
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # macOS, as the harnesses whose frames its replay must equal (no Xcode 27 / simulator needed).
-    runs-on: macos-15
+    # macOS, as the harnesses whose frames its replay must equal.
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -147,7 +147,7 @@ jobs:
     name: Packages
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
