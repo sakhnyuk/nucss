@@ -13,11 +13,15 @@ import android.view.Gravity
 import android.view.View
 import android.widget.TextView
 import com.margelo.nitro.css.CssTextAlignment
+import com.margelo.nitro.css.ViewPaint
 import com.margelo.nitro.renderer.LayoutNode
 import kotlin.math.ceil
 
 /** The `TextView` of a text with runs (`HybridCssRichText`): NitroUI's `ParagraphTextView`. */
 internal class CssTextView(context: Context) : TextView(context) {
+  /** Direct reference to this view's [ViewPaint], avoiding `WeakHashMap` lookups on the hot path. */
+  internal var viewPaint: ViewPaint? = null
+
   private val defaultGravity = gravity and Gravity.RELATIVE_HORIZONTAL_GRAVITY_MASK
   private val defaultAlignment = textAlignment
 

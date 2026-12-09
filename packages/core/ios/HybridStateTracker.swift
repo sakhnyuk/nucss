@@ -8,6 +8,14 @@ internal import UIKit.UIGestureRecognizerSubclass
 @_silgen_name("nuc_node_set_state")
 private func nuc_node_set_state(_ node: OpaquePointer?, _ bit: UInt8, _ on: Bool)
 
+/// The engine's `nuc_node_set_element` (nucss_engine.h).
+@_silgen_name("nuc_node_set_element")
+internal func nuc_node_set_element(_ node: OpaquePointer?, _ element: UInt16)
+
+/// The engine's `nuc_node_states` (nucss_engine.h).
+@_silgen_name("nuc_node_states")
+internal func nuc_node_states(_ node: OpaquePointer?) -> UInt8
+
 /// The engine's `nuc_set_window`.
 @_silgen_name("nuc_set_window")
 private func nuc_set_window(
@@ -54,7 +62,14 @@ final class HybridStateTracker: HybridStateTrackerSpec {
     TextMinContent.track(label, node: node(of: view))
   }
 
-  private static func attachObservers(to uiView: UIView, node target: OpaquePointer?) {
+  func initText(view: any HybridViewSpec) throws {
+    let target = node(of: view)
+    nuc_node_set_element(target, 2)
+    guard let host = view as? any NitroUIRenderer.View, let label = host.view as? UILabel else { return }
+    TextMinContent.track(label, node: target)
+  }
+
+  static func attachObservers(to uiView: UIView, node target: OpaquePointer?) {
     if uiView.gestureRecognizers?.contains(where: { $0 is PressObserver }) == true { return }
     uiView.addGestureRecognizer(PressObserver(node: target))
     uiView.addGestureRecognizer(HoverObserver(node: target))

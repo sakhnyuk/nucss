@@ -83,16 +83,68 @@ internal class LabelText {
         setOf(SID.COLOR, SID.TEXT_ALIGN, SID.LINE_CLAMP, SID.TEXT_WRAP_MODE, SID.TEXT_OVERFLOW, SID.RUNS, SID.DIRECTION) +
         notDrawn.keys
 
+    private val styleMask = BooleanArray(SID.MAX_SID + 1).apply { for (id in styles) this[id] = true }
+
+    /** O(1) unboxed membership check for text style IDs. */
+    fun handles(id: Int): Boolean = id in 0..SID.MAX_SID && styleMask[id]
+
     /** iOS's text style sizes at the default content size (`TextStyle` codes 0…10), in sp. */
     private val textStyleSizes = floatArrayOf(34f, 28f, 22f, 20f, 17f, 15f, 17f, 16f, 13f, 12f, 11f)
     /** Their weights (headline is semibold). */
     private val textStyleWeights = intArrayOf(400, 400, 400, 400, 600, 400, 400, 400, 400, 400, 400)
+
+    private const val BIT_COLOR_ARGB = 1 shl 0
+    private const val BIT_FONT_SIZE_PT = 1 shl 1
+    private const val BIT_FONT_WEIGHT_NUM = 1 shl 2
+    private const val BIT_FONT_STYLE = 1 shl 3
+    private const val BIT_TEXT_ALIGN = 1 shl 4
+    private const val BIT_DIRECTION = 1 shl 5
+    private const val BIT_LINE_CLAMP = 1 shl 6
+    private const val BIT_TEXT_WRAP_MODE = 1 shl 7
+    private const val BIT_TEXT_OVERFLOW = 1 shl 8
+    private const val BIT_TEXT_TRANSFORM = 1 shl 9
+    private const val BIT_HYPHENS = 1 shl 10
+    private const val BIT_LINE_HEIGHT_PT = 1 shl 11
+    private const val BIT_LETTER_SPACING_PT = 1 shl 12
+
+    private fun argbToRgba(argb: Int): StyleValue.Rgba =
+      StyleValue.Rgba((argb shr 16) and 0xFF, (argb shr 8) and 0xFF, argb and 0xFF, (argb ushr 24) and 0xFF)
   }
 
   /** Marks the text this package set: NitroUI's has none. */
   private object Mark
 
-  private val values = HashMap<Int, StyleValue>()
+  /** Bitmask of common primitive styles stored directly in the fields below. */
+  private var primMask = 0
+  private var colorArgb = 0
+  private var fontSizePt = 0f
+  private var fontWeightNum = 0f
+  private var fontStyleCode = 0
+  private var lineClampVal = 0
+  private var textWrapModeCode = 0
+  private var textOverflowCode = 0
+  private var textTransformCode = 0
+  private var hyphensCode = 0
+  private var lineHeightPt = 0f
+  private var letterSpacingPt = 0f
+  /** Non-primitive or rarer styles; `null` for plain styled text. */
+  private var extra: HashMap<Int, StyleValue>? = null
+
+  private val isEmpty: Boolean get() = primMask == 0 && (extra == null || extra!!.isEmpty())
+
+  private fun hasBit(bit: Int): Boolean = (primMask and bit) != 0
+
+  private fun extraOf(style: Int): StyleValue? = extra?.get(style)
+
+  private fun hasExtra(style: Int): Boolean = extra?.containsKey(style) == true
+
+  private fun putExtra(style: Int, value: StyleValue) {
+    if (value == StyleValue.Null) {
+      extra?.remove(style)
+    } else {
+      (extra ?: HashMap<Int, StyleValue>().also { extra = it })[style] = value
+    }
+  }
 
   /** The label's `overflow` clips its inline axis: CSS applies `text-overflow` only then. Set by its paint. */
   var clipsInline = false
@@ -136,6 +188,14 @@ internal class LabelText {
     val transformationMethod: TransformationMethod? = label.transformationMethod
   }
 
+  /** Whether any declared text style depends on the active theme / appearance traits. */
+  val needsTraits: Boolean
+    get() {
+      val map = extra ?: return false
+      for (v in map.values) if (v.isTraitDependent) return true
+      return false
+    }
+
   /** The text's styled runs (nested texts), laid over ranges of its string ([TextRuns]). */
   private var runs: TextRuns? = null
 
@@ -151,37 +211,362 @@ internal class LabelText {
     return minOf(piece[2] + (shown - piece[0]), maxOf(piece[3] - 1, piece[2]))
   }
 
+  /**
+   * Zero-allocation fast path for primitive wire tags (0 Null, 1 Number, 2 IntValue, 3 Keyword, 4 Rgba).
+   * Returns `true` if handled; `false` asks the caller to decode the full [StyleValue] and call [set].
+   */
+  fun setPrimitive(style: Int, tag: Int, floatVal: Float, intVal: Int): Boolean {
+    if (style == SID.RUNS) {
+      if (tag != 0) return false
+      runs = null
+      extra?.remove(SID.RUNS)
+      return true
+    }
+    notDrawn[style]?.let { name ->
+      if (tag != 0) CssPaint.report("$name isn't drawn yet")
+      return true
+    }
+    when (style) {
+      SID.COLOR -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_COLOR_ARGB.inv()
+          extra?.remove(SID.COLOR)
+          return true
+        }
+        4 -> {
+          primMask = primMask or BIT_COLOR_ARGB
+          colorArgb = intVal
+          extra?.remove(SID.COLOR)
+          return true
+        }
+        else -> return false
+      }
+      SID.FONT_SIZE -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_FONT_SIZE_PT.inv()
+          extra?.remove(SID.FONT_SIZE)
+          return true
+        }
+        1 -> {
+          primMask = primMask or BIT_FONT_SIZE_PT
+          fontSizePt = floatVal
+          extra?.remove(SID.FONT_SIZE)
+          return true
+        }
+        else -> return false
+      }
+      SID.FONT_WEIGHT -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_FONT_WEIGHT_NUM.inv()
+          extra?.remove(SID.FONT_WEIGHT)
+          return true
+        }
+        1 -> {
+          primMask = primMask or BIT_FONT_WEIGHT_NUM
+          fontWeightNum = floatVal
+          extra?.remove(SID.FONT_WEIGHT)
+          return true
+        }
+        else -> return false
+      }
+      SID.FONT_STYLE -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_FONT_STYLE.inv()
+          fontStyleCode = 0
+          extra?.remove(SID.FONT_STYLE)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_FONT_STYLE
+          fontStyleCode = intVal
+          extra?.remove(SID.FONT_STYLE)
+          return true
+        }
+        else -> return false
+      }
+      SID.TEXT_ALIGN -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_TEXT_ALIGN.inv()
+          align = null
+          alignTouched = true
+          extra?.remove(SID.TEXT_ALIGN)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_TEXT_ALIGN
+          align = intVal
+          alignTouched = true
+          extra?.remove(SID.TEXT_ALIGN)
+          return true
+        }
+        else -> return false
+      }
+      SID.DIRECTION -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_DIRECTION.inv()
+          direction = null
+          directionTouched = true
+          extra?.remove(SID.DIRECTION)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_DIRECTION
+          direction = intVal
+          directionTouched = true
+          extra?.remove(SID.DIRECTION)
+          return true
+        }
+        else -> return false
+      }
+      SID.LINE_CLAMP -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_LINE_CLAMP.inv()
+          lineClampVal = 0
+          extra?.remove(SID.LINE_CLAMP)
+          return true
+        }
+        2 -> {
+          primMask = primMask or BIT_LINE_CLAMP
+          lineClampVal = intVal
+          extra?.remove(SID.LINE_CLAMP)
+          return true
+        }
+        else -> return false
+      }
+      SID.TEXT_WRAP_MODE -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_TEXT_WRAP_MODE.inv()
+          textWrapModeCode = 0
+          extra?.remove(SID.TEXT_WRAP_MODE)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_TEXT_WRAP_MODE
+          textWrapModeCode = intVal
+          extra?.remove(SID.TEXT_WRAP_MODE)
+          return true
+        }
+        else -> return false
+      }
+      SID.TEXT_OVERFLOW -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_TEXT_OVERFLOW.inv()
+          textOverflowCode = 0
+          extra?.remove(SID.TEXT_OVERFLOW)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_TEXT_OVERFLOW
+          textOverflowCode = intVal
+          extra?.remove(SID.TEXT_OVERFLOW)
+          return true
+        }
+        else -> return false
+      }
+      SID.TEXT_TRANSFORM -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_TEXT_TRANSFORM.inv()
+          textTransformCode = 0
+          extra?.remove(SID.TEXT_TRANSFORM)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_TEXT_TRANSFORM
+          textTransformCode = intVal
+          extra?.remove(SID.TEXT_TRANSFORM)
+          return true
+        }
+        else -> return false
+      }
+      SID.HYPHENS -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_HYPHENS.inv()
+          hyphensCode = 0
+          extra?.remove(SID.HYPHENS)
+          return true
+        }
+        3 -> {
+          primMask = primMask or BIT_HYPHENS
+          hyphensCode = intVal
+          extra?.remove(SID.HYPHENS)
+          return true
+        }
+        else -> return false
+      }
+      SID.LINE_HEIGHT -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_LINE_HEIGHT_PT.inv()
+          lineHeightPt = 0f
+          extra?.remove(SID.LINE_HEIGHT)
+          return true
+        }
+        1 -> {
+          primMask = primMask or BIT_LINE_HEIGHT_PT
+          lineHeightPt = floatVal
+          extra?.remove(SID.LINE_HEIGHT)
+          return true
+        }
+        else -> return false
+      }
+      SID.LETTER_SPACING -> when (tag) {
+        0 -> {
+          primMask = primMask and BIT_LETTER_SPACING_PT.inv()
+          letterSpacingPt = 0f
+          extra?.remove(SID.LETTER_SPACING)
+          return true
+        }
+        1 -> {
+          primMask = primMask or BIT_LETTER_SPACING_PT
+          letterSpacingPt = floatVal
+          extra?.remove(SID.LETTER_SPACING)
+          return true
+        }
+        else -> return false
+      }
+      else -> {
+        if (tag == 0) {
+          extra?.remove(style)
+          return true
+        }
+        return false
+      }
+    }
+  }
+
   fun set(style: Int, value: StyleValue) {
     if (style == SID.RUNS) {
       val r = (value as? StyleValue.Runs)?.let { v -> TextRuns(v.flags, v.dropped, v.spans.map { TextRuns.Span(it.start, it.end, it.styles) }) }
       runs = r?.takeUnless { it.isEmpty }
       runs?.reportDropped()
       // Kept among the values too: a text with runs and no other style still has its text built by this class.
-      if (runs == null) values.remove(style) else values[style] = value
+      if (runs == null) extra?.remove(style) else putExtra(style, value)
       return
     }
     notDrawn[style]?.let { name ->
       if (value != StyleValue.Null) CssPaint.report("$name isn't drawn yet")
       return
     }
-    if (value == StyleValue.Null) values.remove(style) else values[style] = value
-    if (style == SID.TEXT_ALIGN) {
-      align = (value as? StyleValue.Keyword)?.code
-      alignTouched = true
-    } else if (style == SID.DIRECTION) {
-      direction = (value as? StyleValue.Keyword)?.code
-      directionTouched = true
+    if (value == StyleValue.Null) {
+      setPrimitive(style, 0, 0f, 0)
+      return
     }
+    when (style) {
+      SID.COLOR -> if (value is StyleValue.Rgba) {
+        setPrimitive(style, 4, 0f, android.graphics.Color.argb(value.a, value.r, value.g, value.b))
+        return
+      } else {
+        primMask = primMask and BIT_COLOR_ARGB.inv()
+      }
+      SID.FONT_SIZE -> if (value is StyleValue.Number) {
+        setPrimitive(style, 1, value.value, 0)
+        return
+      } else {
+        primMask = primMask and BIT_FONT_SIZE_PT.inv()
+      }
+      SID.FONT_WEIGHT -> if (value is StyleValue.Number) {
+        setPrimitive(style, 1, value.value, 0)
+        return
+      } else {
+        primMask = primMask and BIT_FONT_WEIGHT_NUM.inv()
+      }
+      SID.FONT_STYLE -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_FONT_STYLE.inv()
+      }
+      SID.TEXT_ALIGN -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_TEXT_ALIGN.inv()
+        align = null
+        alignTouched = true
+      }
+      SID.DIRECTION -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_DIRECTION.inv()
+        direction = null
+        directionTouched = true
+      }
+      SID.LINE_CLAMP -> if (value is StyleValue.IntValue) {
+        setPrimitive(style, 2, 0f, value.value)
+        return
+      } else {
+        primMask = primMask and BIT_LINE_CLAMP.inv()
+      }
+      SID.TEXT_WRAP_MODE -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_TEXT_WRAP_MODE.inv()
+      }
+      SID.TEXT_OVERFLOW -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_TEXT_OVERFLOW.inv()
+      }
+      SID.TEXT_TRANSFORM -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_TEXT_TRANSFORM.inv()
+      }
+      SID.HYPHENS -> if (value is StyleValue.Keyword) {
+        setPrimitive(style, 3, 0f, value.code)
+        return
+      } else {
+        primMask = primMask and BIT_HYPHENS.inv()
+      }
+      SID.LINE_HEIGHT -> if (value is StyleValue.Number) {
+        setPrimitive(style, 1, value.value, 0)
+        return
+      } else {
+        primMask = primMask and BIT_LINE_HEIGHT_PT.inv()
+      }
+      SID.LETTER_SPACING -> if (value is StyleValue.Number) {
+        setPrimitive(style, 1, value.value, 0)
+        return
+      } else {
+        primMask = primMask and BIT_LETTER_SPACING_PT.inv()
+      }
+    }
+    putExtra(style, value)
   }
 
   /** The style as it was set (`Null`: not set). */
-  fun model(style: Int): StyleValue = values[style] ?: StyleValue.Null
+  fun model(style: Int): StyleValue =
+    when (style) {
+      SID.COLOR -> if (hasBit(BIT_COLOR_ARGB)) argbToRgba(colorArgb) else extraOf(SID.COLOR) ?: StyleValue.Null
+      SID.FONT_SIZE -> if (hasBit(BIT_FONT_SIZE_PT)) StyleValue.Number(fontSizePt) else extraOf(SID.FONT_SIZE) ?: StyleValue.Null
+      SID.FONT_WEIGHT -> if (hasBit(BIT_FONT_WEIGHT_NUM)) StyleValue.Number(fontWeightNum) else extraOf(SID.FONT_WEIGHT) ?: StyleValue.Null
+      SID.FONT_STYLE -> if (hasBit(BIT_FONT_STYLE)) StyleValue.Keyword(fontStyleCode) else extraOf(SID.FONT_STYLE) ?: StyleValue.Null
+      SID.TEXT_ALIGN -> if (hasBit(BIT_TEXT_ALIGN)) StyleValue.Keyword(align ?: 0) else extraOf(SID.TEXT_ALIGN) ?: StyleValue.Null
+      SID.DIRECTION -> if (hasBit(BIT_DIRECTION)) StyleValue.Keyword(direction ?: 0) else extraOf(SID.DIRECTION) ?: StyleValue.Null
+      SID.LINE_CLAMP -> if (hasBit(BIT_LINE_CLAMP)) StyleValue.IntValue(lineClampVal) else extraOf(SID.LINE_CLAMP) ?: StyleValue.Null
+      SID.TEXT_WRAP_MODE -> if (hasBit(BIT_TEXT_WRAP_MODE)) StyleValue.Keyword(textWrapModeCode) else extraOf(SID.TEXT_WRAP_MODE) ?: StyleValue.Null
+      SID.TEXT_OVERFLOW -> if (hasBit(BIT_TEXT_OVERFLOW)) StyleValue.Keyword(textOverflowCode) else extraOf(SID.TEXT_OVERFLOW) ?: StyleValue.Null
+      SID.TEXT_TRANSFORM -> if (hasBit(BIT_TEXT_TRANSFORM)) StyleValue.Keyword(textTransformCode) else extraOf(SID.TEXT_TRANSFORM) ?: StyleValue.Null
+      SID.HYPHENS -> if (hasBit(BIT_HYPHENS)) StyleValue.Keyword(hyphensCode) else extraOf(SID.HYPHENS) ?: StyleValue.Null
+      SID.LINE_HEIGHT -> if (hasBit(BIT_LINE_HEIGHT_PT)) StyleValue.Number(lineHeightPt) else extraOf(SID.LINE_HEIGHT) ?: StyleValue.Null
+      SID.LETTER_SPACING -> if (hasBit(BIT_LETTER_SPACING_PT)) StyleValue.Number(letterSpacingPt) else extraOf(SID.LETTER_SPACING) ?: StyleValue.Null
+      else -> extraOf(style) ?: StyleValue.Null
+    }
 
   /** `color` in motion: a transition's or a key frame's value, shown over the model's. */
   private var shownColor: StyleValue? = null
 
   /** The label's own text color: what NitroUI set, before CSS. */
   fun platformColor(label: TextView?): Int? = platform?.colors?.defaultColor ?: label?.currentTextColor
+
+  private fun resolvedColor(override: StyleValue?, traits: () -> Colors.Traits): Int? {
+    if (override != null) return Colors.color(override, traits())
+    if (hasBit(BIT_COLOR_ARGB)) return colorArgb
+    return extraOf(SID.COLOR)?.let { Colors.color(it, traits()) }
+  }
 
   /**
    * Shows the text's color in motion (`null`: no longer in motion, the model's color shows). Only
@@ -190,17 +575,23 @@ internal class LabelText {
   fun showColor(value: StyleValue?, label: TextView) {
     shownColor = value
     val base = platform ?: Platform(label).also { platform = it }
-    val color = (value ?: values[SID.COLOR])?.let { Colors.color(it, Colors.traits(label)) }
+    val color = resolvedColor(value) { Colors.traits(label) }
     if (color != null) {
-      label.setTextColor(color)
+      if (label.currentTextColor != color || label.textColors.isStateful) label.setTextColor(color)
     } else if (label.textColors != base.colors) {
       label.setTextColor(base.colors)
     }
     // Nothing else is styled and nothing is in motion any more: the label is NitroUI's alone again.
-    if (value == null && values.isEmpty()) platform = null
+    if (value == null && isEmpty) platform = null
   }
 
-  private fun keyword(style: Int, default: Int = 0): Int = (values[style] as? StyleValue.Keyword)?.code ?: default
+  private fun keyword(style: Int, default: Int = 0): Int =
+    when (style) {
+      SID.FONT_STYLE -> if (hasBit(BIT_FONT_STYLE)) fontStyleCode else (extraOf(style) as? StyleValue.Keyword)?.code ?: default
+      SID.TEXT_TRANSFORM -> if (hasBit(BIT_TEXT_TRANSFORM)) textTransformCode else (extraOf(style) as? StyleValue.Keyword)?.code ?: default
+      SID.HYPHENS -> if (hasBit(BIT_HYPHENS)) hyphensCode else (extraOf(style) as? StyleValue.Keyword)?.code ?: default
+      else -> (extraOf(style) as? StyleValue.Keyword)?.code ?: default
+    }
 
   private fun showsOwn(label: TextView): Boolean {
     val text = label.text as? Spanned ?: return false
@@ -215,7 +606,7 @@ internal class LabelText {
 
   fun apply(label: TextView) {
     val own = showsOwn(label)
-    if (values.isEmpty()) {
+    if (isEmpty) {
       val moving = shownColor
       platform?.let { restore(label, it, if (own) platformText else label.text) }
       platform = null
@@ -227,19 +618,28 @@ internal class LabelText {
     val base = platform ?: Platform(label).also { platform = it }
     if (!own) platformText = label.text
     val density = label.resources.displayMetrics.density
-    val traits = Colors.traits(label)
+    var cachedTraits: Colors.Traits? = null
+    val getTraits: () -> Colors.Traits = { cachedTraits ?: Colors.traits(label).also { cachedTraits = it } }
 
     // Color.
-    val color = (shownColor ?: values[SID.COLOR])?.let { Colors.color(it, traits) }
-    if (color != null) label.setTextColor(color) else if (label.textColors != base.colors) label.setTextColor(base.colors)
+    val color = resolvedColor(shownColor, getTraits)
+    if (color != null) {
+      if (label.currentTextColor != color || label.textColors.isStateful) label.setTextColor(color)
+    } else if (label.textColors != base.colors) {
+      label.setTextColor(base.colors)
+    }
 
     // Size.
     val sizePx =
-      when (val s = values[SID.FONT_SIZE]) {
-        is StyleValue.Number -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(s.value, 1f), label.resources.displayMetrics)
-        is StyleValue.TextStyle ->
-          TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textStyleSizes.getOrElse(s.code) { 17f }, label.resources.displayMetrics)
-        else -> base.sizePx
+      if (hasBit(BIT_FONT_SIZE_PT)) {
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(fontSizePt, 1f), label.resources.displayMetrics)
+      } else {
+        when (val s = extraOf(SID.FONT_SIZE)) {
+          is StyleValue.Number -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(s.value, 1f), label.resources.displayMetrics)
+          is StyleValue.TextStyle ->
+            TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textStyleSizes.getOrElse(s.code) { 17f }, label.resources.displayMetrics)
+          else -> base.sizePx
+        }
       }
     if (label.textSize != sizePx) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx)
 
@@ -249,10 +649,14 @@ internal class LabelText {
 
     // Letter spacing: em of the size drawn.
     val spacing =
-      when (val v = values[SID.LETTER_SPACING]) {
-        is StyleValue.Number -> v.value * density / sizePx
-        is StyleValue.Em -> v.value
-        else -> null
+      if (hasBit(BIT_LETTER_SPACING_PT)) {
+        letterSpacingPt * density / sizePx
+      } else {
+        when (val v = extraOf(SID.LETTER_SPACING)) {
+          is StyleValue.Number -> v.value * density / sizePx
+          is StyleValue.Em -> v.value
+          else -> null
+        }
       }
     setIfChanged(label.letterSpacing, spacing ?: base.letterSpacing) { label.letterSpacing = it }
 
@@ -261,21 +665,23 @@ internal class LabelText {
     // lines itself (DecorationLines.kt), none of the paint's.
     var flags = base.paintFlags and (Paint.UNDERLINE_TEXT_FLAG or Paint.STRIKE_THRU_TEXT_FLAG).inv()
     var underline: Int? = null
-    val ownLines = keyword(SID.TEXT_DECORATION_LINE) != 0 &&
-      (values.containsKey(SID.TEXT_DECORATION_THICKNESS) || values.containsKey(SID.TEXT_UNDERLINE_OFFSET) || keyword(SID.TEXT_DECORATION_LINE) and 4 != 0)
-    drawLines(label, ownLines, sizePx, density, traits)
+    val decLine = keyword(SID.TEXT_DECORATION_LINE)
+    val ownLines = decLine != 0 &&
+      (hasExtra(SID.TEXT_DECORATION_THICKNESS) || hasExtra(SID.TEXT_UNDERLINE_OFFSET) || decLine and 4 != 0)
+    if (ownLines || lines != null) {
+      drawLines(label, ownLines, sizePx, density, if (ownLines) getTraits() else null)
+    }
     if (ownLines) {
       // The painter's own lines.
-    } else if (values.containsKey(SID.TEXT_DECORATION_LINE)) {
-      val line = keyword(SID.TEXT_DECORATION_LINE)
-      val ink = (shownDecoration ?: values[SID.TEXT_DECORATION_COLOR])?.let { Colors.color(it, traits) }
-      if (line and 1 != 0) {
+    } else if (hasExtra(SID.TEXT_DECORATION_LINE)) {
+      val ink = (shownDecoration ?: extraOf(SID.TEXT_DECORATION_COLOR))?.let { Colors.color(it, getTraits()) }
+      if (decLine and 1 != 0) {
         if (ink != null && Build.VERSION.SDK_INT >= 29) underline = ink else flags = flags or Paint.UNDERLINE_TEXT_FLAG
       }
-      if (line and 2 != 0) flags = flags or Paint.STRIKE_THRU_TEXT_FLAG
+      if (decLine and 2 != 0) flags = flags or Paint.STRIKE_THRU_TEXT_FLAG
       if (ink != null) {
         if (Build.VERSION.SDK_INT < 29) CssPaint.report("text-decoration-color needs Android 10 (API 29) or later")
-        if (line and 2 != 0) CssPaint.report("text-decoration-color: a line through the text is drawn in the text's color on Android")
+        if (decLine and 2 != 0) CssPaint.report("text-decoration-color: a line through the text is drawn in the text's color on Android")
       }
     } else {
       flags = base.paintFlags
@@ -285,35 +691,45 @@ internal class LabelText {
 
     // `white-space: nowrap`: one line that never wraps (a TextView that scrolls horizontally lays its text out on one
     // line), cut at the box's edge, with an ellipsis where `text-overflow` asks for one and the box clips.
-    val nowrap = values.containsKey(SID.TEXT_WRAP_MODE)
+    val nowrap = hasBit(BIT_TEXT_WRAP_MODE) || hasExtra(SID.TEXT_WRAP_MODE)
     if (nowrap != scrollsOneLine) {
       label.setHorizontallyScrolling(nowrap)
       scrollsOneLine = nowrap
     }
     if (nowrap) {
       if (label.maxLines != 1) label.maxLines = 1
-      val end = if (values.containsKey(SID.TEXT_OVERFLOW) && clipsInline) TextUtils.TruncateAt.END else null
+      val end = if ((hasBit(BIT_TEXT_OVERFLOW) || hasExtra(SID.TEXT_OVERFLOW)) && clipsInline) TextUtils.TruncateAt.END else null
       if (label.ellipsize != end) label.ellipsize = end
-    } else when (val clamp = values[SID.LINE_CLAMP]) {
-      is StyleValue.IntValue -> {
-        val n = clamp.value.coerceAtLeast(0)
-        label.maxLines = if (n == 0) Int.MAX_VALUE else n
-        label.ellipsize = if (n > 0) TextUtils.TruncateAt.END else base.ellipsize
-      }
-      else -> {
-        if (label.maxLines != base.maxLines) label.maxLines = base.maxLines
-        if (label.ellipsize != base.ellipsize) label.ellipsize = base.ellipsize
+    } else if (hasBit(BIT_LINE_CLAMP)) {
+      val n = lineClampVal.coerceAtLeast(0)
+      label.maxLines = if (n == 0) Int.MAX_VALUE else n
+      label.ellipsize = if (n > 0) TextUtils.TruncateAt.END else base.ellipsize
+    } else {
+      when (val clamp = extraOf(SID.LINE_CLAMP)) {
+        is StyleValue.IntValue -> {
+          val n = clamp.value.coerceAtLeast(0)
+          label.maxLines = if (n == 0) Int.MAX_VALUE else n
+          label.ellipsize = if (n > 0) TextUtils.TruncateAt.END else base.ellipsize
+        }
+        else -> {
+          if (label.maxLines != base.maxLines) label.maxLines = base.maxLines
+          if (label.ellipsize != base.ellipsize) label.ellipsize = base.ellipsize
+        }
       }
     }
 
     // Hyphens: none 0, manual 1, auto 2.
     val hyphenation =
-      when (values[SID.HYPHENS]) {
-        null -> base.hyphenation
-        else -> if (keyword(SID.HYPHENS) == 2) Layout.HYPHENATION_FREQUENCY_NORMAL else Layout.HYPHENATION_FREQUENCY_NONE
+      if (hasBit(BIT_HYPHENS)) {
+        if (hyphensCode == 2) Layout.HYPHENATION_FREQUENCY_NORMAL else Layout.HYPHENATION_FREQUENCY_NONE
+      } else {
+        when (extraOf(SID.HYPHENS)) {
+          null -> base.hyphenation
+          else -> if (keyword(SID.HYPHENS) == 2) Layout.HYPHENATION_FREQUENCY_NORMAL else Layout.HYPHENATION_FREQUENCY_NONE
+        }
       }
     setIfChanged(label.hyphenationFrequency, hyphenation) { label.hyphenationFrequency = it }
-    if (values.containsKey(SID.WORD_BREAK)) CssPaint.report("word-break isn't applied on Android yet")
+    if (hasExtra(SID.WORD_BREAK)) CssPaint.report("word-break isn't applied on Android yet")
 
     // Writing direction: set `textDirection` natively, override `CssTextView.getTextDirection()`
     // for nested texts, and on plain `TextView`s in apps without `android:supportsRtl="true"`
@@ -372,13 +788,18 @@ internal class LabelText {
     // line height, indent or underline color), NitroUI's own text stays shown as it is: rebuilding and setting a copy
     // of it for every styled text made the label lay its text out again for nothing.
     val platformText = platformText
+    val hasLineHeight = hasBit(BIT_LINE_HEIGHT_PT) || hasExtra(SID.LINE_HEIGHT)
     val lineHeightPx =
-      when (val v = values[SID.LINE_HEIGHT]) {
-        is StyleValue.Number -> v.value * density
-        is StyleValue.Em -> v.value * sizePx
-        else -> null
+      if (hasBit(BIT_LINE_HEIGHT_PT)) {
+        lineHeightPt * density
+      } else {
+        when (val v = extraOf(SID.LINE_HEIGHT)) {
+          is StyleValue.Number -> v.value * density
+          is StyleValue.Em -> v.value * sizePx
+          else -> null
+        }
       }
-    val indent = values[SID.TEXT_INDENT] as? StyleValue.Numbers
+    val indent = extraOf(SID.TEXT_INDENT) as? StyleValue.Numbers
     val runs = runs?.takeIf { it.spans.isNotEmpty() }
     if (runs == null) shownPieces = emptyList()
     if (keyword(SID.TEXT_TRANSFORM) == 0 && lineHeightPx == null && indent == null && underline == null && runs == null) {
@@ -389,10 +810,10 @@ internal class LabelText {
     val source = (platformText ?: "").toString()
     // With runs the string is made piece by piece: a run's `text-transform` is its own, and its span goes over
     // what its piece became.
-    val pieces = if (runs == null) null else runPieces(source, runs, base, label.resources.displayMetrics, traits)
+    val pieces = if (runs == null) null else runPieces(source, runs, base, label.resources.displayMetrics, getTraits())
     val text = SpannableString(pieces?.first ?: transform(source))
     pieces?.second?.forEach { (span, start, end) -> text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-    if (platformText is Spanned && !values.containsKey(SID.LINE_HEIGHT)) {
+    if (platformText is Spanned && !hasLineHeight) {
       // NitroUI's own spans (its `lineHeight` prop) stay where CSS doesn't set one.
       val spanned = platformText
       if (spanned.length == text.length) {
@@ -436,12 +857,13 @@ internal class LabelText {
   /** The decoration lines the painter draws itself, in the label's overlay (DecorationLines.kt). */
   private var lines: DecorationLines? = null
 
-  private fun drawLines(label: TextView, on: Boolean, sizePx: Float, density: Float, traits: Colors.Traits) {
+  private fun drawLines(label: TextView, on: Boolean, sizePx: Float, density: Float, traits: Colors.Traits?) {
     if (!on) {
       lines?.let { label.overlay.remove(it) }
       lines = null
       return
     }
+    val resolvedTraits = traits ?: Colors.traits(label)
     val d = lines ?: DecorationLines(label).also {
       lines = it
       label.overlay.add(it)
@@ -449,15 +871,16 @@ internal class LabelText {
     d.setBounds(0, 0, label.width, label.height)
     d.line = keyword(SID.TEXT_DECORATION_LINE)
     d.style = keyword(SID.TEXT_DECORATION_STYLE)
-    d.color = (shownDecoration ?: values[SID.TEXT_DECORATION_COLOR] ?: values[SID.COLOR])?.let { Colors.color(it, traits) } ?: label.currentTextColor
+    val decColor = (shownDecoration ?: extraOf(SID.TEXT_DECORATION_COLOR))?.let { Colors.color(it, resolvedTraits) }
+    d.color = decColor ?: resolvedColor(null) { resolvedTraits } ?: label.currentTextColor
     fun px(v: StyleValue?): Float? =
       when (v) {
         is StyleValue.Number -> v.value * density
         is StyleValue.Em -> v.value * sizePx
         else -> null
       }
-    d.thicknessPx = px(values[SID.TEXT_DECORATION_THICKNESS])?.coerceAtLeast(0f)
-    d.offsetPx = px(values[SID.TEXT_UNDERLINE_OFFSET])
+    d.thicknessPx = px(extraOf(SID.TEXT_DECORATION_THICKNESS))?.coerceAtLeast(0f)
+    d.offsetPx = px(extraOf(SID.TEXT_UNDERLINE_OFFSET))
     d.invalidateSelf()
     label.invalidate()
   }
@@ -480,14 +903,14 @@ internal class LabelText {
    */
   fun showDecorationColor(value: StyleValue?, label: TextView) {
     shownDecoration = value
-    val ink = (value ?: values[SID.TEXT_DECORATION_COLOR])?.let { Colors.color(it, Colors.traits(label)) }
+    val ink = (value ?: extraOf(SID.TEXT_DECORATION_COLOR))?.let { Colors.color(it, Colors.traits(label)) }
     val span = decoration
     if (span != null && ink != null) {
       if (span.color != ink) {
         span.color = ink
         label.invalidate()
       }
-    } else if ((span != null) != (ink != null) && values.isNotEmpty()) {
+    } else if ((span != null) != (ink != null) && !isEmpty) {
       apply(label)
     }
   }
@@ -497,23 +920,56 @@ internal class LabelText {
 
   /** The face: the first family Android has, with the weight and style ([FontResolve.typeface]). */
   internal fun typeface(base: Typeface?): Typeface {
-    val families = (values[SID.FONT_FAMILY] as? StyleValue.Families)?.families ?: emptyList()
+    val families = (extraOf(SID.FONT_FAMILY) as? StyleValue.Families)?.families ?: emptyList()
     val italic = keyword(SID.FONT_STYLE) == 1
+    val hasWeight = hasBit(BIT_FONT_WEIGHT_NUM) || hasExtra(SID.FONT_WEIGHT)
+    val fontSizeExtra = extraOf(SID.FONT_SIZE)
     val weight =
-      when (val w = values[SID.FONT_WEIGHT]) {
-        is StyleValue.Number -> w.value.roundToInt().coerceIn(1, 1000)
-        is StyleValue.TextStyle -> textStyleWeights.getOrElse(w.code) { 400 }
-        else ->
-          when (val s = values[SID.FONT_SIZE]) {
-            is StyleValue.TextStyle -> textStyleWeights.getOrElse(s.code) { 400 }
-            else -> base?.let { if (Build.VERSION.SDK_INT >= 28) it.weight else if (it.isBold) 700 else 400 } ?: 400
-          }
+      if (hasBit(BIT_FONT_WEIGHT_NUM)) {
+        fontWeightNum.roundToInt().coerceIn(1, 1000)
+      } else {
+        when (val w = extraOf(SID.FONT_WEIGHT)) {
+          is StyleValue.Number -> w.value.roundToInt().coerceIn(1, 1000)
+          is StyleValue.TextStyle -> textStyleWeights.getOrElse(w.code) { 400 }
+          else ->
+            when (fontSizeExtra) {
+              is StyleValue.TextStyle -> textStyleWeights.getOrElse(fontSizeExtra.code) { 400 }
+              else -> base?.let { if (Build.VERSION.SDK_INT >= 28) it.weight else if (it.isBold) 700 else 400 } ?: 400
+            }
+        }
       }
-    val stretch = (values[SID.FONT_WIDTH] as? StyleValue.Number)?.value?.takeIf { it > 0 } ?: 100f
-    val styled = values[SID.FONT_WEIGHT] != null || italic || values[SID.FONT_SIZE] is StyleValue.TextStyle
+    val stretch = (extraOf(SID.FONT_WIDTH) as? StyleValue.Number)?.value?.takeIf { it > 0 } ?: 100f
+    val styled = hasWeight || italic || fontSizeExtra is StyleValue.TextStyle
+    if (families.isEmpty()) {
+      face = null
+      val resolvedBase = base ?: Typeface.DEFAULT
+      return if (!styled) resolvedBase else CssFonts.styled(resolvedBase, weight, italic)
+    }
     val result = FontResolve.typeface(families, weight, italic, stretch, base, styled)
     face = result
     return result.typeface
+  }
+
+  private fun copyStylesInto(own: LabelText) {
+    own.primMask = primMask
+    own.colorArgb = colorArgb
+    own.fontSizePt = fontSizePt
+    own.fontWeightNum = fontWeightNum
+    own.fontStyleCode = fontStyleCode
+    own.align = align
+    own.direction = direction
+    own.lineClampVal = lineClampVal
+    own.textWrapModeCode = textWrapModeCode
+    own.textOverflowCode = textOverflowCode
+    own.textTransformCode = textTransformCode
+    own.hyphensCode = hyphensCode
+    own.lineHeightPt = lineHeightPt
+    own.letterSpacingPt = letterSpacingPt
+    extra?.let { src ->
+      val copy = HashMap(src)
+      copy.remove(SID.RUNS)
+      if (copy.isNotEmpty()) own.extra = copy
+    }
   }
 
   /**
@@ -546,8 +1002,7 @@ internal class LabelText {
       if (end <= start) continue
       plain(start)
       val own = LabelText()
-      own.values.putAll(values)
-      own.values.remove(SID.RUNS)
+      copyStylesInto(own)
       val touched = HashSet<Int>()
       var color: StyleValue? = null
       var background: StyleValue? = null
@@ -558,22 +1013,27 @@ internal class LabelText {
           SID.COLOR -> color = r.value.takeUnless { it == StyleValue.Null }
           SID.BACKGROUND_COLOR -> background = r.value.takeUnless { it == StyleValue.Null }
           SID.OPACITY -> opacity = ((r.value as? StyleValue.Number)?.value ?: 1f).coerceIn(0f, 1f)
-          else -> if (r.value == StyleValue.Null) own.values.remove(r.id) else own.values[r.id] = r.value
+          else -> own.set(r.id, r.value)
         }
       }
       fun any(vararg ids: Int) = ids.any { it in touched }
       val ownSizePx =
-        when (val s = own.values[SID.FONT_SIZE]) {
-          is StyleValue.Number -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(s.value, 1f), metrics)
-          is StyleValue.TextStyle -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textStyleSizes.getOrElse(s.code) { 17f }, metrics)
-          else -> base.sizePx
+        if (own.hasBit(BIT_FONT_SIZE_PT)) {
+          TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(own.fontSizePt, 1f), metrics)
+        } else {
+          when (val s = own.extraOf(SID.FONT_SIZE)) {
+            is StyleValue.Number -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, maxOf(s.value, 1f), metrics)
+            is StyleValue.TextStyle -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textStyleSizes.getOrElse(s.code) { 17f }, metrics)
+            else -> base.sizePx
+          }
         }
       val sized = any(SID.FONT_SIZE)
       val faced = any(SID.FONT_FAMILY, SID.FONT_WEIGHT, SID.FONT_STYLE, SID.FONT_WIDTH, SID.FONT_SIZE)
       val letterSpacing =
         if (!any(SID.LETTER_SPACING, SID.FONT_SIZE)) null
+        else if (own.hasBit(BIT_LETTER_SPACING_PT)) own.letterSpacingPt * density / ownSizePx
         else
-          when (val v = own.values[SID.LETTER_SPACING]) {
+          when (val v = own.extraOf(SID.LETTER_SPACING)) {
             is StyleValue.Number -> v.value * density / ownSizePx
             is StyleValue.Em -> v.value
             else -> base.letterSpacing
@@ -584,11 +1044,10 @@ internal class LabelText {
       )
       val decorated = any(SID.TEXT_DECORATION_LINE, SID.TEXT_DECORATION_COLOR, SID.TEXT_DECORATION_STYLE)
       val line = own.keyword(SID.TEXT_DECORATION_LINE)
-      fun ink(v: StyleValue?): Int? =
-        v?.let { Colors.color(it, traits) }?.let { c ->
-          if (opacity < 1f) (c and 0x00ffffff) or ((((c ushr 24) and 0xff) * opacity).roundToInt() shl 24) else c
-        }
-      val runColor = ink(color) ?: if (opacity < 1f) ink(shownColor ?: values[SID.COLOR]) else null
+      fun applyOpacity(c: Int): Int =
+        if (opacity < 1f) (c and 0x00ffffff) or ((((c ushr 24) and 0xff) * opacity).roundToInt() shl 24) else c
+      fun ink(v: StyleValue?): Int? = v?.let { Colors.color(it, traits) }?.let(::applyOpacity)
+      val runColor = ink(color) ?: if (opacity < 1f) resolvedColor(shownColor) { traits }?.let(::applyOpacity) else null
       val run =
         CssRunSpan(
           color = runColor,
@@ -599,7 +1058,7 @@ internal class LabelText {
           variations = if (any(SID.FONT_VARIATION_SETTINGS, SID.FONT_WIDTH)) own.variations() ?: "" else null,
           underline = if (decorated) line and 1 != 0 else null,
           strike = if (decorated) line and 2 != 0 else null,
-          underlineColor = if (decorated) ink(own.values[SID.TEXT_DECORATION_COLOR]) else null,
+          underlineColor = if (decorated) ink(own.extraOf(SID.TEXT_DECORATION_COLOR)) else null,
           background = ink(background),
         )
       if (decorated && line and 4 != 0) CssPaint.report("an overline on a nested Text isn't drawn")
@@ -616,12 +1075,30 @@ internal class LabelText {
 
   /** The variants, `font-kerning` and `font-feature-settings` as OpenType features (iOS's `FontFeatures.features`). */
   private fun features(): String? {
-    val out = ArrayList<Pair<String, Int>>()
     val numeric = keyword(SID.FONT_VARIANT_NUMERIC)
-    for ((bit, tag) in listOf(1 to "lnum", 2 to "onum", 4 to "pnum", 8 to "tnum", 16 to "frac", 32 to "afrc", 64 to "ordn", 128 to "zero")) {
-      if (numeric and bit != 0) out += tag to 1
+    val caps = keyword(SID.FONT_VARIANT_CAPS)
+    val l = keyword(SID.FONT_VARIANT_LIGATURES)
+    val pos = keyword(SID.FONT_VARIANT_POSITION)
+    val kerning = keyword(SID.FONT_KERNING)
+    val declaredTags = (extraOf(SID.FONT_FEATURE_SETTINGS) as? StyleValue.TagValues)?.tags
+    val faceFeatures = face?.features
+    if (numeric == 0 && caps == 0 && l == 0 && pos == 0 && kerning != 2 &&
+      declaredTags.isNullOrEmpty() && faceFeatures.isNullOrEmpty()
+    ) {
+      return null
     }
-    when (keyword(SID.FONT_VARIANT_CAPS)) {
+    val out = ArrayList<Pair<String, Int>>()
+    if (numeric != 0) {
+      if (numeric and 1 != 0) out += "lnum" to 1
+      if (numeric and 2 != 0) out += "onum" to 1
+      if (numeric and 4 != 0) out += "pnum" to 1
+      if (numeric and 8 != 0) out += "tnum" to 1
+      if (numeric and 16 != 0) out += "frac" to 1
+      if (numeric and 32 != 0) out += "afrc" to 1
+      if (numeric and 64 != 0) out += "ordn" to 1
+      if (numeric and 128 != 0) out += "zero" to 1
+    }
+    when (caps) {
       1 -> out += "smcp" to 1
       2 -> out += listOf("c2sc" to 1, "smcp" to 1)
       3 -> out += "pcap" to 1
@@ -629,10 +1106,9 @@ internal class LabelText {
       5 -> out += "unic" to 1
       6 -> out += "titl" to 1
     }
-    val l = keyword(SID.FONT_VARIANT_LIGATURES)
     if (l and 256 != 0) {
       out += listOf("liga" to 0, "clig" to 0, "dlig" to 0, "hlig" to 0, "calt" to 0)
-    } else {
+    } else if (l != 0) {
       if (l and 1 != 0) out += listOf("liga" to 1, "clig" to 1)
       if (l and 2 != 0) out += listOf("liga" to 0, "clig" to 0)
       if (l and 4 != 0) out += "dlig" to 1
@@ -642,19 +1118,23 @@ internal class LabelText {
       if (l and 64 != 0) out += "calt" to 1
       if (l and 128 != 0) out += "calt" to 0
     }
-    when (keyword(SID.FONT_VARIANT_POSITION)) {
+    when (pos) {
       1 -> out += "subs" to 1
       2 -> out += "sups" to 1
     }
     // `font-kerning: none`: no pair kerned.
-    if (keyword(SID.FONT_KERNING) == 2) out += "kern" to 0
-    for (t in (values[SID.FONT_FEATURE_SETTINGS] as? StyleValue.TagValues)?.tags ?: emptyList()) {
-      val tag = tagName(t.tag) ?: continue
-      out += tag to Math.round(t.value)
+    if (kerning == 2) out += "kern" to 0
+    if (declaredTags != null) {
+      for (t in declaredTags) {
+        val tag = tagName(t.tag) ?: continue
+        out += tag to Math.round(t.value)
+      }
     }
     // The face's own `font-feature-settings` under the element's: a tag set here replaces the face's.
-    val mine = out.map { it.first }.toSet()
-    out.addAll(0, (face?.features ?: emptyList()).filter { it.first !in mine }.map { it.first to Math.round(it.second) })
+    if (!faceFeatures.isNullOrEmpty()) {
+      val mine = out.map { it.first }.toSet()
+      out.addAll(0, faceFeatures.filter { it.first !in mine }.map { it.first to Math.round(it.second) })
+    }
     if (out.isEmpty()) return null
     // A tag set twice: its last value, at its first place.
     val last = out.associate { it }
@@ -663,16 +1143,21 @@ internal class LabelText {
 
   /** `font-variation-settings` and `font-width` (the `wdth` axis; the settings win over it). */
   private fun variations(): String? {
+    val width = (extraOf(SID.FONT_WIDTH) as? StyleValue.Number)?.value?.takeIf { it > 0 && it != 100f }
+    val declaredTags = (extraOf(SID.FONT_VARIATION_SETTINGS) as? StyleValue.TagValues)?.tags
+    if (width == null && declaredTags.isNullOrEmpty()) return null
     val axes = LinkedHashMap<String, Float>()
-    (values[SID.FONT_WIDTH] as? StyleValue.Number)?.value?.takeIf { it > 0 && it != 100f }?.let { axes["wdth"] = it }
-    for (t in (values[SID.FONT_VARIATION_SETTINGS] as? StyleValue.TagValues)?.tags ?: emptyList()) {
-      tagName(t.tag)?.let { axes[it] = t.value }
+    if (width != null) axes["wdth"] = width
+    if (declaredTags != null) {
+      for (t in declaredTags) {
+        tagName(t.tag)?.let { axes[it] = t.value }
+      }
     }
     if (axes.isEmpty()) return null
     // The label's settings replace the typeface's own: the axes a variable face of `@font-face` is used at go
     // with them, under the element's.
-    val all = LinkedHashMap<String, Float>(face?.axes ?: emptyMap())
-    all.putAll(axes)
+    val faceAxes = face?.axes
+    val all = if (faceAxes.isNullOrEmpty()) axes else LinkedHashMap<String, Float>(faceAxes).apply { putAll(axes) }
     return all.entries.joinToString(", ") { "'${it.key}' ${it.value}" }
   }
 

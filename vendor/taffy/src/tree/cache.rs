@@ -34,26 +34,33 @@ const BOTH_SIGN_BITS_MASK: u64 = SIGN_BIT_1 | SIGN_BIT_2;
 /// Mask of excluding the sign bits (used when setting/getting the size excluding the packed bits)
 const NON_SIGN_BITS_MASK: u64 = !BOTH_SIGN_BITS_MASK;
 
-// Cache::flags bit layout (all 8 bits defined):
+// Cache::flags bit layout (`u16`, bits 0..=8 defined, bits 9..=15 free):
 /// Bit 0: `final_*` fields hold a valid `PerformLayout` cache entry.
-const FLAG_HAS_FINAL: u8 = 1 << 0;
+const FLAG_HAS_FINAL: u16 = 1 << 0;
 /// Bit 1: normalized `known_dimensions_are_definite.width` for the final entry.
-const FLAG_FINAL_KD_DEF_W: u8 = 1 << 1;
+const FLAG_FINAL_KD_DEF_W: u16 = 1 << 1;
 /// Bit 2: normalized `known_dimensions_are_definite.height` for the final entry.
-const FLAG_FINAL_KD_DEF_H: u8 = 1 << 2;
+const FLAG_FINAL_KD_DEF_H: u16 = 1 << 2;
 /// Bit 3: `LayoutOutput::margins_can_collapse_through` for the final entry.
-const FLAG_FINAL_COLLAPSE_THROUGH: u8 = 1 << 3;
+const FLAG_FINAL_COLLAPSE_THROUGH: u16 = 1 << 3;
 /// Bit 4: the final entry includes a computed `scrollable_overflow_rect`.
-const FLAG_FINAL_HAS_OVERFLOW: u8 = 1 << 4;
+const FLAG_FINAL_HAS_OVERFLOW: u16 = 1 << 4;
 /// Bit 5: `LayoutOutput::depended_on_indefinite_height` (or bubbled OOF) on the final entry.
-const FLAG_FINAL_DEP_INDEFINITE_HEIGHT: u8 = 1 << 5;
+const FLAG_FINAL_DEP_INDEFINITE_HEIGHT: u16 = 1 << 5;
 /// Bit 6: `final_baseline_first` is `Some(...)` (distinguishes `Some(NaN)` from `None`).
-const FLAG_FINAL_HAS_BASELINE_FIRST: u8 = 1 << 6;
+const FLAG_FINAL_HAS_BASELINE_FIRST: u16 = 1 << 6;
 /// Bit 7: `known_dimensions.height` was `None` on the final entry (explicit bit because
 /// `mixed_cache_key` aliases `Some(+inf)` / `Some(-0.0)` with `None` + `AvailableSpace`).
-const FLAG_FINAL_KNOWN_HEIGHT_WAS_NONE: u8 = 1 << 7;
+const FLAG_FINAL_KNOWN_HEIGHT_WAS_NONE: u16 = 1 << 7;
+/// Bit 8: the final entry was computed with finite non-negative `known_dimensions` on both axes,
+/// empty `oof_candidates`, and a style free of percentage/calc height dependencies, so its output
+/// does not depend on `parent_size.height`.
+const FLAG_FINAL_PARENT_H_FREE: u16 = 1 << 8;
 /// Mask for the normalized `known_dimensions_are_definite` bits of the final entry.
-const FLAG_FINAL_KD_DEF_MASK: u8 = FLAG_FINAL_KD_DEF_W | FLAG_FINAL_KD_DEF_H;
+const FLAG_FINAL_KD_DEF_MASK: u16 = FLAG_FINAL_KD_DEF_W | FLAG_FINAL_KD_DEF_H;
+/// Mask over `final_parent_size` keeping `parent_size.width` (bits 32..62) and both `axis`
+/// sign bits (bits 63 and 31) while ignoring `parent_size.height` (bits 0..30).
+const FINAL_PARENT_W_AND_AXIS_MASK: u64 = 0xFFFF_FFFF_8000_0000;
 
 // MeasureEntry::flags bit layout:
 /// Bit 0: `RequestedAxis::Horizontal`
@@ -123,9 +130,9 @@ fn final_parent_size_key(input: &LayoutInput) -> u64 {
 
 /// Normalized `known_dimensions_are_definite` bits for the final entry (`FLAG_FINAL_KD_DEF_W/H`)
 #[inline(always)]
-fn final_kd_def_bits(input: &LayoutInput) -> u8 {
-    let w = (input.known_dimensions_are_definite.width || input.known_dimensions.width.is_none()) as u8;
-    let h = (input.known_dimensions_are_definite.height || input.known_dimensions.height.is_none()) as u8;
+fn final_kd_def_bits(input: &LayoutInput) -> u16 {
+    let w = (input.known_dimensions_are_definite.width || input.known_dimensions.width.is_none()) as u16;
+    let h = (input.known_dimensions_are_definite.height || input.known_dimensions.height.is_none()) as u16;
     (w * FLAG_FINAL_KD_DEF_W) | (h * FLAG_FINAL_KD_DEF_H)
 }
 
@@ -249,12 +256,18 @@ impl MeasureEntry {
 struct OverflowMeasures {
     entries: [MeasureEntry; OVERFLOW_MEASURES],
     recently_used: Cell<u16>,
+    /// Clock eviction cursor (only advances once `measure_len == CACHE_SIZE`).
+    next_measure_entry: u8,
 }
 
 impl OverflowMeasures {
     #[inline]
     fn new(recently_used: u16) -> Self {
-        Self { entries: [MeasureEntry::EMPTY; OVERFLOW_MEASURES], recently_used: Cell::new(recently_used) }
+        Self {
+            entries: [MeasureEntry::EMPTY; OVERFLOW_MEASURES],
+            recently_used: Cell::new(recently_used),
+            next_measure_entry: 0,
+        }
     }
 }
 
@@ -301,15 +314,13 @@ pub struct Cache {
     /// Cached `LayoutOutput::baselines.first` (valid iff `FLAG_FINAL_HAS_BASELINE_FIRST` is set)
     final_baseline_first: f32,
     /// Packed cache state flags (see `FLAG_*` constants)
-    flags: u8,
+    flags: u16,
     /// The `sizing_mode` and `vertical_margins_are_collapsible` inputs that all of the cache's
     /// entries were computed with. Results are only retrieved for inputs that have the same mode,
     /// and storing a result that was computed with a different mode drops the existing entries.
     mode: CacheMode,
     /// Number of valid measurement entries (`0..=CACHE_SIZE`)
     measure_len: u8,
-    /// Clock eviction cursor (only advances once `measure_len == CACHE_SIZE`)
-    next_measure_entry: u8,
 }
 
 impl Clone for Cache {
@@ -334,7 +345,6 @@ impl Clone for Cache {
             flags: self.flags,
             mode: self.mode,
             measure_len: self.measure_len,
-            next_measure_entry: self.next_measure_entry,
         }
     }
 }
@@ -386,7 +396,7 @@ impl PartialEq for Cache {
                 return false;
             }
             if len == CACHE_SIZE
-                && (self.next_measure_entry != other.next_measure_entry
+                && (self_ov.next_measure_entry != other_ov.next_measure_entry
                     || self_ov.recently_used.get() != other_ov.recently_used.get())
             {
                 return false;
@@ -420,7 +430,6 @@ impl Cache {
             flags: 0,
             mode: CacheMode::INITIAL,
             measure_len: 0,
-            next_measure_entry: 0,
         }
     }
 
@@ -428,7 +437,7 @@ impl Cache {
     /// `known_dimensions.height == None` (a speculative layout pass).
     #[inline(always)]
     pub fn had_speculative_final(&self) -> bool {
-        const MASK: u8 = FLAG_HAS_FINAL | FLAG_FINAL_KNOWN_HEIGHT_WAS_NONE;
+        const MASK: u16 = FLAG_HAS_FINAL | FLAG_FINAL_KNOWN_HEIGHT_WAS_NONE;
         (self.flags & MASK) == MASK
     }
 
@@ -476,8 +485,15 @@ impl Cache {
                 let kd_avs = size_mixed_cache_key(input.known_dimensions, input.available_space);
                 let parent_size = final_parent_size_key(input);
                 let kd_def = final_kd_def_bits(input);
+                let parent_mask = if (self.flags & FLAG_FINAL_PARENT_H_FREE) != 0
+                    && input.known_dimensions.height.is_some()
+                {
+                    FINAL_PARENT_W_AND_AXIS_MASK
+                } else {
+                    u64::MAX
+                };
                 let exact_match = self.final_kd_available_space == kd_avs
-                    && self.final_parent_size == parent_size
+                    && ((self.final_parent_size ^ parent_size) & parent_mask) == 0
                     && (self.flags & FLAG_FINAL_KD_DEF_MASK) == kd_def;
 
                 let is_semantic_hit = !exact_match
@@ -524,67 +540,100 @@ impl Cache {
                     oof_positioning_area: None,
                 })
             }
-            RunMode::ComputeSize => {
-                let len = self.measure_len as usize;
-                if len == 0 || self.mode != CacheMode::from(input) {
-                    return None;
-                }
-                let kd_avs = size_mixed_cache_key(input.known_dimensions, input.available_space);
-                let parent_width = MeasureEntry::parent_width_from_input(input);
-                let query_flags = MeasureEntry::flags_from_input(input);
-
-                let inline_len = len.min(INLINE_MEASURES);
-                for index in 0..inline_len {
-                    let entry = &self.inline_measures[index];
-                    if entry.matches_get(kd_avs, parent_width, query_flags) {
-                        if len == CACHE_SIZE {
-                            if let Some(ov) = self.overflow_measures.as_deref() {
-                                ov.recently_used.set(ov.recently_used.get() | (1u16 << index));
-                            }
-                        }
-                        return Some(LayoutOutput::from_outer_size(entry.size));
-                    }
-                }
-                if len > INLINE_MEASURES {
-                    let ov = self.overflow_measures.as_deref().expect("overflow_measures present when measure_len > 2");
-                    let ov_len = len - INLINE_MEASURES;
-                    for ov_index in 0..ov_len {
-                        let entry = &ov.entries[ov_index];
-                        if entry.matches_get(kd_avs, parent_width, query_flags) {
-                            if len == CACHE_SIZE {
-                                ov.recently_used.set(ov.recently_used.get() | (1u16 << (ov_index + INLINE_MEASURES)));
-                            }
-                            return Some(LayoutOutput::from_outer_size(entry.size));
-                        }
-                    }
-                }
-
-                None
-            }
+            RunMode::ComputeSize => self.get_size(input).map(LayoutOutput::from_outer_size),
             RunMode::PerformHiddenLayout => None,
         }
     }
 
+    /// Fast `RunMode::ComputeSize` lookup returning only `Size<f32>` (avoids constructing an
+    /// 88-byte `LayoutOutput`). Returns `None` for other run modes.
+    #[inline]
+    pub fn get_size(&self, input: &LayoutInput) -> Option<Size<f32>> {
+        if input.run_mode != RunMode::ComputeSize {
+            return None;
+        }
+        let len = self.measure_len as usize;
+        if len == 0 || self.mode != CacheMode::from(input) {
+            return None;
+        }
+        let kd_avs = size_mixed_cache_key(input.known_dimensions, input.available_space);
+        let parent_width = MeasureEntry::parent_width_from_input(input);
+        let query_flags = MeasureEntry::flags_from_input(input);
+
+        let inline_len = len.min(INLINE_MEASURES);
+        for index in 0..inline_len {
+            let entry = &self.inline_measures[index];
+            if entry.matches_get(kd_avs, parent_width, query_flags) {
+                if len == CACHE_SIZE {
+                    if let Some(ov) = self.overflow_measures.as_deref() {
+                        ov.recently_used.set(ov.recently_used.get() | (1u16 << index));
+                    }
+                }
+                return Some(entry.size);
+            }
+        }
+        if len > INLINE_MEASURES {
+            let ov = self.overflow_measures.as_deref().expect("overflow_measures present when measure_len > 2");
+            let ov_len = len - INLINE_MEASURES;
+            for ov_index in 0..ov_len {
+                let entry = &ov.entries[ov_index];
+                if entry.matches_get(kd_avs, parent_width, query_flags) {
+                    if len == CACHE_SIZE {
+                        ov.recently_used.set(ov.recently_used.get() | (1u16 << (ov_index + INLINE_MEASURES)));
+                    }
+                    return Some(entry.size);
+                }
+            }
+        }
+        None
+    }
+
     /// Store a computed size or layout in the cache
     pub fn store(&mut self, input: &LayoutInput, layout_output: LayoutOutput) {
-        self.store_with_options(input, layout_output, true, false);
+        self.store_with_options_ref(input, &layout_output, true, false, false);
+    }
+
+    /// Store a computed size or layout in the cache by reference (avoids cloning `LayoutOutput` on miss).
+    pub fn store_ref(&mut self, input: &LayoutInput, layout_output: &LayoutOutput) {
+        self.store_with_options_ref(input, layout_output, true, false, false);
     }
 
     /// Store a computed size or layout in the cache, recording whether `scrollable_overflow_rect`
     /// was computed for a `PerformLayout` entry.
     pub fn store_with_overflow(&mut self, input: &LayoutInput, layout_output: LayoutOutput, has_overflow: bool) {
-        self.store_with_options(input, layout_output, has_overflow, false);
+        self.store_with_options_ref(input, &layout_output, has_overflow, false, false);
     }
 
     /// Store a computed size or layout in the cache, optionally also recording a speculative
     /// `PerformLayout` (`known_dimensions.height == None`) into `measure_entries` (`axis = Both`)
-    /// so subsequent `ComputeSize` queries hit in O(1) even if speculation fails.
+    /// so subsequent `ComputeSize` queries hit in O(1) even if speculation fails, and optionally
+    /// marking a known-size `PerformLayout` entry as independent of `parent_size.height`.
     pub fn store_with_options(
         &mut self,
         input: &LayoutInput,
         layout_output: LayoutOutput,
         has_overflow: bool,
         populate_measure_on_speculative: bool,
+        parent_height_free: bool,
+    ) {
+        self.store_with_options_ref(
+            input,
+            &layout_output,
+            has_overflow,
+            populate_measure_on_speculative,
+            parent_height_free,
+        );
+    }
+
+    /// By-reference counterpart to [`Cache::store_with_options`] that avoids cloning `LayoutOutput`
+    /// on cache misses (cloning `oof_candidates` only in the rare case that it is non-empty).
+    pub fn store_with_options_ref(
+        &mut self,
+        input: &LayoutInput,
+        layout_output: &LayoutOutput,
+        has_overflow: bool,
+        populate_measure_on_speculative: bool,
+        parent_height_free: bool,
     ) {
         if input.run_mode == RunMode::PerformHiddenLayout {
             return;
@@ -622,6 +671,13 @@ impl Cache {
                 if input.known_dimensions.height.is_none() && input.known_dimensions.width.is_some() {
                     flags |= FLAG_FINAL_KNOWN_HEIGHT_WAS_NONE;
                 }
+                if parent_height_free
+                    && input.known_dimensions.width.is_some_and(|w| w.is_finite() && w.is_sign_positive())
+                    && input.known_dimensions.height.is_some_and(|h| h.is_finite() && h.is_sign_positive())
+                    && layout_output.oof_candidates.is_empty()
+                {
+                    flags |= FLAG_FINAL_PARENT_H_FREE;
+                }
                 if let Some(first) = layout_output.baselines.first {
                     flags |= FLAG_FINAL_HAS_BASELINE_FIRST;
                     self.final_baseline_first = first;
@@ -645,11 +701,15 @@ impl Cache {
                 if let Some(extras) = self.final_extras.as_deref_mut() {
                     // Always overwrite every field so stale OOF/baselines from before `clear()` are
                     // never surfaced on a later hit.
-                    extras.oof_candidates = layout_output.oof_candidates;
+                    if layout_output.oof_candidates.is_empty() {
+                        extras.oof_candidates.clear();
+                    } else {
+                        extras.oof_candidates = layout_output.oof_candidates.clone();
+                    }
                     extras.baseline_last = layout_output.baselines.last;
                 } else if needs_extras {
                     self.final_extras = Some(Box::new(FinalExtras {
-                        oof_candidates: layout_output.oof_candidates,
+                        oof_candidates: layout_output.oof_candidates.clone(),
                         baseline_last: layout_output.baselines.last,
                     }));
                 }
@@ -771,7 +831,8 @@ impl Cache {
                 self.measure_len = (len + 1) as u8;
             }
             if self.measure_len as usize == CACHE_SIZE {
-                self.next_measure_entry = 0;
+                let ov = self.overflow_measures.as_deref_mut().expect("overflow_measures present when cache is full");
+                ov.next_measure_entry = 0;
             }
             return;
         }
@@ -779,23 +840,23 @@ impl Cache {
         // Full cache: clock (second-chance) eviction across all `CACHE_SIZE` slots.
         let ov = self.overflow_measures.as_deref_mut().expect("overflow_measures present when cache is full");
         let recently_used = ov.recently_used.get_mut();
-        while *recently_used & (1u16 << self.next_measure_entry) != 0 {
-            *recently_used &= !(1u16 << self.next_measure_entry);
-            self.next_measure_entry += 1;
-            if self.next_measure_entry == CACHE_SIZE as u8 {
-                self.next_measure_entry = 0;
+        while *recently_used & (1u16 << ov.next_measure_entry) != 0 {
+            *recently_used &= !(1u16 << ov.next_measure_entry);
+            ov.next_measure_entry += 1;
+            if ov.next_measure_entry == CACHE_SIZE as u8 {
+                ov.next_measure_entry = 0;
             }
         }
-        let entry_index = self.next_measure_entry as usize;
+        let entry_index = ov.next_measure_entry as usize;
         if entry_index < INLINE_MEASURES {
             self.inline_measures[entry_index] = new_entry;
         } else {
             ov.entries[entry_index - INLINE_MEASURES] = new_entry;
         }
         *recently_used |= 1u16 << entry_index;
-        self.next_measure_entry += 1;
-        if self.next_measure_entry == CACHE_SIZE as u8 {
-            self.next_measure_entry = 0;
+        ov.next_measure_entry += 1;
+        if ov.next_measure_entry == CACHE_SIZE as u8 {
+            ov.next_measure_entry = 0;
         }
     }
 
@@ -807,9 +868,9 @@ impl Cache {
         }
         self.flags = 0;
         self.measure_len = 0;
-        self.next_measure_entry = 0;
         if let Some(ov) = self.overflow_measures.as_deref_mut() {
             *ov.recently_used.get_mut() = 0;
+            ov.next_measure_entry = 0;
         }
         if let Some(extras) = self.final_extras.as_deref_mut() {
             extras.oof_candidates.clear();
@@ -1519,7 +1580,7 @@ mod tests {
         out.baselines.first = Some(20.0);
 
         let mut cache = Cache::new();
-        cache.store_with_options(&spec_input, out.clone(), true, true);
+        cache.store_with_options(&spec_input, out.clone(), true, true, false);
         assert!(cache.had_speculative_final());
 
         // Disabled semantic hit (B4 / standalone): misses on known.height = Some(84.0)
@@ -1557,7 +1618,7 @@ mod tests {
 
         // Overflow gating: stored without overflow must miss when needs_overflow = true
         let mut cache_no_ov = Cache::new();
-        cache_no_ov.store_with_options(&spec_input, out.clone(), false, true);
+        cache_no_ov.store_with_options(&spec_input, out.clone(), false, true, false);
         assert!(cache_no_ov.get_with_options(&final_input, false, true).is_some());
         assert!(cache_no_ov.get_with_options(&final_input, true, true).is_none());
 
@@ -1565,7 +1626,7 @@ mod tests {
         let mut dep_out = out.clone();
         dep_out.depended_on_indefinite_height = true;
         let mut cache_dep = Cache::new();
-        cache_dep.store_with_options(&spec_input, dep_out, true, true);
+        cache_dep.store_with_options(&spec_input, dep_out, true, true, false);
         assert_eq!(cache_dep.get_with_options(&final_input, false, true), None);
         // Even when speculation failed, B1 dual-store still satisfies ComputeSize
         assert_eq!(
@@ -1599,6 +1660,7 @@ mod tests {
                 LayoutOutput::from_outer_size(Size { width: 100.0, height: 50.0 }),
                 true,
                 true,
+                false,
             );
             assert!(!cache.had_speculative_final());
             assert_eq!(cache.get_with_options(&query_input, false, true), None);
@@ -1631,8 +1693,78 @@ mod tests {
             LayoutOutput::from_outer_size(Size { width: 40.0, height: 50.0 }),
             true,
             true,
+            false,
         );
         assert!(!cache.had_speculative_final());
         assert_eq!(cache.get_with_options(&query_input, false, true), None);
+    }
+
+    #[test]
+    fn parent_height_free_ignores_parent_height_but_checks_other_keys() {
+        let base_input = LayoutInput {
+            run_mode: RunMode::PerformLayout,
+            sizing_mode: SizingMode::ContentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: Size { width: Some(280.0), height: Some(72.0) },
+            known_dimensions_are_definite: Size { width: true, height: true },
+            parent_size: Size { width: Some(300.0), height: Some(400.0) },
+            available_space: Size { width: AvailableSpace::Definite(280.0), height: AvailableSpace::Definite(400.0) },
+            vertical_margins_are_collapsible: Line::FALSE,
+        };
+        let out = LayoutOutput::from_outer_size(Size { width: 280.0, height: 72.0 });
+
+        let mut cache = Cache::new();
+        cache.store_with_options(&base_input, out.clone(), false, false, true);
+
+        // Changing parent_size.height (to another finite height or None) MUST hit.
+        for new_ph in [Some(800.0), Some(1200.0), None] {
+            let query = LayoutInput { parent_size: Size { width: Some(300.0), height: new_ph }, ..base_input };
+            assert_eq!(cache.get_with_options(&query, false, false), Some(out.clone()));
+        }
+
+        // Changing parent_size.width, axis, kd_def, or needs_overflow MUST miss.
+        let diff_pw = LayoutInput { parent_size: Size { width: Some(320.0), height: Some(800.0) }, ..base_input };
+        assert_eq!(cache.get_with_options(&diff_pw, false, false), None);
+
+        let diff_axis = LayoutInput { axis: RequestedAxis::Horizontal, ..base_input };
+        assert_eq!(cache.get_with_options(&diff_axis, false, false), None);
+
+        let diff_kd_def = LayoutInput { known_dimensions_are_definite: Size { width: true, height: false }, ..base_input };
+        assert_eq!(cache.get_with_options(&diff_kd_def, false, false), None);
+
+        assert_eq!(cache.get_with_options(&base_input, true, false), None);
+
+        // Reject setting FLAG_FINAL_PARENT_H_FREE for None / +inf / -0.0 heights or non-empty OOF.
+        for bad_h in [None, Some(f32::INFINITY), Some(-0.0_f32)] {
+            let inp = LayoutInput { known_dimensions: Size { width: Some(280.0), height: bad_h }, ..base_input };
+            let query = LayoutInput { parent_size: Size { width: Some(300.0), height: Some(900.0) }, ..inp };
+            let mut c = Cache::new();
+            c.store_with_options(&inp, out.clone(), true, false, true);
+            assert_eq!(c.get_with_options(&query, true, false), None);
+        }
+
+        let mut oof_out = out.clone();
+        oof_out.oof_candidates.push(OofCandidate {
+            node: NodeId::from(1u64),
+            order: 0,
+            position: Position::Fixed,
+            static_position: Point {
+                x: AxisStaticPosition::from_edge(0.0, AxisStaticEdge::Start),
+                y: AxisStaticPosition::from_edge(0.0, AxisStaticEdge::Start),
+            },
+        });
+        let mut c_oof = Cache::new();
+        c_oof.store_with_options(&base_input, oof_out, true, false, true);
+        let diff_ph = LayoutInput { parent_size: Size { width: Some(300.0), height: Some(900.0) }, ..base_input };
+        assert_eq!(c_oof.get_with_options(&diff_ph, true, false), None);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn cache_size_stays_within_budget() {
+        #[cfg(feature = "content_size")]
+        assert!(core::mem::size_of::<Cache>() <= 128);
+        #[cfg(not(feature = "content_size"))]
+        assert!(core::mem::size_of::<Cache>() <= 112);
     }
 }

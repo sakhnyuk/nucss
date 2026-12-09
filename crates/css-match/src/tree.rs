@@ -1,7 +1,7 @@
 //! What matching reads of the host's tree ([`MatchTree`]), and a cache of sibling positions a
 //! host can keep ([`Siblings`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use crate::hash::FxHashMap;
 use std::hash::Hash;
 
@@ -265,12 +265,14 @@ impl<K: Copy + Eq + Hash> SiblingIndex<K> {
 #[derive(Debug)]
 pub struct Siblings<K> {
     lists: RefCell<FxHashMap<K, SiblingIndex<K>>>,
+    non_empty: Cell<bool>,
 }
 
 impl<K> Default for Siblings<K> {
     fn default() -> Self {
         Siblings {
             lists: RefCell::new(FxHashMap::default()),
+            non_empty: Cell::new(false),
         }
     }
 }
@@ -281,31 +283,53 @@ impl<K: Copy + Eq + Hash> Siblings<K> {
     }
 
     /// Drops what is known of `parent`'s children.
+    #[inline]
     pub fn forget(&self, parent: K) {
-        self.lists.borrow_mut().remove(&parent);
+        if !self.non_empty.get() {
+            return;
+        }
+        let mut map = self.lists.borrow_mut();
+        map.remove(&parent);
+        if map.is_empty() {
+            self.non_empty.set(false);
+        }
     }
 
     /// Marks `parent`'s indexed list as having had a child appended at the end, so the next
     /// [`Siblings::position`] extends the existing index instead of rebuilding it.
+    #[inline]
     pub fn appended(&self, parent: K) {
+        if !self.non_empty.get() {
+            return;
+        }
         if let Some(index) = self.lists.borrow_mut().get_mut(&parent) {
             index.appended = true;
         }
     }
 
     /// How many parents' lists are indexed.
+    #[inline]
     pub fn len(&self) -> usize {
+        if !self.non_empty.get() {
+            return 0;
+        }
         self.lists.borrow().len()
     }
 
     /// Whether no list is indexed.
+    #[inline]
     pub fn is_empty(&self) -> bool {
-        self.lists.borrow().is_empty()
+        !self.non_empty.get()
     }
 
     /// Drops every index.
+    #[inline]
     pub fn clear(&self) {
+        if !self.non_empty.get() {
+            return;
+        }
         self.lists.borrow_mut().clear();
+        self.non_empty.set(false);
     }
 
     /// `n`'s position among its siblings in `t`, from the index of its parent's children (built
@@ -318,6 +342,7 @@ impl<K: Copy + Eq + Hash> Siblings<K> {
         let kids = t.children(p);
         let mut map = self.lists.borrow_mut();
         let index = map.entry(p).or_default();
+        self.non_empty.set(true);
         // A list that changed without `forget` (or `appended` for a pure append) is a bug of the
         // host: debug builds fail here, release builds build the index again.
         let stale = !index.fits(kids)

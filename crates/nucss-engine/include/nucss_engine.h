@@ -89,6 +89,34 @@ void nuc_node_set_min_content(struct NLNode* node, void* context, NUCMinContentC
 void nuc_set_node_painter(bool (*paint)(struct NLNode* node, const uint8_t* records, size_t length),
                           void (*resized)(struct NLNode* node), void (*text_changed)(struct NLNode* node));
 
+// One item in a zero-copy paint batch (nuc_set_paint_batch / nuc_set_node_paint_batch).
+// `target` is the frame owner (void*) for nuc_set_paint_batch, or the node (struct NLNode*) for
+// nuc_set_node_paint_batch. When `records` is NULL and `length` is 0, the item is a `resized`
+// notification for `target`; otherwise `records[..length]` are css-paint wire records valid only
+// for the duration of the callback.
+typedef struct NUCPaintItem {
+  void* target;
+  const uint8_t* records;
+  size_t length;
+} NUCPaintItem;
+
+// Optional zero-copy batch paint hook for an owner-addressed painter (nuc_set_painter).
+// Call after nuc_set_painter (no-op if no owner painter is registered). Replaces any previous
+// batch hook; NULL disables batching and falls back to per-node `paint` and `resized`. Cleared
+// when nuc_set_painter or nuc_set_node_painter replaces or removes the painter. The callback must
+// not mutate the layout tree or re-enter NLSolve / NLApplyLayout.
+void nuc_set_paint_batch(void (*paint_batch)(const NUCPaintItem* items, size_t count));
+
+// Optional zero-copy batch paint hook for a node-addressed painter (nuc_set_node_painter).
+// Call after nuc_set_node_painter (no-op if no node painter is registered). For each paint item
+// (length > 0) whose view was not found, the callback writes its 0-based index into `out_missed`
+// (up to `missed_cap`, which is always >= `count`) and returns the number of indices written (0
+// when every item was painted). `resized` items (length == 0) are never missed. Replaces any
+// previous batch hook; NULL disables batching. Cleared when the painter is replaced. The callback
+// must not mutate the layout tree or re-enter NLSolve / NLApplyLayout.
+void nuc_set_node_paint_batch(size_t (*paint_batch)(const NUCPaintItem* items, size_t count,
+                                                    uint32_t* out_missed, size_t missed_cap));
+
 // ---- Motion: CSS transitions and animations (docs/internals/MOTION.md) -------------------------------
 
 // Motion events of a node, as bits: the mask of nuc_node_set_motion_events and the kind an

@@ -8,6 +8,7 @@ import android.view.View
 import com.margelo.nitro.css.DropShadowDrawer
 import com.margelo.nitro.css.NodeViews
 import com.margelo.nitro.css.NucNative
+import com.margelo.nitro.css.ViewPaint
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewState
 import kotlin.math.roundToInt
@@ -39,11 +40,14 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    // A sheet's dialog is a window of its own: the painter finds NitroUI's views in it through this one; and paint
-    // held for a view that was in no window (a list's cell laid out ahead of a scroll) is asked for again.
-    NodeViews.attached(this)
+    // A sheet's dialog is a window of its own: the painter finds NitroUI's views in it through the root of each
+    // CssViewGroup subtree; nested CssViewGroups share their parent's window.
+    if (parent !is CssViewGroup) NodeViews.attached(this)
     NucNative.viewAttached()
   }
+
+  /** Direct reference to this view's [ViewPaint], avoiding `WeakHashMap` lookups on the hot path. */
+  internal var viewPaint: ViewPaint? = null
 
   /** `filter: drop-shadow()` drawer when drawn without per-frame RenderEffect blur; `null`: none. */
   internal var dropShadowDrawer: DropShadowDrawer? = null

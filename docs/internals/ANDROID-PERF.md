@@ -142,23 +142,30 @@ Tablet (Lenovo TB321FU, Android 16, 1600×2560 — range of 2 interleaved rounds
 
 ## Reading a trace
 
-The painter's trace sections (`nucss paint`, `resized`) cost a flag check when nothing records. While Perfetto
-records, each section writes to the kernel's trace buffer, roughly 40 µs a section on the phone. A mount of 1000
-cards makes about 8,700 of them, so its window in a trace is about 0.4 s longer than an untraced mount, and about
-half of the painter's samples are the sections themselves. Compare the windows of a trace with each other, not
-with untraced times.
+Batched deliveries wrap each paint/resize flush in one `nucss paint` trace section (`NucNative.paintBatch`); per-node
+fallback deliveries (such as motion-interleaved updates) emit per-view `nucss paint` / `nucss resized` sections. Each
+section costs a flag check when nothing records. While Perfetto records, each section writes to the kernel's trace
+buffer, roughly 40 µs a section on the phone. Compare the windows of a trace with each other, not with untraced times.
 
 ## What keeps the class path close to the prop path
 
-Two rules. Breaking either makes a mount grow faster than the number of views.
+Four rules keep mount and restyle overhead linear and allocation-light:
 
 - **Only a view whose rules read a state gets a touch observer.** `Sheet::states_of` in `crates/css-match` tells
-  the JS layer which states the rules read on a view. The classes inside `:is()` and `:where()` count: Tailwind
-  writes `group-active:` as `:is(:where(.group):active *)`, and a rule like that must not make every view of the
-  app read `:active`. The test is `a_state_beside_is_or_where_needs_the_classes_inside`.
+  the JS layer and native view initializers which states the rules read on a view. The classes inside `:is()` and
+  `:where()` count: Tailwind writes `group-active:` as `:is(:where(.group):active *)`, and a rule like that must not
+  make every view of the app read `:active`. The test is `a_state_beside_is_or_where_needs_the_classes_inside`.
 - **Tracking a view is constant time.** `WeakRegistry` holds the tracked views by identity with weak keys and drops
   cleared entries through a reference queue. A list whose cards a rule reads `:active` on tracks every card, so a
   search of the list per view would make a mount quadratic. The test is `WeakRegistryTests.addingManyIsLinear`.
+- **Skia and painter state stay lazy until drawn or needed.** `BoxDrawable` allocates `Path`, shadow/layer/border lists,
+  and cache stability gates lazily in `build()` and shares main-thread `Paint` instances. `ViewPaint` lives directly on
+  `CssViewGroup` and `CssTextView`, registers in `dynamicPaints` only when values or motion depend on theme traits, and
+  streams primitive wire records directly into primitive fields in `BoxStyle` and `LabelText` without intermediate
+  `StyleRecord` or `HashMap` allocations.
+- **Node lookup and font styling avoid boxing and repeated work.** `NodeViews` stores nodes in `LongSparseArray`,
+  `CssFonts.styled()` caches styled `Typeface` instances, and `Colors.traits()` skips the ancestor walk when no view
+  declares an explicit `color-scheme`.
 
 ## Measured and not taken
 

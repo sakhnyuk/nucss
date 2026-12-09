@@ -5,7 +5,7 @@ use crate::hash::{FxHashMap, FxHashSet};
 
 use css_schema::{
     Combinator, ComponentId, Compound, MediaFeature, MediaQuery, Pseudo, Selector, State, Style,
-    StyleSheet,
+    StyleRule, StyleSheet,
 };
 
 use crate::media::MAX_MEDIA_DEPTH;
@@ -78,11 +78,18 @@ impl Sheet {
         (sheet, diag)
     }
 
+    /// An owned stylesheet, checked in-place and indexed; with what the check reported.
+    pub fn from_owned(sheet: StyleSheet) -> (Sheet, Vec<Diagnostic>) {
+        let mut diag = Vec::new();
+        let sheet = Sheet::indexed(checked_owned(sheet, &mut diag));
+        (sheet, diag)
+    }
+
     /// A stylesheet from the compiler's postcard bytes (`nuc-css`, `css_compiler::compile`).
     pub fn from_bytes(bytes: &[u8]) -> Result<(Sheet, Vec<Diagnostic>), Diagnostic> {
         css_schema::depth::reset();
         match postcard::from_bytes::<StyleSheet>(bytes) {
-            Ok(s) => Ok(Sheet::new(&s)),
+            Ok(s) => Ok(Sheet::from_owned(s)),
             Err(e) => Err(Diagnostic::new(
                 DiagKind::Undecodable,
                 if css_schema::depth::overflowed() {
@@ -95,67 +102,46 @@ impl Sheet {
     }
 
     fn indexed(sheet: StyleSheet) -> Self {
+        let n = sheet.rules.len();
         let mut by_class: FxHashMap<String, Vec<u32>> = FxHashMap::default();
         let mut by_component: FxHashMap<ComponentId, Vec<u32>> = FxHashMap::default();
         let mut other = Vec::new();
-        let mut all = Vec::new();
-        for r in &sheet.rules {
-            selector_classes(&r.selector, 0, &mut all);
-        }
-        let names = all.into_iter().collect();
-        let mut others = Vec::new();
-        for r in &sheet.rules {
+        let mut names = FxHashSet::default();
+        let mut others = FxHashSet::default();
+        let mut attribute_others = FxHashSet::default();
+        let mut state_compounds = Vec::new();
+        let mut complex = ComplexIndex::with_capacity(n);
+        let mut order = Vec::with_capacity(n);
+
+        for (idx, r) in sheet.rules.iter().enumerate() {
             let s = &r.selector;
-            for c in s.rest.iter().map(|(_, c)| c) {
-                others.extend(c.classes.iter().cloned());
-            }
-            for c in std::iter::once(&s.subject).chain(s.rest.iter().map(|(_, c)| c)) {
-                pseudo_classes(c, 0, &mut others);
-            }
-        }
-        let others = others.into_iter().collect();
-        let mut attribute_others = Vec::new();
-        for r in &sheet.rules {
-            let s = &r.selector;
-            for c in s.rest.iter().map(|(_, c)| c) {
+            selector_classes(s, 0, &mut names);
+            for (_, c) in &s.rest {
+                for cl in &c.classes {
+                    insert_str(&mut others, cl);
+                }
                 compound_attributes(c, 0, &mut attribute_others);
             }
             for c in std::iter::once(&s.subject).chain(s.rest.iter().map(|(_, c)| c)) {
+                pseudo_classes(c, 0, &mut others);
                 for p in c.pseudo.iter().filter_map(|p| p.known()) {
                     for l in pseudo_lists(p) {
                         selector_attributes(l, 1, &mut attribute_others);
                     }
                 }
             }
-        }
-        let attribute_others: FxHashSet<String> = attribute_others.into_iter().collect();
-        let mut state_compounds = Vec::new();
-        for r in &sheet.rules {
-            state_compounds_of(&r.selector, None, 0, &mut state_compounds);
-        }
-        for (i, r) in sheet.rules.iter().enumerate() {
-            let i = u32::try_from(i).unwrap_or(u32::MAX);
-            match (
-                r.selector.subject.classes.first(),
-                r.selector.subject.component,
-            ) {
+            state_compounds_of(s, None, 0, &mut state_compounds);
+            let i = u32::try_from(idx).unwrap_or(u32::MAX);
+            match (s.subject.classes.first(), s.subject.component) {
                 (Some(c), _) => by_class.entry(c.clone()).or_default().push(i),
                 (None, Some(k)) => by_component.entry(k).or_default().push(i),
                 (None, None) => other.push(i),
             }
+            complex.index_rule(i, r);
+            order.push((r.layer.map_or(u32::MAX, u32::from), s.specificity()));
         }
-        let complex = ComplexIndex::new(&sheet);
+
         let invalidation = std::sync::OnceLock::new();
-        let order = sheet
-            .rules
-            .iter()
-            .map(|r| {
-                (
-                    r.layer.map_or(u32::MAX, u32::from),
-                    r.selector.specificity(),
-                )
-            })
-            .collect();
         let motion_conds = sheet.media.iter().map(|q| reads_motion(q, 1)).collect();
         Sheet {
             sheet,
@@ -244,20 +230,20 @@ impl Sheet {
 /// combinators or pseudo-classes beyond the subject's states.
 #[derive(Debug, Default)]
 pub struct ComplexIndex {
-    by_class: FxHashMap<String, Vec<u32>>,
-    by_component: FxHashMap<ComponentId, Vec<u32>>,
+    pub(crate) by_class: FxHashMap<String, Vec<u32>>,
+    pub(crate) by_component: FxHashMap<ComponentId, Vec<u32>>,
     /// Rules whose subject has no class and no element but names a node's own attribute
     /// (`[data-state=open]`), by that attribute: a node without it never looks at them.
-    by_attribute: FxHashMap<String, Vec<u32>>,
-    other: Vec<u32>,
+    pub(crate) by_attribute: FxHashMap<String, Vec<u32>>,
+    pub(crate) other: Vec<u32>,
     /// Per rule of the stylesheet: what its ancestors must have, as bloom bits (zero for a
     /// simple rule).
-    ancestors: Vec<[u64; 4]>,
+    pub(crate) ancestors: Vec<[u64; 4]>,
     /// Per rule: whether it reads what a node doesn't know when it is created — the siblings
     /// after it or its children (`:last-child`, `:nth-last-child()`, `:empty`, `:has()`…). What
     /// a rule reads of the siblings before a node (`+`, `~`, `:first-child`, `:nth-child()`)
     /// is known when nodes are created in order.
-    late: Vec<bool>,
+    pub(crate) late: Vec<bool>,
     /// Whether any rule reads siblings or positions (a change of a child list matches the
     /// children again).
     ///
@@ -300,39 +286,64 @@ pub struct StateReads {
 }
 
 impl ComplexIndex {
-    fn new(sheet: &StyleSheet) -> Self {
-        let mut ix = ComplexIndex::default();
-        for (i, r) in sheet.rules.iter().enumerate() {
-            let simple = r.selector.is_simple();
-            ix.ancestors.push(if simple {
-                [0; 4]
-            } else {
-                ancestor_bits(&r.selector)
-            });
-            let shape = shape_of(&r.selector, 0);
-            ix.late.push(!simple && shape.late);
-            if simple {
-                continue;
-            }
-            ix.structural |= shape.structural;
-            ix.structural_above |= shape.structural_above;
-            ix.reads_children |= shape.children;
-            state_reads(&r.selector, true, true, false, 0, &mut ix.states);
-            let i = u32::try_from(i).unwrap_or(u32::MAX);
-            for (k, (_, c)) in r.selector.rest.iter().enumerate() {
-                if compound_reads_children(c, 0) {
-                    ix.readers.push((i, u16::try_from(k).unwrap_or(u16::MAX)));
-                }
-            }
-            let sub = &r.selector.subject;
-            match (sub.classes.first(), sub.component, own_attribute(sub)) {
-                (Some(c), _, _) => ix.by_class.entry(c.clone()).or_default().push(i),
-                (None, Some(k), _) => ix.by_component.entry(k).or_default().push(i),
-                (None, None, Some(a)) => ix.by_attribute.entry(a.to_owned()).or_default().push(i),
-                (None, None, None) => ix.other.push(i),
+    fn with_capacity(rules: usize) -> Self {
+        ComplexIndex {
+            ancestors: Vec::with_capacity(rules),
+            late: Vec::with_capacity(rules),
+            ..ComplexIndex::default()
+        }
+    }
+
+    fn index_rule(&mut self, i: u32, r: &StyleRule) {
+        let simple = r.selector.is_simple();
+        self.ancestors.push(if simple {
+            [0; 4]
+        } else {
+            ancestor_bits(&r.selector)
+        });
+        let shape = shape_of(&r.selector, 0);
+        self.late.push(!simple && shape.late);
+        if simple {
+            return;
+        }
+        self.structural |= shape.structural;
+        self.structural_above |= shape.structural_above;
+        self.reads_children |= shape.children;
+        state_reads(&r.selector, true, true, false, 0, &mut self.states);
+        for (k, (_, c)) in r.selector.rest.iter().enumerate() {
+            if compound_reads_children(c, 0) {
+                self.readers.push((i, u16::try_from(k).unwrap_or(u16::MAX)));
             }
         }
-        ix
+        let sub = &r.selector.subject;
+        if let Some(c) = sub.classes.first() {
+            self.by_class.entry(c.clone()).or_default().push(i);
+        } else {
+            let sets = classes_needed_by_lists(sub, 0);
+            if !sets.is_empty() && sets.iter().all(|s| !s.is_empty()) {
+                if let Some(common) = sets[0]
+                    .iter()
+                    .find(|c| sets[1..].iter().all(|other| other.contains(*c)))
+                {
+                    self.by_class.entry(common.clone()).or_default().push(i);
+                } else {
+                    let mut seen: Vec<&str> = Vec::with_capacity(sets.len());
+                    for s in &sets {
+                        let c = s[0].as_str();
+                        if !seen.contains(&c) {
+                            seen.push(c);
+                            self.by_class.entry(c.to_owned()).or_default().push(i);
+                        }
+                    }
+                }
+            } else if let Some(k) = sub.component {
+                self.by_component.entry(k).or_default().push(i);
+            } else if let Some(a) = own_attribute(sub) {
+                self.by_attribute.entry(a.to_owned()).or_default().push(i);
+            } else {
+                self.other.push(i);
+            }
+        }
     }
 
     /// Whether the stylesheet has any rule matched per node.
@@ -396,6 +407,43 @@ impl ComplexIndex {
                 if m.fits(&r.selector, n) {
                     out.push(i);
                 }
+            }
+        }
+        out.sort_unstable();
+        (out, later)
+    }
+
+    /// Matches a pre-deduplicated slice of `(rule_idx, ancestors_bloom)` candidates for a node
+    /// with no own attributes (from [`crate::Sheet::kind_complex_candidates`]).
+    pub(crate) fn matching_candidates<T: crate::MatchTree>(
+        &self,
+        sheet: &StyleSheet,
+        m: &mut crate::Matcher<'_, T>,
+        n: T::Key,
+        late: bool,
+        candidates: &[(u32, [u64; 4])],
+    ) -> (Vec<u32>, bool) {
+        let t = m.tree;
+        let bloom = t.ancestor_bloom(n);
+        let mut out: Vec<u32> = Vec::new();
+        let mut later = false;
+        for &(i, need) in candidates {
+            if (0..4).any(|k| need[k] & !bloom[k] != 0) {
+                continue;
+            }
+            let Some(r) = sheet.rules.get(i as usize) else {
+                continue;
+            };
+            if !late && self.late[i as usize] {
+                let s = &r.selector.subject;
+                let component = t.component(n);
+                let classes = t.classes(n);
+                later |= s.component.is_none_or(|k| k == component)
+                    && s.classes.iter().all(|c| classes.iter().any(|x| x == c));
+                continue;
+            }
+            if m.fits(&r.selector, n) {
+                out.push(i);
             }
         }
         out.sort_unstable();
@@ -576,12 +624,19 @@ fn pseudo_lists(p: &Pseudo) -> Vec<&Selector> {
     }
 }
 
+#[inline]
+fn insert_str(set: &mut FxHashSet<String>, s: &str) {
+    if !set.contains(s) {
+        set.insert(s.to_owned());
+    }
+}
+
 /// The attributes a compound names, its lists' included.
-fn compound_attributes(c: &Compound, depth: u32, out: &mut Vec<String>) {
+fn compound_attributes(c: &Compound, depth: u32, out: &mut FxHashSet<String>) {
     for p in c.pseudo.iter().filter_map(|p| p.known()) {
         match p {
-            Pseudo::Attr(a) => out.push(a.name.clone()),
-            Pseudo::Dir(_) => out.push("dir".to_owned()),
+            Pseudo::Attr(a) => insert_str(out, &a.name),
+            Pseudo::Dir(_) => insert_str(out, "dir"),
             _ => {}
         }
         for l in pseudo_lists(p) {
@@ -591,7 +646,7 @@ fn compound_attributes(c: &Compound, depth: u32, out: &mut Vec<String>) {
 }
 
 /// Every attribute a selector names, in any compound and any list.
-fn selector_attributes(s: &Selector, depth: u32, out: &mut Vec<String>) {
+fn selector_attributes(s: &Selector, depth: u32, out: &mut FxHashSet<String>) {
     if depth > Selector::MAX_NESTING {
         return;
     }
@@ -601,7 +656,7 @@ fn selector_attributes(s: &Selector, depth: u32, out: &mut Vec<String>) {
 }
 
 /// Every class named inside a compound's pseudo-classes' selectors.
-fn pseudo_classes(c: &Compound, depth: u32, out: &mut Vec<String>) {
+fn pseudo_classes(c: &Compound, depth: u32, out: &mut FxHashSet<String>) {
     for p in c.pseudo.iter().filter_map(|p| p.known()) {
         match p {
             Pseudo::Not(l) | Pseudo::Is(l) | Pseudo::Where(l) => {
@@ -624,12 +679,14 @@ fn pseudo_classes(c: &Compound, depth: u32, out: &mut Vec<String>) {
 }
 
 /// Every class a selector names, in any compound and any list.
-fn selector_classes(s: &Selector, depth: u32, out: &mut Vec<String>) {
+fn selector_classes(s: &Selector, depth: u32, out: &mut FxHashSet<String>) {
     if depth > Selector::MAX_NESTING {
         return;
     }
     for c in std::iter::once(&s.subject).chain(s.rest.iter().map(|(_, c)| c)) {
-        out.extend(c.classes.iter().cloned());
+        for cl in &c.classes {
+            insert_str(out, cl);
+        }
         for p in c.pseudo.iter().filter_map(|p| p.known()) {
             match p {
                 Pseudo::Not(l) | Pseudo::Is(l) | Pseudo::Where(l) => {
@@ -744,11 +801,25 @@ fn absorb<'s>(
     }
 }
 
-/// A bloom bit of a class or a component: one of the filter's 256, from the top 8 bits of the
-/// key's hash (the word from the upper two, the bit from the lower six).
-pub(crate) fn bloom_bit(key: u64) -> (usize, u64) {
-    let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56;
-    ((h >> 6) as usize, 1u64 << (h & 63))
+/// Two bloom bits of a class, component, or attribute: two of the filter's 256,
+/// from the top two bytes of the key's mixed hash (the word from the upper two bits,
+/// the bit from the lower six).
+#[inline]
+pub(crate) fn bloom_bits(key: u64) -> ((usize, u64), (usize, u64)) {
+    let h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let b1 = h >> 56;
+    let b2 = (h >> 48) & 0xff;
+    (
+        ((b1 >> 6) as usize, 1u64 << (b1 & 63)),
+        ((b2 >> 6) as usize, 1u64 << (b2 & 63)),
+    )
+}
+
+#[inline]
+pub(crate) fn bloom_add(out: &mut [u64; 4], key: u64) {
+    let ((i1, m1), (i2, m2)) = bloom_bits(key);
+    out[i1] |= m1;
+    out[i2] |= m2;
 }
 
 pub(crate) fn class_key(c: &str) -> u64 {
@@ -777,16 +848,12 @@ pub fn own_bloom_with(
     attributes: &[(Box<str>, Box<str>)],
 ) -> [u64; 4] {
     let mut out = [0u64; 4];
-    let mut add = |key| {
-        let (i, m) = bloom_bit(key);
-        out[i] |= m;
-    };
-    add(component_key(component));
+    bloom_add(&mut out, component_key(component));
     for c in classes {
-        add(class_key(c));
+        bloom_add(&mut out, class_key(c));
     }
     for (a, _) in attributes {
-        add(attribute_key(a));
+        bloom_add(&mut out, attribute_key(a));
     }
     out
 }
@@ -826,18 +893,14 @@ fn ancestor_bits(sel: &Selector) -> [u64; 4] {
         if !matches!(k, Combinator::Descendant | Combinator::Child) {
             continue;
         }
-        let mut add = |key| {
-            let (i, m) = bloom_bit(key);
-            out[i] |= m;
-        };
         if let Some(comp) = c.component {
-            add(component_key(comp));
+            bloom_add(&mut out, component_key(comp));
         }
         for cl in &c.classes {
-            add(class_key(cl));
+            bloom_add(&mut out, class_key(cl));
         }
         for a in own_attributes(c) {
-            add(attribute_key(a));
+            bloom_add(&mut out, attribute_key(a));
         }
     }
     out
@@ -872,6 +935,23 @@ fn depth_ok(q: &MediaQuery, depth: u32) -> bool {
 /// doesn't know is dropped; a condition nested too deep never holds; a declaration this version
 /// doesn't know is dropped. Classes are sorted and distinct.
 pub fn checked(sheet: &StyleSheet, diag: &mut Vec<Diagnostic>) -> StyleSheet {
+    if sheet.rules.len() > StyleSheet::MAX_RULES {
+        diag.push(Diagnostic::new(
+            DiagKind::StylesheetInvalid,
+            format!(
+                "{} rules, more than {}: the stylesheet is not used",
+                sheet.rules.len(),
+                StyleSheet::MAX_RULES
+            ),
+        ));
+        return StyleSheet::default();
+    }
+    checked_owned(sheet.clone(), diag)
+}
+
+/// Validates and normalizes an owned [`StyleSheet`] in-place without cloning rules, declarations,
+/// properties, or images. Produces the same diagnostics and output as [`checked`].
+fn checked_owned(mut sheet: StyleSheet, diag: &mut Vec<Diagnostic>) -> StyleSheet {
     let mut bad = |what: String| diag.push(Diagnostic::new(DiagKind::StylesheetInvalid, what));
     if sheet.rules.len() > StyleSheet::MAX_RULES {
         bad(format!(
@@ -881,47 +961,40 @@ pub fn checked(sheet: &StyleSheet, diag: &mut Vec<Diagnostic>) -> StyleSheet {
         ));
         return StyleSheet::default();
     }
-    let media: Vec<MediaQuery> = sheet
-        .media
-        .iter()
-        .enumerate()
-        .map(|(i, q)| {
-            if depth_ok(q, 1) {
-                q.clone()
-            } else {
-                bad(format!("condition {i} is nested too deep: it never holds"));
-                MediaQuery::Any(Vec::new())
-            }
-        })
-        .collect();
-    let mut rules = Vec::with_capacity(sheet.rules.len());
+    for (i, q) in sheet.media.iter_mut().enumerate() {
+        if !depth_ok(q, 1) {
+            bad(format!("condition {i} is nested too deep: it never holds"));
+            *q = MediaQuery::Any(Vec::new());
+        }
+    }
+    let media_len = sheet.media.len();
+    let containers_len = sheet.containers.len();
     let mut dropped = 0usize;
-    for (i, rule) in sheet.rules.iter().enumerate() {
-        if rule
-            .media
-            .is_some_and(|m| usize::from(m) >= sheet.media.len())
-        {
+    let mut idx = 0usize;
+    sheet.rules.retain_mut(|rule| {
+        let i = idx;
+        idx += 1;
+        if rule.media.is_some_and(|m| usize::from(m) >= media_len) {
             bad(format!("rule {i} names a condition that isn't there"));
-            continue;
+            return false;
         }
         if rule
             .container
-            .is_some_and(|c| usize::from(c) >= sheet.containers.len())
+            .is_some_and(|c| usize::from(c) >= containers_len)
         {
             bad(format!(
                 "rule {i} names a container condition that isn't there"
             ));
-            continue;
+            return false;
         }
-        let mut rule = rule.clone();
         match normalize(&mut rule.selector, 0) {
             Ok(()) => {}
             Err(Shape::TooLarge(what)) => {
                 bad(format!("rule {i} {what}"));
-                continue;
+                return false;
             }
             // A state this version doesn't know never happens: the rule can't match.
-            Err(Shape::Never) => continue,
+            Err(Shape::Never) => return false,
         }
         // A declaration this version doesn't know — an unknown property, keyword, role or unit,
         // a number that isn't finite — is dropped, as CSS drops an invalid one.
@@ -929,28 +1002,21 @@ pub fn checked(sheet: &StyleSheet, diag: &mut Vec<Diagnostic>) -> StyleSheet {
         rule.decls
             .retain(|d| d.known().is_some_and(Style::is_known));
         dropped += before - rule.decls.len();
-        rules.push(rule);
+        true
+    });
+    for (i, c) in sheet.containers.iter_mut().enumerate() {
+        if !c.queries.iter().all(|q| depth_ok(&q.condition, 1)) {
+            bad(format!(
+                "container condition {i} is nested too deep: it never holds"
+            ));
+            *c = css_schema::ContainerCondition {
+                queries: vec![css_schema::ContainerQuery {
+                    name: None,
+                    condition: MediaQuery::Any(Vec::new()),
+                }],
+            };
+        }
     }
-    let containers = sheet
-        .containers
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            if c.queries.iter().all(|q| depth_ok(&q.condition, 1)) {
-                c.clone()
-            } else {
-                bad(format!(
-                    "container condition {i} is nested too deep: it never holds"
-                ));
-                css_schema::ContainerCondition {
-                    queries: vec![css_schema::ContainerQuery {
-                        name: None,
-                        condition: MediaQuery::Any(Vec::new()),
-                    }],
-                }
-            }
-        })
-        .collect();
     if dropped > 0 {
         diag.push(Diagnostic::new(
             DiagKind::UnknownStyle,
@@ -959,40 +1025,23 @@ pub fn checked(sheet: &StyleSheet, diag: &mut Vec<Diagnostic>) -> StyleSheet {
             ),
         ));
     }
-    let media_len = media.len();
-    StyleSheet {
-        rules,
-        media,
-        containers,
-        properties: sheet.properties.clone(),
-        images: sheet.images.clone(),
-        keyframes: checked_keyframes(sheet, media_len),
-    }
-}
-
-/// The `@keyframes` that can be used: a rule whose condition index is out of range is dropped;
-/// a declaration this version doesn't know, a condition out of range and an offset outside
-/// 0 … 1 are dropped from their block.
-fn checked_keyframes(sheet: &StyleSheet, media: usize) -> Vec<css_schema::KeyframesRule> {
-    let ok = |m: u16| usize::from(m) < media;
-    sheet
-        .keyframes
-        .iter()
-        .filter(|k| k.media.is_none_or(ok))
-        .map(|k| {
-            let mut k = k.clone();
-            for f in &mut k.frames {
-                f.offsets
-                    .retain(|o| o.is_finite() && (0.0..=1.0).contains(o));
-                f.decls.retain(|d| d.known().is_some_and(Style::is_known));
-                f.conditional.retain(|(m, _)| ok(*m));
-                for (_, decls) in &mut f.conditional {
-                    decls.retain(|d| d.known().is_some_and(Style::is_known));
-                }
+    let ok = |m: u16| usize::from(m) < media_len;
+    sheet.keyframes.retain_mut(|k| {
+        if !k.media.is_none_or(ok) {
+            return false;
+        }
+        for f in &mut k.frames {
+            f.offsets
+                .retain(|o| o.is_finite() && (0.0..=1.0).contains(o));
+            f.decls.retain(|d| d.known().is_some_and(Style::is_known));
+            f.conditional.retain(|(m, _)| ok(*m));
+            for (_, decls) in &mut f.conditional {
+                decls.retain(|d| d.known().is_some_and(Style::is_known));
             }
-            k
-        })
-        .collect()
+        }
+        true
+    });
+    sheet
 }
 
 /// Why a selector can't be used as it came.

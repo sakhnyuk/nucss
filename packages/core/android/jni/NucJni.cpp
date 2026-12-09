@@ -9,7 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
+#include <limits>
 #include <vector>
 
 #include <nucss_engine.h>
@@ -20,6 +22,7 @@ JavaVM* vm = nullptr;
 jclass nativeClass = nullptr;
 jmethodID minContentMethod = nullptr;
 jmethodID paintMethod = nullptr;
+jmethodID paintBatchMethod = nullptr;
 jmethodID resizedMethod = nullptr;
 jmethodID textChangedMethod = nullptr;
 jmethodID motionMethod = nullptr;
@@ -78,6 +81,145 @@ void resized(NLNode* node) {
   if (e == nullptr) return;
   e->CallStaticVoidMethod(nativeClass, resizedMethod, handle(node));
   cleared(e);
+}
+
+struct BatchBuffer {
+  std::vector<uint8_t> bytes;
+  jobject directBuf = nullptr;
+  uint8_t* directPtr = nullptr;
+  size_t directCap = 0;
+  bool inUse = false;
+};
+
+BatchBuffer pooledBatch;
+
+void appendU64LE(std::vector<uint8_t>& out, uint64_t v) {
+  for (int i = 0; i < 8; i++) out.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+}
+
+void appendU32LE(std::vector<uint8_t>& out, uint32_t v) {
+  for (int i = 0; i < 4; i++) out.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
+}
+
+size_t markAllPaintMissed(const NUCPaintItem* items, size_t count, uint32_t* outMissed, size_t missedCap) {
+  size_t missed = 0;
+  for (size_t i = 0; i < count && missed < missedCap; i++) {
+    if (items[i].length > 0) outMissed[missed++] = static_cast<uint32_t>(i);
+  }
+  return missed;
+}
+
+// Batched painter addressed by node (nuc_set_node_paint_batch): packs `[node:u64 LE][len:u32 LE][payload]`
+// into a reusable direct buffer and crosses JNI once for the whole batch. Re-entrant calls allocate
+// a temporary buffer so nested deliveries never alias the pooled one.
+size_t paintBatch(const NUCPaintItem* items, size_t count, uint32_t* outMissed, size_t missedCap) {
+  if (items == nullptr || count == 0) return 0;
+  JNIEnv* e = env();
+  if (e == nullptr) return markAllPaintMissed(items, count, outMissed, missedCap);
+
+  size_t totalBytes = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (items[i].length > static_cast<size_t>(std::numeric_limits<int32_t>::max()) ||
+        totalBytes > static_cast<size_t>(std::numeric_limits<int32_t>::max()) - 12 - items[i].length) {
+      // Fallback per-node if a pathological batch exceeds 32-bit ByteBuffer capacity.
+      size_t missed = 0;
+      for (size_t j = 0; j < count; j++) {
+        auto* n = static_cast<NLNode*>(items[j].target);
+        if (items[j].length == 0) {
+          resized(n);
+        } else if (!paint(n, items[j].records, items[j].length) && missed < missedCap) {
+          outMissed[missed++] = static_cast<uint32_t>(j);
+        }
+      }
+      return missed;
+    }
+    totalBytes += 12 + items[i].length;
+  }
+
+  auto packInto = [&](std::vector<uint8_t>& buf) {
+    buf.clear();
+    buf.reserve(totalBytes);
+    for (size_t i = 0; i < count; i++) {
+      appendU64LE(buf, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(items[i].target)));
+      appendU32LE(buf, static_cast<uint32_t>(items[i].length));
+      if (items[i].length > 0 && items[i].records != nullptr) {
+        const size_t offset = buf.size();
+        buf.resize(offset + items[i].length);
+        std::memcpy(buf.data() + offset, items[i].records, items[i].length);
+      }
+    }
+  };
+
+  jobject buffer = nullptr;
+  bool deleteLocalBuffer = false;
+  bool usingPooled = false;
+  std::vector<uint8_t> tempBytes;
+
+  if (!pooledBatch.inUse) {
+    pooledBatch.inUse = true;
+    usingPooled = true;
+    packInto(pooledBatch.bytes);
+    if (pooledBatch.directBuf == nullptr || pooledBatch.directPtr != pooledBatch.bytes.data() ||
+        pooledBatch.directCap < pooledBatch.bytes.capacity()) {
+      if (pooledBatch.directBuf != nullptr) {
+        e->DeleteGlobalRef(pooledBatch.directBuf);
+        pooledBatch.directBuf = nullptr;
+        pooledBatch.directPtr = nullptr;
+        pooledBatch.directCap = 0;
+      }
+      jobject local = e->NewDirectByteBuffer(pooledBatch.bytes.data(), static_cast<jlong>(pooledBatch.bytes.capacity()));
+      if (local == nullptr) {
+        cleared(e);
+        pooledBatch.inUse = false;
+        return markAllPaintMissed(items, count, outMissed, missedCap);
+      }
+      pooledBatch.directBuf = e->NewGlobalRef(local);
+      e->DeleteLocalRef(local);
+      if (pooledBatch.directBuf == nullptr) {
+        cleared(e);
+        pooledBatch.inUse = false;
+        return markAllPaintMissed(items, count, outMissed, missedCap);
+      }
+      pooledBatch.directPtr = pooledBatch.bytes.data();
+      pooledBatch.directCap = pooledBatch.bytes.capacity();
+    }
+    buffer = pooledBatch.directBuf;
+  } else {
+    packInto(tempBytes);
+    buffer = e->NewDirectByteBuffer(tempBytes.data(), static_cast<jlong>(tempBytes.size()));
+    if (buffer == nullptr) {
+      cleared(e);
+      return markAllPaintMissed(items, count, outMissed, missedCap);
+    }
+    deleteLocalBuffer = true;
+  }
+
+  auto* missedArr = static_cast<jintArray>(e->CallStaticObjectMethod(
+      nativeClass, paintBatchMethod, buffer, static_cast<jint>(totalBytes), static_cast<jint>(count)));
+  if (deleteLocalBuffer) e->DeleteLocalRef(buffer);
+  if (usingPooled) pooledBatch.inUse = false;
+
+  if (!cleared(e)) {
+    if (missedArr != nullptr) e->DeleteLocalRef(missedArr);
+    return 0;
+  }
+  if (missedArr == nullptr) return 0;
+
+  const jsize missedLen = e->GetArrayLength(missedArr);
+  const size_t copyCount = static_cast<size_t>(missedLen) < missedCap ? static_cast<size_t>(missedLen) : missedCap;
+  if (copyCount > 0) {
+    // Copy into temporary jint buffer and widen to uint32_t.
+    std::vector<jint> indices(copyCount);
+    e->GetIntArrayRegion(missedArr, 0, static_cast<jsize>(copyCount), indices.data());
+    if (cleared(e)) {
+      for (size_t i = 0; i < copyCount; i++) outMissed[i] = static_cast<uint32_t>(indices[i]);
+    } else {
+      e->DeleteLocalRef(missedArr);
+      return markAllPaintMissed(items, count, outMissed, missedCap);
+    }
+  }
+  e->DeleteLocalRef(missedArr);
+  return copyCount;
 }
 
 void textChanged(NLNode* node) {
@@ -155,11 +297,13 @@ JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_installNative(JNIEnv
   nativeClass = static_cast<jclass>(e->NewGlobalRef(cls));
   minContentMethod = e->GetStaticMethodID(nativeClass, "minContent", "(J)F");
   paintMethod = e->GetStaticMethodID(nativeClass, "paint", "(JLjava/nio/ByteBuffer;)Z");
+  paintBatchMethod = e->GetStaticMethodID(nativeClass, "paintBatch", "(Ljava/nio/ByteBuffer;II)[I");
   resizedMethod = e->GetStaticMethodID(nativeClass, "resized", "(J)V");
   textChangedMethod = e->GetStaticMethodID(nativeClass, "textChanged", "(J)V");
   motionMethod = e->GetStaticMethodID(nativeClass, "motion", "(JLjava/nio/ByteBuffer;)Z");
   scheduleMethod = e->GetStaticMethodID(nativeClass, "schedule", "(ID)V");
   nuc_set_node_painter(paint, resized, textChanged);
+  nuc_set_node_paint_batch(paintBatch);
   // Motion events go to the package's JS layer (nuc_set_motion_listener, cpp/HybridCssEngine.cpp).
   nuc_set_node_animator(now, motion, schedule, nullptr);
   resolveColorMethod = e->GetStaticMethodID(nativeClass, "resolveColor", "(Ljava/nio/ByteBuffer;Z)I");
@@ -207,6 +351,18 @@ JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_setWindow(JNIEnv*, j
 // a Java object is kept here and none can outlive its node.
 JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_trackMinContent(JNIEnv*, jclass, jlong node) {
   nuc_node_set_min_content(nodeAt(node), reinterpret_cast<void*>(static_cast<uintptr_t>(node)), minContent);
+}
+
+JNIEXPORT jint JNICALL Java_com_margelo_nitro_css_NucNative_initElement(JNIEnv*, jclass, jlong node, jint element) {
+  NLNode* n = nodeAt(node);
+  nuc_node_set_element(n, static_cast<uint16_t>(element));
+  return static_cast<jint>(nuc_node_states(n));
+}
+
+JNIEXPORT void JNICALL Java_com_margelo_nitro_css_NucNative_initText(JNIEnv*, jclass, jlong node) {
+  NLNode* n = nodeAt(node);
+  nuc_node_set_element(n, NUCElementText);
+  nuc_node_set_min_content(n, reinterpret_cast<void*>(static_cast<uintptr_t>(node)), minContent);
 }
 
 JNIEXPORT jboolean JNICALL Java_com_margelo_nitro_css_NucNative_textTouch(JNIEnv*, jclass, jlong node, jint offset,

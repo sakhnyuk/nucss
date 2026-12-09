@@ -236,7 +236,8 @@ view and its subviews back from the platform: the frame, the layer's opacity, ba
 and transform, the painter's own layers, and a label's font and color.
 
 **Signposts.** The painter marks its work as signpost intervals on iOS (subsystem `nucss`; Instruments'
-os_signpost instrument turns them on while it records) and as trace sections on Android. While nothing records,
+os_signpost instrument turns them on while it records) and as trace sections on Android — one `paint` / `nucss paint`
+interval per delivered batch (or per view on the non-batched fallback path). While nothing records,
 an interval costs a flag check, 11 ns a call measured on a Mac. An engine built with its `trace` feature
 (`NUC_ENGINE_FEATURES=trace scripts/build-engine.sh`) also reports its phases as intervals, named as in the phase
 table.

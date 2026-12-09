@@ -75,6 +75,7 @@ namespace margelo::nitro::css {
     void trackFocus(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
     void setReadOnly(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jboolean readOnly);
     void trackMinContent(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
+    void initText(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
 
   public:
     // Constructor and static members

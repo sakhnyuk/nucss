@@ -423,6 +423,16 @@ extension CssPaint {
     /// unregistered with the system empty it: a named family may resolve differently then. Used on
     /// the main thread only, as the painter is.
     enum FontCache {
+        private struct SimpleFontKey: Hashable {
+            let sizeKind: UInt8
+            let sizeVal: UInt32
+            let weightKind: UInt8
+            let weightVal: UInt32
+            let italic: Bool
+            let base: UIFont
+            let category: UIContentSizeCategory
+        }
+
         private struct Entry {
             let spec: TextSpec
             let base: UIFont
@@ -430,11 +440,51 @@ extension CssPaint {
             let font: UIFont
         }
 
+        nonisolated(unsafe) private static var simple: [SimpleFontKey: UIFont] = [:]
         nonisolated(unsafe) private static var entries: [Entry] = []
         nonisolated(unsafe) private static var observing = false
+        private static let simpleLimit = 128
         private static let limit = 32
 
+        private static func simpleKey(_ spec: TextSpec, base: UIFont, category: UIContentSizeCategory) -> SimpleFontKey? {
+            guard spec.families.isEmpty, spec.featureSettings.isEmpty, spec.variationSettings.isEmpty,
+                  spec.variantNumeric == 0, spec.variantCaps == 0, spec.variantLigatures == 0, spec.variantPosition == 0,
+                  spec.fontWidth == 100, spec.opticalSizing == 0
+            else { return nil }
+            let sizeKind: UInt8
+            let sizeVal: UInt32
+            switch spec.fontSize {
+            case nil:
+                sizeKind = 0; sizeVal = 0
+            case .number(let n)?:
+                sizeKind = 1; sizeVal = n.bitPattern
+            case .textStyle(let c)?:
+                sizeKind = 2; sizeVal = UInt32(c)
+            default:
+                return nil
+            }
+            let weightKind: UInt8
+            let weightVal: UInt32
+            switch spec.fontWeight {
+            case nil:
+                weightKind = 0; weightVal = 0
+            case .number(let n)?:
+                weightKind = 1; weightVal = n.bitPattern
+            case .textStyle(let c)?:
+                weightKind = 2; weightVal = UInt32(c)
+            default:
+                return nil
+            }
+            return SimpleFontKey(
+                sizeKind: sizeKind, sizeVal: sizeVal,
+                weightKind: weightKind, weightVal: weightVal,
+                italic: spec.italic, base: base, category: category)
+        }
+
         static func font(_ spec: TextSpec, base: UIFont, category: UIContentSizeCategory) -> UIFont? {
+            if let key = simpleKey(spec, base: base, category: category) {
+                return simple[key]
+            }
             guard let i = entries.firstIndex(where: {
                 $0.category == category && ($0.base === base || $0.base.isEqual(base)) && $0.spec == spec
             }) else { return nil }
@@ -448,11 +498,17 @@ extension CssPaint {
 
         /// Forgets every font: the faces of `@font-face` changed (`Fonts`).
         static func clear() {
+            simple.removeAll()
             entries.removeAll()
         }
 
         static func add(_ spec: TextSpec, base: UIFont, category: UIContentSizeCategory, font: UIFont) {
             observe()
+            if let key = simpleKey(spec, base: base, category: category) {
+                if simple.count >= simpleLimit { simple.removeAll(keepingCapacity: true) }
+                simple[key] = font
+                return
+            }
             entries.insert(Entry(spec: spec, base: base, category: category, font: font), at: 0)
             if entries.count > limit { entries.removeLast() }
         }
@@ -465,9 +521,9 @@ extension CssPaint {
                 { _, _, _, _, _ in
                     // Core Text may post it on any thread.
                     if Thread.isMainThread {
-                        FontCache.entries.removeAll()
+                        FontCache.clear()
                     } else {
-                        DispatchQueue.main.async { FontCache.entries.removeAll() }
+                        DispatchQueue.main.async { FontCache.clear() }
                     }
                 },
                 kCTFontManagerRegisteredFontsChangedNotification, nil, .deliverImmediately)
@@ -658,8 +714,8 @@ extension CssPaint {
         }
         /// The label's `overflow` clips its inline axis: CSS applies `text-overflow` only then. Set by its paint.
         var clipsInline = false
-        /// The text styles the CSS sets (not `null`).
-        private(set) var declared: Set<UInt16> = []
+        /// Bitmask of the text styles the CSS sets (not `null`), mapped 1:1 via `declaredBit(for:)`.
+        private(set) var declaredMask: UInt64 = 0
         private var platform: PlatformText?
         /// The text last set was empty (an empty attributed string keeps no marker).
         private var shownEmpty = false
@@ -694,13 +750,81 @@ extension CssPaint {
             SID.color, SID.textAlign, SID.lineClamp, SID.textWrapMode, SID.textOverflow, SID.runs, SID.direction,
         ])
 
+        /// 1:1 mapping from each text style ID in `styles` to a unique bit in `declaredMask` (0 for others).
+        static func declaredBit(for style: UInt16) -> UInt64 {
+            switch style {
+            case SID.color: return 1 << 0
+            case SID.fontSize: return 1 << 1
+            case SID.fontWeight: return 1 << 2
+            case SID.textAlign: return 1 << 3
+            case SID.lineClamp: return 1 << 4
+            case SID.lineHeight: return 1 << 5
+            case SID.letterSpacing: return 1 << 6
+            case SID.fontStyle: return 1 << 7
+            case SID.fontFamily: return 1 << 8
+            case SID.textDecorationLine: return 1 << 9
+            case SID.textDecorationColor: return 1 << 10
+            case SID.textDecorationStyle: return 1 << 11
+            case SID.wordBreak: return 1 << 12
+            case SID.hyphens: return 1 << 13
+            case SID.textTransform: return 1 << 14
+            case SID.textWrapMode: return 1 << 15
+            case SID.textOverflow: return 1 << 16
+            case SID.textIndent: return 1 << 17
+            case SID.textUnderlineOffset: return 1 << 18
+            case SID.textDecorationThickness: return 1 << 19
+            case SID.fontVariantNumeric: return 1 << 20
+            case SID.fontVariantCaps: return 1 << 21
+            case SID.fontVariantLigatures: return 1 << 22
+            case SID.fontVariantPosition: return 1 << 23
+            case SID.fontFeatureSettings: return 1 << 24
+            case SID.fontVariationSettings: return 1 << 25
+            case SID.fontWidth: return 1 << 26
+            case SID.fontOpticalSizing: return 1 << 27
+            case SID.fontKerning: return 1 << 28
+            case SID.runs: return 1 << 29
+            case SID.direction: return 1 << 30
+            default: return 0
+            }
+        }
+
+        /// Fast membership check for text style IDs without hashing into `styles`.
+        static func handles(_ style: UInt16) -> Bool {
+            declaredBit(for: style) != 0
+        }
+
+        func hasDeclared(_ style: UInt16) -> Bool {
+            (declaredMask & Self.declaredBit(for: style)) != 0
+        }
+
+        /// Fast check for whether changing `style` affects text layout metrics.
+        static func affectsMetrics(_ style: UInt16) -> Bool {
+            style != SID.color && style != SID.textDecorationColor && style != SID.runs && handles(style)
+        }
+
+        /// Whether any active text style depends on UIKit traits (appearance, contrast, Dynamic Type).
+        var needsTraits: Bool {
+            if color?.isTraitDependent == true { return true }
+            if spec.fontSize?.isTraitDependent == true { return true }
+            if spec.fontWeight?.isTraitDependent == true { return true }
+            if spec.decorationColor?.isTraitDependent == true { return true }
+            if let runs {
+                for span in runs.spans {
+                    for r in span.styles where r.value.isTraitDependent { return true }
+                }
+            }
+            return false
+        }
+
         /// The styles whose change re-measures the text (all but its colors).
         static let metrics: Set<UInt16> = styles.subtracting([SID.color, SID.textDecorationColor, SID.runs])
 
-        var isEmpty: Bool { declared.isEmpty }
+        var isEmpty: Bool { declaredMask == 0 }
 
         /// Stores a text style; `false` if `style` is not one.
         func set(_ style: UInt16, _ value: StyleValue) -> Bool {
+            let bit = Self.declaredBit(for: style)
+            guard bit != 0 else { return false }
             let v: StyleValue? = value == .null ? nil : value
             switch style {
             case SID.color: color = v
@@ -720,12 +844,12 @@ extension CssPaint {
             case SID.runs:
                 if case .runs(let r)? = v, !r.isEmpty { runs = r } else { runs = nil }
                 if let runs { RunText.reportDropped(runs) }
-                if runs == nil { declared.remove(style) } else { declared.insert(style) }
+                if runs == nil { declaredMask &= ~bit } else { declaredMask |= bit }
                 return true
             default:
                 guard spec.set(style, value) else { return false }
             }
-            if v == nil { declared.remove(style) } else { declared.insert(style) }
+            if v == nil { declaredMask &= ~bit } else { declaredMask |= bit }
             return true
         }
 
@@ -757,10 +881,15 @@ extension CssPaint {
             let baseFont = (a[.font] as? UIFont) ?? platform.font ?? UIFont.systemFont(ofSize: UIFont.labelFontSize)
             let font = spec.font(base: baseFont, category: traits.preferredContentSizeCategory)
             a[.font] = font
-            if let c = color.flatMap(ColorRoles.color) {
-                // Resolved for the traits: a system label color would make the label vibrant in a
-                // context that allows it, which CSS never does.
-                a[.foregroundColor] = UIColor(cgColor: c.resolvedColor(with: traits).cgColor)
+            if let colorVal = color, let c = ColorRoles.color(colorVal) {
+                // Static sRGB/P3 colors are never vibrant system colors; dynamic colors resolve through
+                // traits to suppress UIKit vibrancy in vibrant contexts.
+                switch colorVal {
+                case .rgba, .p3:
+                    a[.foregroundColor] = c
+                default:
+                    a[.foregroundColor] = UIColor(cgColor: c.resolvedColor(with: traits).cgColor)
+                }
             }
             if let inkOverride { a[.foregroundColor] = inkOverride }
             let cssRtl = direction == .rtl
@@ -780,42 +909,51 @@ extension CssPaint {
             } else {
                 nil
             }
-            let p = ((a[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
-            if direction != nil {
-                p.baseWritingDirection = cssRtl ? .rightToLeft : .leftToRight
-            } else if directionTouched {
-                p.baseWritingDirection = .natural
+            let lineHeightPts = TextSpec.points(spec.lineHeight, font: font)
+            let hasIndent = hasDeclared(SID.textIndent)
+            let needsParagraphCopy = direction != nil || directionTouched || effectiveAlignment != nil
+                || lineHeightPts != nil || hasIndent || spec.hyphens != nil
+                || spec.wordBreak != nil || nowrap || lineClamp != nil
+            if needsParagraphCopy {
+                let p = ((a[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                if direction != nil {
+                    p.baseWritingDirection = cssRtl ? .rightToLeft : .leftToRight
+                } else if directionTouched {
+                    p.baseWritingDirection = .natural
+                }
+                if let effectiveAlignment { p.alignment = effectiveAlignment }
+                if let lh = lineHeightPts {
+                    p.minimumLineHeight = max(lh, 0)
+                    p.maximumLineHeight = max(lh, 0)
+                    // CSS's half-leading: TextKit puts the extra space above the glyphs.
+                    let shift = (lh - font.lineHeight) / 2
+                    if shift != 0 { a[.baselineOffset] = shift } else { a[.baselineOffset] = nil }
+                }
+                if hasIndent {
+                    let (firstLine, otherLines) = spec.indent.heads(first: true)
+                    p.firstLineHeadIndent = firstLine
+                    p.headIndent = otherLines
+                }
+                if let h = spec.hyphens {
+                    p.hyphenationFactor = h == 2 ? 1 : 0
+                    p.usesDefaultHyphenation = h == 2
+                    if h == 2 { a[NSAttributedString.Key(kCTLanguageAttributeName as String)] = Locale.current.identifier(.bcp47) }
+                }
+                if let wb = spec.wordBreak {
+                    p.lineBreakStrategy = wb == 2 ? [.standard, .hangulWordPriority] : .standard
+                    if wb == 1 { p.lineBreakMode = .byCharWrapping }
+                }
+                if nowrap {
+                    // One line: cut at the box's edge, with an ellipsis where `text-overflow` asks for one and the box clips.
+                    p.lineBreakMode = ellipsis && clipsInline ? .byTruncatingTail : .byClipping
+                } else if lineClamp != nil, spec.wordBreak != 1 {
+                    // A clamped text ends in an ellipsis; with no limit the label's own breaking.
+                    p.lineBreakMode = (lineClamp ?? 0) > 0 ? .byTruncatingTail : platform.lineBreakMode
+                }
+                a[.paragraphStyle] = p
+            } else {
+                a[.paragraphStyle] = (a[.paragraphStyle] as? NSParagraphStyle) ?? NSParagraphStyle.default
             }
-            if let effectiveAlignment { p.alignment = effectiveAlignment }
-            if let lh = TextSpec.points(spec.lineHeight, font: font) {
-                p.minimumLineHeight = max(lh, 0)
-                p.maximumLineHeight = max(lh, 0)
-                // CSS's half-leading: TextKit puts the extra space above the glyphs.
-                let shift = (lh - font.lineHeight) / 2
-                if shift != 0 { a[.baselineOffset] = shift } else { a[.baselineOffset] = nil }
-            }
-            let (firstLine, otherLines) = spec.indent.heads(first: true)
-            if declared.contains(SID.textIndent) {
-                p.firstLineHeadIndent = firstLine
-                p.headIndent = otherLines
-            }
-            if let h = spec.hyphens {
-                p.hyphenationFactor = h == 2 ? 1 : 0
-                p.usesDefaultHyphenation = h == 2
-                if h == 2 { a[NSAttributedString.Key(kCTLanguageAttributeName as String)] = Locale.current.identifier(.bcp47) }
-            }
-            if let wb = spec.wordBreak {
-                p.lineBreakStrategy = wb == 2 ? [.standard, .hangulWordPriority] : .standard
-                if wb == 1 { p.lineBreakMode = .byCharWrapping }
-            }
-            if nowrap {
-                // One line: cut at the box's edge, with an ellipsis where `text-overflow` asks for one and the box clips.
-                p.lineBreakMode = ellipsis && clipsInline ? .byTruncatingTail : .byClipping
-            } else if lineClamp != nil, spec.wordBreak != 1 {
-                // A clamped text ends in an ellipsis; with no limit the label's own breaking.
-                p.lineBreakMode = (lineClamp ?? 0) > 0 ? .byTruncatingTail : platform.lineBreakMode
-            }
-            a[.paragraphStyle] = p
             if let k = TextSpec.points(spec.letterSpacing, font: font) { a[.kern] = k }
             // `font-kerning: none`: Core Text kerns no pair under a kern of 0.
             if spec.kerning == CssFontKerning.none.rawValue, spec.letterSpacing == nil { a[.kern] = 0 }
@@ -823,13 +961,16 @@ extension CssPaint {
                 // The painter's own lines (`Decorations.swift`): none of UIKit's.
                 a[.underlineStyle] = nil
                 a[.strikethroughStyle] = nil
-            } else if declared.contains(SID.textDecorationLine) || declared.contains(SID.textDecorationStyle) {
+            } else if hasDeclared(SID.textDecorationLine) || hasDeclared(SID.textDecorationStyle) {
                 let style = TextSpec.underlineStyle(spec.decorationStyle)
                 a[.underlineStyle] = spec.decorationLine & 1 != 0 ? style.rawValue : nil
                 a[.strikethroughStyle] = spec.decorationLine & 2 != 0 ? style.rawValue : nil
             }
-            if let c = spec.decorationColor.flatMap(ColorRoles.color) {
-                let resolved = UIColor(cgColor: c.resolvedColor(with: traits).cgColor)
+            if let decColorVal = spec.decorationColor, let c = ColorRoles.color(decColorVal) {
+                let resolved: UIColor = switch decColorVal {
+                case .rgba, .p3: c
+                default: UIColor(cgColor: c.resolvedColor(with: traits).cgColor)
+                }
                 if spec.decorationLine & 1 != 0 { a[.underlineColor] = resolved }
                 if spec.decorationLine & 2 != 0 { a[.strikethroughColor] = resolved }
             }

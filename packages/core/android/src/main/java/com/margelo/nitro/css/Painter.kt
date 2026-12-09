@@ -5,9 +5,9 @@ import android.view.View
 import java.nio.ByteBuffer
 
 /**
- * The engine's painter hooks (NucNative), once the node's view is found: [CssPaint]. Each is a trace section
- * (Perfetto, `android.os.Trace`; nuc-bench, docs/internals/BENCH.md), named as the iOS painter's signposts; a section costs a
- * flag check unless a tool records the app.
+ * The engine's per-node painter hooks ([NucNative]), once the node's view is found: [CssPaint].
+ * Batched deliveries go through [NucNative.paintBatch] under one `nucss paint` trace section per
+ * batch; these per-node wrappers remain for motion-interleaved and fallback deliveries.
  */
 internal object Painter {
   fun paint(view: View, records: ByteBuffer): Boolean {

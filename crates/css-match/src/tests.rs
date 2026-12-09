@@ -663,13 +663,71 @@ fn the_ancestor_bloom_filter_sees_past_sibling_combinators() {
 
 #[test]
 fn bloom_bits_spread_over_the_whole_filter() {
-    let mut seen = [0u64; 4];
+    let mut seen_first = [0u64; 4];
+    let mut seen_second = [0u64; 4];
     for i in 0..2000 {
-        let (w, b) = crate::sheet::bloom_bit(crate::sheet::class_key(&format!("c{i}")));
-        seen[w] |= b;
+        let ((w1, b1), (w2, b2)) = crate::sheet::bloom_bits(crate::sheet::class_key(&format!("c{i}")));
+        seen_first[w1] |= b1;
+        seen_second[w2] |= b2;
     }
-    let set: u32 = seen.iter().map(|w| w.count_ones()).sum();
-    assert!(set > 200, "{set} of 256 bits reachable");
+    let set1: u32 = seen_first.iter().map(|w| w.count_ones()).sum();
+    let set2: u32 = seen_second.iter().map(|w| w.count_ones()).sum();
+    assert!(set1 > 200, "first bit: {set1} of 256 bits reachable");
+    assert!(set2 > 200, "second bit: {set2} of 256 bits reachable");
+    // `.bn-col` and `.sl-types` have distinct two-bit signatures.
+    let mut bn = [0u64; 4];
+    crate::sheet::bloom_add(&mut bn, crate::sheet::class_key("bn-col"));
+    let mut sl = [0u64; 4];
+    crate::sheet::bloom_add(&mut sl, crate::sheet::class_key("sl-types"));
+    assert!((0..4).any(|k| sl[k] & !bn[k] != 0));
+}
+
+#[test]
+fn is_and_where_selectors_are_indexed_by_class() {
+    let s = css("
+        :where(.a.b) { opacity: 0.01 }
+        :is(.x, .y.z) { opacity: 0.02 }
+        :is(.p, .q):where(.c) { opacity: 0.03 }
+        :is(.m, *) { opacity: 0.04 }
+        :is(.par > .kid, .alt) { opacity: 0.05 }
+    ");
+    assert!(s.complex().other.len() == 1, "only `:is(.m, *)` falls into `other`");
+    assert!(s.complex().by_class.contains_key("a") || s.complex().by_class.contains_key("b"));
+    assert!(s.complex().by_class.contains_key("x"));
+    assert!(s.complex().by_class.contains_key("c"));
+    assert!(s.complex().by_class.contains_key("kid"));
+    assert!(s.complex().by_class.contains_key("alt"));
+
+    let (mut t, root) = Tree::root("par");
+    let ab = t.view(root, "a b");
+    let yz = t.view(root, "y z");
+    let qc = t.view(root, "q c");
+    let kid = t.view(root, "kid");
+    let alt = t.view(root, "alt");
+    let plain = t.view(root, "plain");
+    assert_eq!(applied(&s, &t, ab), [1, 4]);
+    assert_eq!(applied(&s, &t, yz), [4, 2]);
+    assert_eq!(applied(&s, &t, qc), [3, 4]);
+    assert_eq!(applied(&s, &t, kid), [4, 5]);
+    assert_eq!(applied(&s, &t, alt), [4, 5]);
+    assert_eq!(applied(&s, &t, plain), [4]);
+}
+
+#[test]
+fn child_combinator_checks_parent_before_subject_pseudo() {
+    // `.sl-types > View:last-of-type` under a `.bn-col` parent must reject the parent before
+    // querying `position(n)` (which would populate `Siblings`).
+    let s = css(".sl-types > View:last-of-type { opacity: 0.01 }");
+    let (mut t, root) = Tree::root("bn-col");
+    t.siblings = Some(Siblings::default());
+    let child = t.view(root, "");
+    let mut m = Matcher::new(&t);
+    let (rules, _) = s.complex().matching(s.stylesheet(), &mut m, child, true);
+    assert!(rules.is_empty());
+    // Even if we bypass the bloom filter and invoke `fits` directly, parent check runs before
+    // `:last-of-type`, so `Siblings` stays empty.
+    assert!(!m.fits(&s.stylesheet().rules[0].selector, child));
+    assert!(t.siblings.as_ref().unwrap().is_empty());
 }
 
 #[test]
@@ -1348,4 +1406,66 @@ fn dir_pseudo_inherits_overrides_and_invalidates() {
     t.set_attr(a, "dir", "rtl");
     assert_eq!(applied(&s, &t, b), [4]);
     assert_eq!(applied(&s, &t, host), [5]);
+}
+
+#[test]
+fn sheet_from_owned_matches_sheet_new_diagnostics_and_rules() {
+    let empty_rule = || StyleRule {
+        selector: Selector::default(),
+        decls: Vec::new(),
+        custom: Vec::new(),
+        media: None,
+        container: None,
+        layer: None,
+        important: false,
+        starting: false,
+        exit: false,
+    };
+    let mut raw = StyleSheet::default();
+    // Deeply nested media query -> condition 0 replaced by Any([]).
+    let mut q = MediaQuery::Feature(Ext::Known(MediaFeature::ReducedMotion(true)));
+    for _ in 0..=MAX_MEDIA_DEPTH {
+        q = MediaQuery::Not(Box::new(q));
+    }
+    raw.media.push(q);
+    // Valid rule with unsorted duplicate classes and an unknown declaration.
+    raw.rules.push(StyleRule {
+        selector: Selector {
+            subject: Compound {
+                classes: vec!["z".into(), "a".into(), "z".into()],
+                ..Compound::default()
+            },
+            rest: Vec::new(),
+        },
+        decls: vec![Ext::Known(Style::Opacity(0.5)), Ext::Unknown(Vec::new())],
+        media: Some(0),
+        ..empty_rule()
+    });
+    // Rule with out-of-range media condition.
+    raw.rules.push(StyleRule {
+        decls: vec![Ext::Known(Style::Opacity(0.2))],
+        media: Some(9),
+        ..empty_rule()
+    });
+    // Rule with out-of-range container condition.
+    raw.rules.push(StyleRule {
+        decls: vec![Ext::Known(Style::Opacity(0.3))],
+        container: Some(4),
+        ..empty_rule()
+    });
+
+    let (s_ref, d_ref) = Sheet::new(&raw);
+    let (s_owned, d_owned) = Sheet::from_owned(raw.clone());
+    assert_eq!(d_ref, d_owned);
+    assert_eq!(s_ref.stylesheet(), s_owned.stylesheet());
+    assert_eq!(d_owned.len(), 4);
+
+    // Over MAX_RULES limit.
+    let mut huge = StyleSheet::default();
+    huge.rules
+        .resize_with(StyleSheet::MAX_RULES + 1, empty_rule);
+    let (h_ref, hd_ref) = Sheet::new(&huge);
+    let (h_owned, hd_owned) = Sheet::from_owned(huge);
+    assert_eq!(hd_ref, hd_owned);
+    assert_eq!(h_ref.stylesheet(), h_owned.stylesheet());
 }

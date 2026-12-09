@@ -31,12 +31,26 @@ final class HybridCssView: HybridCssViewSpec {
 
   override init() throws {
     try super.init()
-    view.resized = { [weak self] _ in
-      guard let self else { return }
-      // What depends on the size: the clamped radius and the gradient's line.
-      var changes = radiusChanges()
-      if gradient != nil { changes.append((CssPaint.SID.backgroundImage, gradientValue())) }
-      CssPaint.setInline(changes, on: view)
+    nuc_node_set_element(layoutNode.ref, 1)
+    let states = nuc_node_states(layoutNode.ref)
+    if (states & (1 | 16)) != 0 {
+      HybridStateTracker.attachObservers(to: view, node: layoutNode.ref)
+    }
+  }
+
+  private func syncResizedHook() {
+    if radius > 0 || gradient != nil {
+      if view.resized == nil {
+        view.resized = { [weak self] _ in
+          guard let self else { return }
+          // What depends on the size: the clamped radius and the gradient's line.
+          var changes = radiusChanges()
+          if gradient != nil { changes.append((CssPaint.SID.backgroundImage, gradientValue())) }
+          CssPaint.setInline(changes, on: view)
+        }
+      }
+    } else {
+      view.resized = nil
     }
   }
 
@@ -48,6 +62,7 @@ final class HybridCssView: HybridCssViewSpec {
     if let color { _ = try Self.rgba(color) }
     backgroundRGBA = color
     gradient = nil
+    syncResizedHook()
     CssPaint.setInline([
       (CssPaint.SID.backgroundColor, try color.map(Self.rgba)),
       (CssPaint.SID.backgroundImage, nil),
@@ -73,6 +88,7 @@ final class HybridCssView: HybridCssViewSpec {
       throw RuntimeError("Gradient start and end coordinates must be finite.")
     }
     self.gradient = gradient
+    syncResizedHook()
     CssPaint.setInline([
       (CssPaint.SID.backgroundColor, nil),
       (CssPaint.SID.backgroundImage, gradientValue()),
@@ -134,6 +150,7 @@ final class HybridCssView: HybridCssViewSpec {
     get { radius }
     set {
       radius = newValue
+      syncResizedHook()
       CssPaint.setInline(radiusChanges(), on: view)
     }
   }

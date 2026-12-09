@@ -2,6 +2,8 @@
 // §4 "Borders"), for hosts that draw borders per side and radii per corner themselves.
 // Platform-independent; points, origin at the top-left corner of the border box.
 
+internal import CoreGraphics
+
 extension CssPaint {
     /// A corner's radii: `x` along the horizontal edge, `y` along the vertical one. Equal for a
     /// circular corner; a used percentage of a rectangle gives an elliptical one.
@@ -40,26 +42,81 @@ extension CssPaint {
         init(width: Double, height: Double, widths: [Double] = [0, 0, 0, 0], radii: [CornerRadius] = Array(repeating: .zero, count: 4)) {
             self.width = max(width, 0)
             self.height = max(height, 0)
-            self.widths = (0..<4).map { max(widths.indices.contains($0) ? widths[$0] : 0, 0) }
-            let r = (0..<4).map { radii.indices.contains($0) ? radii[$0] : .zero }
-            self.radii = Self.fit(r, width: self.width, height: self.height)
+            if widths.count == 4 && widths[0] >= 0 && widths[1] >= 0 && widths[2] >= 0 && widths[3] >= 0 {
+                self.widths = widths
+            } else {
+                self.widths = (0..<4).map { max(widths.indices.contains($0) ? widths[$0] : 0, 0) }
+            }
+            if radii.count == 4 {
+                self.radii = Self.fit(radii, width: self.width, height: self.height)
+            } else {
+                let r = (0..<4).map { radii.indices.contains($0) ? radii[$0] : .zero }
+                self.radii = Self.fit(r, width: self.width, height: self.height)
+            }
         }
 
         /// CSS Backgrounds 3 §5.5: if the radii on a side add up to more than the side, every radius
         /// is scaled by the smallest such ratio. A corner with one zero radius is square.
         static func fit(_ r: [CornerRadius], width: Double, height: Double) -> [CornerRadius] {
-            let r = r.map { $0.isZero ? CornerRadius.zero : $0 }
-            let sums: [(length: Double, sum: Double)] = [
-                (width, r[0].x + r[1].x), (height, r[1].y + r[2].y),
-                (width, r[3].x + r[2].x), (height, r[0].y + r[3].y),
-            ]
-            let f = sums.reduce(1.0) { f, s in s.sum > 0 ? min(f, s.length / s.sum) : f }
-            return f < 1 ? r.map { CornerRadius($0.x * f, $0.y * f) } : r
+            let r0 = r[0].isZero ? CornerRadius.zero : r[0]
+            let r1 = r[1].isZero ? CornerRadius.zero : r[1]
+            let r2 = r[2].isZero ? CornerRadius.zero : r[2]
+            let r3 = r[3].isZero ? CornerRadius.zero : r[3]
+            var f = 1.0
+            let s0 = r0.x + r1.x
+            if s0 > 0 { f = min(f, width / s0) }
+            let s1 = r1.y + r2.y
+            if s1 > 0 { f = min(f, height / s1) }
+            let s2 = r3.x + r2.x
+            if s2 > 0 { f = min(f, width / s2) }
+            let s3 = r0.y + r3.y
+            if s3 > 0 { f = min(f, height / s3) }
+            if f < 1 {
+                return [
+                    CornerRadius(r0.x * f, r0.y * f),
+                    CornerRadius(r1.x * f, r1.y * f),
+                    CornerRadius(r2.x * f, r2.y * f),
+                    CornerRadius(r3.x * f, r3.y * f),
+                ]
+            }
+            if r.count == 4 && r0 == r[0] && r1 == r[1] && r2 == r[2] && r3 == r[3] {
+                return r
+            }
+            return [r0, r1, r2, r3]
+        }
+
+        /// Zero-allocation scalar equivalent of `BoxGeometry(width:height:radii:).radii.map(\.x).max()`,
+        /// preserving exact CSS Backgrounds 3 §5.5 scaling across all `maskedCorners` subsets.
+        static func fittedUniformRadius(_ r: [CornerRadius], width: Double, height: Double) -> CGFloat {
+            let w = max(width, 0)
+            let h = max(height, 0)
+            let r0 = r.count > 0 && !r[0].isZero ? r[0] : .zero
+            let r1 = r.count > 1 && !r[1].isZero ? r[1] : .zero
+            let r2 = r.count > 2 && !r[2].isZero ? r[2] : .zero
+            let r3 = r.count > 3 && !r[3].isZero ? r[3] : .zero
+            var f = 1.0
+            let s0 = r0.x + r1.x
+            if s0 > 0 { f = min(f, w / s0) }
+            let s1 = r1.y + r2.y
+            if s1 > 0 { f = min(f, h / s1) }
+            let s2 = r3.x + r2.x
+            if s2 > 0 { f = min(f, w / s2) }
+            let s3 = r0.y + r3.y
+            if s3 > 0 { f = min(f, h / s3) }
+            let mx = max(max(r0.x, r1.x), max(r2.x, r3.x))
+            return CGFloat(f < 1 ? mx * f : mx)
         }
 
         /// One width, one radius, circular corners: what a platform's single layer border draws.
         var isUniform: Bool {
-            Set(widths).count == 1 && Set(radii.map(\.x)).count == 1 && radii.allSatisfy { $0.x == $0.y }
+            let w0 = widths[0]
+            if widths[1] != w0 || widths[2] != w0 || widths[3] != w0 { return false }
+            let r0 = radii[0]
+            if r0.x != r0.y { return false }
+            for i in 1..<4 {
+                if radii[i].x != r0.x || radii[i].y != r0.x { return false }
+            }
+            return true
         }
 
         /// The radii of the inner border edge (the padding edge): each outer radius less the

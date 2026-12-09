@@ -6,7 +6,7 @@ import { createElement, type RefAttributes } from 'react'
 import { className, layout, type WithCssLayout } from './components'
 import { Element, engine, followEnvironment } from './engine'
 import { applyInlineVars, stripVars, type CSSVars } from './inlineVars'
-import { paintMask } from './paintMask'
+import { imagePaintMask } from './paintMask'
 
 /** An image with a `className`. Its `ref` is NitroUI's native image view. */
 export type ImageProps = WithCssLayout<Omit<NitroImageProps, 'style'>> & {
@@ -110,8 +110,6 @@ const CssImage = registerView(
  * learn the picture's natural size from it).
  */
 export function Image(props: ImageProps) {
-  const inline = new Set(paintMask(props.style).split(',').filter(Boolean))
-  if (props.resizeMode !== undefined) inline.add('object-fit')
-  if (props.style?.filter !== undefined) inline.add('filter')
-  return createElement(CssImage, { ...props, inlinePaint: [...inline].join(',') })
+  const inlinePaint = imagePaintMask(props.style, props.resizeMode)
+  return createElement(CssImage, inlinePaint === '' ? props : { ...props, inlinePaint })
 }

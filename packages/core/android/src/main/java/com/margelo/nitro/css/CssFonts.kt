@@ -4,6 +4,7 @@ import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontStyle
 import android.os.Build
+import android.util.SparseArray
 import androidx.annotation.RequiresApi
 import com.margelo.nitro.css.paint.FaceStyle
 import com.margelo.nitro.css.paint.FontChoice
@@ -51,6 +52,7 @@ internal object CssFonts {
   private class Loaded(val file: File?, val resource: Int, val system: Typeface?)
 
   private data class Key(val family: String, val request: FontRequest, val fallbacks: List<String>)
+  private data class StyledKey(val face: Typeface, val weight: Int, val italic: Boolean)
 
   private val table = FontFaceTable()
 
@@ -60,6 +62,10 @@ internal object CssFonts {
   /** The sources tried; `null` for one that didn't load (asked once). */
   private val sources = HashMap<FontSource, Loaded?>()
   private val resolved = HashMap<Key, Resolved?>()
+  /** Zero-alloc cache for system default families keyed by `(familyId shl 12) or (normWeight shl 1) or italic`. */
+  private val systemStyled = SparseArray<Typeface>()
+  /** Bounded cache for non-system Typefaces. */
+  private val customStyled = HashMap<StyledKey, Typeface>()
 
   private val folder: File get() = File(AndroidHost.context.cacheDir, "nuc-fonts").also { it.mkdirs() }
 
@@ -82,6 +88,8 @@ internal object CssFonts {
   /** Texts styled before a face was there get their typefaces again; nothing when no painted text is laid out. */
   private fun changed() {
     resolved.clear()
+    systemStyled.clear()
+    customStyled.clear()
     NucNative.fontsChanged()
   }
 
@@ -208,7 +216,34 @@ internal object CssFonts {
   fun settings(axes: Map<String, Float>): String = axes.entries.joinToString(", ") { "'${it.key}' ${it.value}" }
 
   /** A typeface at a weight and a slant; below API 28 a typeface has only bold and italic. */
-  fun styled(face: Typeface, weight: Int, italic: Boolean): Typeface =
+  fun styled(face: Typeface, weight: Int, italic: Boolean): Typeface {
+    val normWeight =
+      if (Build.VERSION.SDK_INT >= 28) weight.coerceIn(1, 1000)
+      else if (weight >= 600) 700 else 400
+    val familyId =
+      when {
+        face === Typeface.DEFAULT -> 0
+        face === Typeface.SANS_SERIF -> 1
+        face === Typeface.SERIF -> 2
+        face === Typeface.MONOSPACE -> 3
+        else -> -1
+      }
+    if (familyId >= 0) {
+      val key = (familyId shl 12) or (normWeight shl 1) or (if (italic) 1 else 0)
+      systemStyled.get(key)?.let { return it }
+      val created = createStyled(face, normWeight, italic)
+      systemStyled.put(key, created)
+      return created
+    }
+    val key = StyledKey(face, normWeight, italic)
+    customStyled[key]?.let { return it }
+    if (customStyled.size >= 256) customStyled.clear()
+    val created = createStyled(face, normWeight, italic)
+    customStyled[key] = created
+    return created
+  }
+
+  private fun createStyled(face: Typeface, weight: Int, italic: Boolean): Typeface =
     if (Build.VERSION.SDK_INT >= 28) {
       Typeface.create(face, weight, italic)
     } else {

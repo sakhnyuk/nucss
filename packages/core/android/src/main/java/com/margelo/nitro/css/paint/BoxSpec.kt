@@ -29,7 +29,8 @@ internal class BoxSpec(
   /** `CssImages.loadedGeneration(index)` for each `LayerImage.Image` layer (`-1` while not loaded yet). */
   val imageGenerations: List<Int> = emptyList(),
 ) {
-  val stopKeys: List<List<ResolvedStopKey>> = layerStops.map { list -> list.map(ResolvedStopKey::of) }
+  val stopKeys: List<List<ResolvedStopKey>> =
+    if (layerStops.isEmpty()) emptyList() else layerStops.map { list -> list.map(ResolvedStopKey::of) }
 
   override fun equals(other: Any?): Boolean {
     if (this === other) return true

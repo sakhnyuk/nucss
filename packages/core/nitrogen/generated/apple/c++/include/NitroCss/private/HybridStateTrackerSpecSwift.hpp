@@ -62,6 +62,7 @@ namespace margelo::nitro::css {
     void trackFocus(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
     void setReadOnly(const ::NitroUIRenderer::HybridViewSpec_cxx& view, bool readOnly);
     void trackMinContent(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
+    void initText(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
     // Constructor
     static ::NitroCss::HybridStateTrackerSpec_cxx constructor();
 

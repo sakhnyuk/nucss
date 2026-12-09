@@ -27,7 +27,8 @@ pub(crate) unsafe fn apply(root: *mut Node) {
     let mut bases = Bases::default();
     // SAFETY: the caller's contract.
     unsafe {
-        visit(root, root, (0.0, 0.0), &mut bases, false);
+        visit(root, root, (0.0, 0.0), (0.0, 0.0), &mut bases, false);
+        crate::css::flush_paint_batch();
         // Paint that waited for the box may hold a value for later (a discrete transition).
         crate::motion::reschedule();
         // Per-node custom property watchers run after layout finishes (never mid-`NLSolve`).
@@ -48,6 +49,7 @@ unsafe fn visit(
     n: *mut Node,
     root: *mut Node,
     parent_abs: (f64, f64),
+    parent_shift: (f64, f64),
     bases: &mut Bases,
     forced: bool,
 ) {
@@ -112,32 +114,16 @@ unsafe fn visit(
     let layout = node.layout;
     // The layout places a scroll view's children in the scroll view: relative to its content,
     // they move by the content's offset (and right by `scroll_width()` in an RTL horizontal
-    // scroll view so negative-x overflow sits inside `[0 .. contentWidth]`).
-    let shift = if node.parent.is_null() {
-        (0.0, 0.0)
+    // scroll view so negative-x overflow sits inside `[0 .. contentWidth]`). Passed down from
+    // `visit_children` so non-scroll children do not dereference `node.parent`.
+    let shift = parent_shift;
+    let child_shift = if node.css.anonymous() {
+        (
+            f64::from(layout.location.x) - rtl_scroll_x,
+            f64::from(layout.location.y),
+        )
     } else {
-        // SAFETY: as above.
-        let p = unsafe { node::at(node.parent) };
-        if p.css.anonymous() {
-            let rtl_x = if !p.parent.is_null() {
-                // SAFETY: as above.
-                let scroller = unsafe { node::at(p.parent) };
-                let (lock_x, _) = scroller.css.locks();
-                if !lock_x && scroller.layout.scrollable_overflow_rect.is_reversed().x {
-                    f64::from(scroller.layout.scroll_width())
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
-            (
-                f64::from(p.layout.location.x) - rtl_x,
-                f64::from(p.layout.location.y),
-            )
-        } else {
-            (0.0, 0.0)
-        }
+        (0.0, 0.0)
     };
     // Unrounded, relative to the parent.
     let base = if hoisted_base { bases.remove(&id(n)) } else { None };
@@ -169,7 +155,7 @@ unsafe fn visit(
     if !deliver {
         if moved || below {
             // SAFETY: as above.
-            unsafe { visit_children(n, root, child_abs, bases, moved) };
+            unsafe { visit_children(n, root, child_abs, child_shift, bases, moved) };
         }
         return;
     }
@@ -211,13 +197,19 @@ unsafe fn visit(
             unsafe { (sink.callback)(sink.context, frame.x, frame.y, frame.width, frame.height) };
         }
         // Paint that waits for the box, paint the view couldn't take before, and a new size.
-        // SAFETY: the caller's contract.
-        unsafe { crate::css::paint_after_layout(n, resized) };
+        if node.css.paint_input().is_some()
+            || node.css.has_paint_pending()
+            || node.css.has_motion()
+            || (resized && node.css.painted())
+        {
+            // SAFETY: the caller's contract.
+            unsafe { crate::css::paint_after_layout(n, resized) };
+        }
     }
 
     // A scroll view's anonymous content takes its frame from the scroll view: it follows it.
     // SAFETY: the caller's contract.
-    unsafe { visit_children(n, root, child_abs, bases, moved) };
+    unsafe { visit_children(n, root, child_abs, child_shift, bases, moved) };
 }
 
 /// The children of a node in `visit`: all of them when `forced`, else the touched ones and a
@@ -230,6 +222,7 @@ unsafe fn visit_children(
     n: *mut Node,
     root: *mut Node,
     abs: (f64, f64),
+    child_shift: (f64, f64),
     bases: &mut Bases,
     forced: bool,
 ) {
@@ -247,7 +240,7 @@ unsafe fn visit_children(
         // Neither has a box of the layout's: they follow their parent.
         let follows = c.css.anonymous() || (node::any_flagged() && c.css.contents());
         // SAFETY: as above.
-        unsafe { visit(child, root, abs, bases, forced || follows) };
+        unsafe { visit(child, root, abs, child_shift, bases, forced || follows) };
         i += 1;
     }
 }

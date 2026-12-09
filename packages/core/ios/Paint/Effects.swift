@@ -40,6 +40,12 @@ extension CssPaint {
 
         /// Puts the chain on the view's layer.
         func apply(_ view: UIView) {
+            if box == nil && clip == nil && image == nil {
+                if let union, union.superlayer != nil { union.removeFromSuperlayer() }
+                if view.layer.mask !== platformMask { view.layer.mask = platformMask }
+                if view is UIScrollView { ScrollBox.repin(view) }
+                return
+            }
             let chain = [box, clip, image].compactMap { $0 }
             // In the box's own coordinates, as every layer of the painter (a scroll view's bounds don't start at 0).
             let bounds = CGRect(origin: .zero, size: view.layer.bounds.size)
@@ -59,7 +65,7 @@ extension CssPaint {
             }
             let top = chain.first ?? platformMask
             if view.layer.mask !== top { view.layer.mask = top }
-            ScrollBox.repin(view)
+            if view is UIScrollView { ScrollBox.repin(view) }
         }
     }
 
@@ -159,6 +165,9 @@ extension CssPaint {
         private(set) var filterOpacity: CGFloat = 1
         /// `drop-shadow()` on the layer.
         private(set) var layerShadow: (x: Float, y: Float, blur: Float, color: StyleValue)?
+
+        /// Whether any active effect color depends on UIKit traits.
+        var needsTraits: Bool { layerShadow?.color.isTraitDependent == true }
 
         /// What a `filter` value draws here: the product of its `opacity()` functions and its last
         /// `drop-shadow()`.

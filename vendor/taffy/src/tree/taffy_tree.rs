@@ -223,6 +223,10 @@ impl<NodeContext> CacheTree for TaffyTree<NodeContext> {
         self.nodes[node_id.into()].cache.store(input, layout_output)
     }
 
+    fn cache_store_ref(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: &LayoutOutput) {
+        self.nodes[node_id.into()].cache.store_ref(input, layout_output)
+    }
+
     fn cache_clear(&mut self, node_id: NodeId) {
         self.nodes[node_id.into()].cache.clear();
     }
@@ -277,6 +281,9 @@ where
     pub(crate) taffy: &'t mut TaffyTree<NodeContext>,
     /// The context provided for passing to measure functions if layout is run over this struct
     pub(crate) measure_function: MeasureFunction,
+    /// Pass-scoped scratch buffers for flexbox layout.
+    #[cfg(feature = "flexbox")]
+    pub(crate) flex_scratch: crate::compute::FlexScratch,
 }
 
 impl<NodeContext, MeasureFunction> TaffyView<'_, NodeContext, MeasureFunction>
@@ -462,6 +469,10 @@ where
         self.taffy.nodes[node_id.into()].cache.store(input, layout_output)
     }
 
+    fn cache_store_ref(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: &LayoutOutput) {
+        self.taffy.nodes[node_id.into()].cache.store_ref(input, layout_output)
+    }
+
     fn cache_clear(&mut self, node_id: NodeId) {
         self.taffy.nodes[node_id.into()].cache.clear();
     }
@@ -524,6 +535,18 @@ where
     #[inline(always)]
     fn get_flexbox_child_style(&self, child_node_id: NodeId) -> Self::FlexboxItemStyle<'_> {
         &self.taffy.nodes[child_node_id.into()].style
+    }
+
+    #[inline(always)]
+    fn flex_scratch_mut(&mut self) -> Option<&mut crate::compute::FlexScratch> {
+        Some(&mut self.flex_scratch)
+    }
+
+    #[inline]
+    fn push_child_ids_to_scratch(&mut self, node_id: NodeId) -> usize {
+        let kids = &self.taffy.children[node_id.into()];
+        self.flex_scratch.child_ids.extend_from_slice(kids);
+        kids.len()
     }
 }
 
@@ -984,7 +1007,12 @@ impl<NodeContext> TaffyTree<NodeContext> {
         MeasureFunction: FnMut(LayoutInput, NodeId, Option<&mut NodeContext>, &Style) -> LayoutOutput,
     {
         let use_rounding = self.config.use_rounding;
-        let mut taffy_view = TaffyView { taffy: self, measure_function };
+        let mut taffy_view = TaffyView {
+            taffy: self,
+            measure_function,
+            #[cfg(feature = "flexbox")]
+            flex_scratch: crate::compute::FlexScratch::new(),
+        };
         compute_root_layout(&mut taffy_view, node_id, available_space);
         if use_rounding {
             round_layout(&mut taffy_view, node_id);
@@ -1011,6 +1039,8 @@ impl<NodeContext> TaffyTree<NodeContext> {
         TaffyView {
             taffy: self,
             measure_function: |inputs, _, _, style| compute_leaf_layout(inputs, style, |_, _| 0.0, |_, _| Size::ZERO),
+            #[cfg(feature = "flexbox")]
+            flex_scratch: crate::compute::FlexScratch::new(),
         }
     }
 }

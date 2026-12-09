@@ -14,6 +14,11 @@ final class HybridCssTextRun: HybridCssTextRunSpec, TextContentHolder {
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
 
+  override init() throws {
+    try super.init()
+    nuc_node_set_element(layoutNode.ref, 7)
+  }
+
   var runs: [WeakRun] = []
   var content: [String] = [] {
     didSet { if content != oldValue { contentChanged() } }

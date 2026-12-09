@@ -3,7 +3,9 @@
 //! Dispatch by `display`, the layout cache and out-of-flow handling, over nodes that live on their
 //! own (no slot map). `calc()` and size containment come with CSS.
 
+use std::cell::Cell;
 use std::ffi::c_int;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use taffy::{
     AvailableSpace, BlockContext, CacheTree, CalcHandle, CoreStyle, DetailedGridInfo,
@@ -15,6 +17,34 @@ use taffy::{
 
 use crate::ffi::{NLMeasureAtMost, NLMeasureExactly, NLMeasureUndefined, NLSize};
 use crate::node::{self, Measure, Measured, Node, id};
+
+static TEST_SPECULATIVE_DISABLED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static FLEX_SCRATCH: Cell<taffy::FlexScratch> = const { Cell::new(taffy::FlexScratch::new()) };
+}
+
+#[cold]
+#[inline(never)]
+fn take_flex_scratch() -> taffy::FlexScratch {
+    FLEX_SCRATCH.with(|c| c.take())
+}
+
+#[cold]
+#[inline(never)]
+fn return_flex_scratch(mut scratch: taffy::FlexScratch) {
+    scratch.reset_and_shrink(2048);
+    FLEX_SCRATCH.with(|c| c.set(scratch));
+}
+
+pub(crate) fn set_speculative_disabled(disabled: bool) {
+    TEST_SPECULATIVE_DISABLED.store(disabled, Ordering::Relaxed);
+}
+
+#[inline(always)]
+fn test_speculative_disabled() -> bool {
+    TEST_SPECULATIVE_DISABLED.load(Ordering::Relaxed)
+}
 
 /// Lays out the tree under `root` in a viewport of `width` × `height` points; NaN is an
 /// intrinsic dimension (the root takes its content's size).
@@ -42,6 +72,11 @@ pub(crate) unsafe fn solve(root: *mut Node, width: f32, height: f32) {
             crate::css::refresh_texts();
         }
         // SAFETY: the caller's contract.
+        #[cfg(test)]
+        unsafe {
+            let _ = node::debug_assert_non_css_below(root);
+        }
+        // SAFETY: the caller's contract.
         let r = unsafe { node::at(root) };
         let root_styled = r.styled();
         let root_size = root_styled.size();
@@ -55,21 +90,25 @@ pub(crate) unsafe fn solve(root: *mut Node, width: f32, height: f32) {
             if s.size.height.is_auto() && height.is_finite() {
                 s.size.height = taffy::Dimension::length(height);
             }
-            LayoutStyle::from_style(s)
+            Some(LayoutStyle::from_style(s))
         } else {
-            root_styled.clone()
+            None
         };
         let available = Size {
             width: space(width),
             height: space(height),
         };
         let root_needs_overflow = r.scroll_content().is_some();
-        let allow_speculative = !node::any_non_css_attached();
+        let tree_has_non_css = !r.follows_css() || r.non_css_below > 0;
+        let allow_speculative = !test_speculative_disabled();
         let mut run = Run {
             root: id(root),
             root_style,
+            default_style: crate::style::nitro_default_layout_ref(),
+            flex_scratch: None,
             parent_needs_overflow: false,
             current_needs_overflow: root_needs_overflow,
+            tree_has_non_css,
             allow_semantic_hit: allow_speculative,
             allow_speculative,
         };
@@ -109,23 +148,38 @@ fn space(v: f32) -> AvailableSpace {
     }
 }
 
-/// A layout run. The root's style is the one it lays out with: a root fills the viewport.
+/// A layout run. The root's style is overridden only when its viewport fills an `auto` axis.
 struct Run {
     root: NodeId,
-    root_style: LayoutStyle,
+    root_style: Option<LayoutStyle>,
+    /// Cached reference to NitroUI's default layout style (avoids `OnceLock` lookup per node).
+    default_style: &'static LayoutStyle,
+    /// Pass-scoped flexbox scratch buffers, lazily taken from TLS on first flex container so
+    /// unchanged solves and non-flex trees pay zero TLS or drop overhead.
+    flex_scratch: Option<taffy::FlexScratch>,
     /// Whether the parent currently being laid out needs scrollable overflow from its children.
     parent_needs_overflow: bool,
     /// Whether the node currently being laid out needs its own `scrollable_overflow_rect`.
     current_needs_overflow: bool,
-    /// Whether semantic indefinite-height cache hits are allowed (`false` when any non-CSS /
-    /// Yoga node is attached, or during `measure_basis` / `size_containment`).
+    /// Whether the tree being solved contains any non-CSS node (`!root.follows_css() || root.non_css_below > 0`).
+    tree_has_non_css: bool,
+    /// Whether semantic indefinite-height cache hits are allowed for pure-CSS subtrees (`false`
+    /// during `measure_basis` / `size_containment`, or when disabled by tests).
     allow_semantic_hit: bool,
-    /// Whether speculative indefinite-height `PerformLayout` probes are allowed (`false` when any
-    /// non-CSS / Yoga node is attached, or during `measure_basis` / `size_containment`).
+    /// Whether speculative indefinite-height `PerformLayout` probes are allowed (`false` during
+    /// `measure_basis` / `size_containment`, or when disabled by tests).
     allow_speculative: bool,
 }
 
 impl Run {
+    #[inline(always)]
+    fn allow_semantic_for(&self, n: NodeId) -> bool {
+        self.allow_semantic_hit
+            && (!self.tree_has_non_css || {
+                let node = self.node(n);
+                node.follows_css() && node.non_css_below == 0
+            })
+    }
     fn node(&self, n: NodeId) -> &Node {
         // SAFETY: `solve`'s contract: every node Taffy names is a live node of this tree.
         unsafe { &*node::ptr(n) }
@@ -137,16 +191,61 @@ impl Run {
         unsafe { &mut *node::ptr(n) }
     }
 
+    #[inline(always)]
     fn style(&self, n: NodeId) -> &LayoutStyle {
-        if n == self.root {
-            &self.root_style
+        if n == self.root
+            && let Some(ref root_style) = self.root_style
+        {
+            return root_style;
+        }
+        let node = self.node(n);
+        if let Some(effective) = node.effective() {
+            effective
+        } else if let Some(computed) = node.css.computed.as_deref() {
+            computed
+        } else if let Some(style) = node.style.as_deref() {
+            style
         } else {
-            let node = self.node(n);
-            match node.effective() {
-                Some(effective) => effective,
-                None => node.styled(),
+            self.default_style
+        }
+    }
+
+    #[inline]
+    fn canonicalize_auto_height(&self, n: NodeId, cached_inputs: &mut LayoutInput) {
+        if cached_inputs.known_dimensions.height.is_none()
+            && cached_inputs.available_space.height.is_definite()
+            && self.node(n).follows_css()
+        {
+            let layout_children = self.node(n).layout_children();
+            if !layout_children.is_empty() {
+                let s = self.style(n);
+                let can_canonicalize = s.style_flags().contains(StyleFlags::NO_PERCENT_HEIGHT)
+                    && match s.display() {
+                        Display::Block | Display::FlowRoot => true,
+                        Display::Flex => {
+                            matches!(
+                                s.flex_direction(),
+                                taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
+                            ) && s.flex_wrap() == taffy::FlexWrap::NoWrap
+                                && (!self.tree_has_non_css || self.node(n).non_css_below == 0)
+                        }
+                        _ => false,
+                    };
+                if can_canonicalize {
+                    cached_inputs.available_space.height = AvailableSpace::MaxContent;
+                }
             }
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_bounded(&mut self, n: NodeId, inputs: LayoutInput, size: Size<f32>) {
+        let kept = &mut self.node_mut(n).yoga_mut().bounded;
+        if kept.len() == MEASURED {
+            kept.remove(0);
+        }
+        kept.push((inputs, size));
     }
 
     /// Yoga's `FitContent` bound (`computeFlexBasisForChild` in yoga/algorithm/CalculateLayout.cpp):
@@ -154,8 +253,16 @@ impl Run {
     /// inner size, except along the axis a scroll container scrolls. CSS (and Taffy) size it to
     /// its max-content instead, so a long text in a row overflows where NitroUI's providers wrap
     /// it. Both NitroUI providers agree here, so a node without CSS follows them.
+    #[inline(never)]
     fn fit_to_parent(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
         if n == self.root || self.node(n).follows_css() {
+            return inputs;
+        }
+        if (inputs.known_dimensions.width.is_some()
+            || inputs.available_space.width != AvailableSpace::MaxContent)
+            && (inputs.known_dimensions.height.is_some()
+                || inputs.available_space.height != AvailableSpace::MaxContent)
+        {
             return inputs;
         }
         let parent = self.node(n).layout_parent();
@@ -208,10 +315,15 @@ impl Run {
 
     /// Records what a container offers its children (see [`Run::fit_to_parent`]): its inner
     /// size, known or bounded by the space it is laid out in.
+    #[inline(never)]
     fn record_fit(&mut self, n: NodeId, inputs: &LayoutInput) {
         // Only allocate/write `YogaExtras::fit` on containers that actually lay out a non-CSS
-        // child (or already hold `YogaExtras`), so CSS-only subtrees in mixed trees pay nothing.
+        // child (or already hold `YogaExtras`), so CSS-only subtrees and ancestors of deeper
+        // non-CSS descendants in mixed trees do not allocate `YogaExtras`.
         let node = self.node(n);
+        if node.non_css_below == 0 {
+            return;
+        }
         if node.yoga.is_none()
             && !node
                 .layout_children()
@@ -271,7 +383,7 @@ impl Run {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, n);
         }
-        let inputs = if node::any_non_css_attached() {
+        let inputs = if self.tree_has_non_css {
             self.fit_to_parent(n, inputs)
         } else {
             inputs
@@ -309,34 +421,7 @@ impl Run {
         // style/children when the input actually has an unknown definite height so cache-hitting
         // `PerformLayout` and already-open `ComputeSize` calls pay a single check.
         let mut cached_inputs = inputs;
-        if cached_inputs.known_dimensions.height.is_none()
-            && cached_inputs.available_space.height.is_definite()
-            && self.node(n).follows_css()
-        {
-            let layout_children = self.node(n).layout_children();
-            if !layout_children.is_empty() {
-                let s = self.style(n);
-                let can_canonicalize = s.style_flags().contains(StyleFlags::NO_PERCENT_HEIGHT)
-                    && match s.display() {
-                        Display::Block | Display::FlowRoot => true,
-                        Display::Flex => {
-                            matches!(
-                                s.flex_direction(),
-                                taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
-                            ) && s.flex_wrap() == taffy::FlexWrap::NoWrap
-                                && (!node::any_non_css_attached()
-                                    || layout_children.iter().all(|&c| {
-                                        // SAFETY: `solve`'s contract: every child of a live node is live.
-                                        unsafe { &*c }.follows_css()
-                                    }))
-                        }
-                        _ => false,
-                    };
-                if can_canonicalize {
-                    cached_inputs.available_space.height = AvailableSpace::MaxContent;
-                }
-            }
-        }
+        self.canonicalize_auto_height(n, &mut cached_inputs);
         #[cfg(feature = "trace")]
         let mut ran = crate::trace::Answer::Cache;
         let self_needs = self.node(n).scroll_content().is_some();
@@ -354,6 +439,46 @@ impl Run {
         } else {
             false
         };
+        // Fast path: a measureless leaf with no DOM children laid out with both known dimensions
+        // outside any overflow-collecting subtree computes its exact result directly in
+        // `measure_leaf` (`needs_overflow = false`) without hashing keys or touching two cache
+        // lines in `Cache`. Requiring `children.is_empty()` preserves `mark_dirty`'s `AlreadyEmpty`
+        // early exit for layout leaves that wrap `display: contents` or text-run DOM descendants.
+        // `ComputeSize` is left on the cache path because intrinsic probes often leave an axis
+        // unknown and repeat across flex/grid passes.
+        if cached_inputs.run_mode == RunMode::PerformLayout
+            && cached_inputs.known_dimensions.width.is_some()
+            && cached_inputs.known_dimensions.height.is_some()
+            && !node_needs
+        {
+            let node = self.node(n);
+            if node.children.is_empty()
+                && node.layout_children().is_empty()
+                && !node.has_measure()
+                && node.css.container() == css_schema::ContainerType::Normal
+                && node.hoisted().is_empty()
+                && self.style(n).display() != Display::None
+            {
+                let saved_current_needs = self.current_needs_overflow;
+                self.current_needs_overflow = false;
+                crate::trace::kind_of!(k = self.node(n));
+                let mut output = {
+                    crate::trace::span!(crate::trace::Phase::Leaf, k);
+                    crate::trace::algorithm!(crate::trace::Phase::Leaf, RunMode::PerformLayout, n);
+                    self.measure_leaf(n, cached_inputs)
+                };
+                self.current_needs_overflow = saved_current_needs;
+                if !self.allow_semantic_for(n) {
+                    output.depended_on_indefinite_height = true;
+                }
+                crate::trace::log_event!(crate::trace::Event::Leave {
+                    node: usize::from(n),
+                    answer: crate::trace::Answer::Ran(crate::trace::Phase::Leaf),
+                    size: output.size,
+                });
+                return output;
+            }
+        }
         let saved_parent_needs = self.parent_needs_overflow;
         let saved_current_needs = self.current_needs_overflow;
         self.parent_needs_overflow = node_needs;
@@ -376,7 +501,11 @@ impl Run {
                     (_, false) => P::Leaf,
                 });
             }
-            if has_children && display == Display::Flex && node::any_non_css_attached() {
+            if has_children
+                && display == Display::Flex
+                && run.tree_has_non_css
+                && run.node(n).non_css_below > 0
+            {
                 run.record_fit(n, &inputs);
             }
             crate::trace::kind_of!(k = run.node(n));
@@ -422,7 +551,7 @@ impl Run {
                 taffy::compute_oof_layout(run, n, &mut output);
             }
             if inputs.run_mode == RunMode::PerformLayout {
-                if !run.allow_semantic_hit {
+                if !run.allow_semantic_for(n) {
                     output.depended_on_indefinite_height = true;
                 }
                 if had_spec_final
@@ -438,11 +567,7 @@ impl Run {
         self.parent_needs_overflow = saved_parent_needs;
         self.current_needs_overflow = saved_current_needs;
         if bounded {
-            let kept = &mut self.node_mut(n).yoga_mut().bounded;
-            if kept.len() == MEASURED {
-                kept.remove(0);
-            }
-            kept.push((inputs, output.size));
+            self.record_bounded(n, inputs, output.size);
         }
         crate::trace::log_event!(crate::trace::Event::Leave {
             node: usize::from(n),
@@ -456,7 +581,17 @@ impl Run {
     /// axes, `inline-size` the width): in a contained axis whose size isn't given, the box is
     /// sized as if it had no content — its own sizes, limits, ratio, padding and border — then
     /// laid out at that size.
+    #[inline]
     fn size_containment(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutInput {
+        if self.node(n).css.container() == css_schema::ContainerType::Normal {
+            return inputs;
+        }
+        self.size_containment_slow(n, inputs)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn size_containment_slow(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutInput {
         use css_schema::ContainerType as C;
         let (w, h) = match self.node(n).css.container() {
             C::Size => (true, true),
@@ -1057,6 +1192,15 @@ impl Run {
     }
 }
 
+impl Drop for Run {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if let Some(scratch) = self.flex_scratch.take() {
+            return_flex_scratch(scratch);
+        }
+    }
+}
+
 impl LayoutPartialTree for Run {
     type CoreContainerStyle<'a>
         = ContainerStyle<'a>
@@ -1094,6 +1238,38 @@ impl LayoutPartialTree for Run {
 
     fn compute_child_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
         self.compute_node(n, inputs, None)
+    }
+
+    fn compute_child_size(&mut self, n: NodeId, inputs: LayoutInput) -> Size<f32> {
+        // B2: restrict the fast `Cache::get_size` hit path strictly to CSS nodes (`follows_css()`).
+        // Non-CSS nodes go through `compute_node` so `fit_to_parent`, `bounded` recording, and
+        // FIFO eviction for `sized()` stay exact.
+        if inputs.run_mode == RunMode::ComputeSize && self.node(n).follows_css() {
+            #[cfg(feature = "trace")]
+            let asked = inputs;
+            let mut fitted = inputs;
+            fitted.parent_size = fitted.parent_size.map(|v| v.map(|v| v.max(0.0)));
+            if fitted.available_space.height == AvailableSpace::MinContent {
+                fitted.available_space.height = AvailableSpace::MaxContent;
+            }
+            let mut cached_inputs = fitted;
+            self.canonicalize_auto_height(n, &mut cached_inputs);
+            if let Some(size) = self.node(n).cache.get_size(&cached_inputs) {
+                crate::trace::log_event!(crate::trace::Event::Enter {
+                    node: usize::from(n),
+                    asked,
+                    fitted,
+                });
+                crate::trace::cache!(RunMode::ComputeSize, true);
+                crate::trace::log_event!(crate::trace::Event::Leave {
+                    node: usize::from(n),
+                    answer: crate::trace::Answer::Cache,
+                    size,
+                });
+                return size;
+            }
+        }
+        self.compute_node(n, inputs, None).size
     }
 
     #[inline(always)]
@@ -1136,20 +1312,33 @@ impl CacheTree for Run {
         let hit = self.node(n).cache.get_with_options(
             input,
             self.current_needs_overflow,
-            self.allow_semantic_hit,
+            self.allow_semantic_for(n),
         );
         crate::trace::cache!(input.run_mode, hit.is_some());
         hit
     }
 
     fn cache_store(&mut self, n: NodeId, input: &LayoutInput, output: LayoutOutput) {
+        self.cache_store_ref(n, input, &output);
+    }
+
+    fn cache_store_ref(&mut self, n: NodeId, input: &LayoutInput, output: &LayoutOutput) {
         let has_overflow = self.current_needs_overflow;
-        let populate_measure = self.allow_semantic_hit;
-        self.node_mut(n).cache.store_with_options(
+        let populate_measure = self.allow_semantic_for(n);
+        let parent_height_free = self.allow_semantic_hit
+            && input.run_mode == RunMode::PerformLayout
+            && input.known_dimensions.width.is_some()
+            && input.known_dimensions.height.is_some()
+            && self
+                .style(n)
+                .style_flags()
+                .contains(StyleFlags::NO_PERCENT_HEIGHT);
+        self.node_mut(n).cache.store_with_options_ref(
             input,
             output,
             has_overflow,
             populate_measure,
+            parent_height_free,
         );
     }
 
@@ -1217,6 +1406,25 @@ impl LayoutFlexboxContainer for Run {
         self.allow_speculative
     }
 
+    #[inline(always)]
+    fn stretch_in_unknown_cross(&self, n: NodeId) -> bool {
+        self.node(n).follows_css()
+    }
+
+    #[inline(always)]
+    fn flex_scratch_mut(&mut self) -> Option<&mut taffy::FlexScratch> {
+        Some(self.flex_scratch.get_or_insert_with(take_flex_scratch))
+    }
+
+    #[inline]
+    fn push_child_ids_to_scratch(&mut self, n: NodeId) -> usize {
+        // SAFETY: `solve`'s contract; every node is live and disjoint from `self.flex_scratch`.
+        let kids = unsafe { &*node::ptr(n) }.layout_children();
+        let scratch = self.flex_scratch.get_or_insert_with(take_flex_scratch);
+        scratch.extend_child_ids(kids.iter().map(|&p| id(p)));
+        kids.len()
+    }
+
     #[inline]
     fn can_speculate_child(&self, child: NodeId) -> bool {
         if !self.allow_speculative {
@@ -1226,6 +1434,7 @@ impl LayoutFlexboxContainer for Run {
         if node.speculation_failed()
             || node.layout_children().is_empty()
             || !node.follows_css()
+            || node.non_css_below > 0
             || node.css.container() != css_schema::ContainerType::Normal
         {
             return false;

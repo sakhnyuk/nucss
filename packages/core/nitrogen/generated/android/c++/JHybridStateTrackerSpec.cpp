@@ -30,6 +30,7 @@ namespace margelo::nitro::css {
       clazz.registerHybridMethod("trackFocus", &JHybridStateTrackerSpec::trackFocus);
       clazz.registerHybridMethod("setReadOnly", &JHybridStateTrackerSpec::setReadOnly);
       clazz.registerHybridMethod("trackMinContent", &JHybridStateTrackerSpec::trackMinContent);
+      clazz.registerHybridMethod("initText", &JHybridStateTrackerSpec::initText);
       clazz.registerHybridConstructor(&JHybridStateTrackerSpec::constructor);
     });
     return hybridClass;
@@ -90,6 +91,10 @@ namespace margelo::nitro::css {
   }
   void JHybridStateTrackerSpec::trackMinContent(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view) {
     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */)>("trackMinContent");
+    __method(_javaPart, CxxPart::getClass(), view);
+  }
+  void JHybridStateTrackerSpec::initText(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view) {
+    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<void(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */)>("initText");
     __method(_javaPart, CxxPart::getClass(), view);
   }
 

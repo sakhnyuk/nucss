@@ -58,10 +58,10 @@ computed under one bound is reused under another bound it still fits.
 | Node | Runs | Where they come from |
 |---|---|---|
 | column (`flexGrow: 1`) | 3 | Its content width, bounded to the card's inner width. Its height at its flexed width. Its layout. `bounded` answers the repeats in the card's layout run. |
-| text | 3 measure callbacks | Its height at the bound width. Its width. Its height at the column's final width. Its layout run skips re-measuring when no scroll container above it needs overflow. |
+| text | 2 measure callbacks | Its size at the bound width (reused across the column's cross pass because non-CSS containers with unknown cross size keep Yoga's `FitContent` mode in Step E) and its height at the column's final width. Its layout run skips re-measuring when no scroll container above it needs overflow. |
 
 1000 cards: 3,001 flex size runs and 2,002 flex layout runs, 6,000 leaf size runs and 3,334 leaf layout runs,
-5,000 sizes reused by `bounded`, 6,000 measure callbacks.
+5,000 sizes reused by `bounded`, 4,000 measure callbacks.
 
 Both sets of totals are counters of the traced build, printed under the phase table of a scenario's first layout
 (`scripts/nuc-bench --filter cards`).
@@ -83,8 +83,10 @@ both modes.
 
 In `compute_leaf_layout_with_overflow` (`vendor/taffy/src/compute/leaf.rs`), when `needs_overflow` is false, both
 width and height are already known, and `has_styles_preventing_being_collapsed_through` holds, `PerformLayout` returns
-early without calling `measure_function`. This removes the redundant post-sizing measure call on leaves outside scroll
-containers for both `Text` and NitroUI's own `Label` (lowering `cards-props` from 4 to 3 measure callbacks per text).
+early without calling `measure_function`. In `Run::compute_node` (`crates/nucss-engine/src/layout.rs`), measureless
+known-size `PerformLayout` leaves outside scroll containers also bypass Taffy's layout cache lookup and store directly.
+This removes redundant post-sizing measure calls on leaves outside scroll containers for both `Text` and NitroUI's own
+`Label`.
 
 Inside a `ScrollView`, where `needs_overflow` is true, Taffy's leaf algorithm still asks a measured leaf for its
 content size in its laid-out box (`at-most W × at-most H`). The engine answers that question without a second
@@ -99,12 +101,20 @@ The rule relies on one property of NitroUI's label: it has the same height at mo
 That is true of text and not of every measure function (an image scaled to its width breaks it), so the rule is
 limited to views that tell their min-content width. NitroUI's own `Label` is measured again inside a `ScrollView`.
 
-### The `layout` prop: sizes reused across parent heights
+### The `layout` prop: sizes reused across parent heights and Step E `FitContent`
 
-Inside a card's layout run the column's parent size has a height that it did not have in the card's size run.
+Inside a card's layout run the column's parent size has a height that it does not have in the card's size run.
 Taffy reads a node's parent size only for the node's own size, limits, padding and border. A node whose `height`,
-`min-height` and `max-height` are lengths or `auto` therefore cannot depend on its parent's height, and `bounded`
-reuses its size across the two questions. This saves two flex size runs per card in `cards-props`.
+`min-height` and `max-height` are lengths or `auto` (`StyleFlags::NO_PERCENT_HEIGHT`) therefore cannot depend on its
+parent's height:
+
+- `bounded` reuses its size across the two questions, saving two flex size runs per card in `cards-props`.
+- `taffy::Cache` sets `FLAG_FINAL_PARENT_H_FREE` on known-size `PerformLayout` entries whose height does not read the
+  parent and that bubble no out-of-flow candidates, allowing incremental solves whose parent height grows or shrinks
+  (such as appending a card to a list) to hit the layout cache directly.
+- `LayoutFlexboxContainer::stretch_in_unknown_cross` returns `false` for non-CSS containers so Step E preserves Yoga's
+  `FitContent` constraint when the container's cross size is unknown, allowing a text child's initial measurement to
+  satisfy the column's cross-size pass without a third callback.
 
 ### Paint after layout: only the radii
 
@@ -121,17 +131,20 @@ interned, shared, or boxed on demand:
 - `taffy::Cache` (128 B with `content_size`, 2 cache lines) keeps the `PerformLayout` entry (including block
   `top_margin`/`bottom_margin` sets so block layouts avoid heap allocations) and 2 `ComputeSize` entries inline;
   bubbled out-of-flow candidates and last baseline spill into a lazy `FinalExtras` box, and `ComputeSize` slots
-  `2..9` with their `Cell<u16>` clock-eviction bitmask spill into a lazy `OverflowMeasures` box. `clear()` is O(1).
+  `2..9` with `next_measure_entry` and the `Cell<u16>` clock-eviction bitmask spill into a lazy `OverflowMeasures` box.
+  `Cache::flags` (`u16`) holds overflow, semantic-hit, and `FLAG_FINAL_PARENT_H_FREE` bits. `clear()` is O(1).
 - `CssNode` (88 B) stores a 4-byte `ClassListId` interned in `Engine::class_interner` (eliminating per-node `String`
   allocations), shares `Cascaded::list` via `Option<Rc<PaintList>>` (with `Rc::ptr_eq` skip and copy-on-write
   `Rc::make_mut`), shares a thread-local empty `Vars` until a node declares custom properties, keeps `paint_input`
   inline, packs flags and `ContainerType` into a `u32`, moves pending paint updates into `Engine::paint_pending`,
   computes ancestor bloom filters on the fly during restyle instead of storing 64 bytes per node, and moves
   attributes, `calc()` handles, inline paint, motion, container queries, and `order` into a lazy `RareCss` box.
-- `Node` packs its flags (including `SPECULATION_FAILED`) into a `u8`, keeps compact `taffy::LayoutStyle` (160 B) in
-  `Option<Box<LayoutStyle>>`, keeps Yoga's `fit` and `bounded` history in a separate `Option<Box<YogaExtras>>`, boxes
-  native measure callbacks and their 2 inline + overflow measurement cache in `Option<Box<MeasureState>>`, and boxes
-  `effective`, `hoisted`, `detailed`, `ordered`, and `delivered_rtl_scroll_x` in `Option<Box<RareNode>>`.
+- `Node` packs its flags (including `SPECULATION_FAILED` and `FLAG_COUNTED_NON_CSS`) into a `u8`, tracks per-subtree
+  non-CSS descendants in `non_css_below: u32`, caches its parent-list position in `child_index_hint: u16` for O(1)
+  tail/neighbor detach and sibling lookups, keeps compact `taffy::LayoutStyle` (160 B) in `Option<Box<LayoutStyle>>`,
+  keeps Yoga's `fit` and `bounded` history in a separate `Option<Box<YogaExtras>>`, boxes native measure callbacks and
+  their 2 inline + overflow measurement cache in `Option<Box<MeasureState>>`, and boxes `effective`, `hoisted`,
+  `detailed`, `ordered`, and `delivered_rtl_scroll_x` in `Option<Box<RareNode>>`.
 
 ### Compact `taffy::LayoutStyle` (160 B) and fast-path Flexbox
 
@@ -142,16 +155,21 @@ interned, shared, or boxed on demand:
   pre-resolved `f32` values directly when the corresponding `SIMPLE_*` flag is set, and `StyleFlags::NO_PERCENT_HEIGHT`
   replaces per-field height checks in O(1). `LayoutStyle::apply_prop` updates common pixel/enum properties in place
   without round-tripping through `taffy::Style`.
-- **Specialized LTR single-line fast paths (`vendor/taffy/src/compute/flexbox_fast.rs`):** handles common
-  `SIMPLE_FLEX_CONTAINER` / `SIMPLE_FLEX_ITEM` non-wrapping LTR rows (up to 16 items on the stack using a compact
-  `FastRowItem`) and columns (streaming `ComputeSize` in O(1) memory and inline `FastColBuf` on `PerformLayout`) with
-  bit-identical f32 arithmetic, falling back to `flexbox.rs` on any unsupported feature or flexing column.
+- **Specialized single-line fast paths (`vendor/taffy/src/compute/flexbox_fast.rs`):** handles common
+  `SIMPLE_FLEX_CONTAINER` / `SIMPLE_FLEX_ITEM` non-wrapping rows and columns in both LTR and RTL (`direction: rtl`),
+  including flexing columns (`flex-grow`/`flex-shrink` with `LAZY_MIN_MAIN`) and unknown-width columns
+  (`known_dimensions.width == None`), using pass-scoped `FlexScratch` buffers (no fixed item limit) and bit-identical
+  f32 arithmetic, falling back to `flexbox.rs` on wrapping or unsupported item features.
+- **Direct Taffy↔`Run` seam:** `LayoutPartialTree::compute_child_size` serves CSS `ComputeSize` queries directly from
+  `Cache::get_size` without copying `LayoutOutput`, `CacheTree::cache_store_ref` stores misses by reference, and
+  `LayoutFlexboxContainer::push_child_ids_to_scratch` fills `FlexScratch::child_ids` directly from `Node::layout_children`.
 
 ### Speculative single-pass `PerformLayout` and semantic cache hits
 
-In CSS flex trees (when `any_non_css_attached()` is false and outside `measure_basis` / `size_containment`), a flex
-container running `PerformLayout` speculatively issues `RunMode::PerformLayout` (instead of `ComputeSize`) for an
-eligible container child whose width is already finalized and whose height is not yet known:
+In CSS flex subtrees (where `node.non_css_below == 0`, including CSS card lists under a non-CSS root or `ScrollView`,
+and outside `measure_basis` / `size_containment`), a flex container running `PerformLayout` speculatively issues
+`RunMode::PerformLayout` (instead of `ComputeSize`) for an eligible container child whose width is already finalized
+and whose height is not yet known:
 
 - in a non-wrapping column's Step E (`determine_flex_base_size` and `try_compute_simple_column`) when the child will not
   flex its height;
@@ -205,27 +223,35 @@ general CSS cases:
   It is flagged `LAZY_MIN_MAIN` and computed on demand only if intrinsic container sizing or flex shrinking drops the
   target size below that upper bound.
 
-### Zero-allocation single-line flex layout and scratch pooling
+### Zero-allocation single-line flex layout and pass-scoped scratch
 
 In `vendor/taffy/src/compute/flexbox.rs`, `FlexLines` stores a single flex line inline (`Single([FlexLine; 1])`) and
-allocates a `Vec` only when wrapping produces multiple lines. `FlexItemsScratch` draws `Vec<FlexItem>` buffers from a
-bounded thread-local LIFO pool (at most 24 buffers of capacity up to 64) and clears them on drop, eliminating per-call
-heap allocations across recursive flex layouts. `FlexItem` packs its boolean flags into a `u16` bitfield
-(`FlexItemFlags`) and shares container box resolution across `compute_flexbox_layout` and `compute_constants` (and
-analogously across `compute_block_layout` and `compute_inner` in `block.rs`).
+allocates a `Vec` only when wrapping produces multiple lines. `Run` owns a pass-scoped `taffy::FlexScratch` (taken from
+a thread-local `Cell` at the start of a solve and shrunk back to bounded capacity on drop) shared by both
+`flexbox_fast.rs` (via save/truncate frames for `row_items`, `col_items`, and `child_ids`) and `flexbox.rs` (via a
+reusable `Vec<FlexItem>` pool), eliminating per-call heap allocations and large stack frames across recursive flex
+layouts. `FlexItem` packs its boolean flags into a `u16` bitfield (`FlexItemFlags`) and shares container box resolution
+across `compute_flexbox_layout` and `compute_constants` (and analogously across `compute_block_layout` and
+`compute_inner` in `block.rs`).
 
 ### Skipping work absent from the tree
 
-- **Non-CSS fit tracking:** `NON_CSS_ATTACHED` (`crates/nucss-engine/src/node.rs`) tracks attached nodes that do not
-  follow CSS. When it is zero, pure-CSS trees skip Yoga's `fit_to_parent` and `record_fit` in O(1).
+- **Per-subtree non-CSS tracking:** `Node::non_css_below` tracks how many nodes in each subtree do not follow CSS
+  (synchronized on attach, detach, destroy, and element-state transitions in `mark_dirty`). Pure-CSS subtrees skip
+  Yoga's `fit_to_parent` and `record_fit` and keep speculative `PerformLayout` enabled even inside mixed trees, while
+  `record_fit` avoids allocating `YogaExtras` on ancestors whose children all follow CSS.
+- **Fast child detach and clone-free `restyle`:** `Node::child_index_hint` and tail `pop()` keep reverse unmount and
+  sibling lookups O(1), `destroy_now` batches `NON_CSS_ATTACHED` updates per destroyed subtree, and `restyle` avoids
+  cloning `children` when propagating style changes to non-CSS children.
 - **Empty out-of-flow and `display: none` passes:** `flexbox.rs` and `block.rs` record whether any child is
   out-of-flow or hidden and whether any descendant bubbled out-of-flow candidates, skipping OOF collection,
   `compute_oof_layout`, and `hidden_layout` passes when empty.
 - **Measureless leaves and conditional overflow:** `compute_leaf_layout_with_overflow`
   (`vendor/taffy/src/compute/leaf.rs`) computes `scrollable_overflow_rect` only on `RunMode::PerformLayout` when
   `needs_overflow` is true and returns early on known-size leaves when `!needs_overflow` and
-  `has_styles_preventing_being_collapsed_through`. `measure_leaf` takes a direct path for leaves without a measure
-  callback.
+  `has_styles_preventing_being_collapsed_through`. `Run::compute_node` bypasses cache lookup/store on measureless
+  known-size `PerformLayout` leaves outside scroll containers, and `measure_leaf` takes a direct path for leaves without
+  a measure callback.
 
 ## Two layout passes in one solve
 
@@ -238,7 +264,7 @@ host's `NLSolve` that follows. It finds nothing to do, and its cost is a walk th
 
 | Cost | Where | Why it stays |
 |---|---|---|
-| 3 measure callbacks per text | `cards-props`, NitroUI's own `Label` | Yoga's bound makes every level ask under a bound of its own. |
+| 2 measure callbacks per text | `cards-props`, NitroUI's own `Label` | Non-CSS containers match Yoga (`CalculateLayout.cpp`) and Starlight (`flex_layout_algorithm.cc`, `IsSLDefiniteMode`) by not stretching items to an exact cross size when the container's cross size is unknown, avoiding a third measure pass; the remaining two measure the column's content width and then the flexed width. |
 | The flex algorithm's own time | About 40 % of `cards-css/1000`'s traced first layout | It is Taffy's flexbox pass (`compute_preliminary` and item sizing). |
 
 ## How it is tested

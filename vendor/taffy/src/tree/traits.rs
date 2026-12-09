@@ -216,6 +216,16 @@ pub trait LayoutPartialTree: TraversePartialTree {
     /// Compute the specified node's size or full layout given the specified constraints
     fn compute_child_layout(&mut self, node_id: NodeId, inputs: LayoutInput) -> LayoutOutput;
 
+    /// Compute only the outer `Size<f32>` of `node_id` for a `RunMode::ComputeSize` query.
+    ///
+    /// Defaults to `self.compute_child_layout(node_id, inputs).size`. Implementations may
+    /// override this to serve `ComputeSize` cache hits directly without constructing a
+    /// `LayoutOutput`.
+    #[inline(always)]
+    fn compute_child_size(&mut self, node_id: NodeId, inputs: LayoutInput) -> Size<f32> {
+        self.compute_child_layout(node_id, inputs).size
+    }
+
     /// Whether the caller needs `scrollable_overflow_rect` computed for `node_id`.
     ///
     /// Algorithms only query the node currently being laid out (so implementations may answer from
@@ -300,6 +310,12 @@ pub trait CacheTree {
     /// Store a computed size in the cache
     fn cache_store(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: LayoutOutput);
 
+    /// Store a computed size in the cache by reference (avoids cloning `LayoutOutput` on miss).
+    #[inline]
+    fn cache_store_ref(&mut self, node_id: NodeId, input: &LayoutInput, layout_output: &LayoutOutput) {
+        self.cache_store(node_id, input, layout_output.clone());
+    }
+
     /// Clear all cache entries for the node
     fn cache_clear(&mut self, node_id: NodeId);
 }
@@ -380,6 +396,40 @@ pub trait LayoutFlexboxContainer: LayoutPartialTree {
     #[inline(always)]
     fn can_speculate_child(&self, _child_node_id: NodeId) -> bool {
         false
+    }
+
+    /// Whether a flex container with an unknown cross size stretches `align-self: stretch`
+    /// children to `cross_axis_available_space` during Step E / intrinsic probing (CSS default:
+    /// `true`; Yoga `FitContent` mode: `false`).
+    #[inline(always)]
+    fn stretch_in_unknown_cross(&self, _node_id: NodeId) -> bool {
+        true
+    }
+
+    /// Optional pass-scoped scratch buffers for flexbox layout.
+    ///
+    /// Trees that provide a [`FlexScratch`](crate::compute::FlexScratch) enable the
+    /// zero-stack-buffer `flexbox_fast` paths and avoid per-container scratch allocations.
+    #[inline(always)]
+    fn flex_scratch_mut(&mut self) -> Option<&mut crate::compute::FlexScratch> {
+        None
+    }
+
+    /// Append all layout children of `node_id` into [`FlexScratch::child_ids`](crate::compute::FlexScratch),
+    /// returning the number of appended children.
+    #[inline]
+    fn push_child_ids_to_scratch(&mut self, node_id: NodeId) -> usize {
+        let count = self.child_count(node_id);
+        if let Some(scratch) = self.flex_scratch_mut() {
+            scratch.child_ids.reserve(count);
+        }
+        for idx in 0..count {
+            let child = self.get_child_id(node_id, idx);
+            if let Some(scratch) = self.flex_scratch_mut() {
+                scratch.child_ids.push(child);
+            }
+        }
+        count
     }
 }
 
@@ -464,7 +514,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
         axis: AbsoluteAxis,
         vertical_margins_are_collapsible: Line<bool>,
     ) -> f32 {
-        self.compute_child_layout(
+        self.compute_child_size(
             node_id,
             LayoutInput {
                 known_dimensions,
@@ -477,7 +527,6 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 vertical_margins_are_collapsible,
             },
         )
-        .size
         .get_abs(axis)
     }
 
@@ -493,7 +542,7 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
         sizing_mode: SizingMode,
         vertical_margins_are_collapsible: Line<bool>,
     ) -> Size<f32> {
-        self.compute_child_layout(
+        self.compute_child_size(
             node_id,
             LayoutInput {
                 known_dimensions,
@@ -506,7 +555,6 @@ pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
                 vertical_margins_are_collapsible,
             },
         )
-        .size
     }
 
     /// Perform a full layout on the node given the specified constraints

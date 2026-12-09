@@ -3,12 +3,12 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use css_schema::{Component, CssWide, Style, StyleProp};
 
 use crate::Vars;
+use crate::hash::{FxHashMap, FxHasher};
 use crate::subst::Subst;
 
 /// [`resolve`]'s result.
@@ -61,6 +61,9 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
     {
         return res;
     }
+    if decls.len() <= 16 {
+        return resolve_small(decls, vars, dark, rtl, res);
+    }
     let mut out: Vec<Style> = Vec::with_capacity(decls.len());
     // Linked list per property of live positions in `out`, plus tombstones compacted once at
     // the end: each entry is removed at most once, keeping `resolve` linear.
@@ -71,7 +74,7 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
     // At most one live entry per property in `invalid`, in cascade order of the winning invalid
     // declaration.
     let mut invalid_log: Vec<Option<StyleProp>> = Vec::new();
-    let mut invalid_pos: HashMap<StyleProp, usize> = HashMap::new();
+    let mut invalid_pos: FxHashMap<StyleProp, usize> = FxHashMap::default();
     // A shorthand is built once for its longhands, which follow each other.
     let mut built: Option<(&str, &[Component], Built)> = None;
     for d in decls {
@@ -175,11 +178,84 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
     res
 }
 
+/// Fast path of [`resolve_with_dir`] for small declaration lists (`<= 16`), avoiding the 1 KB
+/// `PropHead` table and auxiliary tombstone vectors.
+fn resolve_small<'d>(
+    decls: &'d [Style],
+    vars: &Vars,
+    dark: bool,
+    rtl: bool,
+    mut res: Resolved<'d>,
+) -> Resolved<'d> {
+    let mut out: Vec<Style> = Vec::with_capacity(decls.len());
+    let mut invalid: Vec<StyleProp> = Vec::new();
+    let mut built: Option<(&str, &[Component], Built)> = None;
+    for d in decls {
+        let p = d.prop();
+        if !invalid.is_empty() {
+            invalid.retain(|x| *x != p);
+        }
+        match d {
+            Style::Pending { prop, from, value } => {
+                res.reads_vars |= Component::reads_var(value);
+                let longhands = match &built {
+                    Some((f, v, b)) if *f == from.as_str() && *v == value.as_slice() => b.clone(),
+                    _ => {
+                        let mut lookup = |n: &str| vars.value(n);
+                        let mut s = Subst::new(&mut lookup, Some(dark));
+                        let b = s.run(value).and_then(|comps| build(from, comps));
+                        res.reads_scheme |= s.picked;
+                        built = Some((from.as_str(), value.as_slice(), b.clone()));
+                        b
+                    }
+                };
+                out.retain(|s| s.prop() != *prop);
+                match longhands
+                    .as_deref()
+                    .and_then(|ls| ls.iter().find(|s| s.prop().to_physical(rtl) == *prop))
+                {
+                    Some(s) => {
+                        let s = s.clone().resolve_logical(rtl);
+                        debug_assert_eq!(s.prop(), *prop);
+                        out.push(s);
+                    }
+                    None if longhands.is_some()
+                        && *prop == StyleProp::FontFamily
+                        && from == "font" => {}
+                    None => {
+                        let same_longhand = prop.name() == Some(from.as_str())
+                            || StyleProp::from_name(from.as_str())
+                                .is_some_and(|fp| fp.to_physical(rtl) == *prop);
+                        if longhands.is_none() || same_longhand {
+                            invalid.push(*prop);
+                        }
+                    }
+                }
+            }
+            Style::Wide(p, k) => {
+                out.retain(|s| s.prop() != *p);
+                if matches!(
+                    (k, p.inherits()),
+                    (CssWide::Initial, true) | (CssWide::Inherit, false)
+                ) {
+                    out.push(d.clone());
+                }
+            }
+            other => {
+                out.push(other.clone());
+            }
+        }
+    }
+    res.invalid = invalid;
+    res.decls = Cow::Owned(out);
+    res
+}
+
 /// Latest live position in `out` for each property: flat table for known codes, map fallback
 /// for unknown or future codes.
 struct PropHead {
     known: [u32; 256],
-    other: HashMap<StyleProp, u32>,
+    other: FxHashMap<StyleProp, u32>,
 }
 
 impl PropHead {
@@ -188,7 +264,7 @@ impl PropHead {
     fn new() -> Self {
         Self {
             known: [Self::NONE; 256],
-            other: HashMap::new(),
+            other: FxHashMap::default(),
         }
     }
 
@@ -221,7 +297,7 @@ pub(crate) type Built = Option<Rc<[Style]>>;
 /// [`build`]'s cache: by property and a hash of the value, the values and what they built.
 #[derive(Default)]
 struct BuiltCache {
-    by_prop: HashMap<String, HashMap<u64, Vec<(Vec<Component>, Built)>>>,
+    by_prop: FxHashMap<String, FxHashMap<u64, Vec<(Vec<Component>, Built)>>>,
     entries: usize,
 }
 
@@ -262,7 +338,7 @@ pub(crate) fn clear_built_cache() {
 /// when the value doesn't fit.
 fn build(from: &str, comps: Vec<Component>) -> Built {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = FxHasher::default();
     hash_components(&comps, &mut h);
     let hash = h.finish();
     if let Some(hit) = BUILT.with(|b| {

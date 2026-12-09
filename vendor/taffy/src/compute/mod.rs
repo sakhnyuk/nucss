@@ -46,7 +46,7 @@ pub use oof::{OofLayoutResult, compute_oof_layout, compute_oof_layout_for_area, 
 pub use self::block::{BlockContext, BlockFormattingContext, compute_block_align_content_offset, compute_block_layout};
 
 #[cfg(feature = "flexbox")]
-pub use self::flexbox::compute_flexbox_layout;
+pub use self::flexbox::{FlexScratch, compute_flexbox_layout};
 
 #[cfg(feature = "grid")]
 pub use self::grid::compute_grid_layout;
@@ -353,7 +353,7 @@ where
     let computed_size_and_baselines = compute_uncached(tree, node, inputs);
 
     // Cache result
-    tree.cache_store(node, &inputs, computed_size_and_baselines.clone());
+    tree.cache_store_ref(node, &inputs, &computed_size_and_baselines);
 
     debug_log!("RESULT", dbg:computed_size_and_baselines.size);
     debug_pop_node!();

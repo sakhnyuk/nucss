@@ -40,4 +40,10 @@ export declare class StateTracker extends HybridObject {
    * Unicode line breaking rules), which NitroUI's measure contract can't ask for. Once per view.
    */
   trackMinContent(view: View): void
+
+  /**
+   * Marks a text label as a CSS Text element and registers its min-content width callback
+   * in one native call.
+   */
+  initText(view: View): void
 }

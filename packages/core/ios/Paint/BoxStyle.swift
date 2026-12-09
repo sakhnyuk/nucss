@@ -86,12 +86,26 @@ extension CssPaint {
             return s
         }()
 
+        /// Fast membership check for box style IDs without hashing into `styles`.
+        static func handles(_ style: UInt16) -> Bool {
+            switch style {
+            case SID.backgroundColor, SID.overflow, SID.overflowY, SID.cornerShape, SID.boxShadow, SID.backgroundImage,
+                 SID.outlineWidth, SID.outlineStyle, SID.outlineColor, SID.outlineOffset, SID.clipPath, SID.maskImage,
+                 SID.borderWidth, SID.borderColor, SID.borderRadius, SID.borderStyle:
+                return true
+            default:
+                return false
+            }
+        }
+
         var widths: [CGFloat] = [0, 0, 0, 0]
         /// The border colors as sent: compared as values, since a `ColorSet` makes a new dynamic
         /// color each time.
         var colorValues: [StyleValue] = [.null, .null, .null, .null]
         /// Per corner, the horizontal and vertical radius.
         var radii: [CornerRadius] = Array(repeating: .zero, count: 4)
+        /// The `background-color` wire value as sent (used for trait-dependency detection).
+        private var backgroundValue: StyleValue = .null
         /// The background as the author set it (`nil`: the platform's).
         private(set) var background: UIColor?
         private var dirty = false
@@ -105,7 +119,35 @@ extension CssPaint {
         var colors: [UIColor?] { colorValues.map { ColorRoles.color($0) } }
 
         /// The largest corner radius.
-        var largestRadius: CGFloat { CGFloat(radii.map { max($0.x, $0.y) }.max() ?? 0) }
+        var largestRadius: CGFloat {
+            var m = 0.0
+            for i in 0..<4 {
+                let r = radii[i]
+                if r.x > m { m = r.x }
+                if r.y > m { m = r.y }
+            }
+            return CGFloat(m)
+        }
+
+        /// Whether any active box color or captured platform background depends on UIKit traits.
+        var needsTraits: Bool {
+            if backgroundValue.isTraitDependent { return true }
+            if background == nil, let pb = platform?.background, ColorRoles.isDynamic(pb) { return true }
+            for i in 0..<4 {
+                let c = colorValues[i]
+                if c.isTraitDependent || (widths[i] > 0 && c == .null) { return true }
+            }
+            if hasOutline && (outline.color == .null || outline.color.isTraitDependent) { return true }
+            if outline.color.isTraitDependent { return true }
+            for s in shadows where s.color.isTraitDependent { return true }
+            for l in layers {
+                for stop in l.stops where stop.color.isTraitDependent { return true }
+            }
+            for l in maskLayers {
+                for stop in l.stops where stop.color.isTraitDependent { return true }
+            }
+            return false
+        }
 
         /// The corner radius this last gave the view's layer (`nil`: never). A host whose view sets
         /// its layer's radius again on its own layout (NitroUI's container) is told it
@@ -449,10 +491,11 @@ extension CssPaint {
 
         /// Applies a box style; `false` if `style` is not one.
         func apply(_ style: UInt16, _ value: StyleValue, to view: UIView) -> Bool {
-            guard Self.styles.contains(style) else { return false }
+            guard Self.handles(style) else { return false }
             capturePlatform(view)
             switch style {
             case SID.backgroundColor:
+                backgroundValue = value
                 background = ColorRoles.color(value)
                 let shown = background ?? platform?.background
                 if let painter { painter.setBackground(shown, view: view, box: self) } else { showBackground(shown, on: view) }
@@ -519,6 +562,17 @@ extension CssPaint {
         /// bounds.
         func boundsChanged(_ view: UIView) {
             guard platform != nil, needsBounds, view.bounds.size != paintedSize else { return }
+            if painter == nil && shadowPainter == nil && layersPainter == nil && outlinePainter == nil && maskPainter == nil
+                && clipPath == nil && layerDrawable && !inMotion && !keyframes.any && !animatesRadius && largestRadius > 0
+            {
+                let newR: CGFloat = view.bounds.width > 0 && view.bounds.height > 0
+                    ? BoxGeometry.fittedUniformRadius(radii, width: Double(view.bounds.width), height: Double(view.bounds.height))
+                    : largestRadius
+                if newR == layerCornerRadius {
+                    paintedSize = view.bounds.size
+                    return
+                }
+            }
             applyBox(view)
             dirty = false
         }
@@ -546,14 +600,31 @@ extension CssPaint {
         /// rounded corner with the same circular radius (`maskedCorners` squares the others).
         var layerDrawable: Bool {
             if animatesRadius || keyframes.shape { return false }
-            let bordered = widths.contains { $0 > 0 }
-            if bordered && (Set(widths).count > 1 || colorValues.contains { !$0.isSameColor(as: colorValues[0]) }) { return false }
-            // A border in another style than `solid`.
-            if (0..<4).contains(where: { widths[$0] > 0 && !BorderPieces.isSolid(borderStyles[$0]) }) { return false }
+            let w0 = widths[0]
+            let bordered = w0 > 0 || widths[1] > 0 || widths[2] > 0 || widths[3] > 0
+            if bordered {
+                if widths[1] != w0 || widths[2] != w0 || widths[3] != w0 { return false }
+                let c0 = colorValues[0]
+                if !colorValues[1].isSameColor(as: c0) || !colorValues[2].isSameColor(as: c0) || !colorValues[3].isSameColor(as: c0) {
+                    return false
+                }
+                for i in 0..<4 where widths[i] > 0 && !BorderPieces.isSolid(borderStyles[i]) {
+                    return false
+                }
+            }
             // A view that clips its own content with an outline: its mask lets the outline through.
             if hasOutline && clips { return false }
-            let rounded = radii.filter { !$0.isZero }
-            guard rounded.allSatisfy({ $0.x == $0.y && $0 == rounded[0] }) else { return false }
+            var first: CornerRadius?
+            for i in 0..<4 {
+                let r = radii[i]
+                if r.isZero { continue }
+                if r.x != r.y { return false }
+                if let f = first {
+                    if r != f { return false }
+                } else {
+                    first = r
+                }
+            }
             return true
         }
 
@@ -567,9 +638,15 @@ extension CssPaint {
                 return
             }
             capturePlatform(view)
-            let geometry = BoxGeometry(
-                width: Double(view.bounds.width), height: Double(view.bounds.height),
-                widths: widths.map(Double.init), radii: radii)
+            var cachedGeometry: BoxGeometry?
+            func getGeometry() -> BoxGeometry {
+                if let g = cachedGeometry { return g }
+                let g = BoxGeometry(
+                    width: Double(view.bounds.width), height: Double(view.bounds.height),
+                    widths: [Double(widths[0]), Double(widths[1]), Double(widths[2]), Double(widths[3])], radii: radii)
+                cachedGeometry = g
+                return g
+            }
             let outerShadows = shadows.contains { !$0.inset }
             let clipsOwn = clips
             paintedSize = view.bounds.size
@@ -596,7 +673,7 @@ extension CssPaint {
                 // A view that draws its content in its own layer (a label's text, an image) would
                 // have it covered by a background layer: its own background goes under a mask.
                 let ownContent = view is UILabel || view is UIImageView
-                p.paint(view, box: self, geometry: geometry, colors: colors.map { $0 ?? .label },
+                p.paint(view, box: self, geometry: getGeometry(), colors: colors.map { $0 ?? .label },
                         background: background ?? platform?.background, masked: clipsOwn || ownContent,
                         bottom: outerShadows ? 1 : 0, continuous: squircle, styles: borderStyles)
             }
@@ -607,7 +684,7 @@ extension CssPaint {
                 // transparent.
                 let s = shadowPainter ?? ShadowPainter()
                 shadowPainter = s
-                s.update(view, geometry: geometry, shadows: slots.slots, boxLayers: painter?.layerCount ?? 0, continuous: squircle,
+                s.update(view, geometry: getGeometry(), shadows: slots.slots, boxLayers: painter?.layerCount ?? 0, continuous: squircle,
                          transparent: slots.transparent, reach: slots.reach)
             } else if shadows.isEmpty && (pendingShadow == nil || shadowPainter == nil) {
                 shadowPainter?.remove()
@@ -615,21 +692,23 @@ extension CssPaint {
             } else {
                 let s = shadowPainter ?? ShadowPainter()
                 shadowPainter = s
-                s.update(view, geometry: geometry, shadows: shadows, boxLayers: painter?.layerCount ?? 0, continuous: squircle,
+                s.update(view, geometry: getGeometry(), shadows: shadows, boxLayers: painter?.layerCount ?? 0, continuous: squircle,
                          transition: pendingShadow)
             }
             pendingShadow = nil
-            paintEffects(view, geometry: geometry)
-            ScrollBox.sync(
-                view, borders: widths,
-                paintsLayers: !oneLayer || !shadows.isEmpty || !layers.isEmpty || hasOutline || clipPath != nil
-                    || !maskLayers.isEmpty)
+            paintEffects(view, geometry: getGeometry)
+            if view is UIScrollView {
+                ScrollBox.sync(
+                    view, borders: widths,
+                    paintsLayers: !oneLayer || !shadows.isEmpty || !layers.isEmpty || hasOutline || clipPath != nil
+                        || !maskLayers.isEmpty)
+            }
         }
 
         /// Every box style is `null` again: the box's layers go and the view's own come back.
         private func restorePlatform(_ view: UIView) {
             guard let p = platform else { return }
-            ScrollBox.sync(view, borders: [0, 0, 0, 0], paintsLayers: false)
+            if view is UIScrollView { ScrollBox.sync(view, borders: [0, 0, 0, 0], paintsLayers: false) }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             defer { CATransaction.commit() }
@@ -693,9 +772,10 @@ extension CssPaint {
             // A label draws its background into its own contents, which the layer's corner radius
             // rounds only when the layer clips: a rounded label with a background clips to its
             // box (not one with a shadow outside it, which the clip would cut).
-            let roundsOwn = view is UILabel && background != nil && largestRadius > 0 && !shadows.contains { !$0.inset }
+            let maxR = largestRadius
+            let roundsOwn = view is UILabel && background != nil && maxR > 0 && !shadows.contains { !$0.inset }
             view.clipsToBounds = clips || roundsOwn
-            guard largestRadius > 0 else {
+            guard maxR > 0 else {
                 // No radius of the author's: the view's own corners.
                 if let p = platform {
                     view.layer.cornerRadius = p.cornerRadius
@@ -707,8 +787,9 @@ extension CssPaint {
             }
             // Radii that don't fit the box scale down as CSS says (the engine sends used radii;
             // this keeps a stale one from drawing a square, which `CALayer` does with a huge radius).
-            let fitted = BoxGeometry(width: Double(view.bounds.width), height: Double(view.bounds.height), radii: radii).radii
-            let r = view.bounds.width > 0 && view.bounds.height > 0 ? CGFloat(fitted.map(\.x).max() ?? 0) : largestRadius
+            let r: CGFloat = view.bounds.width > 0 && view.bounds.height > 0
+                ? BoxGeometry.fittedUniformRadius(radii, width: Double(view.bounds.width), height: Double(view.bounds.height))
+                : maxR
             // CSS's `corner-shape: round`, the default: circular arcs; `squircle` is the
             // platform's continuous curve.
             view.layer.cornerCurve = squircle ? .continuous : .circular
@@ -763,8 +844,10 @@ extension CssPaint {
         }
 
         /// Everything of the box past its background, border and shadows, for `geometry`.
-        func paintEffects(_ view: UIView, geometry g: BoxGeometry) {
-            paintLayers(view, geometry: g)
+        func paintEffects(_ view: UIView, geometry: () -> BoxGeometry) {
+            if !layers.isEmpty || !maskLayers.isEmpty || layersPainter != nil || maskPainter != nil {
+                paintLayers(view, geometry: geometry())
+            }
             // An outline with a style and no width yet (or no longer) keeps its ring's layer
             // while its width animates: a transition in this batch or still running, key frames.
             let styled = outline.style != CssLineStyle.none.rawValue && outline.style != CssLineStyle.hidden.rawValue
@@ -772,7 +855,7 @@ extension CssPaint {
             if hasOutline || keep {
                 let o = outlinePainter ?? OutlinePainter()
                 outlinePainter = o
-                o.update(view, geometry: g, width: outline.width, offset: outline.offset, style: outline.style,
+                o.update(view, geometry: geometry(), width: outline.width, offset: outline.offset, style: outline.style,
                          color: outline.resolvedColor, continuous: squircle, keep: keep)
             } else if let o = outlinePainter {
                 o.remove()
@@ -796,8 +879,9 @@ extension CssPaint {
 
         /// The background and mask layers, drawn again (a change, a new size, a theme switch).
         func paintLayers(_ view: UIView, geometry: BoxGeometry? = nil) {
+            guard !layers.isEmpty || !maskLayers.isEmpty || layersPainter != nil || maskPainter != nil else { return }
             let g = geometry ?? BoxGeometry(width: Double(view.bounds.width), height: Double(view.bounds.height),
-                                            widths: widths.map(Double.init), radii: radii)
+                                            widths: [Double(widths[0]), Double(widths[1]), Double(widths[2]), Double(widths[3])], radii: radii)
             // The content box of `background-clip: content-box` is the padding box: the used
             // padding of a view isn't known here.
             let boxes = LayerBoxes(geometry: g, padding: .zero, continuous: squircle)
@@ -831,6 +915,7 @@ extension CssPaint {
         /// shadows, the background, the background layers, the border and the inset shadows; the
         /// view's content and children above them (the outline sits on top by its `zPosition`).
         func orderDecorations(_ view: UIView) {
+            guard painter != nil || shadowPainter != nil || layersPainter != nil else { return }
             // A view that clips its children: CSS clips them to the padding box with the inner radii (CSS Overflow 3
             // §3), so a child never covers the border. NitroUI's view clips at its outer edge and owns its subviews
             // (no inner clip view): the border's layers go above the children instead (below the outline), which

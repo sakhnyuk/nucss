@@ -175,6 +175,15 @@ public final class HybridStateTrackerSpec_cxx {
     }
   }
 
+  public final func initText(view: HybridViewSpec_cxx) -> bridge.Result_void {
+    do {
+      try __implementation.initText(view: view.getHybridViewSpec())
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
+
   // Constructor
 
   public class func constructor() -> bridge.Result_void_ {

@@ -1,5 +1,6 @@
 package com.margelo.nitro.css
 
+import android.util.LongSparseArray
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -21,10 +22,12 @@ import java.lang.ref.WeakReference
  * current node.
  */
 internal object NodeViews {
-  private val views = HashMap<Long, WeakReference<View>>()
+  private val views = LongSparseArray<WeakReference<View>>()
   /** The root views of the windows the package's views were attached to, besides the activity's. */
   private val roots = ArrayList<WeakReference<View>>()
   private var pruneAt = 256
+  private var batchDepth = 0
+  private var indexedInBatch = false
 
   fun nodeOf(view: HybridViewSpec): Long = view.layoutNodePtr.toRawBits()
 
@@ -35,8 +38,19 @@ internal object NodeViews {
     put(nodeOf(view), android)
   }
 
+  /** Limits window re-indexing to at most once during a paint batch (re-entrancy safe). */
+  fun beginBatch() {
+    if (batchDepth++ == 0) indexedInBatch = false
+  }
+
+  fun endBatch() {
+    if (batchDepth > 0 && --batchDepth == 0) indexedInBatch = false
+  }
+
   fun view(node: Long): View? {
     current(node)?.let { return it }
+    if (batchDepth > 0 && indexedInBatch) return null
+    if (batchDepth > 0) indexedInBatch = true
     index()
     return current(node)
   }
@@ -44,15 +58,19 @@ internal object NodeViews {
   /** One of the package's views is in a window now: that window's views are indexed too. */
   fun attached(view: View) {
     val root = view.rootView
-    if (roots.any { it.get() === root }) return
-    roots.removeAll { it.get()?.isAttachedToWindow != true }
+    for (i in 0 until roots.size) {
+      if (roots[i].get() === root) return
+    }
+    for (i in roots.size - 1 downTo 0) {
+      if (roots[i].get()?.isAttachedToWindow != true) roots.removeAt(i)
+    }
     roots.add(WeakReference(root))
   }
 
   fun textView(node: Long): TextView? = view(node) as? TextView
 
   private fun current(node: Long): View? {
-    val view = views[node]?.get() ?: return null
+    val view = views.get(node)?.get() ?: return null
     val state = view.tag as? ViewState ?: return null
     if (state.layoutNodePtr.toRawBits() != node) {
       views.remove(node)
@@ -62,10 +80,12 @@ internal object NodeViews {
   }
 
   private fun put(node: Long, view: View) {
-    views[node] = WeakReference(view)
-    if (views.size >= pruneAt) {
-      views.values.removeAll { it.get() == null }
-      pruneAt = maxOf(256, views.size * 2)
+    views.put(node, WeakReference(view))
+    if (views.size() >= pruneAt) {
+      for (i in views.size() - 1 downTo 0) {
+        if (views.valueAt(i).get() == null) views.removeAt(i)
+      }
+      pruneAt = maxOf(256, views.size() * 2)
     }
   }
 
@@ -78,8 +98,8 @@ internal object NodeViews {
         null
       }
     activity?.let(::walk)
-    for (ref in roots.toList()) {
-      val root = ref.get() ?: continue
+    for (i in 0 until roots.size) {
+      val root = roots[i].get() ?: continue
       if (root !== activity && root.isAttachedToWindow) walk(root)
     }
   }

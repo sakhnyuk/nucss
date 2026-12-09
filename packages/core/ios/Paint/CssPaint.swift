@@ -23,6 +23,18 @@ enum CssPaint {
         return MainActor.assumeIsolated { ViewPaint.of(view).apply(records, to: view) }
     }
 
+    /// Applies a batch of records and returns the view's `ViewPaint` (for `PaintBridge` to sync
+    /// host properties in one lookup instead of repeating associated-object lookups).
+    @MainActor
+    static func applyAndReturn(records: UnsafeRawBufferPointer, to view: UIView) -> ViewPaint? {
+        let (parsed, error) = readRecords(records)
+        if let error { report("a batch stopped at \(error) after \(parsed.count) records") }
+        guard !parsed.isEmpty else { return nil }
+        let paint = ViewPaint.of(view)
+        _ = paint.apply(parsed, to: view)
+        return paint
+    }
+
     /// Sets or removes (`nil`) inline values of a view of ours (`HybridCssView`): its `style` prop's box values, drawn
     /// by the painter over the view's CSS (`ViewPaint.inline`).
     static func setInline(_ changes: [(UInt16, StyleValue?)], on view: UIView) {
@@ -40,10 +52,16 @@ enum CssPaint {
     /// The view got a new size: redraw size-dependent paint (borders, radii, shadows drawn by
     /// layers, gradients, masks, a transform origin away from the center).
     static func resized(_ view: UIView) {
-        MainActor.assumeIsolated {
-            if MotionStats.on { MotionStats.resized += 1 }
-            ViewPaint.existing(view)?.resized(view)
-        }
+        MainActor.assumeIsolated { _ = resizedAndReturn(view) }
+    }
+
+    /// Resizes size-dependent paint and returns the existing `ViewPaint` if any.
+    @MainActor
+    static func resizedAndReturn(_ view: UIView) -> ViewPaint? {
+        if MotionStats.on { MotionStats.resized += 1 }
+        guard let paint = ViewPaint.existing(view) else { return nil }
+        paint.resized(view)
+        return paint
     }
 
     /// NitroUI set a text field's placeholder again: its `::placeholder` styles go back on.
@@ -140,14 +158,28 @@ extension CssPaint {
 
         /// The view's paint, made on first use.
         static func of(_ view: UIView) -> ViewPaint {
-            if let p = existing(view) { return p }
+            if let v = view as? CssUIView {
+                if let p = v.viewPaint { return p }
+                let p = ViewPaint()
+                v.viewPaint = p
+                return p
+            }
+            if let l = view as? CssLabel {
+                if let p = l.viewPaint { return p }
+                let p = ViewPaint()
+                l.viewPaint = p
+                return p
+            }
+            if let p = objc_getAssociatedObject(view, &key) as? ViewPaint { return p }
             let p = ViewPaint()
             objc_setAssociatedObject(view, &key, p, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return p
         }
 
         static func existing(_ view: UIView) -> ViewPaint? {
-            objc_getAssociatedObject(view, &key) as? ViewPaint
+            if let v = view as? CssUIView { return v.viewPaint }
+            if let l = view as? CssLabel { return l.viewPaint }
+            return objc_getAssociatedObject(view, &key) as? ViewPaint
         }
 
         /// Made by the first box style.
@@ -180,7 +212,7 @@ extension CssPaint {
         private var platformFieldDirection: (semantic: UISemanticContentAttribute, alignment: NSTextAlignment, touchedAlignment: Bool)?
         /// Whether a scroll view's CSS `direction` is `rtl`.
         private var scrollRtl = false
-        private var observesTraits = false
+        private(set) var observesTraits = false
         /// `object-fit` (`CssObjectFit`); the host applies it through its image view's own
         /// prop (`CssPaint.objectFit`). `nil`: not declared.
         private(set) var objectFit: UInt16?
@@ -464,7 +496,7 @@ extension CssPaint {
             var stackChanged = false
             var visibilityChanged = false
             for r in records {
-                if BoxStyle.styles.contains(r.id) {
+                if BoxStyle.handles(r.id) {
                     let b = box ?? BoxStyle()
                     box = b
                     _ = b.apply(r.id, r.value, to: view)
@@ -490,7 +522,7 @@ extension CssPaint {
                     }
                     continue
                 }
-                if LabelText.styles.contains(r.id) || TextSpec.notDrawn[r.id] != nil {
+                if LabelText.handles(r.id) || TextSpec.notDrawn[r.id] != nil {
                     // A text style on anything but a label has nothing to draw (the engine sends
                     // the styles a label inherits to the label itself).
                     guard let label = view as? UILabel else { continue }
@@ -503,7 +535,7 @@ extension CssPaint {
                     text = t
                     _ = t.set(r.id, r.value)
                     textChanged = true
-                    if LabelText.metrics.contains(r.id) { metricsChanged = true }
+                    if LabelText.affectsMetrics(r.id) { metricsChanged = true }
                     continue
                 }
                 switch r.id {
@@ -563,8 +595,19 @@ extension CssPaint {
                 t.apply(label)
                 updateDecorations(label)
             }
-            observeTraits(view)
+            if !observesTraits && needsTraitObservation {
+                observeTraits(view)
+            }
             return metricsChanged
+        }
+
+        /// Whether any currently painted style depends on UIKit appearance, contrast, or Dynamic Type
+        /// traits. Static views (`rgba`/`p3` colors, `px`/`rem` fonts) skip `registerForTraitChanges`;
+        /// `rem` updates come from `WindowProbe` via `nuc_set_window`, and `UITraitLayoutDirection`
+        /// only matters for trait-dependent styles (labels resolve alignment on layout in `CssLabel`
+        /// / `LabelView`, and explicit `direction` / `text-align` arrives through paint batches).
+        private var needsTraitObservation: Bool {
+            placeholder != nil || effects?.needsTraits == true || box?.needsTraits == true || text?.needsTraits == true
         }
 
         /// The decoration lines the painter draws itself (`Decorations.swift`), when the text's styles ask for them.

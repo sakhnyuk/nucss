@@ -288,9 +288,10 @@ fn a_first_layout_of_a_card_with_the_layout_prop() {
     // now has a height the column's style doesn't read.
     assert_eq!(runs[&(c.col as usize)], 3);
     for t in c.texts {
-        // Its height at the bound width, its width, and its height at the column's final width;
-        // its layout run has known dimensions and `!needs_overflow`, skipping the 4th measure.
-        assert_eq!(measures[&(t as usize)], 3, "measure callbacks of a text");
+        // Its size at the bound width (at-most, reused by the column's cross pass) and its height
+        // at the column's final width; its layout run has known dimensions and `!needs_overflow`,
+        // skipping a third measure.
+        assert_eq!(measures[&(t as usize)], 2, "measure callbacks of a text");
     }
     let card = c.card as usize;
     assert!(runs[&card] >= 2);

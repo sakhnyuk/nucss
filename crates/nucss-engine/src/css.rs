@@ -47,6 +47,14 @@ pub(crate) struct Engine {
     siblings: Siblings<*mut Node>,
     /// Styles shared in this restyle pass, by what they come from (`ShareKey`).
     share: HashMap<ShareKey, (u64, Rc<Cascaded>), FxBuild>,
+    /// Interned ancestor bloom filters for this restyle pass (`0` is `[0; 4]`).
+    bloom_intern: HashMap<[u64; 4], u32, FxBuild>,
+    bloom_next_id: u32,
+    /// Cached `(parent_bloom_id, kind_id) -> bool`: true when every complex rule candidate of
+    /// `kind_id` is rejected by `parent_bloom`. Cleared at the start of every `restyle()`.
+    complex_excluded: HashMap<(u32, u32), bool, FxBuild>,
+    /// Pre-match style sharing cache for this restyle pass (`(style_id, rules_len, cascaded)`).
+    pre_share: HashMap<PreShareKey, (u64, u32, Rc<Cascaded>), FxBuild>,
     /// The last comparison of two custom property maps that aren't shared, in this restyle pass:
     /// the nodes under a node whose variables changed share its maps, old and new, and compare the
     /// same pair.
@@ -100,8 +108,17 @@ pub(crate) struct Engine {
     /// Nodes with paint changes queued by the restyle pass.
     paint_queue: Vec<*mut Node>,
     /// Pending paint changes per node, keyed by node address; present iff `CssNode::PAINT_PENDING`
-    /// is set (exact invariant: no empty `PaintList` is stored).
-    paint_pending: HashMap<usize, PaintList, FxBuild>,
+    /// is set (exact invariant: no empty entry is stored).
+    paint_pending: HashMap<usize, PendingPaint, FxBuild>,
+    /// Reusable wire encoding buffer for unshared paint diffs (taken before calling the host).
+    encode_scratch: Vec<u8>,
+    /// Reusable zero-copy batch paint buffer for `nuc_set_paint_batch` / `nuc_set_node_paint_batch`.
+    paint_batch: PaintBatch,
+    /// Depth of active `flush_paint_batch` host callbacks (non-zero while batch entries are live
+    /// on the Rust stack outside `Engine`).
+    flushing_batch: u32,
+    /// Nodes destroyed while `flushing_batch > 0` so post-callback bookkeeping skips them.
+    flush_forgotten: Vec<*mut Node>,
     /// Parents whose views' order (`crate::stacking`) is computed again after the restyle pass.
     pub(crate) stack_dirty: Vec<*mut Node>,
     /// Nodes whose `-nuc-hit` bits are computed again after the restyle pass.
@@ -138,6 +155,10 @@ pub(crate) struct Engine {
     pub(crate) watchers: crate::values::NodeWatchers,
     /// Number of live nodes with a `dir` attribute; 0 skips tree walks for `:dir()`.
     dir_nodes: usize,
+    /// Shared empty paint list so layout-only nodes allocate no `Rc<PaintList>`.
+    empty_paint: Rc<PaintList>,
+    /// Cached `css_paint::Inherited::root(rf)` keyed by `rf` bits.
+    root_paint: Option<(f32, Rc<css_paint::Inherited>)>,
 }
 
 impl Engine {
@@ -147,6 +168,10 @@ impl Engine {
             cache: MatchCache::new(),
             siblings: Siblings::new(),
             share: HashMap::default(),
+            bloom_intern: HashMap::default(),
+            bloom_next_id: 1,
+            complex_excluded: HashMap::default(),
+            pre_share: HashMap::default(),
             vars_compared: None,
             kind_states: Vec::new(),
             reader_scratch: Vec::new(),
@@ -179,6 +204,10 @@ impl Engine {
             track_queue: Vec::new(),
             paint_queue: Vec::new(),
             paint_pending: HashMap::default(),
+            encode_scratch: Vec::new(),
+            paint_batch: PaintBatch::default(),
+            flushing_batch: 0,
+            flush_forgotten: Vec::new(),
             stack_dirty: Vec::new(),
             hit_dirty: Vec::new(),
             stacks: HashMap::default(),
@@ -193,7 +222,36 @@ impl Engine {
             inline_vars: HashMap::default(),
             watchers: crate::values::NodeWatchers::default(),
             dir_nodes: 0,
+            empty_paint: Rc::new(Vec::new()),
+            root_paint: None,
         }
+    }
+
+    fn root_paint(&mut self) -> Rc<css_paint::Inherited> {
+        let rf = self.rf();
+        if let Some((cached_rf, paint)) = &self.root_paint
+            && cached_rf.to_bits() == rf.to_bits()
+        {
+            return Rc::clone(paint);
+        }
+        let paint = Rc::new(css_paint::Inherited::root(rf));
+        self.root_paint = Some((rf, Rc::clone(&paint)));
+        paint
+    }
+
+    #[inline]
+    fn intern_bloom(&mut self, bloom: [u64; 4]) -> u32 {
+        if bloom == [0; 4] {
+            return 0;
+        }
+        *self.bloom_intern.entry(bloom).or_insert_with(|| {
+            let id = self.bloom_next_id;
+            self.bloom_next_id = self
+                .bloom_next_id
+                .checked_add(1)
+                .expect("bloom id overflow");
+            id
+        })
     }
 
     /// The root font size: 16 pt times the user's text scale.
@@ -219,11 +277,30 @@ impl Engine {
     }
 }
 
+/// One paint or resize item handed to a batch painter (`nuc_set_paint_batch` /
+/// `nuc_set_node_paint_batch`). When `records` is null and `length == 0`, the item is a `resized`
+/// notification for `target`; otherwise `records[..length]` are `css-paint` wire records valid only
+/// for the callback's duration.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct NUCPaintItem {
+    pub target: *mut std::ffi::c_void,
+    pub records: *const u8,
+    pub length: usize,
+}
+
+const _: () = assert!(std::mem::size_of::<NUCPaintItem>() == 3 * std::mem::size_of::<usize>());
+
+pub(crate) type OwnerPaintBatchFn = unsafe extern "C" fn(*const NUCPaintItem, usize);
+pub(crate) type NodePaintBatchFn =
+    unsafe extern "C" fn(*const NUCPaintItem, usize, *mut u32, usize) -> usize;
+
 /// The native painter's hooks: `paint(owner, records, length)` applies a node's changed visual
 /// properties, `resized(owner)` says a painted view got a new size.
 #[derive(Clone, Copy)]
 pub(crate) struct Painter {
     pub(crate) paint: unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize),
+    pub(crate) paint_batch: Option<OwnerPaintBatchFn>,
     pub(crate) resized: unsafe extern "C" fn(*mut std::ffi::c_void),
     /// A painted text's view set its text again (NitroUI builds it from its props): the CSS text
     /// styles go back over it, before it is measured.
@@ -238,11 +315,29 @@ pub(crate) struct Painter {
 #[derive(Clone, Copy)]
 pub(crate) struct NodePainter {
     pub(crate) paint: unsafe extern "C" fn(*mut Node, *const u8, usize) -> bool,
+    pub(crate) paint_batch: Option<NodePaintBatchFn>,
     pub(crate) resized: unsafe extern "C" fn(*mut Node),
     pub(crate) text_changed: unsafe extern "C" fn(*mut Node),
 }
 
 impl Painter {
+    #[inline]
+    fn has_batch(&self) -> bool {
+        match self.by_node {
+            Some(p) => p.paint_batch.is_some(),
+            None => self.paint_batch.is_some(),
+        }
+    }
+
+    #[inline]
+    fn target(&self, n: *mut Node, owner: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
+        if self.by_node.is_some() {
+            n.cast()
+        } else {
+            owner
+        }
+    }
+
     /// Hands a node's records to the painter; `false` if it found no view for the node.
     ///
     /// # Safety
@@ -291,7 +386,50 @@ impl Painter {
 }
 
 pub(crate) fn set_painter(painter: Option<Painter>) {
-    ENGINE.with(|e| e.borrow_mut().painter = painter);
+    let stranded = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.painter = painter;
+        if e.paint_batch.entries.is_empty() {
+            Vec::new()
+        } else {
+            e.paint_batch.owned_buf.clear();
+            e.paint_batch.items_scratch.clear();
+            std::mem::take(&mut e.paint_batch.entries)
+        }
+    });
+    for entry in stranded {
+        match entry.payload {
+            PaintBatchPayload::Resized => {}
+            PaintBatchPayload::Shared(list, bytes) => {
+                // SAFETY: `entry.node` is live (destroyed nodes are removed in `forget`).
+                unsafe { requeue_failed_paint(entry.node, PendingPaint::Shared(list, bytes)) };
+            }
+            PaintBatchPayload::Owned { records, .. } => {
+                // SAFETY: as above.
+                unsafe { requeue_failed_paint(entry.node, PendingPaint::Owned(records)) };
+            }
+        }
+    }
+}
+
+pub(crate) fn set_paint_batch(paint_batch: Option<OwnerPaintBatchFn>) {
+    ENGINE.with(|e| {
+        if let Some(p) = e.borrow_mut().painter.as_mut()
+            && p.by_node.is_none()
+        {
+            p.paint_batch = paint_batch;
+        }
+    });
+}
+
+pub(crate) fn set_node_paint_batch(paint_batch: Option<NodePaintBatchFn>) {
+    ENGINE.with(|e| {
+        if let Some(p) = e.borrow_mut().painter.as_mut()
+            && let Some(np) = p.by_node.as_mut()
+        {
+            np.paint_batch = paint_batch;
+        }
+    });
 }
 
 pub(crate) fn painter() -> Option<Painter> {
@@ -555,8 +693,9 @@ fn install(sheet: Sheet) {
     document_root();
     ENGINE.with(|e| {
         let mut e = e.borrow_mut();
-        e.reads = Reads::of(sheet.stylesheet());
-        e.style_conditions = style_conditions(sheet.stylesheet());
+        let style_conds = style_conditions(sheet.stylesheet());
+        e.reads = Reads::of(sheet.stylesheet(), &style_conds);
+        e.style_conditions = style_conds;
         e.top_vars = None;
         e.motion.sheet = crate::motion::sheet_declares(sheet.stylesheet());
         e.sheet = Some(sheet);
@@ -894,13 +1033,27 @@ pub(crate) unsafe fn forget(n: *mut Node) {
         if e.main_root == Some(n as usize) {
             e.main_root = None;
         }
-        e.roots.retain(|(r, _, _)| *r != n as usize);
-        e.containers.retain(|c| *c != n);
-        e.paint_queue.retain(|q| *q != n);
+        if !e.roots.is_empty() {
+            e.roots.retain(|(r, _, _)| *r != n as usize);
+        }
+        if !e.containers.is_empty() {
+            e.containers.retain(|c| *c != n);
+        }
+        if !e.paint_queue.is_empty() {
+            e.paint_queue.retain(|q| *q != n);
+        }
+        if !e.paint_batch.entries.is_empty() {
+            e.paint_batch.entries.retain(|entry| entry.node != n);
+        }
+        if e.flushing_batch > 0 {
+            e.flush_forgotten.push(n);
+        }
         if paint_pending {
             e.paint_pending.remove(&(n as usize));
         }
-        e.text_queue.retain(|q| *q != n);
+        if !e.text_queue.is_empty() {
+            e.text_queue.retain(|q| *q != n);
+        }
         if track_queued {
             e.track_queue.retain(|q| *q != n);
         }
@@ -1211,6 +1364,13 @@ fn node_attribute<'a>(css: &'a node::CssNode, name: &str) -> Option<&'a str> {
 pub(crate) unsafe fn mark(n: *mut Node, subtree: bool) {
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
+    if node.css.restyle() && (!subtree || node.css.subtree()) {
+        let p = node.parent;
+        // SAFETY: as above.
+        if p.is_null() || unsafe { node::at(p) }.css.below() {
+            return;
+        }
+    }
     node.css.set_restyle(true);
     if subtree {
         node.css.set_subtree(true);
@@ -1487,11 +1647,11 @@ pub(crate) unsafe fn classes_changed(n: *mut Node) {
     // SAFETY: the caller's contract.
     unsafe {
         mark(n, true);
-        let Some(reads) = reads() else { return };
         let parent = node::at(n).parent;
         if parent.is_null() {
             return;
         }
+        let Some(reads) = reads() else { return };
         if reads.siblings {
             // `+`, `~` and `:nth-child(… of S)` read the siblings before a node: a change of
             // `n` reaches the ones after it. Only what reads the siblings after a node
@@ -1646,51 +1806,52 @@ fn style_conditions(sheet: &css_schema::StyleSheet) -> Vec<bool> {
 }
 
 impl Reads {
-    fn of(sheet: &css_schema::StyleSheet) -> Reads {
+    fn of(sheet: &css_schema::StyleSheet, style_conds: &[bool]) -> Reads {
         let mut r = Reads::default();
         for rule in &sheet.rules {
             r.selector(&rule.selector, true);
+            let need_decls = !(r.color_scheme && r.direction && r.logical && r.rolls_back);
+            if need_decls {
+                for d in &rule.decls {
+                    let Some(d) = d.known() else { continue };
+                    let prop = d.prop();
+                    if prop == css_schema::StyleProp::ColorScheme {
+                        r.color_scheme = true;
+                    } else if prop == css_schema::StyleProp::Direction {
+                        r.direction = true;
+                    }
+                    if !r.logical && d.has_logical() {
+                        r.logical = true;
+                    }
+                    if !r.rolls_back
+                        && matches!(
+                            d,
+                            Decl::Wide(
+                                _,
+                                css_schema::CssWide::Revert | css_schema::CssWide::RevertLayer
+                            )
+                        )
+                    {
+                        r.rolls_back = true;
+                    }
+                }
+            }
+            if !r.rolls_back {
+                r.rolls_back = rule.custom.iter().any(|c| match c.value.as_slice() {
+                    [css_schema::Component::Ident(k)] => matches!(
+                        css_schema::CssWide::from_name(&k.to_ascii_lowercase()),
+                        Some(css_schema::CssWide::Revert | css_schema::CssWide::RevertLayer)
+                    ),
+                    _ => false,
+                });
+            }
         }
         r.viewport_in_containers = sheet
             .containers
             .iter()
             .flat_map(|c| &c.queries)
             .any(|q| css_match::query_reads_viewport(&q.condition));
-        r.style_queries = style_conditions(sheet).contains(&true);
-        r.color_scheme = sheet.rules.iter().any(|rule| {
-            rule.decls.iter().any(|d| {
-                d.known()
-                    .is_some_and(|d| d.prop() == css_schema::StyleProp::ColorScheme)
-            })
-        });
-        r.direction = sheet.rules.iter().any(|rule| {
-            rule.decls.iter().any(|d| {
-                d.known()
-                    .is_some_and(|d| d.prop() == css_schema::StyleProp::Direction)
-            })
-        });
-        r.logical = sheet.rules.iter().any(|rule| {
-            rule.decls
-                .iter()
-                .any(|d| d.known().is_some_and(Decl::has_logical))
-        });
-        r.rolls_back = sheet.rules.iter().any(|rule| {
-            let rolls = |k: Option<css_schema::CssWide>| {
-                matches!(
-                    k,
-                    Some(css_schema::CssWide::Revert | css_schema::CssWide::RevertLayer)
-                )
-            };
-            rule.decls.iter().any(|d| match d.known() {
-                Some(Decl::Wide(_, k)) => rolls(Some(*k)),
-                _ => false,
-            }) || rule.custom.iter().any(|c| match c.value.as_slice() {
-                [css_schema::Component::Ident(k)] => {
-                    rolls(css_schema::CssWide::from_name(&k.to_ascii_lowercase()))
-                }
-                _ => false,
-            })
-        });
+        r.style_queries = style_conds.contains(&true);
         r
     }
 
@@ -1891,7 +2052,7 @@ pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut 
             && !(p.children.len() == 2 && node::at(p.children[0]).css.anonymous());
         (owner, appended)
     };
-    ENGINE.with(|e| {
+    let reads = ENGINE.with(|e| {
         let mut e = e.borrow_mut();
         if appended {
             e.siblings.appended(parent);
@@ -1912,8 +2073,9 @@ pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut 
             // SAFETY: the caller's contract.
             unsafe { crate::stacking::children_changed(&mut e, parent, child) };
         }
+        e.sheet.as_ref().map(|_| e.reads)
     });
-    let Some(reads) = reads() else { return };
+    let Some(reads) = reads else { return };
     // SAFETY: the caller's contract.
     unsafe {
         if reads.children {
@@ -1932,8 +2094,16 @@ pub(crate) unsafe fn children_changed(parent: *mut Node, at: usize, child: *mut 
             let at = at.min(len);
             let child_at = |i: usize| node::at(parent).children[i];
             let from = if reads.later_far { 0 } else { at };
-            for i in from..len {
-                mark(child_at(i), subtree);
+            let parent_node = node::at(parent);
+            let parent_covers = from == 0
+                && subtree
+                && parent_node.css.restyle()
+                && parent_node.css.subtree()
+                && (parent_node.parent.is_null() || node::at(parent_node.parent).css.below());
+            if !parent_covers {
+                for i in from..len {
+                    mark(child_at(i), subtree);
+                }
             }
             if from > 0 {
                 // The engine has no text nodes between elements: the previous element is the
@@ -1990,6 +2160,8 @@ struct Inherited {
     id: u64,
     /// The ancestor filter of the nodes below (`MatchTree::ancestor_bloom`).
     bloom: [u64; 4],
+    /// Pass-local interned id for `bloom` (`0` for `[0; 4]`).
+    bloom_id: u32,
     vars: Vars,
     /// Its computed font size, in pt: the children's `em` before their own `font-size`.
     em: f32,
@@ -2014,6 +2186,10 @@ pub(crate) unsafe fn restyle(root: *mut Node) {
         }
         let e = &mut *e;
         e.share.clear();
+        e.bloom_intern.clear();
+        e.bloom_next_id = 1;
+        e.complex_excluded.clear();
+        e.pre_share.clear();
         e.vars_compared = None;
         e.motion.begin_pass();
         // Above the root: the registered custom properties at their initial values (CSS
@@ -2034,9 +2210,10 @@ pub(crate) unsafe fn restyle(root: *mut Node) {
         let top = Inherited {
             id: 0,
             bloom: [0; 4],
+            bloom_id: 0,
             vars,
             em: e.rf(),
-            paint: Rc::new(css_paint::Inherited::root(e.rf())),
+            paint: e.root_paint(),
             vars_changed: false,
         };
         // The document root first, then the tree below it: what it computes, every tree
@@ -2050,9 +2227,12 @@ pub(crate) unsafe fn restyle(root: *mut Node) {
                 unsafe { walk(e, d, &top, Force::None) };
                 let node = unsafe { node::at(d) };
                 e.rem = node.css.em;
+                let doc_bloom = own_bloom_in(&e.kind_blooms, &node.css);
+                let doc_bloom_id = e.intern_bloom(doc_bloom);
                 let here = Inherited {
                     id: node.css.style_id,
-                    bloom: own_bloom_in(&e.kind_blooms, &node.css),
+                    bloom: doc_bloom,
+                    bloom_id: doc_bloom_id,
                     vars: node.css.vars.clone(),
                     em: node.css.em,
                     paint: node
@@ -2179,13 +2359,21 @@ unsafe fn walk(e: &mut Engine, n: *mut Node, parent: &Inherited, force: Force) {
     if !go_down {
         return;
     }
+    let (bloom, bloom_id) = if e.reads.complex {
+        let b = or_bloom(parent.bloom, own_bloom_in(&e.kind_blooms, &node.css));
+        let bid = if b == parent.bloom {
+            parent.bloom_id
+        } else {
+            e.intern_bloom(b)
+        };
+        (b, bid)
+    } else {
+        ([0; 4], 0)
+    };
     let here = Inherited {
         id: node.css.style_id,
-        bloom: if e.reads.complex {
-            or_bloom(parent.bloom, own_bloom_in(&e.kind_blooms, &node.css))
-        } else {
-            [0; 4]
-        },
+        bloom,
+        bloom_id,
         vars: node.css.vars.clone(),
         em: node.css.em,
         paint: node
@@ -2350,7 +2538,6 @@ struct CascadeScratch {
     decls: Vec<Decl>,
     groups: Vec<css_vars::Group>,
     wide: Vec<(css_schema::StyleProp, css_schema::CssWide)>,
-    plain: Vec<Decl>,
 }
 
 impl CascadeScratch {
@@ -2363,7 +2550,6 @@ impl CascadeScratch {
         self.decls.clear();
         self.groups.clear();
         self.wide.clear();
-        self.plain.clear();
     }
 }
 
@@ -2371,6 +2557,18 @@ impl CascadeScratch {
 fn reuse_refs<'b, T>(mut v: Vec<&T>) -> Vec<&'b T> {
     v.clear();
     v.into_iter().map(|_| unreachable!()).collect()
+}
+
+/// Key for pre-match style sharing: valid only when the node has a parent element (not `:root`),
+/// no own attributes/flags/inline-vars/motion/runs, no container conditions on its simple rules,
+/// and all complex rule candidates of its `kind_id` are excluded by `parent.bloom`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PreShareKey {
+    parent_id: u64,
+    parent_bloom_id: u32,
+    kind_id: u32,
+    states: u16,
+    measured: bool,
 }
 
 /// Computes one node's style; whether what its children inherit changed.
@@ -2385,10 +2583,98 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     crate::trace::kind_of!(k = unsafe { node::at(n) });
     crate::trace::lap!(start t = crate::trace::Phase::Match, k);
     // SAFETY: the caller's contract.
-    if unsafe { node::at(n) }.css.anonymous() {
+    let node = unsafe { node::at(n) };
+    if node.css.anonymous() {
         // SAFETY: as above.
         return unsafe { style_anonymous(n, parent) };
     }
+    if e.sheet.is_none() {
+        return false;
+    }
+
+    // Compute `pre_key` ONCE before matching; only nodes with a parent element (never `:root`),
+    // no attributes/flags/dir_hint/inline_vars/motion/run, no complex candidates passing
+    // `parent.bloom`, and no container conditions on their simple rules may use `e.pre_share`.
+    let has_parent_element = {
+        let mut p = node.parent;
+        // SAFETY: the caller's contract.
+        if !p.is_null() && unsafe { node::at(p) }.css.anonymous() {
+            // SAFETY: as above.
+            p = unsafe { node::at(p) }.parent;
+        }
+        !p.is_null() || e.doc_root.is_some_and(|d| d != n as usize)
+    };
+    let pre_key: Option<PreShareKey> = if has_parent_element
+        && node.css.attrs().is_empty()
+        && node.css.flags == 0
+        && node.css.dir_hint().is_none()
+        && !node.css.has_inline_vars()
+        && !node.css.has_motion()
+        && !node.css.run()
+    {
+        let kind_id = node.css.kind_id;
+        let component = node.css.element.unwrap_or(NO_ELEMENT);
+        let sheet = e.sheet.as_ref().expect("checked above");
+        let excluded = if sheet.complex().is_empty() {
+            true
+        } else if let Some(&cached) = e.complex_excluded.get(&(parent.bloom_id, kind_id)) {
+            cached
+        } else {
+            let classes = e.classes.get(&node.css.class_list);
+            let candidates =
+                sheet.kind_complex_candidates(&mut e.cache, kind_id, component, classes);
+            let ex = candidates
+                .iter()
+                .all(|&(_, need)| (0..4).any(|k| need[k] & !parent.bloom[k] != 0));
+            e.complex_excluded.insert((parent.bloom_id, kind_id), ex);
+            ex
+        };
+        if excluded {
+            let classes = e.classes.get(&node.css.class_list);
+            let summary = sheet.kind_simple_summary(&mut e.cache, kind_id, component, classes);
+            if !summary.has_container {
+                let css_box = node.follows_css();
+                let unreached = summary.is_empty
+                    && !css_box
+                    && parent.paint.direction() == css_schema::Direction::Ltr;
+                if unreached || (!node.layout_prop() && node.css.inline_paint().is_empty()) {
+                    let eff_states = node_state_bits(&node.css) & summary.states;
+                    Some(PreShareKey {
+                        parent_id: parent.id,
+                        parent_bloom_id: parent.bloom_id,
+                        kind_id,
+                        states: eff_states,
+                        measured: node.has_measure(),
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some(pk) = pre_key
+        && let Some((id, rules_len, shared)) = e.pre_share.get(&pk)
+    {
+        let (id, _rules_len, shared) = (*id, *rules_len, Rc::clone(shared));
+        crate::trace::count!(crate::trace::Counter::RulesMatched, _rules_len as usize);
+        crate::trace::lap!(t => crate::trace::Phase::Share);
+        crate::trace::count!(crate::trace::Counter::Shared);
+        node.css.set_reads_style_queries(false);
+        node.css.set_inherits_layout(false);
+        // SAFETY: as above.
+        let inherited = unsafe { take_style(e, n, &shared, Vec::new(), id) };
+        // SAFETY: as above.
+        unsafe { take_container(e, n, &shared, false) };
+        return inherited;
+    }
+
     let Some(sheet) = e.sheet.as_ref() else {
         return false;
     };
@@ -2434,10 +2720,11 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             &mut e.cascade_scratch.applying,
         )
     };
-    let applying_empty = e.cascade_scratch.applying.is_empty();
+    let rules_len = e.cascade_scratch.applying.len() as u32;
+    let applying_empty = rules_len == 0;
     crate::trace::count!(
         crate::trace::Counter::RulesMatched,
-        e.cascade_scratch.applying.len()
+        rules_len as usize
     );
     crate::trace::lap!(t => crate::trace::Phase::Share);
     // SAFETY: the caller's contract.
@@ -2480,11 +2767,10 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         Vec::new()
     };
     let has_inline_vars = node.css.has_inline_vars();
+    let has_extra_decls = !overrides.is_empty() || !metrics.is_empty() || !run_inline.is_empty();
     let own = !node.css.inline_paint().is_empty()
         || node.layout_prop()
-        || !overrides.is_empty()
-        || !metrics.is_empty()
-        || !run_inline.is_empty()
+        || has_extra_decls
         || has_inline_vars;
     let key = (!has_inline_vars && (unreached || !own)).then(|| ShareKey {
         parent: parent.id,
@@ -2501,6 +2787,12 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         && let Some((id, shared)) = e.share.get(k)
     {
         let (id, shared) = (*id, Rc::clone(shared));
+        if let Some(pk) = pre_key
+            && !reads_conditions
+            && !reads_style
+        {
+            e.pre_share.insert(pk, (id, rules_len, Rc::clone(&shared)));
+        }
         if let Some(ShareKey {
             rules: ShareRules::Part(v),
             ..
@@ -2767,11 +3059,9 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // doesn't inherit (the parent's computed value, below) and `initial` on one that does (its
     // initial value; of the layout, `font-size`).
     scratch.wide.clear();
-    scratch.plain.clear();
     for d in resolved.decls.iter() {
-        match d {
-            Decl::Wide(p, k) => scratch.wide.push((*p, *k)),
-            _ => scratch.plain.push(d.clone()),
+        if let Decl::Wide(p, k) = d {
+            scratch.wide.push((*p, *k));
         }
     }
     // `cq*` units: the boxes of the node's nearest containers (CSS Contain 3 §6); with no
@@ -2791,7 +3081,7 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let em = if initial_font {
         rf
     } else {
-        css_values::font_size(&scratch.plain, &parent_lens, &|_| None).unwrap_or(parent.em)
+        css_values::font_size(&resolved.decls, &parent_lens, &|_| None).unwrap_or(parent.em)
     };
     let mut lens = Lens::new(rf, &e.units).with_em(em);
     lens.viewport.container = cq;
@@ -2841,11 +3131,9 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 decls.extend(pass1_font);
             }
             scratch.wide.clear();
-            scratch.plain.clear();
             for d in resolved.decls.iter() {
-                match d {
-                    Decl::Wide(p, k) => scratch.wide.push((*p, *k)),
-                    _ => scratch.plain.push(d.clone()),
+                if let Decl::Wide(p, k) = d {
+                    scratch.wide.push((*p, *k));
                 }
             }
         }
@@ -2868,7 +3156,18 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     let node = unsafe { node::at(n) };
     let (computed, facts) = if applying.is_empty() && !css_box && !rtl {
         // Nothing of CSS or RTL reaches the node: its `layout` prop style stays as it is.
-        (None, css_values::facts(&scratch.plain))
+        let facts = css_values::facts(&resolved.decls);
+        #[cfg(debug_assertions)]
+        {
+            let non_wide: Vec<Decl> = resolved
+                .decls
+                .iter()
+                .filter(|d| !matches!(d, Decl::Wide(..)))
+                .cloned()
+                .collect();
+            debug_assert_eq!(facts, css_values::facts(&non_wide));
+        }
+        (None, facts)
     } else {
         let mut base = if css_box {
             css_values::css_initial()
@@ -2879,7 +3178,17 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             base.direction = taffy::Direction::Rtl;
         }
         let (mut style, facts) =
-            css_values::layout_facts(base, &scratch.plain, &lens, &mut e.calcs).into_parts();
+            css_values::layout_facts(base, &resolved.decls, &lens, &mut e.calcs).into_parts();
+        #[cfg(debug_assertions)]
+        if !scratch.wide.is_empty() {
+            let non_wide: Vec<Decl> = resolved
+                .decls
+                .iter()
+                .filter(|d| !matches!(d, Decl::Wide(..)))
+                .cloned()
+                .collect();
+            debug_assert_eq!(facts, css_values::facts(&non_wide));
+        }
         // The parent element: a scroll view's anonymous content is not one.
         let parent_element = node.layout_parent();
         let has_inherit = !parent_element.is_null()
@@ -2951,16 +3260,40 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     // Paint: the visual properties CSS declares or the node inherits.
     let kind = paint_kind(node);
     let paint_env = css_paint::PaintEnv { lens };
-    let (mut list, paint_inherited) =
-        css_paint::compute(kind, &resolved.decls, &parent.paint, &paint_env);
-    // A text field's `::placeholder`: its own records, after the field's.
-    let part = (kind == css_paint::NodeKind::TextField)
-        .then(|| placeholder(sheet, applying, &vars, dark, &paint_inherited, &paint_env))
-        .flatten();
-    if let Some(v) = &part {
-        list.push((css_schema::StyleProp::Placeholder, v.clone()));
-        list.sort_by_key(|(p, _)| p.code());
-    }
+    let box_transparent = kind == css_paint::NodeKind::Box
+        && parent.paint.is_box_transparent(em)
+        && !resolved.decls.iter().any(css_paint::decl_affects_paint);
+    let (list_rc, paint_inherited, part): (
+        Rc<PaintList>,
+        Rc<css_paint::Inherited>,
+        Option<css_paint::StyleValue>,
+    ) = if box_transparent {
+        #[cfg(debug_assertions)]
+        {
+            let (full_list, full_inh) =
+                css_paint::compute(kind, &resolved.decls, &parent.paint, &paint_env);
+            debug_assert!(full_list.is_empty());
+            debug_assert_eq!(full_inh, *parent.paint);
+        }
+        (Rc::clone(&e.empty_paint), Rc::clone(&parent.paint), None)
+    } else {
+        let (mut list, paint_inh) =
+            css_paint::compute(kind, &resolved.decls, &parent.paint, &paint_env);
+        // A text field's `::placeholder`: its own records, after the field's.
+        let part = (kind == css_paint::NodeKind::TextField)
+            .then(|| placeholder(sheet, applying, &vars, dark, &paint_inh, &paint_env))
+            .flatten();
+        if let Some(v) = &part {
+            list.push((css_schema::StyleProp::Placeholder, v.clone()));
+            list.sort_by_key(|(p, _)| p.code());
+        }
+        let list_rc = if list.is_empty() {
+            Rc::clone(&e.empty_paint)
+        } else {
+            Rc::new(list)
+        };
+        (list_rc, Rc::new(paint_inh), part)
+    };
     // A run has no box: nothing of its paint waits for one.
     let needs = if kind == css_paint::NodeKind::Run {
         // What its rules declare that a run doesn't take, for a debug build's report.
@@ -2974,18 +3307,33 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             .collect();
         e.runs.set_dropped(n, dropped);
         css_paint::BoxNeeds::Nothing
+    } else if box_transparent
+        || (whole_id.is_some_and(|id| !e.cache.may_need_box(id))
+            && !has_extra_decls
+            && !inherits_from_parent
+            && ua.is_empty())
+    {
+        debug_assert_eq!(
+            css_paint::BoxNeeds::Nothing,
+            css_paint::box_needs(&resolved.decls)
+        );
+        css_paint::BoxNeeds::Nothing
     } else {
         css_paint::box_needs(&resolved.decls)
     };
     let paint_input = (needs != css_paint::BoxNeeds::Nothing).then(|| {
+        let radii = (needs == css_paint::BoxNeeds::Radii)
+            .then(|| css_paint::radii_spec(&resolved.decls, &parent.paint, &paint_env));
         Rc::new(PaintInput {
             kind,
             decls: resolved.decls.to_vec(),
             parent: (*parent.paint).clone(),
             lens,
             // Only the radii follow the box: after layout they go into this list.
-            before: (needs == css_paint::BoxNeeds::Radii).then(|| list.clone()),
+            before: (needs == css_paint::BoxNeeds::Radii).then(|| (*list_rc).clone()),
             part: part.clone(),
+            radii,
+            cache: RefCell::new(PaintBoxCache::default()),
         })
     });
     crate::trace::lap!(t => crate::trace::Phase::Values);
@@ -3084,14 +3432,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                     std::borrow::Cow::Borrowed(d_slice)
                 };
                 let plain = css_vars::resolve_with_dir(&d, &vars, dark, rtl);
-                let sized: Vec<Decl> = plain
-                    .decls
-                    .iter()
-                    .filter(|d| !matches!(d, Decl::Wide(..)))
-                    .cloned()
-                    .collect();
-                let em =
-                    css_values::font_size(&sized, &parent_lens, &|_| None).unwrap_or(parent.em);
+                let em = css_values::font_size(&plain.decls, &parent_lens, &|_| None)
+                    .unwrap_or(parent.em);
                 let mut lens = Lens::new(rf, &e.units).with_em(em);
                 lens.viewport.container = cq;
                 let env = css_paint::PaintEnv { lens };
@@ -3174,19 +3516,16 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             if rtl {
                 base.direction = taffy::Direction::Rtl;
             }
-            let plain: Vec<Decl> = decls
-                .iter()
-                .filter(|d| !matches!(d, Decl::Wide(..)))
-                .cloned()
-                .collect();
-            let style = css_values::layout_style(base, &plain, &lens, &mut e.calcs);
+            let style = css_values::layout_style(base, &decls, &lens, &mut e.calcs);
             let values = layout_props
                 .iter()
                 .map(|p| (*p, crate::motion_layout::get(&style, *p, &e.calcs, paint_inherited.interpolates_keywords())))
                 .filter(|(_, v)| *v != css_paint::StyleValue::Null)
                 .collect();
             let made = e.calcs.take_pending();
-            e.calcs.release(made);
+            if !made.is_empty() {
+                e.calcs.release(made);
+            }
             values
         };
         Some(Rc::new(Starting {
@@ -3199,6 +3538,8 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
                 lens,
                 before: None,
                 part: None,
+                radii: None,
+                cache: RefCell::new(PaintBoxCache::default()),
             },
         }))
     } else {
@@ -3207,13 +3548,14 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     crate::trace::lap!(t => crate::trace::Phase::Values);
     let reads_units = css_values::take_container_read();
     let (container, container_names) =
-        container_of(&scratch.plain, &scratch.wide, unsafe { node::at(n) });
+        container_of(&resolved.decls, &scratch.wide, unsafe { node::at(n) });
     let cascaded = Rc::new(Cascaded {
         computed: computed.map(Rc::new),
         vars,
         em,
-        list: Rc::new(list),
-        paint_inherited: Rc::new(paint_inherited),
+        list: list_rc,
+        encoded: std::cell::OnceCell::new(),
+        paint_inherited,
         paint_input,
         order,
         z_index,
@@ -3233,12 +3575,21 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
     e.next_style_id += 1;
     // A `calc()` handle belongs to one node; `inherit` reads the parent's own style; `cq*` units
     // read the node's own containers, which nodes of one parent context needn't share.
+    let can_share = calcs.is_empty() && !inherits_from_parent && !reads_units;
     if let Some(k) = key {
-        if calcs.is_empty() && !inherits_from_parent && !reads_units {
+        if can_share {
             e.share.insert(k, (id, Rc::clone(&cascaded)));
         } else if let ShareRules::Part(v) = k.rules {
             scratch.applying = v;
         }
+    }
+    if can_share
+        && !reads_conditions
+        && !reads_style
+        && let Some(pk) = pre_key
+    {
+        e.pre_share
+            .insert(pk, (id, rules_len, Rc::clone(&cascaded)));
     }
     scratch.clear();
     e.cascade_scratch = scratch;
@@ -3259,6 +3610,8 @@ struct Cascaded {
     em: f32,
     /// Its visual properties, inline paint not yet left out.
     list: Rc<PaintList>,
+    /// Wire-encoded `list`, computed lazily once across all nodes sharing this `Cascaded`.
+    encoded: std::cell::OnceCell<Rc<[u8]>>,
     paint_inherited: Rc<css_paint::Inherited>,
     /// What computing its paint in its box needs, when its paint depends on the box.
     paint_input: Option<Rc<PaintInput>>,
@@ -3288,6 +3641,15 @@ struct Cascaded {
     container_names: Vec<String>,
     /// Its values read `cq*` units.
     reads_units: bool,
+}
+
+impl Cascaded {
+    fn encoded_bytes(&self) -> Rc<[u8]> {
+        Rc::clone(
+            self.encoded
+                .get_or_init(|| Rc::from(css_paint::encode(&self.list))),
+        )
+    }
 }
 
 /// A node's visual styles with its `@starting-style` rules applied.
@@ -3347,7 +3709,9 @@ unsafe fn take_style(
     // the values it starts from out of them (`motion_layout::changed`).
     let old_calcs = node.css.replace_calcs(calcs);
     // A `calc-size()` is measured for the node it lays out (`layout::measure_sizes`).
-    e.calcs.claim(node.css.calcs(), n as usize);
+    if !node.css.calcs().is_empty() {
+        e.calcs.claim(node.css.calcs(), n as usize);
+    }
     // The list as it is, unless the node's inline paint takes some of it.
     let own;
     let none = PaintList::new();
@@ -3430,7 +3794,7 @@ unsafe fn take_style(
                 // SAFETY: as above.
                 unsafe { node::mark_dirty(n) };
             }
-            queue_shared_fresh(e, n, rc);
+            queue_shared_fresh(e, n, cascaded);
         }
     } else {
         let changes = match &cascaded.paint_input {
@@ -3461,13 +3825,20 @@ unsafe fn take_style(
                 node.css.set_paint_box_due(true);
                 // SAFETY: as above.
                 unsafe { node::touch(n) };
-                let text = |l: &[(css_schema::StyleProp, css_paint::StyleValue)]| -> PaintList {
-                    l.iter()
-                        .filter(|(p, _)| css_paint::affects_text_size(*p))
-                        .cloned()
-                        .collect()
-                };
-                css_paint::diff(&text(node.css.paint_slice()), &text(list))
+                let old_slice = node.css.paint_slice();
+                if old_slice.iter().any(|(p, _)| css_paint::affects_text_size(*p))
+                    || list.iter().any(|(p, _)| css_paint::affects_text_size(*p))
+                {
+                    let text = |l: &[(css_schema::StyleProp, css_paint::StyleValue)]| -> PaintList {
+                        l.iter()
+                            .filter(|(p, _)| css_paint::affects_text_size(*p))
+                            .cloned()
+                            .collect()
+                    };
+                    css_paint::diff(&text(old_slice), &text(list))
+                } else {
+                    PaintList::new()
+                }
             }
         };
         if moves && entering && whole && cascaded.starting.is_some() && !hidden {
@@ -3591,7 +3962,9 @@ unsafe fn take_style(
         }
         target
     };
-    e.calcs.release(old_calcs);
+    if !old_calcs.is_empty() {
+        e.calcs.release(old_calcs);
+    }
     // Its text metrics that transition or animate: stepped through its cascade.
     if moves {
         crate::motion_metrics::changed(
@@ -3656,12 +4029,20 @@ unsafe fn take_style(
     };
     if !same {
         node.css.computed = target;
+        let has_non_css_below = node.non_css_below > 0;
+        let refresh_self = !node.follows_css() || node.effective().is_some();
         // SAFETY: as above.
         unsafe {
             node::mark_dirty(n);
-            node::refresh(n);
-            for c in node::at(n).layout_children().to_vec() {
-                node::refresh(c);
+            if refresh_self {
+                node::refresh(n);
+            }
+            if has_non_css_below {
+                let mut i = 0;
+                while let Some(&c) = node::at(n).layout_children().get(i) {
+                    node::refresh(c);
+                    i += 1;
+                }
             }
         }
     }
@@ -3885,8 +4266,45 @@ fn own_track(
 // ---------------------------------------------------------------------------------------------
 // Paint delivery.
 
+/// Full box geometry key for caching [`css_paint::BoxNeeds::All`] results.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct BoxGeomKey {
+    size: (u32, u32),
+    border: [u32; 4],
+    padding: [u32; 4],
+    margin: [u32; 4],
+    scale: u32,
+    clips: bool,
+}
+
+impl BoxGeomKey {
+    #[inline]
+    fn of(g: &css_paint::Geom) -> Self {
+        Self {
+            size: (g.size.0.to_bits(), g.size.1.to_bits()),
+            border: g.border.map(f32::to_bits),
+            padding: g.padding.map(f32::to_bits),
+            margin: g.margin.map(f32::to_bits),
+            scale: g.scale.to_bits(),
+            clips: g.clips,
+        }
+    }
+}
+
+/// Per-`PaintInput` cache of resolved box paint lists and lazily encoded wire bytes, shared across
+/// every node that shares this `Cascaded` / `PaintInput`.
+#[derive(Default, Debug)]
+struct PaintBoxCache {
+    /// For `BoxNeeds::Radii` + `RadiiSpec::Fixed` when `is_unclamped(size)` holds.
+    unclamped: Option<(Rc<PaintList>, Option<Rc<[u8]>>)>,
+    /// 1-slot cache for `BoxNeeds::Radii` when clamped or `RadiiSpec::Dynamic` (e.g. `50%`).
+    last_radii: Option<((u32, u32), Rc<PaintList>, Option<Rc<[u8]>>)>,
+    /// 1-slot cache for `BoxNeeds::All`, keyed by full [`BoxGeomKey`].
+    last_box: Option<(BoxGeomKey, Rc<PaintList>, Option<Rc<[u8]>>)>,
+}
+
 /// What computing a node's paint in its laid-out box needs (`css_paint::compute_in_box`).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct PaintInput {
     kind: css_paint::NodeKind,
     decls: Vec<Decl>,
@@ -3897,6 +4315,25 @@ pub(crate) struct PaintInput {
     before: Option<PaintList>,
     /// A text field's `::placeholder` records (style 194), which don't depend on the box.
     part: Option<css_paint::StyleValue>,
+    /// Pre-parsed corner radii when `before.is_some()`.
+    radii: Option<css_paint::RadiiSpec>,
+    /// Cached `(PaintList, wire bytes)` across nodes sharing this `PaintInput`.
+    cache: RefCell<PaintBoxCache>,
+}
+
+impl Clone for PaintInput {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind,
+            decls: self.decls.clone(),
+            parent: self.parent.clone(),
+            lens: self.lens,
+            before: self.before.clone(),
+            part: self.part.clone(),
+            radii: self.radii.clone(),
+            cache: RefCell::new(PaintBoxCache::default()),
+        }
+    }
 }
 
 impl PaintInput {
@@ -3909,6 +4346,107 @@ impl PaintInput {
     /// the units' environment, the node's kind and what it inherits.
     fn context_eq(&self, other: &PaintInput) -> bool {
         self.kind == other.kind && self.lens == other.lens && self.parent == other.parent
+    }
+
+    /// Resolves this input at `geom`, caching `Rc<PaintList>` (and lazily encoding `Rc<[u8]>` only
+    /// when `need_bytes` is true) across nodes sharing this `PaintInput`. Never holds `self.cache`
+    /// borrowed across `ENGINE.with` or host calls.
+    fn resolve_cached(
+        &self,
+        geom: css_paint::Geom,
+        need_bytes: bool,
+    ) -> (Rc<PaintList>, Option<Rc<[u8]>>) {
+        let ensure_bytes = |slot: &mut Option<Rc<[u8]>>, list: &PaintList| -> Option<Rc<[u8]>> {
+            if !need_bytes {
+                return None;
+            }
+            if let Some(b) = slot {
+                return Some(Rc::clone(b));
+            }
+            let b: Rc<[u8]> = Rc::from(css_paint::encode(list));
+            *slot = Some(Rc::clone(&b));
+            Some(b)
+        };
+        if let Some(before) = &self.before {
+            if let Some(css_paint::RadiiSpec::Fixed { raw, .. }) = &self.radii {
+                if self.radii.as_ref().is_some_and(|r| r.is_unclamped(geom.size)) {
+                    {
+                        let mut cache = self.cache.borrow_mut();
+                        if let Some((list, bytes)) = &mut cache.unclamped {
+                            let b = ensure_bytes(bytes, list);
+                            return (Rc::clone(list), b);
+                        }
+                    }
+                    let radii = css_paint::RadiiSpec::resolve_fixed(raw, geom.size);
+                    let list = Rc::new(css_paint::merge_radii(before, radii));
+                    let bytes: Option<Rc<[u8]>> =
+                        need_bytes.then(|| Rc::from(css_paint::encode(&list)));
+                    self.cache.borrow_mut().unclamped = Some((Rc::clone(&list), bytes.clone()));
+                    return (list, bytes);
+                }
+                let sk = (geom.size.0.to_bits(), geom.size.1.to_bits());
+                {
+                    let mut cache = self.cache.borrow_mut();
+                    if let Some((k, list, bytes)) = &mut cache.last_radii
+                        && *k == sk
+                    {
+                        let b = ensure_bytes(bytes, list);
+                        return (Rc::clone(list), b);
+                    }
+                }
+                let radii = css_paint::RadiiSpec::resolve_fixed(raw, geom.size);
+                let list = Rc::new(css_paint::merge_radii(before, radii));
+                let bytes: Option<Rc<[u8]>> =
+                    need_bytes.then(|| Rc::from(css_paint::encode(&list)));
+                self.cache.borrow_mut().last_radii = Some((sk, Rc::clone(&list), bytes.clone()));
+                return (list, bytes);
+            }
+            let sk = (geom.size.0.to_bits(), geom.size.1.to_bits());
+            {
+                let mut cache = self.cache.borrow_mut();
+                if let Some((k, list, bytes)) = &mut cache.last_radii
+                    && *k == sk
+                {
+                    let b = ensure_bytes(bytes, list);
+                    return (Rc::clone(list), b);
+                }
+            }
+            let env = css_paint::PaintEnv { lens: self.lens };
+            let radii = css_paint::radii_for_size(&self.decls, &self.parent, &env, geom.size);
+            let list = Rc::new(css_paint::merge_radii(before, radii));
+            let bytes: Option<Rc<[u8]>> = need_bytes.then(|| Rc::from(css_paint::encode(&list)));
+            self.cache.borrow_mut().last_radii = Some((sk, Rc::clone(&list), bytes.clone()));
+            return (list, bytes);
+        }
+
+        let gk = BoxGeomKey::of(&geom);
+        {
+            let mut cache = self.cache.borrow_mut();
+            if let Some((k, list, bytes)) = &mut cache.last_box
+                && *k == gk
+            {
+                let b = ensure_bytes(bytes, list);
+                return (Rc::clone(list), b);
+            }
+        }
+        let mut list = ENGINE.with(|e| {
+            let e = e.borrow();
+            let images = e
+                .sheet
+                .as_ref()
+                .map_or(&[][..], |s| &s.stylesheet().images[..]);
+            let env = css_paint::PaintEnv { lens: self.lens };
+            let paint = css_paint::Paint { geom, images };
+            css_paint::compute_in_box(self.kind, &self.decls, &self.parent, &env, &paint).0
+        });
+        if let Some(v) = &self.part {
+            list.push((css_schema::StyleProp::Placeholder, v.clone()));
+            list.sort_by_key(|(p, _)| p.code());
+        }
+        let list = Rc::new(list);
+        let bytes: Option<Rc<[u8]>> = need_bytes.then(|| Rc::from(css_paint::encode(&list)));
+        self.cache.borrow_mut().last_box = Some((gk, Rc::clone(&list), bytes.clone()));
+        (list, bytes)
     }
 }
 
@@ -4005,6 +4543,65 @@ fn fold(
     }
 }
 
+/// Pending paint queued for a node in `Engine::paint_pending`.
+enum PendingPaint {
+    /// Sorted `PaintList` with pre-encoded wire bytes (zero clones, sort, or encode).
+    Shared(Rc<PaintList>, Rc<[u8]>),
+    /// Diffed or merged pending records.
+    Owned(PaintList),
+}
+
+enum PaintBatchPayload {
+    Shared(Rc<PaintList>, Rc<[u8]>),
+    Owned {
+        records: PaintList,
+        offset: usize,
+        len: usize,
+    },
+    Resized,
+}
+
+struct PaintBatchEntry {
+    node: *mut Node,
+    target: *mut std::ffi::c_void,
+    payload: PaintBatchPayload,
+}
+
+#[derive(Default)]
+struct PaintBatch {
+    entries: Vec<PaintBatchEntry>,
+    owned_buf: Vec<u8>,
+    items_scratch: Vec<NUCPaintItem>,
+    missed_scratch: Vec<u32>,
+}
+
+impl PaintBatch {
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.owned_buf.clear();
+        self.items_scratch.clear();
+    }
+}
+
+impl PendingPaint {
+    fn is_empty(&self) -> bool {
+        match self {
+            PendingPaint::Shared(list, _) => list.is_empty(),
+            PendingPaint::Owned(list) => list.is_empty(),
+        }
+    }
+
+    fn make_owned(&mut self) -> &mut PaintList {
+        if let PendingPaint::Shared(list, _) = self {
+            *self = PendingPaint::Owned((**list).clone());
+        }
+        match self {
+            PendingPaint::Owned(list) => list,
+            PendingPaint::Shared(..) => unreachable!(),
+        }
+    }
+}
+
 /// Inserts pending paint entries into `Engine::paint_pending` and sets `CssNode::PAINT_PENDING`.
 /// Returns whether the node had no pending paint before this call.
 fn push_paint_pending(
@@ -4018,10 +4615,17 @@ fn push_paint_pending(
     if it.peek().is_none() {
         return was_empty;
     }
-    let pending = e.paint_pending.entry(n as usize).or_default();
+    let entry = e
+        .paint_pending
+        .entry(n as usize)
+        .or_insert_with(|| PendingPaint::Owned(Vec::new()));
+    let pending = entry.make_owned();
     for (p, v) in it {
-        pending.retain(|(q, _)| *q != p);
-        pending.push((p, v));
+        if let Some(slot) = pending.iter_mut().find(|(q, _)| *q == p) {
+            slot.1 = v;
+        } else {
+            pending.push((p, v));
+        }
     }
     css.set_paint_pending(true);
     was_empty
@@ -4038,20 +4642,30 @@ pub(crate) fn add_paint_pending(
     });
 }
 
-/// First-style fast path: shares `Cascaded::list` directly with zero `Vec` clone on `css.paint`.
-fn queue_shared_fresh(e: &mut Engine, n: *mut Node, shared: &Rc<PaintList>) {
+/// First-style fast path: shares `Cascaded::list` and pre-encoded wire bytes with zero `Vec`
+/// clone, sort, or encode when no other pending records exist on `n`.
+fn queue_shared_fresh(e: &mut Engine, n: *mut Node, cascaded: &Cascaded) {
     // SAFETY: the restyle pass's contract.
     let css = &mut unsafe { node::at(n) }.css;
-    css.paint = Some(Rc::clone(shared));
+    css.paint = Some(Rc::clone(&cascaded.list));
     if css.bits & (node::CssNode::RUN | node::CssNode::RUNS) != 0 {
         crate::runs::changed(e, n);
     }
     if css.values_only() {
         return;
     }
-    let was_empty = push_paint_pending(e, n, css, shared.iter().cloned());
-    if was_empty {
+    if !css.has_paint_pending() {
+        e.paint_pending.insert(
+            n as usize,
+            PendingPaint::Shared(Rc::clone(&cascaded.list), cascaded.encoded_bytes()),
+        );
+        css.set_paint_pending(true);
         e.paint_queue.push(n);
+    } else {
+        let was_empty = push_paint_pending(e, n, css, cascaded.list.iter().cloned());
+        if was_empty {
+            e.paint_queue.push(n);
+        }
     }
 }
 
@@ -4147,6 +4761,78 @@ fn queue_decided(e: &mut Engine, n: *mut Node, changes: &PaintList, now: PaintLi
     push_paint_pending(e, n, css, now);
 }
 
+/// Returns `failed` to `Engine::paint_pending` (merging beneath any entries added re-entrantly
+/// during the host callback) and re-queues `n` for the next solve or `nuc_deliver_held`.
+///
+/// # Safety
+///
+/// `n` is live, on this thread; no engine borrow is held.
+unsafe fn requeue_failed_paint(n: *mut Node, failed: PendingPaint) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        match e.paint_pending.entry(n as usize) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(failed);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let existing = slot.get_mut();
+                if existing.is_empty() {
+                    *existing = failed;
+                } else {
+                    let dst = existing.make_owned();
+                    match failed {
+                        PendingPaint::Shared(list, _) => {
+                            for (p, v) in list.iter() {
+                                if !dst.iter().any(|(q, _)| *q == *p) {
+                                    dst.push((*p, v.clone()));
+                                }
+                            }
+                        }
+                        PendingPaint::Owned(list) => {
+                            for (p, v) in list {
+                                if !dst.iter().any(|(q, _)| *q == p) {
+                                    dst.push((p, v));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // SAFETY: as above.
+        unsafe { node::at(n) }.css.set_paint_pending(true);
+        if !e.paint_queue.contains(&n) {
+            e.paint_queue.push(n);
+        }
+    });
+}
+
+/// Encodes `records` into `Engine::encode_scratch`, delivers via `painter.paint` with no engine
+/// borrow held, and returns the scratch buffer to `Engine`.
+///
+/// # Safety
+///
+/// `n` is live, on this thread; `owner` is its frame owner; no engine borrow is held.
+unsafe fn encode_and_paint(
+    painter: Painter,
+    n: *mut Node,
+    owner: *mut std::ffi::c_void,
+    records: &[(css_schema::StyleProp, css_paint::StyleValue)],
+) -> bool {
+    let mut buf = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().encode_scratch));
+    buf.clear();
+    css_paint::encode_into(records, &mut buf);
+    // SAFETY: the caller's contract; no engine borrow held across host callback.
+    let ok = unsafe { painter.paint(n, owner, &buf) };
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if buf.capacity() >= e.encode_scratch.capacity() {
+            e.encode_scratch = buf;
+        }
+    });
+    ok
+}
+
 /// Delivers a node's pending paint to the painter, if it has one and the node has an owner;
 /// its motion records go to the animator first.
 ///
@@ -4154,9 +4840,12 @@ fn queue_decided(e: &mut Engine, n: *mut Node, changes: &PaintList, now: PaintLi
 ///
 /// `n` is live, on this thread; no engine borrow is held.
 pub(crate) unsafe fn deliver(n: *mut Node) {
-    let Some(painter) = painter() else { return };
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
+    if !node.css.has_paint_pending() && !node.css.has_motion() {
+        return;
+    }
+    let Some(painter) = painter() else { return };
     let Some(sink) = node.sink else { return };
     // SAFETY: the caller's contract; `sink.context` is the node's owner.
     if node.css.has_motion() && !unsafe { crate::motion::deliver(n, sink.context) } {
@@ -4172,41 +4861,36 @@ pub(crate) unsafe fn deliver(n: *mut Node) {
     if !node.css.has_paint_pending() {
         return;
     }
-    let mut pending = ENGINE
-        .with(|e| e.borrow_mut().paint_pending.remove(&(n as usize)))
-        .unwrap_or_default();
+    let pending = ENGINE.with(|e| e.borrow_mut().paint_pending.remove(&(n as usize)));
     node.css.set_paint_pending(false);
+    let Some(pending) = pending else {
+        return;
+    };
     if pending.is_empty() {
         return;
     }
-    pending.sort_by_key(|(p, _)| p.code());
-    let bytes = css_paint::encode(&pending);
-    // SAFETY: the caller's contract; `sink.context` is the node's owner.
-    // Engine borrow is released before calling the host painter so callbacks may re-enter.
-    if unsafe { painter.paint(n, sink.context, &bytes) } {
-        // SAFETY: as above.
-        unsafe { node::at(n) }.css.set_painted(true);
-    } else {
-        // No view for the node yet (a node painter that couldn't find it): merge `pending`
-        // beneath any changes queued re-entrantly and re-queue for the next solve.
-        ENGINE.with(|e| {
-            let mut e = e.borrow_mut();
-            let entry = e.paint_pending.entry(n as usize).or_default();
-            if entry.is_empty() {
-                *entry = pending;
+    match pending {
+        PendingPaint::Shared(list, bytes) => {
+            // SAFETY: the caller's contract; no engine borrow held across host callback.
+            if unsafe { painter.paint(n, sink.context, &bytes) } {
+                // SAFETY: as above.
+                unsafe { node::at(n) }.css.set_painted(true);
             } else {
-                for (p, v) in pending {
-                    if !entry.iter().any(|(q, _)| *q == p) {
-                        entry.push((p, v));
-                    }
-                }
+                // SAFETY: as above.
+                unsafe { requeue_failed_paint(n, PendingPaint::Shared(list, bytes)) };
             }
-            // SAFETY: as above.
-            unsafe { node::at(n) }.css.set_paint_pending(true);
-            if !e.paint_queue.contains(&n) {
-                e.paint_queue.push(n);
+        }
+        PendingPaint::Owned(mut records) => {
+            records.sort_by_key(|(p, _)| p.code());
+            // SAFETY: the caller's contract; no engine borrow held across host callback.
+            if unsafe { encode_and_paint(painter, n, sink.context, &records) } {
+                // SAFETY: as above.
+                unsafe { node::at(n) }.css.set_painted(true);
+            } else {
+                // SAFETY: as above.
+                unsafe { requeue_failed_paint(n, PendingPaint::Owned(records)) };
             }
-        });
+        }
     }
 }
 
@@ -4290,6 +4974,365 @@ unsafe fn deliver_tracked() {
     }
 }
 
+/// Appends a pending paint item to `Engine::paint_batch` (`sort_owned`: sort `Owned` records
+/// by `StyleProp::code` before encoding).
+fn push_batch_paint(
+    painter: Painter,
+    n: *mut Node,
+    owner: *mut std::ffi::c_void,
+    pending: PendingPaint,
+    sort_owned: bool,
+) {
+    let target = painter.target(n, owner);
+    match pending {
+        PendingPaint::Shared(list, bytes) => {
+            if bytes.is_empty() {
+                return;
+            }
+            ENGINE.with(|e| {
+                e.borrow_mut().paint_batch.entries.push(PaintBatchEntry {
+                    node: n,
+                    target,
+                    payload: PaintBatchPayload::Shared(list, bytes),
+                });
+            });
+        }
+        PendingPaint::Owned(mut records) => {
+            if records.is_empty() {
+                return;
+            }
+            if sort_owned {
+                records.sort_by_key(|(p, _)| p.code());
+            }
+            ENGINE.with(|e| {
+                let mut e = e.borrow_mut();
+                let batch = &mut e.paint_batch;
+                let offset = batch.owned_buf.len();
+                css_paint::encode_into(&records, &mut batch.owned_buf);
+                let len = batch.owned_buf.len() - offset;
+                if len == 0 {
+                    return;
+                }
+                batch.entries.push(PaintBatchEntry {
+                    node: n,
+                    target,
+                    payload: PaintBatchPayload::Owned {
+                        records,
+                        offset,
+                        len,
+                    },
+                });
+            });
+        }
+    }
+}
+
+/// Appends a `resized` notification (`records == NULL, length == 0`) to `Engine::paint_batch`.
+fn push_batch_resized(painter: Painter, n: *mut Node, owner: *mut std::ffi::c_void) {
+    let target = painter.target(n, owner);
+    ENGINE.with(|e| {
+        e.borrow_mut().paint_batch.entries.push(PaintBatchEntry {
+            node: n,
+            target,
+            payload: PaintBatchPayload::Resized,
+        });
+    });
+}
+
+/// Flushes every queued paint and resize item in `Engine::paint_batch` in one host callback, with
+/// no `Engine` borrow held across the callback (re-entrancy safe). Nodes destroyed while the host
+/// callback runs are recorded in `Engine::flush_forgotten` by `forget()` and skipped on return.
+///
+/// # Safety
+///
+/// Every node queued in `Engine::paint_batch` is live on entry (destroyed nodes are removed in
+/// `forget`), on this thread, outside any `Engine` borrow.
+pub(crate) unsafe fn flush_paint_batch() {
+    let has_entries = ENGINE.with(|e| !e.borrow().paint_batch.entries.is_empty());
+    if !has_entries {
+        return;
+    }
+    let mut batch = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().paint_batch));
+    let Some(painter) = painter() else {
+        for entry in batch.entries.drain(..) {
+            match entry.payload {
+                PaintBatchPayload::Resized => {}
+                PaintBatchPayload::Shared(list, bytes) => {
+                    // SAFETY: the caller's contract.
+                    unsafe { requeue_failed_paint(entry.node, PendingPaint::Shared(list, bytes)) };
+                }
+                PaintBatchPayload::Owned { records, .. } => {
+                    // SAFETY: the caller's contract.
+                    unsafe { requeue_failed_paint(entry.node, PendingPaint::Owned(records)) };
+                }
+            }
+        }
+        batch.clear();
+        restore_paint_batch(batch);
+        return;
+    };
+    let use_batch = painter.has_batch();
+    batch.items_scratch.clear();
+    if use_batch {
+        batch.items_scratch.reserve(batch.entries.len());
+        for entry in &batch.entries {
+            match &entry.payload {
+                PaintBatchPayload::Shared(_, bytes) => {
+                    crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                    crate::trace::count!(crate::trace::Counter::PaintBytes, bytes.len());
+                    batch.items_scratch.push(NUCPaintItem {
+                        target: entry.target,
+                        records: bytes.as_ptr(),
+                        length: bytes.len(),
+                    });
+                }
+                PaintBatchPayload::Owned { offset, len, .. } => {
+                    crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                    crate::trace::count!(crate::trace::Counter::PaintBytes, *len);
+                    let slice = &batch.owned_buf[*offset..*offset + *len];
+                    batch.items_scratch.push(NUCPaintItem {
+                        target: entry.target,
+                        records: slice.as_ptr(),
+                        length: slice.len(),
+                    });
+                }
+                PaintBatchPayload::Resized => {
+                    batch.items_scratch.push(NUCPaintItem {
+                        target: entry.target,
+                        records: std::ptr::null(),
+                        length: 0,
+                    });
+                }
+            }
+        }
+    }
+    let forgotten_base = ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.flushing_batch += 1;
+        e.flush_forgotten.len()
+    });
+    match painter.by_node {
+        None => {
+            if let Some(cb) = painter.paint_batch {
+                // SAFETY: the host registered `cb`; `items_scratch`, `owned_buf`, and every
+                // `Rc<[u8]>` in `batch.entries` stay alive and unmutated for the call.
+                unsafe { cb(batch.items_scratch.as_ptr(), batch.items_scratch.len()) };
+                let forgotten = end_batch_flush(forgotten_base);
+                for entry in batch.entries.drain(..) {
+                    if !matches!(entry.payload, PaintBatchPayload::Resized)
+                        && !was_forgotten(&forgotten, entry.node)
+                    {
+                        // SAFETY: `entry.node` was live on entry and not destroyed during `cb`.
+                        unsafe { node::at(entry.node) }.css.set_painted(true);
+                    }
+                }
+            } else {
+                for entry in batch.entries.drain(..) {
+                    if is_currently_forgotten(forgotten_base, entry.node) {
+                        continue;
+                    }
+                    match entry.payload {
+                        PaintBatchPayload::Shared(_, bytes) => {
+                            crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                            crate::trace::count!(crate::trace::Counter::PaintBytes, bytes.len());
+                            // SAFETY: the caller's contract.
+                            unsafe { (painter.paint)(entry.target, bytes.as_ptr(), bytes.len()) };
+                            if !is_currently_forgotten(forgotten_base, entry.node) {
+                                // SAFETY: `entry.node` is still live.
+                                unsafe { node::at(entry.node) }.css.set_painted(true);
+                            }
+                        }
+                        PaintBatchPayload::Owned { offset, len, .. } => {
+                            let slice = &batch.owned_buf[offset..offset + len];
+                            crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                            crate::trace::count!(crate::trace::Counter::PaintBytes, slice.len());
+                            // SAFETY: the caller's contract.
+                            unsafe { (painter.paint)(entry.target, slice.as_ptr(), slice.len()) };
+                            if !is_currently_forgotten(forgotten_base, entry.node) {
+                                // SAFETY: `entry.node` is still live.
+                                unsafe { node::at(entry.node) }.css.set_painted(true);
+                            }
+                        }
+                        PaintBatchPayload::Resized => {
+                            // SAFETY: the caller's contract.
+                            unsafe { (painter.resized)(entry.target) };
+                        }
+                    }
+                }
+                let _ = end_batch_flush(forgotten_base);
+            }
+        }
+        Some(np) => {
+            if let Some(cb) = np.paint_batch {
+                let count = batch.items_scratch.len();
+                batch.missed_scratch.resize(count, 0);
+                // SAFETY: the host registered `cb`; all buffers stay alive and unmutated.
+                let missed_count = unsafe {
+                    cb(
+                        batch.items_scratch.as_ptr(),
+                        count,
+                        batch.missed_scratch.as_mut_ptr(),
+                        count,
+                    )
+                }
+                .min(count);
+                let forgotten = end_batch_flush(forgotten_base);
+                if missed_count == 0 {
+                    for entry in batch.entries.drain(..) {
+                        if !matches!(entry.payload, PaintBatchPayload::Resized)
+                            && !was_forgotten(&forgotten, entry.node)
+                        {
+                            // SAFETY: `entry.node` was live on entry and not destroyed during `cb`.
+                            unsafe { node::at(entry.node) }.css.set_painted(true);
+                        }
+                    }
+                } else {
+                    let mut missed_flags = vec![false; count];
+                    for &idx in &batch.missed_scratch[..missed_count] {
+                        if let Some(slot) = missed_flags.get_mut(idx as usize) {
+                            *slot = true;
+                        }
+                    }
+                    for (i, entry) in batch.entries.drain(..).enumerate() {
+                        if was_forgotten(&forgotten, entry.node) {
+                            continue;
+                        }
+                        match entry.payload {
+                            PaintBatchPayload::Resized => {}
+                            PaintBatchPayload::Shared(list, bytes) => {
+                                if missed_flags[i] {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe {
+                                        requeue_failed_paint(
+                                            entry.node,
+                                            PendingPaint::Shared(list, bytes),
+                                        );
+                                    }
+                                } else {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe { node::at(entry.node) }.css.set_painted(true);
+                                }
+                            }
+                            PaintBatchPayload::Owned { records, .. } => {
+                                if missed_flags[i] {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe {
+                                        requeue_failed_paint(
+                                            entry.node,
+                                            PendingPaint::Owned(records),
+                                        );
+                                    }
+                                } else {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe { node::at(entry.node) }.css.set_painted(true);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                for entry in batch.entries.drain(..) {
+                    if is_currently_forgotten(forgotten_base, entry.node) {
+                        continue;
+                    }
+                    match entry.payload {
+                        PaintBatchPayload::Shared(list, bytes) => {
+                            crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                            crate::trace::count!(crate::trace::Counter::PaintBytes, bytes.len());
+                            // SAFETY: the caller's contract.
+                            let ok = unsafe { (np.paint)(entry.node, bytes.as_ptr(), bytes.len()) };
+                            if !is_currently_forgotten(forgotten_base, entry.node) {
+                                if ok {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe { node::at(entry.node) }.css.set_painted(true);
+                                } else {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe {
+                                        requeue_failed_paint(
+                                            entry.node,
+                                            PendingPaint::Shared(list, bytes),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        PaintBatchPayload::Owned {
+                            records,
+                            offset,
+                            len,
+                        } => {
+                            let slice = &batch.owned_buf[offset..offset + len];
+                            crate::trace::count!(crate::trace::Counter::PaintBuffers);
+                            crate::trace::count!(crate::trace::Counter::PaintBytes, slice.len());
+                            // SAFETY: the caller's contract.
+                            let ok = unsafe { (np.paint)(entry.node, slice.as_ptr(), slice.len()) };
+                            if !is_currently_forgotten(forgotten_base, entry.node) {
+                                if ok {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe { node::at(entry.node) }.css.set_painted(true);
+                                } else {
+                                    // SAFETY: `entry.node` is still live.
+                                    unsafe {
+                                        requeue_failed_paint(
+                                            entry.node,
+                                            PendingPaint::Owned(records),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        PaintBatchPayload::Resized => {
+                            // SAFETY: the caller's contract.
+                            unsafe { (np.resized)(entry.node) };
+                        }
+                    }
+                }
+                let _ = end_batch_flush(forgotten_base);
+            }
+        }
+    }
+    batch.clear();
+    restore_paint_batch(batch);
+}
+
+#[inline]
+fn was_forgotten(forgotten: &[*mut Node], n: *mut Node) -> bool {
+    !forgotten.is_empty() && forgotten.contains(&n)
+}
+
+#[inline]
+fn is_currently_forgotten(base: usize, n: *mut Node) -> bool {
+    ENGINE.with(|e| {
+        let e = e.borrow();
+        e.flush_forgotten.len() > base && e.flush_forgotten[base..].contains(&n)
+    })
+}
+
+fn end_batch_flush(base: usize) -> Vec<*mut Node> {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        e.flushing_batch = e.flushing_batch.saturating_sub(1);
+        if e.flushing_batch == 0 {
+            std::mem::take(&mut e.flush_forgotten)
+        } else if e.flush_forgotten.len() > base {
+            e.flush_forgotten[base..].to_vec()
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+fn restore_paint_batch(batch: PaintBatch) {
+    ENGINE.with(|e| {
+        let mut e = e.borrow_mut();
+        if e.paint_batch.entries.is_empty()
+            && batch.entries.capacity() >= e.paint_batch.entries.capacity()
+        {
+            e.paint_batch = batch;
+        }
+    });
+}
+
 /// After the restyle pass: the queued paint goes out before the layout, so a text measures with
 /// its new font.
 ///
@@ -4299,15 +5342,102 @@ unsafe fn deliver_tracked() {
 unsafe fn deliver_queued() {
     crate::trace::span!(crate::trace::Phase::Deliver);
     let queued = ENGINE.with(|e| std::mem::take(&mut e.borrow_mut().paint_queue));
-    for n in queued {
-        // SAFETY: the caller's contract; a queued node is live (nodes are forgotten on destroy).
-        unsafe {
-            if let Some(m) = node::at(n).css.motion_mut() {
+    if queued.is_empty() {
+        return;
+    }
+    let Some(p) = painter() else {
+        for n in queued {
+            // SAFETY: the caller's contract.
+            if let Some(m) = unsafe { node::at(n) }.css.motion_mut() {
                 m.queued = false;
             }
-            deliver(n);
         }
+        return;
+    };
+    if !p.has_batch() {
+        for n in queued {
+            // SAFETY: the caller's contract; a queued node is live (nodes are forgotten on destroy).
+            unsafe {
+                if let Some(m) = node::at(n).css.motion_mut() {
+                    m.queued = false;
+                }
+                deliver(n);
+            }
+        }
+        return;
     }
+    for n in queued {
+        // SAFETY: the caller's contract; a queued node is live (nodes are forgotten on destroy).
+        let node = unsafe { node::at(n) };
+        if let Some(m) = node.css.motion_mut() {
+            m.queued = false;
+        }
+        if !node.css.has_paint_pending() && !node.css.has_motion() {
+            continue;
+        }
+        let Some(sink) = node.sink else { continue };
+        if node.css.has_motion() {
+            // Preserve strict `motion(n)` -> `paint(n)` ordering relative to earlier batched paints.
+            // SAFETY: as above.
+            unsafe {
+                flush_paint_batch();
+                deliver(n);
+            }
+            continue;
+        }
+        let pending = ENGINE.with(|e| e.borrow_mut().paint_pending.remove(&(n as usize)));
+        node.css.set_paint_pending(false);
+        let Some(pending) = pending else { continue };
+        if pending.is_empty() {
+            continue;
+        }
+        push_batch_paint(p, n, sink.context, pending, true);
+    }
+    // SAFETY: the caller's contract.
+    unsafe { flush_paint_batch() };
+}
+
+/// Properties whose native rendering does not depend on the view's frame size:
+/// `painter.resized(n)` is a no-op when every painted property on a node belongs to this set
+/// (and the node has no active motion). Any property outside this set — including `TextAlign`,
+/// `ObjectFit`, box/border/background/radius/transform/visibility/direction/text-decoration,
+/// and any future property — defaults to calling `painter.resized(n)`.
+#[inline]
+fn prop_size_independent(p: css_schema::StyleProp) -> bool {
+    use css_schema::StyleProp as P;
+    matches!(
+        p,
+        P::Color
+            | P::FontSize
+            | P::FontWeight
+            | P::FontStyle
+            | P::FontFamily
+            | P::LineHeight
+            | P::LetterSpacing
+            | P::WordSpacing
+            | P::TextTransform
+            | P::LineClamp
+            | P::OverflowWrap
+            | P::WordBreak
+            | P::Hyphens
+            | P::TextWrapMode
+            | P::WhiteSpaceCollapse
+            | P::TextWrapStyle
+            | P::FontVariantNumeric
+            | P::FontVariantCaps
+            | P::FontVariantLigatures
+            | P::FontVariantPosition
+            | P::FontFeatureSettings
+            | P::FontVariationSettings
+            | P::FontWidth
+            | P::FontOpticalSizing
+            | P::FontKerning
+            | P::TabSize
+            | P::Opacity
+            | P::AccentColor
+            | P::UserSelect
+            | P::Cursor
+    )
 }
 
 /// At the layout delivery of a node whose frame size is `size`: its paint in the box when that is
@@ -4320,6 +5450,9 @@ pub(crate) unsafe fn paint_after_layout(n: *mut Node, resized: bool) {
     crate::trace::span!(crate::trace::Phase::PaintAfterLayout);
     // SAFETY: the caller's contract.
     let node = unsafe { node::at(n) };
+    let was_painted = node.css.painted();
+    let mut direct_paint_held = false;
+    let mut batch_queued_paint = false;
     if node.css.paint_input().is_some() && (node.css.paint_box_due() || resized) {
         let restyled = node.css.paint_box_due();
         let (first, input_before, enter) = match node.css.motion_mut() {
@@ -4335,114 +5468,179 @@ pub(crate) unsafe fn paint_after_layout(n: *mut Node, resized: bool) {
         node.css.set_paint_box_due(false);
         let geom = geom_of(node);
         let input = node.css.paint_input().cloned();
-        let list = ENGINE.with(|e| {
-            let e = e.borrow();
-            let images = e
-                .sheet
-                .as_ref()
-                .map_or(&[][..], |s| &s.stylesheet().images[..]);
-            input.as_deref().map(|i| {
-                let env = css_paint::PaintEnv { lens: i.lens };
-                match &i.before {
-                    Some(before) => {
-                        css_paint::with_radii_for_size(before, &i.decls, &i.parent, &env, geom.size)
-                    }
-                    None => {
-                        let paint = css_paint::Paint { geom, images };
-                        let mut list = css_paint::compute_in_box(i.kind, &i.decls, &i.parent, &env, &paint).0;
-                        if let Some(v) = &i.part {
-                            list.push((css_schema::StyleProp::Placeholder, v.clone()));
-                            list.sort_by_key(|(p, _)| p.code());
+        if let Some(input) = input {
+            let need_bytes = !has_motion
+                && node.css.inline_paint().is_empty()
+                && !node.css.has_paint_pending()
+                && node.css.paint.is_none();
+            let (shared_list, shared_bytes) = input.resolve_cached(geom, need_bytes);
+            if !has_motion && node.css.inline_paint().is_empty() {
+                let unchanged = match &node.css.paint {
+                    Some(old) => Rc::ptr_eq(old, &shared_list),
+                    None => shared_list.is_empty(),
+                };
+                if !unchanged {
+                    if !node.css.has_paint_pending() && node.css.paint.is_none() {
+                        let shared_bytes = shared_bytes.expect("encoded for first-paint fast path");
+                        // First-paint direct fast path: deliver pre-encoded bytes without
+                        // touching `paint_pending`, sorting, or re-encoding.
+                        node.css.paint = Some(Rc::clone(&shared_list));
+                        if let (Some(painter), Some(sink)) = (painter(), node.sink) {
+                            if painter.has_batch() {
+                                push_batch_paint(
+                                    painter,
+                                    n,
+                                    sink.context,
+                                    PendingPaint::Shared(shared_list, shared_bytes),
+                                    false,
+                                );
+                                batch_queued_paint = true;
+                            } else if unsafe { painter.paint(n, sink.context, &shared_bytes) } {
+                                // SAFETY: the caller's contract.
+                                unsafe { node::at(n) }.css.set_painted(true);
+                            } else {
+                                direct_paint_held = true;
+                                // SAFETY: as above.
+                                unsafe {
+                                    requeue_failed_paint(
+                                        n,
+                                        PendingPaint::Shared(shared_list, shared_bytes),
+                                    )
+                                };
+                            }
+                        } else {
+                            ENGINE.with(|e| {
+                                e.borrow_mut().paint_pending.insert(
+                                    n as usize,
+                                    PendingPaint::Shared(shared_list, shared_bytes),
+                                );
+                            });
+                            node.css.set_paint_pending(true);
                         }
-                        list
+                    } else {
+                        let changes = css_paint::diff(node.css.paint_slice(), &shared_list);
+                        node.css.paint =
+                            (!shared_list.is_empty()).then(|| Rc::clone(&shared_list));
+                        if !changes.is_empty() {
+                            if !node.css.has_paint_pending()
+                                && let (Some(painter), Some(sink)) = (painter(), node.sink)
+                            {
+                                if painter.has_batch() {
+                                    push_batch_paint(
+                                        painter,
+                                        n,
+                                        sink.context,
+                                        PendingPaint::Owned(changes),
+                                        false,
+                                    );
+                                    batch_queued_paint = true;
+                                } else if unsafe {
+                                    encode_and_paint(painter, n, sink.context, &changes)
+                                } {
+                                    // SAFETY: the caller's contract.
+                                    unsafe { node::at(n) }.css.set_painted(true);
+                                } else {
+                                    direct_paint_held = true;
+                                    // SAFETY: as above.
+                                    unsafe {
+                                        requeue_failed_paint(n, PendingPaint::Owned(changes))
+                                    };
+                                }
+                            } else {
+                                add_paint_pending(n, &mut node.css, changes);
+                            }
+                        }
                     }
                 }
-            })
-        });
-        if let Some(mut list) = list {
-            without_inline(&mut list, node.css.inline_paint());
-            let changes = css_paint::diff(node.css.paint_slice(), &list);
-            // A style change (not a new size alone) of a node with motion: its transitions.
-            let now = if let (true, true, Some(enter)) = (restyled, first, &enter) {
-                // It starts being rendered: its transitions from its `@starting-style` values,
-                // computed in its box as its own are.
-                ENGINE.with(|e| {
-                    let mut e = e.borrow_mut();
-                    let e = &mut *e;
-                    if !e.motion.active() {
-                        return changes.clone();
-                    }
-                    let images = e
-                        .sheet
-                        .as_ref()
-                        .map_or(&[][..], |s| &s.stylesheet().images[..]);
-                    let paint = css_paint::Paint { geom, images };
-                    let env = css_paint::PaintEnv {
-                        lens: enter.input.lens,
-                    };
-                    let mut start = css_paint::compute_in_box(
-                        enter.input.kind,
-                        &enter.input.decls,
-                        &enter.input.parent,
-                        &env,
-                        &paint,
-                    )
-                    .0;
-                    without_inline(&mut start, node.css.inline_paint());
-                    let declared = node.css.motion().and_then(|m| m.declared.clone());
-                    let extra = crate::motion::entered(
-                        &mut e.motion,
-                        &mut node.css,
-                        declared.as_ref(),
-                        &start,
-                        &list,
-                    );
-                    let mut all = changes.clone();
-                    for (p, v) in extra {
-                        if !all.iter().any(|(q, _)| *q == p) {
-                            all.push((p, v));
-                        }
-                    }
-                    all
-                })
-            } else if restyled && !first && has_motion {
-                // A used value that follows the box (a radius in percent) changes with the size
-                // while its computed value stays: only a style whose computed value the style
-                // change could have changed transitions (CSS Transitions 1 §3).
-                let (moved, mut plain): (PaintList, PaintList) = match (&input_before, input.as_deref()) {
-                    (Some(old), Some(new)) if old.context_eq(new) => changes
-                        .iter()
-                        .cloned()
-                        .partition(|(p, _)| old.declared(*p) != new.declared(*p)),
-                    _ => (changes.clone(), PaintList::new()),
-                };
-                ENGINE.with(|e| {
-                    let mut e = e.borrow_mut();
-                    if !e.motion.active() {
-                        return changes.clone();
-                    }
-                    let before = node.css.paint.take();
-                    let declared = node.css.motion().and_then(|m| m.declared.clone());
-                    let mut now = crate::motion::style_changed(
-                        &mut e.motion,
-                        &mut node.css,
-                        n,
-                        declared.as_ref(),
-                        before.as_deref().map_or(&[][..], Vec::as_slice),
-                        moved,
-                        true,
-                    );
-                    node.css.paint = before;
-                    now.append(&mut plain);
-                    now
-                })
             } else {
-                changes.clone()
-            };
-            fold(&mut node.css.paint, &changes);
-            add_paint_pending(n, &mut node.css, now);
+                let mut list = (*shared_list).clone();
+                without_inline(&mut list, node.css.inline_paint());
+                let changes = css_paint::diff(node.css.paint_slice(), &list);
+                // A style change (not a new size alone) of a node with motion: its transitions.
+                let now = if let (true, true, Some(enter)) = (restyled, first, &enter) {
+                    // It starts being rendered: its transitions from its `@starting-style` values,
+                    // computed in its box as its own are.
+                    ENGINE.with(|e| {
+                        let mut e = e.borrow_mut();
+                        let e = &mut *e;
+                        if !e.motion.active() {
+                            return changes.clone();
+                        }
+                        let images = e
+                            .sheet
+                            .as_ref()
+                            .map_or(&[][..], |s| &s.stylesheet().images[..]);
+                        let paint = css_paint::Paint { geom, images };
+                        let env = css_paint::PaintEnv {
+                            lens: enter.input.lens,
+                        };
+                        let mut start = css_paint::compute_in_box(
+                            enter.input.kind,
+                            &enter.input.decls,
+                            &enter.input.parent,
+                            &env,
+                            &paint,
+                        )
+                        .0;
+                        without_inline(&mut start, node.css.inline_paint());
+                        let declared = node.css.motion().and_then(|m| m.declared.clone());
+                        let extra = crate::motion::entered(
+                            &mut e.motion,
+                            &mut node.css,
+                            declared.as_ref(),
+                            &start,
+                            &list,
+                        );
+                        let mut all = changes.clone();
+                        for (p, v) in extra {
+                            if !all.iter().any(|(q, _)| *q == p) {
+                                all.push((p, v));
+                            }
+                        }
+                        all
+                    })
+                } else if restyled && !first && has_motion {
+                    // A used value that follows the box (a radius in percent) changes with the size
+                    // while its computed value stays: only a style whose computed value the style
+                    // change could have changed transitions (CSS Transitions 1 §3).
+                    let (moved, mut plain): (PaintList, PaintList) = match &input_before {
+                        Some(old) if old.context_eq(&input) => changes
+                            .iter()
+                            .cloned()
+                            .partition(|(p, _)| old.declared(*p) != input.declared(*p)),
+                        _ => (changes.clone(), PaintList::new()),
+                    };
+                    ENGINE.with(|e| {
+                        let mut e = e.borrow_mut();
+                        if !e.motion.active() {
+                            return changes.clone();
+                        }
+                        let before = node.css.paint.take();
+                        let declared = node.css.motion().and_then(|m| m.declared.clone());
+                        let mut now = crate::motion::style_changed(
+                            &mut e.motion,
+                            &mut node.css,
+                            n,
+                            declared.as_ref(),
+                            before.as_deref().map_or(&[][..], Vec::as_slice),
+                            moved,
+                            true,
+                        );
+                        node.css.paint = before;
+                        now.append(&mut plain);
+                        now
+                    })
+                } else {
+                    changes.clone()
+                };
+                fold(&mut node.css.paint, &changes);
+                add_paint_pending(n, &mut node.css, now);
+            }
         }
     }
+    // Re-read after direct paint delivery in case a host callback touched the node.
+    // SAFETY: the caller's contract.
+    let node = unsafe { node::at(n) };
     // Key frames that follow the box (a percentage of it) are computed with it, after its own
     // paint in the box: a key frame may add to the node's own value (`animation-composition`).
     if crate::motion::animations_at_delivery(&node.css, resized) {
@@ -4458,16 +5656,53 @@ pub(crate) unsafe fn paint_after_layout(n: *mut Node, resized: bool) {
             crate::motion::build_animations(&mut e.motion, &mut node.css, Some(&paint));
         });
     }
-    // SAFETY: the caller's contract.
-    unsafe { deliver(n) };
+    if (!direct_paint_held && node.css.has_paint_pending()) || node.css.has_motion() {
+        if node.css.has_motion() {
+            // Preserve strict ordering before motion delivery.
+            // SAFETY: the caller's contract.
+            unsafe {
+                flush_paint_batch();
+                deliver(n);
+            }
+        } else if let (Some(painter), Some(sink)) = (painter(), node.sink)
+            && painter.has_batch()
+        {
+            let pending = ENGINE.with(|e| e.borrow_mut().paint_pending.remove(&(n as usize)));
+            node.css.set_paint_pending(false);
+            if let Some(pending) = pending
+                && !pending.is_empty()
+            {
+                push_batch_paint(painter, n, sink.context, pending, true);
+                batch_queued_paint = true;
+            }
+        } else {
+            // SAFETY: the caller's contract.
+            unsafe { deliver(n) };
+        }
+    }
     // SAFETY: as above (re-read after `deliver` in case host callback touched the node).
     let node = unsafe { node::at(n) };
+    let has_motion = node.css.has_motion();
+    let will_be_painted = node.css.painted() || batch_queued_paint;
+    let delivered_first_paint = !was_painted && will_be_painted;
+    let skip_first_paint_resize = delivered_first_paint && !has_motion;
     if resized
-        && node.css.painted()
+        && will_be_painted
+        && !skip_first_paint_resize
+        && (has_motion
+            || !node
+                .css
+                .paint_slice()
+                .iter()
+                .all(|(p, _)| prop_size_independent(*p)))
         && let (Some(painter), Some(sink)) = (painter(), node.sink)
     {
-        // SAFETY: the caller's contract; `sink.context` is the node's owner.
-        unsafe { painter.resized(n, sink.context) };
+        if painter.has_batch() && !has_motion {
+            push_batch_resized(painter, n, sink.context);
+        } else {
+            // SAFETY: the caller's contract; `sink.context` is the node's owner.
+            unsafe { painter.resized(n, sink.context) };
+        }
     }
 }
 

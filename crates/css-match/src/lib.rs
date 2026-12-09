@@ -27,7 +27,7 @@ pub use media::{
     ContainerFacts, Env, Insets, MAX_MEDIA_DEPTH, StyleQuery, container_query_holds, holds,
     query_reads_size, query_reads_style, query_reads_viewport,
 };
-pub use node::{MatchCache, MatchStats, NodeMatch, NodeMatchOutcome};
+pub use node::{KindSimpleSummary, MatchCache, MatchStats, NodeMatch, NodeMatchOutcome};
 pub use sheet::{
     ComplexIndex, DiagKind, Diagnostic, MAX_NODE_RULES, Sheet, StateReads, checked, own_bloom,
     own_bloom_with,

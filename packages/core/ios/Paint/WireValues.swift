@@ -141,6 +141,32 @@ extension CssPaint {
             }
         }
 
+        /// Whether resolving this value depends on UIKit traits (appearance, contrast, Dynamic Type).
+        var isTraitDependent: Bool {
+            switch self {
+            case .colorRole, .colorSet, .mix, .from, .textStyle:
+                return true
+            case .shadows(let shadows):
+                return shadows.contains { $0.color.isTraitDependent }
+            case .layers(let layers):
+                return layers.contains { layer in layer.stops.contains { $0.color.isTraitDependent } }
+            case .filters(let filters):
+                return filters.contains { f in
+                    switch f {
+                    case .dropShadow(_, _, _, let color): return color.isTraitDependent
+                    case .material(_, let tint): return tint?.isTraitDependent == true
+                    case .amount: return false
+                    }
+                }
+            case .records(let records):
+                return records.contains { $0.value.isTraitDependent }
+            case .runs(let runs):
+                return runs.spans.contains { span in span.styles.contains { $0.value.isTraitDependent } }
+            default:
+                return false
+            }
+        }
+
         /// Whether two colors are one value: the same case with the same fields, every number bit for bit. It is
         /// what the equality of their text says (`"\(a)" == "\(b)"`), without making the text. One color written in
         /// two ways (sRGB and display-p3, a set of one entry and its color, a role and its color) is two values.

@@ -46,6 +46,7 @@
 //! text style, which the host maps to a system color or font. A role the author declares takes
 //! the author's value.
 
+mod hash;
 mod query;
 mod resolve;
 mod rollback;

@@ -39,6 +39,22 @@ extension CssPaint {
             }
         }
 
+        nonisolated(unsafe) private static var rgbaCache: [UInt32: UIColor] = [:]
+        private static let rgbaCacheLimit = 256
+
+        /// Cached sRGB `UIColor` for `.rgba` wire values (main thread only; `.p3` stays uncached).
+        static func rgbaColor(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> UIColor {
+            guard Thread.isMainThread else {
+                return UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+            }
+            let key = (UInt32(r) << 24) | (UInt32(g) << 16) | (UInt32(b) << 8) | UInt32(a)
+            if let cached = rgbaCache[key] { return cached }
+            if rgbaCache.count >= rgbaCacheLimit { rgbaCache.removeAll(keepingCapacity: true) }
+            let c = UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+            rgbaCache[key] = c
+            return c
+        }
+
         /// A color style value; `nil` for `null` (platform default) or an unknown role. A
         /// `ColorSet` is one dynamic color: it picks its entry by the traits it is drawn with, in
         /// the same pass as the system colors, so a theme switch never waits for the engine. A
@@ -47,7 +63,7 @@ extension CssPaint {
         static func color(_ v: StyleValue) -> UIColor? {
             switch v {
             case .rgba(let r, let g, let b, let a):
-                UIColor(red: CGFloat(r) / 255, green: CGFloat(g) / 255, blue: CGFloat(b) / 255, alpha: CGFloat(a) / 255)
+                rgbaColor(r: r, g: g, b: b, a: a)
             case .p3(let r, let g, let b, let a):
                 UIColor(displayP3Red: CGFloat(r), green: CGFloat(g), blue: CGFloat(b), alpha: CGFloat(a))
             case .colorRole(let code): color(code)
@@ -70,6 +86,26 @@ extension CssPaint {
         /// The `ColorSet` contrast code of traits: Increase Contrast is `more`; iOS has no `less`.
         static func contrast(_ traits: UITraitCollection) -> UInt8 {
             traits.accessibilityContrast == .high ? ColorSetEntry.more : ColorSetEntry.noPreference
+        }
+
+        private static let lightNormalTraits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: .light),
+            UITraitCollection(accessibilityContrast: .normal),
+        ])
+        private static let darkNormalTraits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: .dark),
+            UITraitCollection(accessibilityContrast: .normal),
+        ])
+        private static let lightHighTraits = UITraitCollection(traitsFrom: [
+            UITraitCollection(userInterfaceStyle: .light),
+            UITraitCollection(accessibilityContrast: .high),
+        ])
+
+        /// Whether a `UIColor` (e.g. captured from the platform) resolves differently across traits.
+        static func isDynamic(_ color: UIColor) -> Bool {
+            let light = color.resolvedColor(with: lightNormalTraits)
+            if light !== color { return true }
+            return color.resolvedColor(with: darkNormalTraits) != light || color.resolvedColor(with: lightHighTraits) != light
         }
     }
 

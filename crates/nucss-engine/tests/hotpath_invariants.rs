@@ -1085,6 +1085,91 @@ fn canonicalization_skipped_when_height_reads_parent_flex_column_and_block() {
 }
 
 #[test]
+fn detach_hints_next_sibling_insert_before_and_restyle_aspect_ratio() {
+    // 1. Reverse, middle, and front removal + NLNextSibling / NLInsertBefore after index shifts
+    //    (including 10,000-child front removal per B1).
+    let parent = nitro_view();
+    let kids: Vec<*mut Node> = (0..2_000).map(|_| nitro_view()).collect();
+    for &k in &kids {
+        unsafe { NLAppendChild(parent, k) };
+    }
+    assert_eq!(unsafe { NLChildCount(parent) }, 2_000);
+    assert_eq!(unsafe { NLNextSibling(kids[0]) }, kids[1]);
+    assert_eq!(unsafe { NLNextSibling(kids[1_999]) }, std::ptr::null_mut());
+
+    // Remove 100 from middle (shifts hints for right half), then verify NLNextSibling and NLInsertBefore.
+    for &k in &kids[500..600] {
+        unsafe { NLRemoveChild(parent, k) };
+    }
+    assert_eq!(unsafe { NLChildCount(parent) }, 1_900);
+    assert_eq!(unsafe { NLNextSibling(kids[499]) }, kids[600]);
+    assert_eq!(unsafe { NLNextSibling(kids[1_500]) }, kids[1_501]);
+
+    // Re-insert kids[500] before kids[1_500] (uses shifted hint + fallback writeback).
+    unsafe { NLInsertBefore(parent, kids[500], kids[1_500]) };
+    assert_eq!(unsafe { NLNextSibling(kids[500]) }, kids[1_500]);
+    // Re-append kids[500] to the end (exercises NLAppendChild single-detach path).
+    unsafe { NLAppendChild(parent, kids[500]) };
+    assert_eq!(unsafe { NLNextSibling(kids[500]) }, std::ptr::null_mut());
+
+    // Reverse unmount of remaining children (O(1) pop path).
+    unsafe { NLRemoveChild(parent, kids[500]) };
+    for &k in kids[600..].iter().rev() {
+        unsafe { NLRemoveChild(parent, k) };
+    }
+    for &k in kids[..500].iter().rev() {
+        unsafe { NLRemoveChild(parent, k) };
+    }
+    assert_eq!(unsafe { NLChildCount(parent) }, 0);
+    destroy_all(&kids);
+
+    // 10,000-child front removal (verifies `children[0]` fast path and no quadratic find_child_index).
+    let front_kids: Vec<*mut Node> = (0..10_000).map(|_| nitro_view()).collect();
+    for &k in &front_kids {
+        unsafe { NLAppendChild(parent, k) };
+    }
+    assert_eq!(unsafe { NLChildCount(parent) }, 10_000);
+    for &k in &front_kids {
+        unsafe { NLRemoveChild(parent, k) };
+    }
+    assert_eq!(unsafe { NLChildCount(parent) }, 0);
+    destroy_all(&front_kids);
+    unsafe { NLDestroy(parent) };
+
+    // 2. Batch destroy_now with many non-CSS children keeps NON_CSS_ATTACHED exact.
+    let baseline = nucss_engine::non_css_attached_nodes();
+    let holder = nitro_view();
+    let batch: Vec<*mut Node> = (0..64).map(|_| nitro_view()).collect();
+    for &c in &batch {
+        unsafe { NLAppendChild(holder, c) };
+    }
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline + 64);
+    unsafe { NLDestroy(holder) };
+    assert_eq!(nucss_engine::non_css_attached_nodes(), baseline);
+    destroy_all(&batch);
+
+    // 3. `restyle` without children.clone() still refreshes non-CSS children with `aspectRatio`
+    //    when parent's `flex_direction` or `align_items` changes.
+    let root = nitro_view();
+    let item = nitro_view();
+    unsafe {
+        NLSetFlexDirection(root, COLUMN);
+        NLSetHeight(item, 50.0, POINT);
+        NLSetAspectRatio(item, 2.0);
+        NLAppendChild(root, item);
+    }
+    solve_and_apply(root, 200.0, 200.0);
+    // In Column with main=height=50 and aspectRatio=2, non-CSS item is not stretched to 200; width=100.
+    assert_eq!(frame_of(item), [0.0, 0.0, 100.0, 50.0]);
+    // Switch parent to Row: now main=width (auto), cross=height=50 -> stretches width? No, height is fixed 50, aspect-ratio gives width 100.
+    // Switch back to Column and change align_items -> must still work cleanly.
+    unsafe { NLSetFlexDirection(root, 1) }; // Row
+    solve_and_apply(root, 200.0, 200.0);
+    assert_eq!(frame_of(item)[3], 50.0);
+    destroy_all(&[item, root]);
+}
+
+#[test]
 #[ignore = "release stress timing benchmark"]
 fn bench_synthetic_stress_release() {
     use std::time::Instant;

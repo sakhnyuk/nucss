@@ -95,11 +95,12 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 ## How it is built
 
 - **A native engine computes the styles.**
-  On a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.25 s with CSS classes and 1.17 s
-  with NitroUI's `layout` prop, both on nucss's engine: classes cost about 7 % more on mount and are 21–32 % faster
+  On a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.21 s with CSS classes and 1.20 s
+  with NitroUI's `layout` prop, both on nucss's engine: classes cost about 1 % more on mount and are 14–20 % faster
   on relayout and padding updates.
-  On an iPad Pro 11-inch (M2, iPadOS 27.2.1), under the same conditions, mounting takes 229 ms against 201 ms:
-  classes cost about 14 % more ([how it is measured](docs/internals/BENCH.md)).
+  On an iPad Pro 11-inch (M2, iPadOS 27.2.1), under the same conditions, mounting takes 198 ms against 200 ms:
+  classes match the `layout` prop on mount and are 11–32 % faster on relayout and padding updates
+  ([how it is measured](docs/internals/BENCH.md)).
 - **CSS is compiled at build time:** a mistake is a build error with its file and line.
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
 
@@ -160,16 +161,16 @@ builds.
 
 | 1000 cards | nucss, CSS classes | nucss, `layout` prop | Yoga | Starlight |
 |---|---:|---:|---:|---:|
-| mount | 229 | 201 | 196 | 192 |
-| relayout all | 19.5 | 16.3 | 20.4 | 16.4 |
-| one card changes | 15.3 | 11.8 | 15.3 | 13.3 |
-| every card's padding changes | 24.4 | 26.4 | 28.9 | 24.8 |
-| unmount | 8.5 | 8.6 | 8.3 | 8.3 |
+| mount | 198 | 200 | 196 | 192 |
+| relayout all | 14.3 | 16.1 | 20.4 | 16.4 |
+| one card changes | 13.3 | 11.3 | 15.3 | 13.3 |
+| every card's padding changes | 17.4 | 25.5 | 28.9 | 24.8 |
+| unmount | 8.9 | 8.3 | 8.3 | 8.3 |
 
-On mount nucss is slower than NitroUI's Yoga and Starlight providers: by 3–5 % with the `layout` prop and by
-17–19 % with CSS classes. On updates, nucss with the `layout` prop is faster than both Yoga and Starlight on
-`relayout all` and `one card changes`, and with CSS classes it is faster than Yoga on `relayout all` and faster
-than both on `every card's padding changes`. The columns are not the same work: the CSS classes column includes
+On mount nucss is within 1–3 % of NitroUI's Yoga and Starlight providers with CSS classes and within 2–4 % with the
+`layout` prop. On updates, nucss with CSS classes is faster than both Yoga and Starlight on `relayout all` and
+`every card's padding changes` and matches Starlight on `one card changes`, while with the `layout` prop it is faster
+than both on `relayout all` and `one card changes`. The columns are not the same work: the CSS classes column includes
 selector matching and the cascade, and the other three render NitroUI's components with the `layout` prop.
 
 **A theme switch:** a React render that adds the class `dark` to a dashboard screen takes 5 ms on the iOS simulator

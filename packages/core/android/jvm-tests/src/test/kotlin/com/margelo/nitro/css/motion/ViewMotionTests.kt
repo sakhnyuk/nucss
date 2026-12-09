@@ -384,4 +384,23 @@ class ViewMotionTests {
     sample(10.75)
     assertEquals(StyleValue.Keyword(2), shown[SID.MIX_BLEND_MODE])
   }
+
+  @Test
+  fun primitivePackedArgbModelTransitionsRoundTrip() {
+    fun unpack(argb: Int) = StyleValue.Rgba((argb shr 16) and 0xFF, (argb shr 8) and 0xFF, argb and 0xFF, (argb ushr 24) and 0xFF)
+    val startArgb = (255 shl 24) or (200 shl 16) or (100 shl 8) or 40
+    val endArgb = (128 shl 24) or (20 shl 16) or (60 shl 8) or 220
+    paint(SID.BACKGROUND_COLOR, unpack(startArgb))
+    paint(SID.COLOR, unpack(startArgb))
+    motion.records(listOf(transition(SID.BACKGROUND_COLOR), transition(SID.COLOR)), 10.0)
+    paint(SID.BACKGROUND_COLOR, unpack(endArgb))
+    paint(SID.COLOR, unpack(endArgb))
+    sample(10.0)
+    assertEquals(StyleValue.Rgba(200, 100, 40, 255), shown[SID.BACKGROUND_COLOR])
+    assertEquals(StyleValue.Rgba(200, 100, 40, 255), shown[SID.COLOR])
+    sample(10.1)
+    assertEquals(shown[SID.BACKGROUND_COLOR], shown[SID.COLOR])
+    assertEquals(Wake.NEVER, sample(10.25))
+    assertTrue(motion.isEmpty)
+  }
 }
