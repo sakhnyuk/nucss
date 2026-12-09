@@ -125,6 +125,7 @@ const chromeArgs = (profile: string, width: number, height: number, url: string)
   '--no-first-run',
   '--no-default-browser-check',
   '--disable-extensions',
+  '--use-mock-keychain',
   '--hide-scrollbars',
   '--force-device-scale-factor=1',
   `--user-data-dir=${profile}`,

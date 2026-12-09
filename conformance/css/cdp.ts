@@ -140,6 +140,7 @@ export class Browser {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-extensions',
+        '--use-mock-keychain',
         '--hide-scrollbars',
         '--force-device-scale-factor=1',
         `--user-data-dir=${profile}`,
