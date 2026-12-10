@@ -17,8 +17,8 @@ const empty = path.join(__dirname, 'empty.cjs')
 
 const nucssJest = {
   moduleNameMapper: {
-    '^@nucss/rn-lite/jsx-runtime$': require.resolve('react/jsx-runtime', { paths: [process.cwd()] }),
-    '^@nucss/rn-lite/jsx-dev-runtime$': require.resolve('react/jsx-dev-runtime', { paths: [process.cwd()] }),
+    '^@nucss/rn-lite/jsx-runtime$': require.resolve('react/jsx-runtime', { paths: [process.cwd(), __dirname] }),
+    '^@nucss/rn-lite/jsx-dev-runtime$': require.resolve('react/jsx-dev-runtime', { paths: [process.cwd(), __dirname] }),
     '^@nucss/rn-lite/(bootstrap|sheet)$': mock,
     '^@nucss/rn-lite$': mock,
   },

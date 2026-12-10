@@ -76,11 +76,12 @@ For an app that also runs on the web (Expo web with `@nucss/rn-lite`), import th
 react-native-web gives every `View` and `Text` its own reset as unlayered CSS: no padding or margin, a transparent
 background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
 specificity, so in a browser those resets beat the utilities in `@layer utilities`: `p-4` or `bg-white` does
-nothing on a `View`. This import keeps the theme and Tailwind's preflight in their layers and leaves the utilities
-unlayered, so they follow the cascade by specificity and order, as the resets do, and win where their stylesheet
-comes after react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role
-classes (`text-label`, `bg-background`) too. iOS and Android compile the same CSS. `source()` on it scopes the scan
-as on `@import "@nucss/tailwind"`.
+nothing on a `View`. This import keeps the theme in `@layer theme`, gates Tailwind's preflight in `@layer base`
+behind `(platform: web)` (which `@nucss/rn-lite`'s Metro plugin unwraps for the browser) while applying
+`@nucss/core/base.css` (`box-sizing: border-box`) on iOS and Android like `@nucss/tailwind`, and leaves the
+utilities unlayered so they follow the cascade by specificity and order and win where their stylesheet comes after
+react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
+(`text-label`, `bg-background`) too. `source()` on it scopes the scan as on `@import "@nucss/tailwind"`.
 
 ## Hairline borders
 

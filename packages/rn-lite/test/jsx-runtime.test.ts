@@ -293,6 +293,9 @@ describe('composites that give style to another host than their other props', ()
     }) as { props: Record<string, unknown> }
     expect(spinner.props.className).toBeUndefined()
     expect(spinner.props.size).toBe('small')
+    // Outer `style`'s inline keys travel only inside the style carrier, not on `...rest` (inner host).
+    expect(spinner.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(spinner.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
     expect(spinner.props.style).toEqual([
       {
         [NUC_STYLE_CLASS_PROP]: 'absolute inset-0 text-white',
@@ -301,6 +304,15 @@ describe('composites that give style to another host than their other props', ()
       },
       { margin: 2 },
     ])
+
+    // Non-style props on the inner host (e.g. `color` on ActivityIndicator) still normalize normally.
+    const coloredSpinner = jsx(ActivityIndicator, {
+      className: 'p-2',
+      style: { margin: 2 },
+      color: '#ff0000',
+    }) as { props: Record<string, unknown> }
+    expect(coloredSpinner.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(coloredSpinner.props[NUC_INLINE_FLAGS_PROP]).toBe(NucInlineFlag.ExplicitColor)
 
     const background = jsxDEV(ImageBackground, { className: 'size-10', source: 1 }, undefined, false) as {
       props: Record<string, unknown>

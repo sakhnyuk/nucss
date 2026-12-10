@@ -33,6 +33,7 @@ import {
   getCacheKey,
   NUC_RN_LITE_METRO_ENV,
   reportCompileWarnings,
+  resetBlamedClasses,
   resetForeignCssWarnings,
   resetLockedGlobalCssInput,
   resetShownWarnings,
@@ -117,6 +118,7 @@ afterEach(() => {
   closeGlobalCssWatchers()
   resetLockedGlobalCssInput()
   resetShownWarnings()
+  resetBlamedClasses()
   delete process.env[NUC_RN_LITE_METRO_ENV]
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
@@ -269,6 +271,93 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       expect(left.length).toBe(2)
     })
 
+    test('is left out with a warning by createGlobalCssWatcher instead of throwing (H2)', async () => {
+      const projectRoot = makeTempProject(files, { withTailwind: true })
+      const warnings: string[] = []
+      const watcher = createGlobalCssWatcher({
+        projectRoot,
+        input: 'global.css',
+        tailwind: true,
+        tailwindModulePath: tailwindMetroEntry,
+        warn: (m) => warnings.push(m),
+      })
+      try {
+        const built = await watcher.rebuild()
+        expect(built.updated).toBe(true)
+        const left = built.result.warnings.filter((w: { message: string }) => w.message.includes('the class is left out'))
+        expect(left.map((w: { message: string }) => w.message.split('`')[1]).sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+        expect(warnings.join('\n')).toContain('`w-[12ppx]` is not CSS')
+      } finally {
+        watcher.close()
+      }
+    })
+
+    test('caches blamed classes across rebuilds to skip extra Tailwind rounds and resets on stylesheet edits (M8)', async () => {
+      const projectRoot = makeTempProject(
+        {
+          ...files,
+          'spyTw.mjs': [
+            `import { createMetroTailwind as realCreate } from ${JSON.stringify(tailwindMetroEntry)};`,
+            'export const calls = [];',
+            'export function createMetroTailwind(root, opts) {',
+            '  const real = realCreate(root, opts);',
+            '  return async (input) => {',
+            '    calls.push({ exclude: input.exclude ? [...input.exclude] : undefined });',
+            '    return real(input);',
+            '  };',
+            '}',
+          ].join('\n'),
+        },
+        { withTailwind: true },
+      )
+      const spyTwPath = join(projectRoot, 'spyTw.mjs')
+      const spyMod = (await import(spyTwPath)) as { calls: Array<{ exclude?: string[] }> }
+
+      // First compile: discovers the bad classes (round 0 fails -> round 1 excludes them).
+      const first = await compileGlobalCssAsync({
+        file: 'global.css',
+        projectRoot,
+        allowedInput: 'global.css',
+        tailwind: true,
+        tailwindModulePath: spyTwPath,
+        silentWarnings: true,
+      })
+      expect(spyMod.calls.length).toBe(2)
+      expect(spyMod.calls[0]!.exclude).toBeUndefined()
+      expect(spyMod.calls[1]!.exclude?.sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+
+      // Second compile with unchanged global.css: passes cached blame on round 0 -> single Tailwind pass!
+      spyMod.calls.length = 0
+      const second = await compileGlobalCssAsync({
+        file: 'global.css',
+        projectRoot,
+        allowedInput: 'global.css',
+        tailwind: true,
+        tailwindModulePath: spyTwPath,
+        silentWarnings: true,
+      })
+      expect(spyMod.calls.length).toBe(1)
+      expect(spyMod.calls[0]!.exclude?.sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+      // Original error diagnostic is preserved in leftOutWarning.
+      const typo = second.warnings.find((w: { message: string }) => w.message.startsWith('`w-[12ppx]`'))
+      expect(typo?.message).toContain('`ppx` is not a length unit')
+      expect(second.hash).toBe(first.hash)
+
+      // Editing global.css clears cached blame so round 0 starts fresh with exclude: undefined.
+      spyMod.calls.length = 0
+      writeFileSync(join(projectRoot, 'global.css'), '@import "@nucss/tailwind";\n/* changed */\n')
+      await compileGlobalCssAsync({
+        file: 'global.css',
+        projectRoot,
+        allowedInput: 'global.css',
+        tailwind: true,
+        tailwindModulePath: spyTwPath,
+        silentWarnings: true,
+      })
+      expect(spyMod.calls.length).toBe(2)
+      expect(spyMod.calls[0]!.exclude).toBeUndefined()
+    })
+
     test('the CSS the app wrote that is not CSS stays an error', () => {
       for (const css of [
         '@import "@nucss/tailwind";\n.card { width: 12ppx; }\n',
@@ -317,6 +406,17 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(classOfRuleAt(css, css.indexOf('12ppx;'))).toBe('w-[12ppx]')
     expect(classOfRuleAt(css, css.indexOf('padding'))).toBe('md:p-4')
     expect(unescapeCssIdentifier('\\32 xl\\:flex')).toBe('2xl:flex')
+
+    // Comments before @media / @layer or selectors must not fool classOfRuleAt (M8).
+    const commentedMedia = '/* .fake-class */ @media (width >= 40rem) { .real\\:w-\\[12ppx\\] { width: 12ppx; } }\n'
+    expect(classOfRuleAt(commentedMedia, commentedMedia.indexOf('12ppx;'))).toBe('real:w-[12ppx]')
+    const commentedLayer = '/* .fake-layer */ @layer utilities { :root { --bad: 12ppx; } }\n'
+    expect(classOfRuleAt(commentedLayer, commentedLayer.indexOf('12ppx;'))).toBeUndefined()
+
+    // Out-of-range, zero, and surrogate code points return U+FFFD instead of throwing RangeError (M8).
+    expect(unescapeCssIdentifier('\\110000')).toBe('\ufffd')
+    expect(unescapeCssIdentifier('\\0 ')).toBe('\ufffd')
+    expect(unescapeCssIdentifier('\\d800')).toBe('\ufffd')
   })
 
   test('the bootstrap goes right after React Native setup, or first without it', () => {
@@ -1033,6 +1133,7 @@ describe('CSS that styles DOM elements on native (dependency stylesheets and CSS
       // One warning per file, however often it is transformed.
       expect(warnings.length).toBe(3)
       expect(warnings[0]).toContain('Overlay.module.css is not the global stylesheet')
+      expect(warnings[0]).toContain("withNucss(config, { input: '...' })")
 
       // The configured input still compiles, and another project stylesheet is still an error.
       expect(run('src/global.css').src).toContain('registerEncodedStyles(')
@@ -1101,5 +1202,17 @@ describe('compiler warnings in a Metro session', () => {
     reportCompileWarnings('src/global.css', list, { warn: (m: string) => out.push(m), verboseWarnings: true })
     reportCompileWarnings('src/global.css', list, { warn: (m: string) => out.push(m), verboseWarnings: true })
     expect(out).toEqual(['[@nucss/rn-lite] src/global.css:10:3: warning: `cursor` is dropped\n10 |   cursor: pointer;'])
+  })
+
+  test('warningKey keeps distinct numbered classes like .grid-cols-2 and .grid-cols-3 separate (M8)', () => {
+    const out: string[] = []
+    const list = [
+      warning(10, '`grid-template-columns` is dropped', '.grid-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }'),
+      warning(14, '`grid-template-columns` is dropped', '.grid-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }'),
+    ]
+    reportCompileWarnings('src/global.css', list, { warn: (m: string) => out.push(m) })
+    expect(out.length).toBe(1)
+    expect(out[0]).toContain('src/global.css: 2 warnings')
+    expect(out[0]).toContain('  2× `grid-template-columns` is dropped')
   })
 })

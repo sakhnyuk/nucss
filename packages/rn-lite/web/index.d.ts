@@ -13,47 +13,47 @@ import type {
   NucRnMotionMetrics,
   NucRnRuntime,
   NucRnRuntimeMetrics,
-} from '../types/src/nativeRuntime.ts'
+} from '../types/src/nativeRuntime.d.ts'
 import type {
   ModuleLoader,
   RnFabricUIManager,
   RnPrivateInterface,
   RnViewConfig,
   RnViewConfigRegistry,
-} from '../types/src/privateInterface.ts'
+} from '../types/src/privateInterface.d.ts'
 import type {
   CSSVars,
   CSSVarValue,
   NucDataAttributes,
   NucExtraProps,
-} from '../types/src/props.ts'
+} from '../types/src/props.d.ts'
 import type {
   AnimationEvent,
   MotionEventPropKey,
   NucMotionEventProps,
   ResetMotionOptions,
   TransitionEvent,
-} from '../types/src/motionEvents.ts'
-import type { InstallRuntimeOptions } from '../types/src/runtime.ts'
-import type { WithCssProps } from '../types/src/withCss.ts'
+} from '../types/src/motionEvents.d.ts'
+import type { InstallRuntimeOptions } from '../types/src/runtime.d.ts'
+import type { WithCssProps } from '../types/src/withCss.d.ts'
 import type {
   CssTargetChannel,
   CssTargetComponentKind,
   CssTargetConfig,
   CssTargetPropMapping,
-} from '../types/src/targets.ts'
+} from '../types/src/targets.d.ts'
 import type {
   DocumentClassList,
   DocumentElement,
   DocumentStyle,
-} from '../types/src/document.ts'
+} from '../types/src/document.d.ts'
 import type {
   ColorSchemeName,
   EnvironmentHost,
   SafeAreaInsets,
-} from '../types/src/environment.ts'
-import type { CSSScopeProps, CSSVariableTarget } from '../types/src/scope.ts'
-import type { CSSVariableRef, CSSVariableValue } from '../types/src/values.ts'
+} from '../types/src/environment.d.ts'
+import type { CSSScopeProps, CSSVariableTarget } from '../types/src/scope.d.ts'
+import type { CSSVariableRef, CSSVariableValue } from '../types/src/values.d.ts'
 
 export { bootstrapRnLite } from './bootstrap.d.ts'
 export { decodeBase64, registerEncodedStyles, registerStyles } from './sheet.d.ts'

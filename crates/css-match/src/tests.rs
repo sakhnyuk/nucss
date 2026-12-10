@@ -340,9 +340,39 @@ fn resolution_is_the_device_pixel_ratio() {
         assert_eq!(holds(&min2, &at(r), 1), min, "{r}x");
         assert_eq!(holds(&max1, &at(r), 1), max, "{r}x");
     }
-    // A host that does not say: neither comparison holds.
-    assert!(!holds(&min2, &Env::new(390.0, 844.0), 1));
-    assert!(!holds(&max1, &Env::new(390.0, 844.0), 1));
+    // A host that does not say: neither comparison holds, nor does `not` flip unknown to true.
+    let unknown_portrait = Env::new(390.0, 844.0);
+    let unknown_landscape = Env::new(844.0, 390.0);
+    assert!(!holds(&min2, &unknown_portrait, 1));
+    assert!(!holds(&max1, &unknown_portrait, 1));
+
+    let lt2 = MediaQuery::Not(Box::new(min2));
+    let any_res = MediaQuery::Not(Box::new(f(MediaFeature::MaxResolution(0.0))));
+    let portrait = f(MediaFeature::Orientation(Orientation::Portrait));
+
+    // When resolution is known, `(resolution < 2x)` and `(resolution)` work as expected.
+    assert!(holds(&lt2, &at(1.0), 1));
+    assert!(!holds(&lt2, &at(2.0), 1));
+    assert!(holds(&any_res, &at(1.0), 1));
+
+    // When resolution is `NaN` (unknown), Kleene 3-valued logic keeps `Not`, `All`, `Any` accurate.
+    assert!(!holds(&lt2, &unknown_portrait, 1));
+    assert!(!holds(&any_res, &unknown_portrait, 1));
+    assert!(holds(
+        &MediaQuery::Any(vec![lt2.clone(), portrait.clone()]),
+        &unknown_portrait,
+        1
+    ));
+    assert!(!holds(
+        &MediaQuery::Any(vec![lt2.clone(), portrait.clone()]),
+        &unknown_landscape,
+        1
+    ));
+    assert!(!holds(
+        &MediaQuery::All(vec![lt2, portrait]),
+        &unknown_portrait,
+        1
+    ));
 }
 
 #[test]

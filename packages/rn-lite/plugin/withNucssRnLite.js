@@ -297,35 +297,64 @@ export function validateNucssRnLiteConfig(config, options) {
  */
 export function sixtyFourBitArchitectures(properties) {
   const entries = Array.isArray(properties) ? properties : []
-  const index = entries.findIndex((e) => e && e.type === 'property' && e.key === 'reactNativeArchitectures')
+  // Gradle honors the last occurrence of a key in `gradle.properties`.
+  let lastIndex = -1
+  let count = 0
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]
+    if (e && e.type === 'property' && e.key === 'reactNativeArchitectures') {
+      lastIndex = i
+      count += 1
+    }
+  }
   const requested =
-    index === -1
+    lastIndex === -1
       ? ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
-      : String(entries[index].value)
+      : String(entries[lastIndex].value)
           .split(',')
           .map((abi) => abi.trim())
           .filter((abi) => abi.length > 0)
-  const kept = requested.filter((abi) => SUPPORTED_ANDROID_ABIS.includes(abi))
-  const dropped = requested.filter((abi) => !SUPPORTED_ANDROID_ABIS.includes(abi))
+  const kept = [...new Set(requested.filter((abi) => SUPPORTED_ANDROID_ABIS.includes(abi)))]
+  const dropped = [...new Set(requested.filter((abi) => !SUPPORTED_ANDROID_ABIS.includes(abi)))]
   if (kept.length === 0) {
     throw new Error(
       `[@nucss/rn-lite] None of the Android ABIs in reactNativeArchitectures (${requested.join(', ')}) is supported: ` +
         `@nucss/rn-lite ships ${SUPPORTED_ANDROID_ABIS.join(' and ')}.`,
     )
   }
-  if (dropped.length === 0) return { properties: entries, kept, dropped }
+  if (dropped.length === 0 && count === 1) return { properties: entries, kept, dropped }
   const entry = { type: 'property', key: 'reactNativeArchitectures', value: kept.join(',') }
-  const next = index === -1 ? [...entries, entry] : entries.map((e, i) => (i === index ? entry : e))
+  const next =
+    lastIndex === -1
+      ? [...entries, entry]
+      : entries
+          .filter((e, i) => !(e && e.type === 'property' && e.key === 'reactNativeArchitectures' && i !== lastIndex))
+          .map((e) => (e && e.type === 'property' && e.key === 'reactNativeArchitectures' ? entry : e))
   return { properties: next, kept, dropped }
 }
 
 function tryLoadConfigPlugins(projectRoot) {
-  try {
-    const base = projectRoot ? join(projectRoot, 'noop.js') : import.meta.url
-    const mod = createRequire(base)('@expo/config-plugins')
-    if (typeof mod?.withGradleProperties === 'function') return mod
-  } catch {
-    // Outside a prebuild (`@expo/config-plugins` is not installed): nothing to write.
+  const bases = projectRoot ? [join(projectRoot, 'noop.js'), import.meta.url] : [import.meta.url]
+  for (const base of bases) {
+    const req = createRequire(base)
+    // Prefer `expo/config-plugins` (works under pnpm / isolated linkers where `@expo/config-plugins`
+    // is a transitive dependency of `expo`), then direct `@expo/config-plugins`, then resolving
+    // `@expo/config-plugins` from `expo`'s own package directory.
+    for (const specifier of ['expo/config-plugins', '@expo/config-plugins']) {
+      try {
+        const mod = req(specifier)
+        if (typeof mod?.withGradleProperties === 'function') return mod
+      } catch {
+        // Try next candidate
+      }
+    }
+    try {
+      const expoPkg = req.resolve('expo/package.json')
+      const mod = createRequire(expoPkg)('@expo/config-plugins')
+      if (typeof mod?.withGradleProperties === 'function') return mod
+    } catch {
+      // `expo` not visible from this base
+    }
   }
   return undefined
 }
@@ -343,7 +372,17 @@ export function withNucssRnLite(config, options) {
   const projectRoot =
     typeof validated._internal?.projectRoot === 'string' ? validated._internal.projectRoot : undefined
   const plugins = tryLoadConfigPlugins(projectRoot)
-  if (plugins === undefined) return validated
+  if (plugins === undefined) {
+    if (projectRoot && !opts.silent) {
+      const message =
+        '[@nucss/rn-lite] Could not load `expo/config-plugins` or `@expo/config-plugins`, so ' +
+        '`reactNativeArchitectures` in `android/gradle.properties` was not restricted to ' +
+        `${SUPPORTED_ANDROID_ABIS.join(',')}.`
+      if (opts.warn) opts.warn(message)
+      else console.warn(message)
+    }
+    return validated
+  }
   return plugins.withGradleProperties(validated, (modConfig) => {
     const { properties, kept, dropped } = sixtyFourBitArchitectures(modConfig.modResults)
     if (dropped.length > 0 && !opts.silent) {

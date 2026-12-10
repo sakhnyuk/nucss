@@ -77,7 +77,8 @@ export function warnForeignNativeCss(projectRoot, file, warn = (msg) => console.
   warnedForeignCss.add(abs)
   warn(
     `[@nucss/rn-lite] ${appName(resolve(projectRoot), abs)} is not the global stylesheet: on iOS and Android ` +
-      `it styles nothing and is bundled as an empty module. Only the global CSS entry styles native views.`,
+      `it styles nothing and is bundled as an empty module. Only the global CSS entry styles native views ` +
+      `(if this stylesheet is meant to be your global entry, set \`withNucss(config, { input: '...' })\`).`,
   )
 }
 
@@ -90,7 +91,10 @@ const shownWarnings = new Set()
 
 /** The identity of a warning across rebuilds: its message and source, not where the source sits. */
 function warningKey(warning) {
-  return `${warning.file}\0${warning.message}\0${(warning.text || '').replace(/\d+/g, '#')}`
+  const normalized = (warning.text || '')
+    .replace(/:\d+:\d+/g, ':#:#')
+    .replace(/^\s*\d*\s*\|/gm, ' # |')
+  return `${warning.file}\0${warning.message}\0${normalized}`
 }
 
 /**
@@ -191,12 +195,40 @@ function compileStylesheet(relName, cssText, options) {
 
 /** Unescapes a CSS identifier as a selector writes it: `w-\[12ppx\]` is `w-[12ppx]`, `\32 xl` is `2xl`. */
 export function unescapeCssIdentifier(text) {
-  return text.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([^\n]))/g, (_, hex, char) =>
-    hex !== undefined ? String.fromCodePoint(Number.parseInt(hex, 16) || 0xfffd) : char,
-  )
+  return text.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([^\n]))/g, (_, hex, char) => {
+    if (hex === undefined) return char
+    const cp = Number.parseInt(hex, 16)
+    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
+    return String.fromCodePoint(cp)
+  })
 }
 
 const FIRST_CLASS = /\.((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n]|[\w\u00a0-\uffff-])+)/
+
+function stripCssComments(text) {
+  if (!text.includes('/*')) return text
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      if (end === -1) break
+      i = end + 1
+    } else if (c === '"' || c === "'") {
+      const start = i
+      for (i++; i < text.length && text[i] !== c; i++) {
+        if (text[i] === '\\') i++
+      }
+      out += text.slice(start, i + 1)
+    } else if (c === '\\') {
+      out += text.slice(i, i + 2)
+      i++
+    } else {
+      out += c
+    }
+  }
+  return out
+}
 
 /**
  * The class of the rule around character `index` of Tailwind's CSS: the first class of the outermost style rule
@@ -216,7 +248,7 @@ export function classOfRuleAt(css, index) {
     } else if (char === '\\') {
       i++
     } else if (char === '{') {
-      open.push(css.slice(start, i).trim())
+      open.push(stripCssComments(css.slice(start, i)).trim())
       start = i + 1
     } else if (char === '}') {
       open.pop()
@@ -251,14 +283,29 @@ function blameClasses(relName, css, errors, blame) {
   return added
 }
 
+const blamedClassesByFile = new Map()
+
+/** Resets cached blamed classes across rebuilds (for tests). */
+export function resetBlamedClasses() {
+  blamedClassesByFile.clear()
+}
+
 /**
  * Compiles Tailwind's CSS. A class Tailwind found in a scanned source (a component, but also a Markdown note) whose
  * CSS is not CSS is a warning that names the class and where it was found, and the class is left out: Tailwind
  * makes the CSS again without it. CSS the app wrote that is not CSS stays an error. `generate(exclude)` runs
  * Tailwind (synchronously or not); `then` receives the last output and its compile.
  */
-function compileTailwindOutput(relName, generate, options, then) {
-  const blame = new Map()
+function compileTailwindOutput(absFile, rawCss, relName, generate, options, then) {
+  const cssHash = hashBytes(rawCss)
+  const cached = blamedClassesByFile.get(absFile)
+  let blame
+  if (cached !== undefined && cached.cssHash === cssHash) {
+    blame = new Map(cached.blame)
+  } else {
+    if (cached !== undefined) blamedClassesByFile.delete(absFile)
+    blame = new Map()
+  }
   let rounds = 0
   const round = (processed) => {
     const compiled = compileStylesheet(relName, processed.css, options)
@@ -268,12 +315,30 @@ function compileTailwindOutput(relName, generate, options, then) {
       const next = generate([...blame.keys()])
       return next instanceof Promise ? next.then(round) : round(next)
     }
-    const warnings = (processed.excluded ?? []).map(({ candidate, at }) =>
+    const excluded = processed.excluded ?? []
+    if (compiled.ok) {
+      if (blame.size > 0 && excluded.length > 0) {
+        const active = new Set(excluded.map((e) => e.candidate))
+        const kept = new Map()
+        for (const [candidate, error] of blame) {
+          if (active.has(candidate)) kept.set(candidate, error)
+        }
+        if (kept.size > 0) {
+          blamedClassesByFile.set(absFile, { cssHash, blame: kept })
+        } else {
+          blamedClassesByFile.delete(absFile)
+        }
+      } else {
+        blamedClassesByFile.delete(absFile)
+      }
+    }
+    const warnings = excluded.map(({ candidate, at }) =>
       leftOutWarning(relName, candidate, at, blame.get(candidate)),
     )
     return then(processed, compiled, warnings)
   }
-  const first = generate(undefined)
+  const initialExclude = blame.size > 0 ? [...blame.keys()] : undefined
+  const first = generate(initialExclude)
   return first instanceof Promise ? first.then(round) : round(first)
 }
 
@@ -355,7 +420,7 @@ export function compileGlobalCss(options) {
           tailwindModulePath: twPath,
           checkVersions: options.checkTailwindVersions !== false,
         })
-      return compileTailwindOutput(appName(options.projectRoot, absFile), generate, options, (processed, compiled, warnings) =>
+      return compileTailwindOutput(absFile, cssText, appName(options.projectRoot, absFile), generate, options, (processed, compiled, warnings) =>
         finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
       )
     } else if (tailwindMode === true) {
@@ -417,6 +482,8 @@ export async function compileGlobalCssAsync(options) {
         )
         const source = cssText
         return compileTailwindOutput(
+          absFile,
+          source,
           appName(options.projectRoot, absFile),
           (exclude) => processor({ file: absFile, css: source, exclude }),
           options,

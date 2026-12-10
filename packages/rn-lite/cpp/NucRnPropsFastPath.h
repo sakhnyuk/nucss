@@ -64,17 +64,19 @@ inline constexpr uint64_t kBorderColorSidesMask =
     NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
     NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
 
-// The one color for the four sides, when nucss gives every side it colors the same one and
-// inline style colors none. A side without a border width has no color in the patch (it draws
-// nothing), so with `border-top: 2px dashed red` only the top is colored; React Native takes a
-// missing side's color from `borderColor`. Both platforms draw a `dashed` or `dotted` border only
-// when the four colors are equal (iOS's `RCTGetDashedOrDottedBorderImage`, Android's
-// `BorderDrawable`, which also compares them with `borderColor` for rounded corners), so this color
-// goes in `borderColor`. It changes no side that has a border width.
+// The one color for the four sides, when nucss gives every side it colors the same one,
+// inline style colors none, and inline style does not give a width to an uncolored side. A
+// side without a border width has no color in the patch (it draws nothing), so with
+// `border-top: 2px dashed red` only the top is colored; React Native takes a missing side's
+// color from `borderColor`. Both platforms draw a `dashed` or `dotted` border only when the
+// four colors are equal (iOS's `RCTGetDashedOrDottedBorderImage`, Android's `BorderDrawable`,
+// which also compares them with `borderColor` for rounded corners), so this color goes in
+// `borderColor`. It changes no side that has a border width.
 inline bool sharedBorderColor(
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
     uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint32_t& out) {
   const uint64_t present = effPresentVisual & kBorderColorSidesMask;
   if (present == 0 || (inlineVisual & kBorderColorSidesMask) != 0) {
@@ -85,6 +87,11 @@ inline bool sharedBorderColor(
       NUC_RN_VISUAL_BORDER_RIGHT_COLOR,
       NUC_RN_VISUAL_BORDER_BOTTOM_COLOR,
       NUC_RN_VISUAL_BORDER_LEFT_COLOR};
+  const uint64_t widthBits[4] = {
+      NUC_RN_LAYOUT_BORDER_TOP_WIDTH,
+      NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH,
+      NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH,
+      NUC_RN_LAYOUT_BORDER_LEFT_WIDTH};
   const uint32_t colors[4] = {
       patch.border_top_color,
       patch.border_right_color,
@@ -94,6 +101,9 @@ inline bool sharedBorderColor(
   uint32_t c = 0;
   for (int side = 0; side < 4; ++side) {
     if ((present & bits[side]) == 0) {
+      if ((inlineLayout & widthBits[side]) != 0) {
+        return false;
+      }
       continue;
     }
     if (!found) {
@@ -109,19 +119,22 @@ inline bool sharedBorderColor(
 
 // The `borderColor` key beside the four `border*Color` keys, kept as `syncBorderWidthShorthand`
 // keeps `borderWidth`: `sharedBorderColor` when there is one, else the inline style's own
-// `borderColor` or none, so no color of an earlier style survives.
+// `borderColor` (from `baselineRaw` on Android or `baselineView->borderColors.all` on iOS) or
+// none, so no color of an earlier style survives and no inline shorthand is lost on iOS.
 inline void syncBorderColorShorthand(
     folly::dynamic& raw,
     const folly::dynamic* baselineRaw,
+    const facebook::react::ViewProps* baselineView,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
     uint64_t touchedVisual,
-    uint64_t inlineVisual) {
+    uint64_t inlineVisual,
+    uint64_t inlineLayout) {
   if ((touchedVisual & kBorderColorSidesMask) == 0) {
     return;
   }
   uint32_t c = 0;
-  if (sharedBorderColor(patch, effPresentVisual, inlineVisual, c)) {
+  if (sharedBorderColor(patch, effPresentVisual, inlineVisual, inlineLayout, c)) {
     raw["borderColor"] = static_cast<int64_t>(static_cast<int32_t>(c));
     return;
   }
@@ -131,6 +144,21 @@ inline void syncBorderColorShorthand(
       raw["borderColor"] = it->second;
       return;
     }
+  }
+  if (baselineView != nullptr && baselineView->borderColors.all.has_value() &&
+      facebook::react::isColorMeaningful(*baselineView->borderColors.all)) {
+    const auto comps = facebook::react::colorComponentsFromColor(*baselineView->borderColors.all);
+    auto toByte = [](float ch) -> uint32_t {
+      const float clamped = ch < 0.0f ? 0.0f : (ch > 1.0f ? 1.0f : ch);
+      return static_cast<uint32_t>(clamped * 255.0f + 0.5f);
+    };
+    const uint32_t argb =
+        (toByte(comps.alpha) << 24) |
+        (toByte(comps.red) << 16) |
+        (toByte(comps.green) << 8) |
+        toByte(comps.blue);
+    raw["borderColor"] = static_cast<int64_t>(static_cast<int32_t>(argb));
+    return;
   }
   raw["borderColor"] = nullptr;
 }
@@ -327,6 +355,8 @@ void applyVisualPatchToViewProps(
     const facebook::react::ViewProps& base,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual,
     FastPathCommitCache& cache,
@@ -338,6 +368,8 @@ folly::dynamic buildMotionVisualDynamic(
     const NucRnStylePatch& patch,
     const facebook::react::Props::Shared& baselineProps,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual);
 

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -174,6 +175,12 @@ struct PendingCommitState {
   std::weak_ptr<const facebook::react::RootShadowNode> oldRoot;
   std::weak_ptr<const facebook::react::RootShadowNode> resultRoot;
   bool activeInEngine{false};
+  // True while the owning thread is between `shadowTreeWillCommit` and `shadowTreeDidCommit`
+  // (RN 0.87+). Prevents another thread's `pruneExpiredInFlightLocked` from rolling back a
+  // commit whose weak `resultRoot` expired immediately because a later commit hook (e.g.
+  // Reanimated) replaced nucss's root with a clone.
+  bool awaitingDidCommit{false};
+  std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
   std::unordered_set<facebook::react::Tag> newNodeTags;
   std::unordered_set<facebook::react::Tag> upsertedTags;

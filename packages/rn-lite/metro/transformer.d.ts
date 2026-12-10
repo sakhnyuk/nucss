@@ -111,6 +111,9 @@ export declare function reportCompileWarnings(
 /** Forgets which warnings were printed (for tests). */
 export declare function resetShownWarnings(): void
 
+/** Resets cached blamed classes across rebuilds (for tests). */
+export declare function resetBlamedClasses(): void
+
 /** Unescapes a CSS identifier as a selector writes it: `w-\\[12ppx\\]` is `w-[12ppx]`. */
 export declare function unescapeCssIdentifier(text: string): string
 

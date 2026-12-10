@@ -725,22 +725,39 @@ void NucRnRegistry::onSetNodeMeta(
       hadMeta = false;
     }
 
-    // A change to keys derived from Fabric props (a node that `@nucss/rn-lite`'s JSX runtime did not see) comes
-    // alone. It never touches keys the JSX runtime sent, and a change that leaves the keys as they are is dropped
-    // without a new metadata revision.
+    // A change to keys derived from Fabric props (a node that `@nucss/rn-lite`'s JSX runtime did not see)
+    // never touches keys the JSX runtime sent, accepts deltas on nodes without JSX-authored inline style
+    // (including committed nodes holding `emptyNodeMeta()`), and drops standalone no-op changes without a
+    // new metadata revision.
     const bool isKeysDelta = inlineStyleKeys.has_value() && !inlineStyleKeys->empty() &&
         (*inlineStyleKeys)[0] == kInlineKeysDeltaPrefix;
+    const bool deltaAlone = !className.has_value() && !attrsEncoded.has_value() &&
+        !inlineVarsEncoded.has_value() && inlineFlags < 0;
     if (isKeysDelta) {
-      if (hadMeta && (merged.inlineFlags & kInlineFlagDerivedInlineKeys) == 0) {
-        return;
+      const bool hasJsxAuthoredInlineStyle =
+          hadMeta && (merged.inlineFlags & kInlineFlagDerivedInlineKeys) == 0 &&
+          (!merged.inlineStyleKeys.empty() ||
+           (merged.inlineFlags & kInlineFlagHasInlineStyle) != 0);
+      if (hasJsxAuthoredInlineStyle) {
+        if (deltaAlone) {
+          return;
+        }
+      } else {
+        std::string nextKeys =
+            applyInlineKeysDelta(merged.inlineStyleKeys, std::string_view(*inlineStyleKeys).substr(1));
+        if ((!hadMeta && nextKeys.empty()) || (hadMeta && nextKeys == merged.inlineStyleKeys)) {
+          if (deltaAlone) {
+            return;
+          }
+        } else {
+          merged.inlineStyleKeys = std::move(nextKeys);
+          if (merged.inlineStyleKeys.empty()) {
+            merged.inlineFlags &= ~(kInlineFlagDerivedInlineKeys | kInlineFlagHasInlineStyle);
+          } else {
+            merged.inlineFlags |= kInlineFlagDerivedInlineKeys | kInlineFlagHasInlineStyle;
+          }
+        }
       }
-      std::string nextKeys =
-          applyInlineKeysDelta(merged.inlineStyleKeys, std::string_view(*inlineStyleKeys).substr(1));
-      if (hadMeta && nextKeys == merged.inlineStyleKeys) {
-        return;
-      }
-      merged.inlineStyleKeys = std::move(nextKeys);
-      merged.inlineFlags |= kInlineFlagDerivedInlineKeys | kInlineFlagHasInlineStyle;
     }
 
     if (className.has_value()) {
@@ -979,9 +996,14 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
 }
 
 void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState& surface) {
+  const auto now = std::chrono::steady_clock::now();
+  constexpr auto kAwaitingDidCommitTimeout = std::chrono::seconds(2);
   for (auto it = surface.inFlightCommits.begin(); it != surface.inFlightCommits.end();) {
     auto& entry = *it;
-    if (!entry || entry->resultRoot.expired()) {
+    const bool protectedByDidCommit =
+        entry && entry->awaitingDidCommit &&
+        (now - entry->willCommitTime) < kAwaitingDidCommitTimeout;
+    if (!entry || (entry->resultRoot.expired() && !protectedByDidCommit)) {
       if (entry && entry->activeInEngine) {
         rollbackCommitEngineOpsLocked(surfaceId, surface, *entry);
       } else if (entry) {

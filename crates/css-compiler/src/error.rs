@@ -177,7 +177,6 @@ impl CssError {
 pub struct CssWarning(pub CssError);
 
 impl CssWarning {
-    #[cfg(test)]
     pub(crate) fn at(file: &str, text: &str, offset: usize, len: usize, message: String) -> Self {
         CssWarning(CssError::at(file, text, offset, len, message))
     }

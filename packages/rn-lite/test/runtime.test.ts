@@ -537,6 +537,68 @@ describe('elements the JSX runtime did not see (code compiled with another JSX r
     fabric.createNode!(8, 'RCTText', 1, { accessible: true, ellipsizeMode: 'tail', numberOfLines: 0 }, null)
     fabric.cloneNodeWithNewProps!(cloned, { testID: 'z' })
     expect(calls).toHaveLength(2)
+
+    // Updating the value of an already-tracked derived key skips a redundant JSI call.
+    const sameKey = fabric.cloneNodeWithNewProps!(cloned, { padding: 16 })
+    expect(calls).toHaveLength(2)
+    // Removing a key that was never set also skips a redundant JSI call.
+    const noChange = fabric.cloneNodeWithNewProps!(sameKey, { opacity: null })
+    expect(calls).toHaveLength(2)
+    // Adding a genuinely new key sends only that key.
+    fabric.cloneNodeWithNewProps!(noChange, { opacity: 0.5 })
+    expect(calls).toHaveLength(3)
+    expect(calls[2]).toMatchObject({
+      inlineFlags: -1,
+      inlineStyleKeys: `${NUC_INLINE_KEYS_DELTA_PREFIX}+opacity`,
+    })
+  })
+
+  test('forwarded className on a precompiled host still derives its inline style keys', () => {
+    const { runtime, calls } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface([])
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    const created = fabric.createNode!(
+      9,
+      'RCTView',
+      1,
+      { className: 'p-4', backgroundColor: 0xffffffff, borderRadius: 12 },
+      null,
+    )
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      tag: 9,
+      className: 'p-4',
+      inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      inlineStyleKeys: 'backgroundColor,borderRadius',
+    })
+
+    // Updating both className and inline style sends both in one call.
+    fabric.cloneNodeWithNewProps!(created, { className: 'p-6', padding: 4 })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]).toMatchObject({
+      className: 'p-6',
+      inlineFlags: -1,
+      inlineStyleKeys: `${NUC_INLINE_KEYS_DELTA_PREFIX}+padding`,
+    })
+  })
+
+  test('react-native-svg root views (bbWidth/bbHeight) do not derive presentational hints as inline styles', () => {
+    const { runtime, calls } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface([])
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    const svg = fabric.createNode!(
+      10,
+      'RNSVGSvgView',
+      1,
+      { bbWidth: 24, bbHeight: 24, width: 24, height: 24, backgroundColor: 'transparent', borderWidth: 0, flex: 0 },
+      null,
+    )
+    fabric.cloneNodeWithNewProps!(svg, { bbWidth: 32, width: 32 })
+    expect(calls).toHaveLength(0)
   })
 
   test('the style keys and component props are the keys native maps to CSS properties', () => {

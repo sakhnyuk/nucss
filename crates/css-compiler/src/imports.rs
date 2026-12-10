@@ -9,7 +9,7 @@ use cssparser::{
 };
 use css_schema::MediaQuery;
 
-use crate::error::CssError;
+use crate::error::{CssError, CssWarning};
 use crate::media;
 
 /// One file of a stylesheet, in cascade order, with the condition its `@import` put on it.
@@ -328,9 +328,11 @@ pub(crate) fn expand<'a>(
     roots: &[(&'a str, &'a str)],
     locate: Locator<'_>,
     load: Loader<'_>,
-) -> (Vec<Source<'a>>, Vec<CssError>) {
+    resolution: bool,
+) -> (Vec<Source<'a>>, Vec<CssError>, Vec<CssWarning>) {
     let mut out = Vec::new();
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     for (root, (name, text)) in roots.iter().enumerate() {
         let mut stack = vec![(*name).to_owned()];
         take(
@@ -340,11 +342,12 @@ pub(crate) fn expand<'a>(
             (Vec::new(), Vec::new()),
             &mut stack,
             (&mut *locate, &mut *load),
+            resolution,
             &mut out,
-            &mut errors,
+            (&mut errors, &mut warnings),
         );
     }
-    (out, errors)
+    (out, errors, warnings)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -355,8 +358,9 @@ fn take<'a>(
     (media, layers): (Vec<MediaQuery>, Vec<Option<String>>),
     stack: &mut Vec<String>,
     (locate, load): (Locator<'_>, Loader<'_>),
+    resolution: bool,
     out: &mut Vec<Source<'a>>,
-    errors: &mut Vec<CssError>,
+    (errors, warnings): (&mut Vec<CssError>, &mut Vec<CssWarning>),
 ) {
     if contains_at_import(&text) {
         let (imports, mut problems) = scan(&name, &text);
@@ -407,8 +411,23 @@ fn take<'a>(
                 inner_layers.push(l.clone());
             }
             if let Some((m, at)) = &i.media {
-                match media::parse(m) {
-                    Ok(q) => cond.push(q),
+                let mut notes = Vec::new();
+                match media::parse_noting(m, &mut notes, resolution) {
+                    Ok(q) => {
+                        for note in notes {
+                            warnings.push(
+                                CssWarning::at(
+                                    &name,
+                                    &text,
+                                    at + note.offset,
+                                    note.len,
+                                    note.message,
+                                )
+                                .help(note.help),
+                            );
+                        }
+                        cond.push(q);
+                    }
                     Err(p) => {
                         errors.push(
                             CssError::at(&name, &text, at + p.offset, p.len, p.message)
@@ -428,8 +447,9 @@ fn take<'a>(
                         (cond, inner_layers),
                         stack,
                         (&mut *locate, &mut *load),
+                        resolution,
                         out,
-                        errors,
+                        (errors, warnings),
                     );
                     stack.pop();
                 }

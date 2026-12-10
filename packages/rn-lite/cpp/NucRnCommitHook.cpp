@@ -1334,12 +1334,15 @@ folly::dynamic buildDynamicPatch(
   // 3. Layout props (skipped for TextSpan or kTargetFlagSkipLayout).
   if ((ruleFlags & kTargetFlagSkipLayout) == 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
     writeLayoutProps(obj, patch, layoutMask, outAppliedLayout);
-    const folly::dynamic* baselineRaw = nullptr;
 #ifdef RN_SERIALIZABLE_STATE
+    // Android's `BorderDrawable` needs the `borderWidth` shorthand for rounded dashed/dotted
+    // borders; iOS draws dashed/dotted borders from per-side widths alone and has no
+    // `baselineRaw`, so writing `borderWidth` there would risk erasing an inline shorthand or
+    // leaving Yoga `Edge::All` set across fast-path resets.
+    const folly::dynamic* baselineRaw = nullptr;
     if (baselineProps && baselineProps->rawProps.isObject()) {
       baselineRaw = &baselineProps->rawProps;
     }
-#endif
     syncBorderWidthShorthand(
         obj,
         baselineRaw,
@@ -1347,6 +1350,7 @@ folly::dynamic buildDynamicPatch(
         patch.present_layout_mask & ~effInlineMasks.layoutMask,
         layoutMask | resetLayout,
         effInlineMasks.layoutMask);
+#endif
   }
 
   // 4. Visual props (pointerEvents stays enabled even on kTargetFlagSkipStandardVisuals except TextSpan).
@@ -1374,13 +1378,17 @@ folly::dynamic buildDynamicPatch(
         baselineRaw = &baselineProps->rawProps;
       }
 #endif
+      const auto* baselineView =
+          baselineProps ? dynamic_cast<const ViewProps*>(baselineProps.get()) : nullptr;
       syncBorderColorShorthand(
           obj,
           baselineRaw,
+          baselineView,
           patch,
           effPresentVisual & ~handledVisualMask,
           remVisualMask | remResetVisual,
-          effInlineMasks.visualMask);
+          effInlineMasks.visualMask,
+          effInlineMasks.layoutMask);
     }
   }
 
@@ -2664,6 +2672,25 @@ struct ThreadInFlightCommit {
 };
 thread_local ThreadInFlightCommit tlLastInFlightCommit;
 
+// Releases the `awaitingDidCommit` protection on any prior in-flight commit owned by this thread
+// (e.g. when a speculative `tryCommit` aborted before `shadowTreeDidCommit`). Must be called under
+// `reg.mutex()`.
+void clearPreviousThreadInFlightLocked(NucRnRegistry& reg) noexcept {
+  if (tlLastInFlightCommit.surfaceId < 0) {
+    return;
+  }
+  auto sIt = reg.surfaces_.find(tlLastInFlightCommit.surfaceId);
+  if (sIt != reg.surfaces_.end()) {
+    for (auto& entry : sIt->second.inFlightCommits) {
+      if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
+        entry->awaitingDidCommit = false;
+        break;
+      }
+    }
+  }
+  tlLastInFlightCommit = ThreadInFlightCommit{};
+}
+
 } // namespace
 
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
@@ -2680,11 +2707,15 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     const RootShadowNode::Unshared& newRootShadowNode,
     const ShadowTreeCommitOptions& /*commitOptions*/) noexcept {
   if (!newRootShadowNode) {
+    if (tlLastInFlightCommit.surfaceId >= 0) {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      clearPreviousThreadInFlightLocked(reg);
+    }
     return newRootShadowNode;
   }
 
   const SurfaceId surfaceId = shadowTree.getSurfaceId();
-  tlLastInFlightCommit = ThreadInFlightCommit{};
   const double motionNowMs = NucRnMotion::nowMs();
   std::string deferredLog;
   std::vector<Tag> deferredSvgInvalidations;
@@ -2698,6 +2729,8 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+
+    clearPreviousThreadInFlightLocked(reg);
 
     const double t0 = nowUs();
     auto& surface = surfaceId >= 0 ? reg.surfaces_[surfaceId] : reg.surfaces_[0];
@@ -2884,6 +2917,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      pending->awaitingDidCommit =
+          HasShadowTreeDidCommit<facebook::react::UIManagerCommitHook>::value;
+      pending->willCommitTime = std::chrono::steady_clock::now();
       tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
@@ -2989,6 +3025,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      pending->awaitingDidCommit =
+          HasShadowTreeDidCommit<facebook::react::UIManagerCommitHook>::value;
+      pending->willCommitTime = std::chrono::steady_clock::now();
       tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
@@ -3038,6 +3077,11 @@ void finalizeCommittedRoot(
     const RootShadowNode::Shared& rootShadowNode,
     bool fromDidCommit) noexcept {
   if (!rootShadowNode) {
+    if (fromDidCommit && tlLastInFlightCommit.surfaceId >= 0) {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      clearPreviousThreadInFlightLocked(reg);
+    }
     return;
   }
   std::vector<Tag> svgInvalidations;
@@ -3049,6 +3093,9 @@ void finalizeCommittedRoot(
 
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt == reg.surfaces_.end()) {
+      if (fromDidCommit) {
+        clearPreviousThreadInFlightLocked(reg);
+      }
       return;
     }
     auto& surface = sIt->second;
@@ -3078,7 +3125,7 @@ void finalizeCommittedRoot(
       }
     }
     if (fromDidCommit) {
-      tlLastInFlightCommit = ThreadInFlightCommit{};
+      clearPreviousThreadInFlightLocked(reg);
     }
 
     reg.pruneExpiredInFlightLocked(surfaceId, surface);

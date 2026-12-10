@@ -103,13 +103,14 @@ fn unanswered(ts: &[T], p: &Problem) -> Option<Problem> {
 
 /// The condition of an `@media` prelude; offsets are in the prelude's text. `resolution` is
 /// answered only where noted ([`parse_noting`]).
+#[cfg(test)]
 pub(crate) fn parse(text: &str) -> Result<MediaQuery, Problem> {
     parse_noting(text, &mut Vec::new(), false)
 }
 
-/// [`parse`], with what is CSS and false here said in `notes`. `resolution`: the engine knows
-/// the device pixel ratio (`@nucss/rn-lite`'s does); without it, a query that reads
-/// `resolution` is false, with a note.
+/// The condition of an `@media` prelude, with what is CSS and false here said in `notes`.
+/// `resolution`: the engine knows the device pixel ratio (`@nucss/rn-lite`'s does); without it,
+/// a query that reads `resolution` is false, with a note.
 pub(crate) fn parse_noting(
     text: &str,
     notes: &mut Vec<Problem>,
@@ -644,7 +645,7 @@ fn range_is(name: &str, op: &str, v: &T) -> Result<MediaQuery, Problem> {
 fn dppx(v: &T) -> Result<f32, Problem> {
     let help = "a resolution is `dppx` (or `x`), `dpi` or `dpcm`: `2dppx`, `2x`, `192dpi`";
     let r = match &v.tok {
-        Tok::Dim(n, unit) => match unit.as_str() {
+        Tok::Dim(n, unit) => match unit.to_ascii_lowercase().as_str() {
             "dppx" | "x" => *n,
             "dpi" => n / 96.0,
             "dpcm" => n * 2.54 / 96.0,
@@ -654,7 +655,7 @@ fn dppx(v: &T) -> Result<f32, Problem> {
                     .maybe_help(did_you_mean(unit, ["dppx", "x", "dpi", "dpcm"])));
             }
         },
-        Tok::Ident(w) if w == "infinite" => f32::INFINITY,
+        Tok::Ident(w) if w.eq_ignore_ascii_case("infinite") => f32::INFINITY,
         _ => return Err(v.problem("expected a resolution").help(help)),
     };
     if r.is_nan() || r < 0.0 {
@@ -732,6 +733,7 @@ mod tests {
         let min = |r: f32| feature(MediaFeature::MinResolution(r));
         let max = |r: f32| feature(MediaFeature::MaxResolution(r));
         assert_eq!(answered("(min-resolution: 2dppx)"), min(2.0));
+        assert_eq!(answered("(min-resolution: 2DPPX)"), min(2.0));
         assert_eq!(answered("(min-resolution: 2x)"), min(2.0));
         assert_eq!(answered("(min-resolution: 192dpi)"), min(2.0));
         assert_eq!(answered("(max-resolution: 1dppx)"), max(1.0));
@@ -739,6 +741,7 @@ mod tests {
         assert_eq!(answered("(resolution < 2x)"), MediaQuery::Not(Box::new(min(2.0))));
         assert_eq!(answered("(2x <= resolution)"), min(2.0));
         assert_eq!(answered("(resolution: infinite)"), MediaQuery::All(vec![min(f32::INFINITY), max(f32::INFINITY)]));
+        assert_eq!(answered("(resolution: INFINITE)"), MediaQuery::All(vec![min(f32::INFINITY), max(f32::INFINITY)]));
         assert_eq!(answered("(resolution)"), MediaQuery::Not(Box::new(max(0.0))));
         let dpcm = answered("(min-resolution: 75.6dpcm)");
         let MediaQuery::Feature(Ext::Known(MediaFeature::MinResolution(r))) = dpcm else { panic!("{dpcm:?}") };

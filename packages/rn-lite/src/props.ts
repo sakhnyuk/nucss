@@ -775,10 +775,21 @@ export function transformNucElementProps<P>(type: unknown, props: P): P {
     (typeof type === 'function' || (typeof type === 'object' && type !== null)) &&
     getStyleWrapperComposites().has(type)
   ) {
-    const { className, ...rest } = props as Record<string, unknown>
-    const composite = buildCompositeStyle(className, rest.style)
-    if (composite.changed) rest.style = composite.style
-    return transformNucProps(rest as P)
+    const raw = props as Record<string, unknown>
+    const hasStyle = 'style' in raw
+    const { className, style, ...rest } = raw
+    // `style` (with `className` and its inline keys/vars inside the carrier) goes to the outer
+    // `View`; transform only `rest` so outer `style` keys do not leak via `...rest` onto the
+    // inner `ActivityIndicatorView` or `Image`.
+    const composite = buildCompositeStyle(className, style)
+    const normalizedRest = transformNucProps(rest as P) as Record<string, unknown>
+    if (composite.changed) {
+      return { ...normalizedRest, style: composite.style } as P
+    }
+    if (hasStyle) {
+      return { ...normalizedRest, style } as P
+    }
+    return normalizedRest as P
   }
   return transformNucProps(props)
 }

@@ -9,12 +9,15 @@ const notify = () => {
 }
 
 const classes = new Set()
+const attributes = new Map()
 const rootVars = new Map()
 
 const documentElement = {
   classList: {
     add: (...names) => {
-      for (const n of names) classes.add(n)
+      for (const n of names) {
+        if (n) classes.add(n)
+      }
       notify()
     },
     remove: (...names) => {
@@ -28,10 +31,44 @@ const documentElement = {
       notify()
       return on
     },
+    replace: (name, next) => {
+      if (!classes.has(name)) return false
+      classes.delete(name)
+      if (next) classes.add(next)
+      notify()
+      return true
+    },
     contains: (name) => classes.has(name),
+    item: (index) => [...classes][index] ?? null,
+    get length() {
+      return classes.size
+    },
     get value() {
       return [...classes].join(' ')
     },
+    toString() {
+      return [...classes].join(' ')
+    },
+  },
+  get className() {
+    return [...classes].join(' ')
+  },
+  set className(value) {
+    classes.clear()
+    for (const token of String(value ?? '').split(/\s+/)) {
+      if (token) classes.add(token)
+    }
+    notify()
+  },
+  get dir() {
+    const raw = attributes.get('dir')
+    if (raw === undefined) return ''
+    const lower = raw.toLowerCase()
+    return lower === 'ltr' || lower === 'rtl' || lower === 'auto' ? lower : ''
+  },
+  set dir(value) {
+    attributes.set('dir', String(value ?? ''))
+    notify()
   },
   style: {
     setProperty: (name, value) => {
@@ -47,9 +84,23 @@ const documentElement = {
     },
     getPropertyValue: (name) => rootVars.get(name) ?? '',
   },
-  setAttribute: () => {},
-  removeAttribute: () => {},
-  getAttribute: () => null,
+  setAttribute: (name, value) => {
+    attributes.set(String(name), String(value))
+    notify()
+  },
+  removeAttribute: (name) => {
+    if (attributes.delete(String(name))) notify()
+  },
+  getAttribute: (name) => attributes.get(String(name)) ?? null,
+  hasAttribute: (name) => attributes.has(String(name)),
+  toggleAttribute: (name, force) => {
+    const key = String(name)
+    const on = force === undefined ? !attributes.has(key) : Boolean(force)
+    if (on) attributes.set(key, '')
+    else attributes.delete(key)
+    notify()
+    return on
+  },
 }
 
 function subscribeCSSValues(listener) {

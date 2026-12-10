@@ -16,6 +16,9 @@ DOWNLOADS="${NUC_DOWNLOADS:-$NUC_TOOLS/downloads}"
 mkdir -p "$NUC_TOOLS" "$DOWNLOADS"
 
 # JDK 17
+if [ ! -x "${JAVA_HOME:-}/bin/java" ] && [ -x "$NUC_TOOLS/jdk-17/Contents/Home/bin/java" ]; then
+  export JAVA_HOME="$NUC_TOOLS/jdk-17/Contents/Home" PATH="$NUC_TOOLS/jdk-17/Contents/Home/bin:$PATH"
+fi
 if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
   meta="$DOWNLOADS/temurin-17.json"
   curl -fsSL 'https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=aarch64&image_type=jdk&os=mac&vendor=eclipse' -o "$meta"

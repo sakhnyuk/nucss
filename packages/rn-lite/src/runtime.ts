@@ -277,20 +277,76 @@ export const INLINE_COMPONENT_PROP_KEYS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Inline style keys of a node that `@nucss/rn-lite`'s JSX runtime did not see (an element created by code compiled
- * with another JSX runtime), read from its Fabric props: React flattens `style` into them. As in a browser, the
- * element's own style wins over the stylesheet, so preflight's `border-width: 0` or `padding: 0` must not replace a
- * library's inline `borderWidth` or `padding`. On create the keys are the props set; on update they are a change,
- * `~+key,-key`, which native applies to derived keys only.
+ * Tracks derived inline style keys per Fabric ShadowNodeWrapper (GC'd automatically when the
+ * wrapper is released) so repeated value updates to already-tracked style keys skip redundant
+ * JSI calls + native mutex acquisitions.
  */
-function derivedInlineStyleKeys(payload: Record<string, unknown>, isUpdate: boolean): string | null {
+const derivedKeysByWrapper = new WeakMap<object, Set<string>>()
+
+function isSvgRootPayload(payload: Record<string, unknown>): boolean {
+  return 'bbWidth' in payload || 'bbHeight' in payload
+}
+
+function hasExplicitInlineMeta(payload: Record<string, unknown>): boolean {
+  return (
+    NUC_INLINE_KEYS_PROP in payload ||
+    NUC_INLINE_FLAGS_PROP in payload ||
+    NUC_STYLE_INLINE_KEYS_PROP in payload ||
+    NUC_STYLE_INLINE_FLAGS_PROP in payload
+  )
+}
+
+/**
+ * Inline style keys of a node that `@nucss/rn-lite`'s JSX runtime did not scan for `style` (an
+ * element created by code compiled with another JSX runtime, including one receiving a forwarded
+ * `className`), read from its Fabric props: React flattens `style` into them. As in a browser, the
+ * element's own style wins over the stylesheet, so preflight's `border-width: 0` or `padding: 0`
+ * must not replace a library's inline `borderWidth` or `padding`.
+ *
+ * Skips `react-native-svg`'s root view (`bbWidth` / `bbHeight`), whose `width`, `height`,
+ * `opacity`, `backgroundColor` and `borderWidth` are presentational hints that CSS overrides.
+ *
+ * On create the keys are the props set; on update they are a change, `~+key,-key`, which native
+ * applies to nodes without JSX-authored inline keys. When `prevWrapper` is tracked in
+ * `derivedKeysByWrapper`, only actual key additions/removals are emitted.
+ */
+function derivedInlineStyleKeys(
+  payload: Record<string, unknown>,
+  isUpdate: boolean,
+  shadowNodeWrapper: unknown,
+  prevWrapper?: unknown,
+): string | null {
+  if (isSvgRootPayload(payload)) return null
+  const prevKeys =
+    isUpdate && prevWrapper != null && typeof prevWrapper === 'object'
+      ? derivedKeysByWrapper.get(prevWrapper)
+      : undefined
+  let nextKeys: Set<string> | undefined
   let out: string | null = null
   for (const key in payload) {
     if (!INLINE_STYLE_PROP_KEYS.has(key)) continue
     const removed = payload[key] === null || payload[key] === undefined
     if (removed && !isUpdate) continue
+    if (prevKeys !== undefined) {
+      if (removed) {
+        if (!prevKeys.has(key)) continue
+        ;(nextKeys ??= new Set(prevKeys)).delete(key)
+      } else {
+        if (prevKeys.has(key)) continue
+        ;(nextKeys ??= new Set(prevKeys)).add(key)
+      }
+    } else if (!isUpdate) {
+      ;(nextKeys ??= new Set<string>()).add(key)
+    }
     const token = isUpdate ? `${removed ? '-' : '+'}${key}` : key
     out = out === null ? token : `${out},${token}`
+  }
+  if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
+    if (!isUpdate) {
+      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? new Set<string>())
+    } else if (prevKeys !== undefined) {
+      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? prevKeys)
+    }
   }
   if (out === null) return null
   return isUpdate ? `${NUC_INLINE_KEYS_DELTA_PREFIX}${out}` : out
@@ -432,24 +488,29 @@ function dispatchNodeMeta(
   shadowNodeWrapper: unknown,
   payload: Record<string, unknown> | null | undefined,
   isUpdate: boolean,
+  prevWrapper?: unknown,
 ): void {
   if (!runtime || !payload) return
+  const noExplicitInline = !hasExplicitInlineMeta(payload)
   // Fast path for the common createNode case: `className` only (no __nuc* side-channel props).
   if (
     !isUpdate &&
     'className' in payload &&
+    noExplicitInline &&
     !(NUC_ATTRS_PROP in payload) &&
     !(NUC_VARS_PROP in payload) &&
-    !(NUC_INLINE_FLAGS_PROP in payload) &&
-    !(NUC_INLINE_KEYS_PROP in payload) &&
     !(NUC_STYLE_CLASS_PROP in payload) &&
-    !(NUC_STYLE_VARS_PROP in payload) &&
-    !(NUC_STYLE_INLINE_FLAGS_PROP in payload) &&
-    !(NUC_STYLE_INLINE_KEYS_PROP in payload)
+    !(NUC_STYLE_VARS_PROP in payload)
   ) {
     const rawCls = payload.className
     const className = typeof rawCls === 'string' && rawCls.length > 0 ? rawCls : null
-    const inlineFlags = classifyPristineCreatePayload(payload, 0)
+    const pristineFlags = classifyPristineCreatePayload(payload, 0)
+    const derivedKeys =
+      pristineFlags === 0 ? derivedInlineStyleKeys(payload, false, shadowNodeWrapper) : null
+    const inlineFlags =
+      derivedKeys !== null
+        ? NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
+        : pristineFlags
     jsRevisionCounter += 1
     getCachedSetNodeMeta(runtime).call(
       runtime,
@@ -461,13 +522,19 @@ function dispatchNodeMeta(
       null,
       null,
       inlineFlags,
-      null,
+      derivedKeys,
     )
     return
   }
 
   if (!hasAnyMetaKey(payload)) {
-    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate)
+    if (!isUpdate && classifyPristineCreatePayload(payload, 0) !== 0) {
+      if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
+        derivedKeysByWrapper.set(shadowNodeWrapper, new Set<string>())
+      }
+      return
+    }
+    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
     if (derivedKeys === null) return
     jsRevisionCounter += 1
     getCachedSetNodeMeta(runtime).call(
@@ -494,16 +561,25 @@ function dispatchNodeMeta(
     isUpdate,
   )
   let inlineFlags = readFlagsField(payload, isUpdate)
-  if (!isUpdate) {
-    inlineFlags |= classifyPristineCreatePayload(payload, inlineFlags)
-  }
-  const inlineStyleKeys = combineStringFields(
+  let inlineStyleKeys = combineStringFields(
     payload,
     NUC_INLINE_KEYS_PROP,
     NUC_STYLE_INLINE_KEYS_PROP,
     ',',
     isUpdate,
   )
+  if (noExplicitInline && (isUpdate || classifyPristineCreatePayload(payload, inlineFlags) === 0)) {
+    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
+    if (derivedKeys !== null) {
+      inlineStyleKeys = derivedKeys
+      if (!isUpdate) {
+        inlineFlags |= NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
+      }
+    }
+  }
+  if (!isUpdate) {
+    inlineFlags |= classifyPristineCreatePayload(payload, inlineFlags)
+  }
 
   jsRevisionCounter += 1
   getCachedSetNodeMeta(runtime).call(
@@ -662,7 +738,7 @@ export function installRnLiteRuntime(options?: InstallRuntimeOptions): boolean {
           shadowNodeWrapper,
           forwardPayload,
         )
-        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true)
+        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, shadowNodeWrapper)
         if (motion !== undefined) {
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }
@@ -688,7 +764,7 @@ export function installRnLiteRuntime(options?: InstallRuntimeOptions): boolean {
         }
         const nextWrapper = origCloneChildrenProps.apply(fixedThis ?? this, nextArgs)
         const runtime = getRuntime()
-        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true)
+        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, args[0])
         if (motion !== undefined) {
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }

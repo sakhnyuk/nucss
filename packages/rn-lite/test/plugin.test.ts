@@ -237,7 +237,34 @@ describe('Android ABIs', () => {
     expect(sixtyFourBitArchitectures(others).properties).toEqual([...others, prop('arm64-v8a,x86_64')])
     const fine = [prop('arm64-v8a')]
     expect(sixtyFourBitArchitectures(fine)).toEqual({ properties: fine, kept: ['arm64-v8a'], dropped: [] })
+    // Duplicate entries: Gradle honors the last one; deduplicated to a single supported entry.
+    const dup = sixtyFourBitArchitectures([prop('arm64-v8a'), prop('armeabi-v7a,arm64-v8a,x86')])
+    expect(dup).toEqual({
+      properties: [prop('arm64-v8a')],
+      kept: ['arm64-v8a'],
+      dropped: ['armeabi-v7a', 'x86'],
+    })
     expect(() => sixtyFourBitArchitectures([prop('armeabi-v7a, x86')])).toThrow(/None of the Android ABIs/)
+  })
+
+  test('resolves expo/config-plugins when @expo/config-plugins is transitive (isolated linkers)', () => {
+    const project = makeTempDir('nucss-plugin-expo-reexport-')
+    const expoDir = join(project, 'node_modules/expo')
+    mkdirSync(expoDir, { recursive: true })
+    writeFileSync(
+      join(expoDir, 'package.json'),
+      JSON.stringify({ name: 'expo', exports: { './config-plugins': './config-plugins.js' } }),
+    )
+    writeFileSync(
+      join(expoDir, 'config-plugins.js'),
+      'exports.withGradleProperties = (config, action) => ({ ...config, gradle: action });\n',
+    )
+    const config = withNucssRnLite(
+      { name: 'demo', _internal: { projectRoot: project } },
+      { silent: true },
+    ) as ExpoConfigLike & { gradle: (c: { modResults: unknown[] }) => { modResults: unknown[] } }
+    expect(typeof config.gradle).toBe('function')
+    expect(config.gradle({ modResults: [prop('armeabi-v7a,arm64-v8a')] }).modResults).toEqual([prop('arm64-v8a')])
   })
 
   test('a prebuild writes it through @expo/config-plugins, with a warning', () => {

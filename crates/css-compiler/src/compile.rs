@@ -2773,7 +2773,7 @@ pub fn stylesheet_files(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<String> {
-    let (sources, _) = crate::imports::expand(roots, locate, load);
+    let (sources, _, _) = crate::imports::expand(roots, locate, load, false);
     sources.into_iter().map(|s| s.name.into_owned()).collect()
 }
 
@@ -2785,7 +2785,7 @@ pub fn stylesheet_images(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<ImageDecl> {
-    let (sources, mut errors) = crate::imports::expand(roots, locate, load);
+    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, false);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -2830,7 +2830,7 @@ pub fn stylesheet_fonts(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<FontFaceDecl> {
-    let (sources, mut errors) = crate::imports::expand(roots, locate, load);
+    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, false);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -2878,7 +2878,8 @@ pub fn compile_locating_for(
     load: crate::imports::Loader<'_>,
     profile: TargetProfile,
 ) -> Result<Compiled, Vec<CssError>> {
-    let (sources, mut errors) = crate::imports::expand(roots, locate, load);
+    let (sources, mut errors, mut read_warnings) =
+        crate::imports::expand(roots, locate, load, profile == TargetProfile::RnLite);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -2886,7 +2887,6 @@ pub fn compile_locating_for(
     let mut raw_faces = Vec::new();
     let mut raw_kf: Vec<RawKeyframes<'_>> = Vec::new();
     let mut raw_props = Vec::new();
-    let mut read_warnings = Vec::new();
     let mut layer_names: Vec<String> = Vec::new();
     let mut layer_seen: HashSet<String> = HashSet::new();
     for (i, src) in sources.iter().enumerate() {

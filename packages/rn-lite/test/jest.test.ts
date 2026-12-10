@@ -29,20 +29,49 @@ describe('@nucss/rn-lite/jest', () => {
     expect(mock.B1_INSTALLED_SYMBOL).toBe(nativeExports.B1_INSTALLED_SYMBOL)
   })
 
-  test('documentElement keeps classes and notifies subscribers', () => {
+  test('documentElement keeps classes, attributes, dir, and notifies subscribers', () => {
     const documentElement = mock.documentElement as {
-      classList: { add(n: string): void; remove(n: string): void; contains(n: string): boolean }
+      className: string
+      dir: string
+      classList: {
+        add(...n: string[]): void
+        remove(...n: string[]): void
+        contains(n: string): boolean
+        replace(a: string, b: string): boolean
+        item(i: number): string | null
+        readonly length: number
+        toString(): string
+      }
+      setAttribute(name: string, value: string): void
+      getAttribute(name: string): string | null
+      removeAttribute(name: string): void
+      hasAttribute(name: string): boolean
+      toggleAttribute(name: string, force?: boolean): boolean
     }
     const subscribe = mock.subscribeCSSValues as (listener: () => void) => () => void
     let calls = 0
     const unsubscribe = subscribe(() => calls++)
     documentElement.classList.add('dark')
     expect(documentElement.classList.contains('dark')).toBe(true)
-    documentElement.classList.remove('dark')
-    expect(documentElement.classList.contains('dark')).toBe(false)
+    expect(documentElement.classList.length).toBe(1)
+    expect(documentElement.classList.item(0)).toBe('dark')
+    expect(documentElement.classList.replace('dark', 'light')).toBe(true)
+    expect(documentElement.className).toBe('light')
+    documentElement.classList.remove('light')
+    expect(documentElement.classList.contains('light')).toBe(false)
+    documentElement.setAttribute('data-theme', 'blue')
+    expect(documentElement.hasAttribute('data-theme')).toBe(true)
+    expect(documentElement.getAttribute('data-theme')).toBe('blue')
+    expect(documentElement.toggleAttribute('data-theme')).toBe(false)
+    expect(documentElement.getAttribute('data-theme')).toBeNull()
+    documentElement.dir = 'RTL'
+    expect(documentElement.dir).toBe('rtl')
+    documentElement.removeAttribute('dir')
+    expect(documentElement.dir).toBe('')
     unsubscribe()
+    const before = calls
     documentElement.classList.add('dark')
-    expect(calls).toBe(2)
+    expect(calls).toBe(before)
     documentElement.classList.remove('dark')
   })
 

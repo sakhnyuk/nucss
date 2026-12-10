@@ -146,64 +146,94 @@ impl Env {
     }
 }
 
-/// Whether a condition holds in the environment. An unknown feature is false; a condition
-/// deeper than the limit never holds; a container's `style()` query is false here.
+/// Whether a condition holds in the environment. An unknown feature evaluates to unknown
+/// (CSS Media Queries 4 §3.2 Kleene 3-valued logic), so neither it nor its `not` holds; a
+/// condition deeper than the limit never holds; a container's `style()` query is unknown here.
 pub fn holds(q: &MediaQuery, env: &Env, depth: u32) -> bool {
+    eval(q, env, depth) == Some(true)
+}
+
+/// 3-valued evaluation (`None` = unknown, Media Queries 4 §3.2).
+fn eval(q: &MediaQuery, env: &Env, depth: u32) -> Option<bool> {
     if depth > MAX_MEDIA_DEPTH {
-        return false;
+        return None;
     }
     match q {
-        MediaQuery::All(qs) => qs.iter().all(|q| holds(q, env, depth + 1)),
-        MediaQuery::Any(qs) => qs.iter().any(|q| holds(q, env, depth + 1)),
-        MediaQuery::Not(q) => !holds(q, env, depth + 1),
+        MediaQuery::All(qs) => {
+            let mut result = Some(true);
+            for q in qs {
+                match eval(q, env, depth + 1) {
+                    Some(false) => return Some(false),
+                    None => result = None,
+                    Some(true) => {}
+                }
+            }
+            result
+        }
+        MediaQuery::Any(qs) => {
+            let mut result = Some(false);
+            for q in qs {
+                match eval(q, env, depth + 1) {
+                    Some(true) => return Some(true),
+                    None => result = None,
+                    Some(false) => {}
+                }
+            }
+            result
+        }
+        MediaQuery::Not(q) => eval(q, env, depth + 1).map(|b| !b),
         // Every declaration decoded as known is supported.
-        MediaQuery::Supports(decls) => decls.iter().all(|d| d.known().is_some_and(Style::is_known)),
-        MediaQuery::Style { .. } => false,
+        MediaQuery::Supports(decls) => {
+            Some(decls.iter().all(|d| d.known().is_some_and(Style::is_known)))
+        }
+        MediaQuery::Style { .. } => None,
         MediaQuery::Feature(f) => {
-            let Some(f) = f.known() else {
-                return false;
-            };
+            let f = f.known()?;
             let (w, h) = (env.width, env.height);
             match f {
-                MediaFeature::ColorScheme(s) => {
+                MediaFeature::ColorScheme(s) => Some(
                     s.is_known()
                         && *s
                             == if env.dark {
                                 ColorScheme::Dark
                             } else {
                                 ColorScheme::Light
-                            }
-                }
-                MediaFeature::Contrast(c) => c.is_known() && *c == env.contrast,
-                MediaFeature::ReducedMotion(r) => *r == env.reduced_motion,
-                MediaFeature::MinWidth(l) => l.unit.is_known() && w >= env.len(*l),
-                MediaFeature::MaxWidth(l) => l.unit.is_known() && w <= env.len(*l),
-                MediaFeature::Platform(p) => p.is_known() && *p == env.platform,
-                MediaFeature::MinHeight(l) => l.unit.is_known() && h >= env.len(*l),
-                MediaFeature::MaxHeight(l) => l.unit.is_known() && h <= env.len(*l),
-                MediaFeature::MinAspectRatio(r) => aspect(w, h) >= *r,
-                MediaFeature::MaxAspectRatio(r) => aspect(w, h) <= *r,
+                            },
+                ),
+                MediaFeature::Contrast(c) => Some(c.is_known() && *c == env.contrast),
+                MediaFeature::ReducedMotion(r) => Some(*r == env.reduced_motion),
+                MediaFeature::MinWidth(l) => Some(l.unit.is_known() && w >= env.len(*l)),
+                MediaFeature::MaxWidth(l) => Some(l.unit.is_known() && w <= env.len(*l)),
+                MediaFeature::Platform(p) => Some(p.is_known() && *p == env.platform),
+                MediaFeature::MinHeight(l) => Some(l.unit.is_known() && h >= env.len(*l)),
+                MediaFeature::MaxHeight(l) => Some(l.unit.is_known() && h <= env.len(*l)),
+                MediaFeature::MinAspectRatio(r) => Some(aspect(w, h) >= *r),
+                MediaFeature::MaxAspectRatio(r) => Some(aspect(w, h) <= *r),
                 MediaFeature::Orientation(o) => {
                     let portrait = h >= w;
-                    match o {
+                    Some(match o {
                         Orientation::Portrait => portrait,
                         Orientation::Landscape => !portrait,
                         _ => false,
-                    }
+                    })
                 }
-                MediaFeature::Hover(x) => x.is_known() && *x == env.hover,
-                MediaFeature::AnyHover(x) => x.is_known() && *x == env.any_hover,
-                MediaFeature::Pointer(p) => p.is_known() && *p == env.pointer,
-                MediaFeature::AnyPointer(p) => match p {
+                MediaFeature::Hover(x) => Some(x.is_known() && *x == env.hover),
+                MediaFeature::AnyHover(x) => Some(x.is_known() && *x == env.any_hover),
+                MediaFeature::Pointer(p) => Some(p.is_known() && *p == env.pointer),
+                MediaFeature::AnyPointer(p) => Some(match p {
                     Pointer::None => env.any_pointer == 0,
                     Pointer::Coarse => env.any_pointer & Env::ANY_COARSE != 0,
                     Pointer::Fine => env.any_pointer & Env::ANY_FINE != 0,
                     _ => false,
-                },
-                MediaFeature::ReducedTransparency(r) => *r == env.reduced_transparency,
-                // Not known (`NaN`): neither comparison holds.
-                MediaFeature::MinResolution(r) => env.resolution >= *r,
-                MediaFeature::MaxResolution(r) => env.resolution <= *r,
+                }),
+                MediaFeature::ReducedTransparency(r) => Some(*r == env.reduced_transparency),
+                // Not known (`NaN`): unknown in Kleene 3-valued logic, so `not` also stays unknown.
+                MediaFeature::MinResolution(r) => {
+                    (!env.resolution.is_nan()).then(|| env.resolution >= *r)
+                }
+                MediaFeature::MaxResolution(r) => {
+                    (!env.resolution.is_nan()).then(|| env.resolution <= *r)
+                }
             }
         }
     }

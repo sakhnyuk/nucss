@@ -532,6 +532,44 @@ fn import_mistakes() {
 }
 
 #[test]
+fn import_resolution_media_query() {
+    use css_schema::MediaFeature;
+    let mut load = |_: usize, name: &str| match name {
+        "src/hi.css" => Ok(".hi { opacity: 0.5; }".to_owned()),
+        _ => Err("no such file".to_owned()),
+    };
+    let app = "@import \"hi.css\" (min-resolution: 2dppx);";
+
+    // Under `TargetProfile::RnLite`: `resolution` is answered, no warning, produces `MinResolution(2.0)`.
+    let rn_lite = css_compiler::compile_with_for(
+        &[("src/app.css", app)],
+        &mut load,
+        css_compiler::TargetProfile::RnLite,
+    )
+    .unwrap();
+    assert!(rn_lite.warnings.is_empty(), "{:?}", rn_lite.warnings);
+    assert_eq!(
+        rn_lite.sheet.media[rn_lite.sheet.rules[0].media.unwrap() as usize],
+        MediaQuery::Feature(Ext::Known(MediaFeature::MinResolution(2.0)))
+    );
+
+    // Under default (`Nitro`) profile: compiles to `never()` with the expected warning at `min-resolution`.
+    let nitro = css_compiler::compile_with(&[("src/app.css", app)], &mut load).unwrap();
+    assert_eq!(
+        nitro.sheet.media[nitro.sheet.rules[0].media.unwrap() as usize],
+        MediaQuery::Any(Vec::new())
+    );
+    assert_eq!(nitro.warnings.len(), 1, "{:?}", nitro.warnings);
+    let w = &nitro.warnings[0];
+    assert_eq!(w.file, "src/app.css");
+    assert_eq!(
+        w.message,
+        "nucss has no answer to the media feature `min-resolution`: this query is false here"
+    );
+    assert_eq!(&app[w.offset..w.offset + w.len], "min-resolution");
+}
+
+#[test]
 fn registered_custom_properties() {
     let css = r#"@property --brand { syntax: '<color>'; inherits: true; initial-value: #0a84ff; }
 @property --gaps { syntax: '<length>+ | <percentage>'; inherits: false; initial-value: 4px 8px; }
