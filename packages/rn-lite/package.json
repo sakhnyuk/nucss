@@ -91,6 +91,10 @@
     "./css": {
       "types": "./css.d.ts"
     },
+    "./jest": {
+      "types": "./jest/index.d.cts",
+      "default": "./jest/index.cjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -99,6 +103,7 @@
     "plugin",
     "specs",
     "metro",
+    "jest",
     "cpp",
     "ios",
     "android",

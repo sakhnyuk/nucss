@@ -53,6 +53,10 @@ ios/NucssRnLite.xcframework/ios-arm64/Headers/nucss_rn.h
 ios/NucssRnLite.xcframework/ios-arm64/libnucss_rn.a
 ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/Headers/nucss_rn.h
 ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/libnucss_rn.a
+jest/empty.cjs
+jest/index.cjs
+jest/index.d.cts
+jest/mock.cjs
 jsx-dev-runtime.ts
 jsx-runtime.ts
 metro/compiler.d.ts

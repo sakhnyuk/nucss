@@ -186,6 +186,7 @@ No extra Web configuration is needed. Package conditional exports (plus a top-le
 | `@nucss/rn-lite/web` | `./web/index.js` | `./web/index.js` | `./web/index.d.ts` |
 | `@nucss/rn-lite/metro` | `./metro/index.js` | `./metro/index.js` | `./metro/index.d.ts` |
 | `@nucss/rn-lite/plugin` | `./app.plugin.js` | `./app.plugin.js` | `./plugin/withNucssRnLite.d.ts` |
+| `@nucss/rn-lite/jest` | — | `./jest/index.cjs` | `./jest/index.d.cts` |
 
 On Web and SSR, zero native code is bundled and zero `__nuc*` props are emitted into DOM or SSR HTML:
 
@@ -299,11 +300,31 @@ Measured on Release builds of `apps/rn-lite-bench` (1,032 Fabric nodes, React Na
 | Steady-state commit skip | `11.2 µs` | `33.2 µs` |
 | `libnucss_rn_lite_fabric.so` size (gzipped) | — | `901.6 KB` |
 
+## Tests (Jest)
+
+Tests run in Node, without Fabric, so nothing they render is styled. `@nucss/rn-lite/jest` maps the JSX runtime to
+React's own (so `className` reaches a component as a plain prop) and `@nucss/rn-lite` to an in-memory mock of its API:
+`documentElement.classList`, root custom properties and `useColorScheme` keep their state, and the rest does nothing.
+
+```js
+// jest.config.js
+const { nucssJest } = require('@nucss/rn-lite/jest')
+
+module.exports = {
+  preset: 'jest-expo',
+  moduleNameMapper: {
+    ...nucssJest.moduleNameMapper,
+    '\\.css$': nucssJest.emptyModule,
+  },
+}
+```
+
 ## Troubleshooting
 
 - **`global.__nucRn is not installed`:** Confirm New Architecture (`RCT_NEW_ARCH_ENABLED=1` / `newArchEnabled=true`) is enabled and native dependencies were rebuilt (`pod install` on iOS, clean Gradle build on Android). Expo Go does not include custom native modules; use an Expo Development Build.
 - **`Only one global CSS file is supported`:** Remove additional `import './other.css'` statements from the app's JS/TSX and combine stylesheets with `@import "./other.css";` inside the single entry configured in `withNucss(config, { input: './src/global.css' })`. CSS imported by a dependency does not raise it.
 - **`… is not the global stylesheet: on iOS and Android it styles nothing`:** A dependency or a CSS module imports CSS that only a browser can use; the native bundle gets an empty module in its place.
+- **`SyntaxError: Cannot use import statement outside a module` in Jest, or `B1 runtime bootstrap skipped` in tests:** Use `@nucss/rn-lite/jest` (see [Tests](#tests-jest)).
 - **Android 32-bit ABI warnings:** `@nucss/rn-lite` ships 64-bit prebuilt archives (`arm64-v8a` and `x86_64`). If `android/gradle.properties` lists `armeabi-v7a` or `x86`, `build.gradle` logs a warning and filters to the supported 64-bit ABIs automatically.
 - **`display: block` is web-only in `@nucss/rn-lite`** (or `inline-block`, `inline-flex`, `inline`, `flow-root`): a native view is always a flex container, so iOS and Android drop the value. A view hidden with `hidden` and shown with `md:block` stays hidden on a native tablet: write `hidden md:flex`. The web keeps `block`.
 - **Tailwind version mismatch:** `@nucss/tailwind` pins `@tailwindcss/node` and `@tailwindcss/oxide` to `4.3.5`. Install `tailwindcss@4.3.5` in the app so the compiler and CSS files match.
