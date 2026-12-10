@@ -52,7 +52,8 @@ With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` an
 | `theme` | `tailwindcss/theme.css` | the same |
 | `base` | `tailwindcss/preflight.css`, a reset of a browser's default styles | `@nucss/core/base.css`: `box-sizing: border-box` |
 | `utilities` | `tailwindcss/utilities.css` | the same |
-| | | `variants.css`: the `ios:` and `android:` variants |
+| | | `variants.css`: the `ios:`, `android:`, `native:` and `web:` variants |
+| | | `roles.css`: the platform's color and text style roles as theme entries |
 
 A native view has no default margins, list bullets or form chrome to reset.
 
@@ -62,6 +63,23 @@ A native view has no default margins, list bullets or form chrome to reset.
 
 Everything else is configured in CSS as Tailwind documents: `@theme`, `@utility`, `@custom-variant`, `@apply`,
 `@plugin`, `@config`, `@source`. The plugin takes no options.
+
+## On the web, with react-native-web
+
+For an app that also runs on the web (Expo web with `@nucss/rn-lite`), import this in place of `@nucss/tailwind`:
+
+```css
+@import "@nucss/tailwind/react-native-web.css";
+```
+
+react-native-web gives every `View` and `Text` its own reset as unlayered CSS: no padding or margin, a transparent
+background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
+specificity, so in a browser those resets beat the utilities in `@layer utilities`: `p-4` or `bg-white` does
+nothing on a `View`. This import keeps the theme and Tailwind's preflight in their layers and leaves the utilities
+unlayered, so they follow the cascade by specificity and order, as the resets do, and win where their stylesheet
+comes after react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role
+classes (`text-label`, `bg-background`) too. iOS and Android compile the same CSS. `source()` on it scopes the scan
+as on `@import "@nucss/tailwind"`.
 
 ## Which files are scanned
 
@@ -91,7 +109,7 @@ dev server restarts.
 | `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
 | `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
 | `contrast-more:` `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS; on Android, and for `contrast-less:`, never applies |
-| `ios:` `android:` | the platform the app runs on |
+| `ios:` `android:` `native:` `web:` | the platform the app runs on; `native:` is iOS or Android. On web, `@nucss/rn-lite`'s Metro plugin resolves them, so the page needs no class |
 | `hover:` | never on a touch screen: Tailwind writes it inside `@media (hover: hover)`, as on the mobile web. Use `active:` |
 | `data-*:` `aria-*:` `inert:` | the components' `data-*` / `aria-*` props and `inert` |
 | `rtl:` `ltr:` | HTML directionality from `dir="rtl"` / `dir="ltr"` / `dir="auto"` and `documentElement.dir` (`:dir(rtl)` / `:dir(ltr)`) |

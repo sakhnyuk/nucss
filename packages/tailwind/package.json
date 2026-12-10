@@ -30,6 +30,8 @@
     "./index.css": "./index.css",
     "./base.css": "./base.css",
     "./variants.css": "./variants.css",
+    "./roles.css": "./roles.css",
+    "./react-native-web.css": "./react-native-web.css",
     "./bundler": "./bundler.ts",
     "./metro": {
       "types": "./metro.d.ts",
@@ -41,6 +43,8 @@
     "index.css",
     "base.css",
     "variants.css",
+    "roles.css",
+    "react-native-web.css",
     "core.mjs",
     "core.d.mts",
     "core.ts",

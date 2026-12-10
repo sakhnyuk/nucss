@@ -496,7 +496,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     mkdirSync(join(rnPkgDir, 'metro'), { recursive: true })
     mkdirSync(join(rnPkgDir, 'src'), { recursive: true })
     cpSync(resolve(packageRoot, 'package.json'), join(rnPkgDir, 'package.json'))
-    for (const f of ['index.js', 'compiler.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'nuc_css.wasm']) {
+    for (const f of ['index.js', 'compiler.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'webPlatform.js', 'nuc_css.wasm']) {
       cpSync(resolve(packageRoot, 'metro', f), join(rnPkgDir, 'metro', f))
     }
     cpSync(resolve(packageRoot, 'src/bootstrap.ts'), join(rnPkgDir, 'src/bootstrap.ts'))
@@ -504,7 +504,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
 
     const twPkgDir = join(nmProject, 'node_modules/@nucss/tailwind')
     mkdirSync(twPkgDir, { recursive: true })
-    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'core.mjs', 'metro.js']) {
+    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
       cpSync(resolve(tailwindPkgRoot, f), join(twPkgDir, f))
     }
     mkdirSync(join(nmProject, 'node_modules/@tailwindcss'), { recursive: true })

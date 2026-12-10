@@ -9,4 +9,6 @@ index.css
 metro.d.ts
 metro.js
 package.json
+react-native-web.css
+roles.css
 variants.css

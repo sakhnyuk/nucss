@@ -16,6 +16,7 @@ import {
   wasmPath,
 } from './compiler.js'
 import { runTailwindSync } from './tailwindWorker.js'
+import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
 export const NUC_RN_LITE_METRO_ENV = 'NUC_RN_LITE_METRO_CONFIG'
 
@@ -290,7 +291,7 @@ export function preprocessWebCss(options) {
       )
     }
   }
-  return { css: cssText, tailwindRan }
+  return { css: resolvePlatformMediaForWeb(cssText), tailwindRan }
 }
 
 export async function preprocessWebCssAsync(options) {
@@ -315,7 +316,7 @@ export async function preprocessWebCssAsync(options) {
       )
     }
   }
-  return { css: cssText, tailwindRan }
+  return { css: resolvePlatformMediaForWeb(cssText), tailwindRan }
 }
 
 export function readEnvConfig() {

@@ -66,6 +66,8 @@ metro/tailwindWorker.d.ts
 metro/tailwindWorker.js
 metro/transformer.d.ts
 metro/transformer.js
+metro/webPlatform.d.ts
+metro/webPlatform.js
 package.json
 plugin/withNucssRnLite.d.ts
 plugin/withNucssRnLite.js

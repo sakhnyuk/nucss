@@ -67,6 +67,30 @@ test('@import "tailwindcss" means Tailwind\'s own entry, preflight included', as
   expect(sheet.warnings.length).toBeGreaterThan(10)
 })
 
+test('@import "@nucss/tailwind/react-native-web.css": theme and preflight layered, utilities unlayered', async () => {
+  made = tailwindApp({
+    'src/Card.tsx': `<View className="p-4 bg-white text-label web:flex" />\n`,
+    'lib/Other.tsx': `<View className="grid" />\n`,
+  })
+  const { css, dependencies } = await run(made, 'src/app.css', '@import "@nucss/tailwind/react-native-web.css";\n')
+  // react-native-web's resets are unlayered: utilities in a layer would lose to them in a browser.
+  expect(css).toContain('@layer theme, base, components;')
+  expect(css).not.toContain('@layer utilities')
+  expect(css).toMatch(/@layer theme \{/)
+  expect(css).toMatch(/@layer base \{[^]*::file-selector-button/)
+  for (const rule of ['.p-4 {', '.bg-white {', '.text-label {', '.web\\:flex']) expect(css).toContain(rule)
+  expect(css).toContain('color: var(--label)')
+  expect(dependencies).toContain(resolve(packageRoot, 'react-native-web.css'))
+  const sheet = sheetOf(made, [['src/app.css', css]])
+  expect(sheet.errors.map((error) => error.text)).toEqual([])
+  expect(sheet.ok).toBe(true)
+
+  // source() on the import scopes the scan, as on Tailwind's own entry.
+  const scoped = await run(made, 'src/app.css', '@import "@nucss/tailwind/react-native-web.css" source(none);\n@source "../lib";\n')
+  expect(scoped.css).toContain('.grid {')
+  expect(scoped.css).not.toContain('.p-4 {')
+})
+
 test('ios: and android: are variants over the platform media feature', async () => {
   made = tailwindApp({ 'src/Card.tsx': `<View className="ios:pt-4 android:pt-2 android:dark:bg-black" />\n` })
   const { css } = await run(made, 'src/app.css', entry)

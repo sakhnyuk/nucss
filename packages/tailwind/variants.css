@@ -1,4 +1,12 @@
-/* Platform variants: `ios:pt-4 android:pt-2`. Plain Tailwind variants over nucss's media feature `platform`
-   (the platform the app runs on). */
+/* Platform variants: `ios:pt-4 android:pt-2 native:flex web:hidden`. Plain Tailwind variants over nucss's media
+   feature `platform` (the platform the app runs on). On iOS and Android the compiler evaluates it; on web,
+   `@nucss/rn-lite`'s Metro plugin does, so `web:` needs no class on the page. `native:` is iOS or Android. */
 @custom-variant ios (@media (platform: ios));
 @custom-variant android (@media (platform: android));
+@custom-variant web (@media (platform: web));
+/* A list of queries needs the block form: in the short form Tailwind reads the comma as a list of selectors. */
+@custom-variant native {
+  @media (platform: ios), (platform: android) {
+    @slot;
+  }
+}
