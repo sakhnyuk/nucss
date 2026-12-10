@@ -156,6 +156,7 @@ module.exports = {
     PristinePureHostProps: 1 << 8,
     PristineDefaultTextProps: 1 << 9,
     PristineTextSigShift: 10,
+    DerivedInlineKeys: 1 << 16,
   },
   NucMotionEventKind: {
     None: 0,

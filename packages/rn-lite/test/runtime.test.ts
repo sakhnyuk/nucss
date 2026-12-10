@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
+  NUC_INLINE_KEYS_DELTA_PREFIX,
   NUC_RN_JSI_ABI_VERSION,
   NucInlineFlag,
   type NucRnRuntime,
@@ -19,7 +22,13 @@ import {
   NUC_STYLE_VARS_PROP,
   NUC_VARS_PROP,
 } from '../src/props.ts'
-import { B1_INSTALLED_SYMBOL, installRnLiteRuntime, patchViewConfig } from '../src/runtime.ts'
+import {
+  B1_INSTALLED_SYMBOL,
+  INLINE_COMPONENT_PROP_KEYS,
+  INLINE_STYLE_PROP_KEYS,
+  installRnLiteRuntime,
+  patchViewConfig,
+} from '../src/runtime.ts'
 
 interface MetaCall {
   tag: number
@@ -487,5 +496,54 @@ describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
     // 5. Partial update (cloneNodeWithNewProps) never sets pristine bits.
     rpi.fabricUIManager!.cloneNodeWithNewProps!(w1, { className: 'p-4' })
     expect(calls[5]!.inlineFlags).toBe(-1)
+  })
+})
+
+describe('elements the JSX runtime did not see (code compiled with another JSX runtime)', () => {
+  test('their inline style keys come from the Fabric props, so the stylesheet does not replace them', () => {
+    const { runtime, calls } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface([])
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    // React flattens `style` into the props it hands Fabric.
+    const created = fabric.createNode!(
+      7,
+      'RCTView',
+      1,
+      { position: 'absolute', borderWidth: 4, borderColor: 0xff0000ff, padding: 8, testID: 'x', margin: undefined },
+      null,
+    )
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      tag: 7,
+      surfaceId: 1,
+      shadowNodeWrapper: created,
+      className: null,
+      inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      inlineStyleKeys: 'position,borderWidth,borderColor,padding',
+    })
+
+    // An update sends a change to the keys; native applies it to derived keys only.
+    const cloned = fabric.cloneNodeWithNewProps!(created, { borderWidth: null, margin: 2, testID: 'y' })
+    expect(calls[1]).toMatchObject({
+      shadowNodeWrapper: cloned,
+      className: null,
+      inlineFlags: -1,
+      inlineStyleKeys: `${NUC_INLINE_KEYS_DELTA_PREFIX}-borderWidth,+margin`,
+    })
+
+    // Props that hold no style, and React Native's default component props, send nothing.
+    fabric.createNode!(8, 'RCTText', 1, { accessible: true, ellipsizeMode: 'tail', numberOfLines: 0 }, null)
+    fabric.cloneNodeWithNewProps!(cloned, { testID: 'z' })
+    expect(calls).toHaveLength(2)
+  })
+
+  test('the style keys and component props are the keys native maps to CSS properties', () => {
+    const source = readFileSync(join(import.meta.dir, '../cpp/NucRnRegistry.cpp'), 'utf8')
+    const body = source.slice(source.indexOf('void mapInlineKeyToMask('), source.indexOf('\n}\n', source.indexOf('void mapInlineKeyToMask(')))
+    const nativeKeys = [...body.matchAll(/key == "([A-Za-z]+)"/g)].map((m) => m[1]!)
+    expect(nativeKeys.length).toBeGreaterThan(100)
+    expect([...INLINE_STYLE_PROP_KEYS, ...INLINE_COMPONENT_PROP_KEYS].sort()).toEqual([...new Set(nativeKeys)].sort())
   })
 })

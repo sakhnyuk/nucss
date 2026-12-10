@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -44,7 +45,15 @@ enum NucInlineFlagBits : uint32_t {
   kInlineFlagPristineDefaultText = 1u << 9,
   kInlineFlagPristineTextSigShift = 10u,
   kInlineFlagPristineTextSigMask = 0x3Fu << 10u,
+  kInlineFlagDerivedInlineKeys = 1u << 16,
 };
+
+// Marks `inlineStyleKeys` as a change to the keys of a node whose keys were derived from its Fabric props:
+// `~+key,-key`. See `NucInlineFlag.DerivedInlineKeys` in packages/rn-lite/src/nativeRuntime.ts.
+constexpr char kInlineKeysDeltaPrefix = '~';
+
+// Applies a `+key,-key` list to a comma-separated key list.
+std::string applyInlineKeysDelta(const std::string& keys, std::string_view delta);
 
 /* === rn-targets-states === */
 constexpr uint32_t kJsxManagedStateMask =

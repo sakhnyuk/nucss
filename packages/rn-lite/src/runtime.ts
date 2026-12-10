@@ -14,6 +14,7 @@ import {
 } from './motionEvents.ts'
 import {
   NUC_ENTRY_SEP,
+  NUC_INLINE_KEYS_DELTA_PREFIX,
   NucInlineFlag,
   tryGetNativeRuntime,
   type NucRnRuntime,
@@ -243,6 +244,58 @@ function hasAnyMetaKey(payload: Record<string, unknown> | null | undefined): boo
   )
 }
 
+/**
+ * The `style` properties that native maps to the CSS properties they set (`mapInlineKeyToMask` in
+ * `cpp/NucRnRegistry.cpp`, which also maps component props; `test/runtime.test.ts` keeps the lists in step).
+ * Component props such as `numberOfLines` or `resizeMode` are left out: React Native's components set them by
+ * default, so they say nothing about the author's style.
+ */
+export const INLINE_STYLE_PROP_KEYS: ReadonlySet<string> = new Set([
+  'display', 'position', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'alignSelf',
+  'alignContent', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'gap', 'rowGap', 'columnGap', 'width',
+  'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'aspectRatio', 'padding', 'paddingHorizontal',
+  'paddingVertical', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'paddingStart', 'paddingEnd',
+  'margin', 'marginHorizontal', 'marginVertical', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
+  'marginStart', 'marginEnd', 'inset', 'insetHorizontal', 'insetVertical', 'top', 'right', 'bottom', 'left',
+  'start', 'end', 'overflow', 'direction', 'zIndex', 'boxSizing', 'borderWidth', 'borderTopWidth',
+  'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStartWidth', 'borderEndWidth',
+  'backgroundColor', 'borderColor', 'borderTopColor', 'borderRightColor', 'borderBottomColor',
+  'borderLeftColor', 'borderStartColor', 'borderEndColor', 'borderStyle', 'borderRadius', 'borderTopLeftRadius',
+  'borderTopStartRadius', 'borderTopRightRadius', 'borderTopEndRadius', 'borderBottomRightRadius',
+  'borderBottomEndRadius', 'borderBottomLeftRadius', 'borderBottomStartRadius', 'opacity', 'transform',
+  'transformOrigin', 'boxShadow', 'filter', 'pointerEvents', 'backfaceVisibility', 'outlineColor',
+  'outlineWidth', 'outlineStyle', 'outlineOffset', 'tintColor', 'objectFit', 'visibility', 'mixBlendMode', 'color', 'fontFamily', 'fontSize', 'fontWeight',
+  'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'textDecorationLine',
+  'textDecorationColor', 'textDecorationStyle', 'textShadowColor', 'textShadowOffset', 'textShadowRadius',
+  'userSelect', 'fontVariant',
+])
+
+/** Keys `mapInlineKeyToMask` maps that are component props, not `style` properties. */
+export const INLINE_COMPONENT_PROP_KEYS: ReadonlySet<string> = new Set([
+  'onTintColor', 'trackColorForTrue', 'resizeMode', 'selectable', 'numberOfLines', 'placeholderTextColor',
+  'ellipsizeMode',
+])
+
+/**
+ * Inline style keys of a node that `@nucss/rn-lite`'s JSX runtime did not see (an element created by code compiled
+ * with another JSX runtime), read from its Fabric props: React flattens `style` into them. As in a browser, the
+ * element's own style wins over the stylesheet, so preflight's `border-width: 0` or `padding: 0` must not replace a
+ * library's inline `borderWidth` or `padding`. On create the keys are the props set; on update they are a change,
+ * `~+key,-key`, which native applies to derived keys only.
+ */
+function derivedInlineStyleKeys(payload: Record<string, unknown>, isUpdate: boolean): string | null {
+  let out: string | null = null
+  for (const key in payload) {
+    if (!INLINE_STYLE_PROP_KEYS.has(key)) continue
+    const removed = payload[key] === null || payload[key] === undefined
+    if (removed && !isUpdate) continue
+    const token = isUpdate ? `${removed ? '-' : '+'}${key}` : key
+    out = out === null ? token : `${out},${token}`
+  }
+  if (out === null) return null
+  return isUpdate ? `${NUC_INLINE_KEYS_DELTA_PREFIX}${out}` : out
+}
+
 function readStringField(
   payload: Record<string, unknown>,
   key: string,
@@ -413,7 +466,24 @@ function dispatchNodeMeta(
     return
   }
 
-  if (!hasAnyMetaKey(payload)) return
+  if (!hasAnyMetaKey(payload)) {
+    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate)
+    if (derivedKeys === null) return
+    jsRevisionCounter += 1
+    getCachedSetNodeMeta(runtime).call(
+      runtime,
+      tag,
+      surfaceId,
+      jsRevisionCounter,
+      shadowNodeWrapper,
+      null,
+      null,
+      null,
+      isUpdate ? -1 : NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      derivedKeys,
+    )
+    return
+  }
   const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', isUpdate)
   const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, isUpdate)
   const inlineVarsEncoded = combineStringFields(
