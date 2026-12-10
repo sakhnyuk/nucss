@@ -547,8 +547,13 @@ export function transformNucProps<P>(props: P): P {
   }
 
   const hasColorProp = 'color' in raw
-  const hasStyleProp = 'style' in raw
   const styleResult = raw.style !== undefined ? scanStyle(raw.style) : undefined
+  // react-native-svg's root view (`bbWidth` / `bbHeight` are its `width` / `height` attributes): its `style` is the
+  // library's own array, the author's `style` plus a default border and background and the `width`, `height` and
+  // `opacity` attributes. Those attributes are presentational hints, which CSS overrides as on an `<svg>` in a
+  // browser, so only the author's style is inline: the keys the `<Svg>` element forwarded.
+  const isSvgRoot = 'bbWidth' in raw || 'bbHeight' in raw
+  const hasStyleProp = 'style' in raw && !isSvgRoot
 
   if (hasColorProp || hasStyleProp) {
     // React Native's iOS ActivityIndicator.js injects a default `color = '#999999'` on

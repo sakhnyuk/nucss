@@ -365,3 +365,36 @@ describe('props.ts Wave 2 (composite props, states, direct target props)', () =>
     expect(aiProps.className).toBe('text-blue-500')
   })
 })
+
+describe("react-native-svg's root view", () => {
+  // What `<Svg width={100} height={100} opacity={0.5} style={author}>` hands its native view: the library's own style
+  // array (a default, the author's style, the attributes) and the attribute sizes as `bbWidth` / `bbHeight`.
+  const svgRootProps = (author: Record<string, unknown> | undefined, forwarded: Record<string, unknown> = {}) => ({
+    ...forwarded,
+    bbWidth: 100,
+    bbHeight: 100,
+    className: 'h-6 w-6',
+    style: [{ backgroundColor: 'transparent', borderWidth: 0 }, ...(author ? [author] : []), { opacity: 0.5, width: 100, height: 100, flex: 0 }],
+  })
+
+  test('its width, height and opacity attributes are not inline style: CSS overrides them', () => {
+    const out = transformNucProps(svgRootProps(undefined)) as Record<string, unknown>
+    expect(out[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(((out[NUC_INLINE_FLAGS_PROP] as number | undefined) ?? 0) & NucInlineFlag.HasInlineStyle).toBe(0)
+  })
+
+  test("the author's style on <Svg> stays inline", () => {
+    const element = transformNucProps({ width: 100, height: 100, className: 'h-6 w-6', style: { marginTop: 4 } }) as Record<string, unknown>
+    expect(element[NUC_INLINE_KEYS_PROP]).toBe('marginTop')
+    const { style: authorStyle, width: _w, height: _h, ...forwarded } = element
+    const out = transformNucProps(svgRootProps(authorStyle as Record<string, unknown>, forwarded)) as Record<string, unknown>
+    expect(out[NUC_INLINE_KEYS_PROP]).toBe('marginTop')
+    expect((out[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasInlineStyle).toBe(NucInlineFlag.HasInlineStyle)
+  })
+
+  test('a view without the attribute sizes keeps its whole style inline', () => {
+    const { bbWidth: _w, bbHeight: _h, ...plain } = svgRootProps(undefined)
+    const out = transformNucProps(plain) as Record<string, unknown>
+    expect(out[NUC_INLINE_KEYS_PROP]).toBe('backgroundColor,borderWidth,flex,height,opacity,width')
+  })
+})

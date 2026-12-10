@@ -224,7 +224,7 @@ Supported interactive and structural selectors:
 
 ### Built-in and custom targets (`registerCssTarget`)
 
-Built-in targets cover React Native's core Fabric components (`View`, `Text`, `TextInput`, `Image`, `ScrollView`, `Switch`, `ActivityIndicator`) as well as `RNSVGSvgView` and `LiquidGlassView`.
+Built-in targets cover React Native's core Fabric components (`View`, `Text`, `TextInput`, `Image`, `ScrollView`, `Switch`, `ActivityIndicator`) as well as `RNSVGSvgView` (`color` for `currentColor`, `opacity`; its `width`, `height` and `opacity` attributes give way to CSS, as on an `<svg>` in a browser) and `LiquidGlassView`.
 
 Register third-party Fabric components declaratively before or after startup:
 
