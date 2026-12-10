@@ -7,7 +7,7 @@
 #   --no-build     pack the binaries that are there (they were built from this tree)
 #
 # Steps: the native libraries (scripts/build-rn-lite-ios.sh, scripts/build-rn-lite-android.sh) and the wasm compiler
-# (scripts/build-compiler-wasm.sh); the tarballs from
+# (scripts/build-compiler-wasm.sh); rn-lite's declarations (scripts/rn-lite-types.ts); the tarballs from
 # scripts/release/stage.ts --only rn-lite,tailwind, checked against scripts/release/expected/<package>.txt; then into
 # <app-dir>/vendor/nucss/ as nucss-<package>-<version>-<commit>.tgz (the earlier nucss-*.tgz there are removed), and
 # <app-dir>/package.json points each dependency at its tarball: "file:./vendor/nucss/<tarball>". The app's lockfile is
@@ -55,6 +55,8 @@ if [[ $BUILD == 1 ]]; then
   scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
+# @nucss/rn-lite's declarations, from its sources (generated, not committed).
+bun scripts/rn-lite-types.ts
 
 OUT="$ROOT/dist/app"
 rm -rf "$OUT"

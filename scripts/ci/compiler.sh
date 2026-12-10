@@ -24,3 +24,6 @@ TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit
 "$TSC" -p packages/rn-lite --noEmit
+# The declarations @nucss/rn-lite ships in place of its `.ts` sources: generated when it is packed, so this only
+# shows that the sources still give them (packages/rn-lite/types, git-ignored).
+bun scripts/rn-lite-types.ts

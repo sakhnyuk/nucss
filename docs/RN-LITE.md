@@ -178,15 +178,18 @@ No extra Web configuration is needed. Package conditional exports (plus a top-le
 
 | Export | `react-native` | `browser` / `default` | `types` |
 |---|---|---|---|
-| `@nucss/rn-lite` | `./src/index.ts` | `./web/index.js` | `./src/index.ts` |
-| `@nucss/rn-lite/jsx-runtime` | `./jsx-runtime.ts` | `./web/jsx-runtime.js` | `./jsx-runtime.ts` |
-| `@nucss/rn-lite/jsx-dev-runtime` | `./jsx-dev-runtime.ts` | `./web/jsx-dev-runtime.js` | `./jsx-dev-runtime.ts` |
-| `@nucss/rn-lite/bootstrap` | `./src/bootstrap.ts` | `./web/bootstrap.js` | `./src/bootstrap.ts` |
-| `@nucss/rn-lite/sheet` | `./src/sheet.ts` | `./web/sheet.js` | `./src/sheet.ts` |
+| `@nucss/rn-lite` | `./src/index.ts` | `./web/index.js` | `./types/src/index.d.ts` |
+| `@nucss/rn-lite/jsx-runtime` | `./jsx-runtime.ts` | `./web/jsx-runtime.js` | `./types/jsx-runtime.d.ts` |
+| `@nucss/rn-lite/jsx-dev-runtime` | `./jsx-dev-runtime.ts` | `./web/jsx-dev-runtime.js` | `./types/jsx-dev-runtime.d.ts` |
+| `@nucss/rn-lite/bootstrap` | `./src/bootstrap.ts` | `./web/bootstrap.js` | `./types/src/bootstrap.d.ts` |
+| `@nucss/rn-lite/sheet` | `./src/sheet.ts` | `./web/sheet.js` | `./types/src/sheet.d.ts` |
 | `@nucss/rn-lite/web` | `./web/index.js` | `./web/index.js` | `./web/index.d.ts` |
 | `@nucss/rn-lite/metro` | `./metro/index.js` | `./metro/index.js` | `./metro/index.d.ts` |
 | `@nucss/rn-lite/plugin` | `./app.plugin.js` | `./app.plugin.js` | `./plugin/withNucssRnLite.d.ts` |
 | `@nucss/rn-lite/jest` | — | `./jest/index.cjs` | `./jest/index.d.cts` |
+
+Metro bundles the TypeScript sources on iOS and Android; TypeScript in the app reads the declarations under
+`types/`, so the app's `tsconfig.json` needs no `allowImportingTsExtensions`.
 
 On Web and SSR, zero native code is bundled and zero `__nuc*` props are emitted into DOM or SSR HTML:
 

@@ -47,6 +47,8 @@ if [[ $BUILD == 1 ]]; then
   quiet; scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
+# @nucss/rn-lite's declarations, from its sources (generated, not committed).
+bun scripts/rn-lite-types.ts
 bun scripts/release/stage.ts --out "$OUT" ${STAGE[@]+"${STAGE[@]}"}
 # The archives as the compiler made them, with debug information, by target.
 rm -rf "$OUT/debug"
