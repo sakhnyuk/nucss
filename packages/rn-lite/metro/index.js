@@ -7,8 +7,8 @@
 //    (`react-native/react-private-interface` on 0.88+, or
 //    `react-native/Libraries/ReactPrivate/ReactNativePrivateInterface` on 0.82–0.87), leaving
 //    `privateInterface.ts` untouched so public exports from `src/index.ts` keep working under Metro.
-// 3. `serializer.getModulesRunBeforeMainModule` to execute `src/bootstrap.ts` after `InitializeCore`
-//    and strictly before `ReactFabric` / `expo-router`.
+// 3. `serializer.getModulesRunBeforeMainModule` to execute `src/bootstrap.ts` right after `InitializeCore`, before
+//    the framework's own modules, so it runs before anything loads `ReactFabric` (bootstrapInsertIndex).
 // 4. `transformer.babelTransformerPath` for single `global.css` compilation (`TargetProfile::RnLite`)
 //    with optional `@nucss/tailwind/metro` and hash-deduplicated Hot CSS reload in dev.
 //
@@ -80,6 +80,24 @@ function resolveInitializeCorePath(projectRoot) {
   } catch {
     return undefined
   }
+}
+
+// React Native's own setup: `Libraries/Core/InitializeCore.js`, or `src/setup-env.js`, which a framework such as Expo
+// lists in its place.
+const RN_CORE_SETUP_RE = /[\\/]react-native[\\/](?:Libraries[\\/]Core[\\/]InitializeCore|src[\\/]setup-env)\.js$/
+
+/**
+ * Where `src/bootstrap.ts` goes in the modules run before the main module: right after React Native's setup, before
+ * any other. `ReactFabric` takes `createNode` and the clone functions from the private interface when it loads, so the
+ * bootstrap must wrap them first, and the other modules a framework runs there can load it: Expo's
+ * `@expo/metro-runtime` loads `expo-asset`, whose `Image.resolveAssetSource` loads the renderer.
+ */
+export function bootstrapInsertIndex(modules, initializeCorePath) {
+  let index = -1
+  modules.forEach((path, i) => {
+    if (path === initializeCorePath || RN_CORE_SETUP_RE.test(path)) index = i
+  })
+  return index + 1
 }
 
 function isLikelyDevServer() {
@@ -332,7 +350,7 @@ export function withNucss(metroConfig, options = {}) {
         ? [initializeCorePath]
         : []
     if (!base.includes(bootstrapModulePath)) {
-      base.push(bootstrapModulePath)
+      base.splice(bootstrapInsertIndex(base, initializeCorePath), 0, bootstrapModulePath)
     }
     return base
   }

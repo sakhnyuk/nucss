@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
+  bootstrapInsertIndex,
   closeGlobalCssWatchers,
   compileGlobalCss,
   compileGlobalCssAsync,
@@ -225,6 +226,14 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(out.dependencies).toContain(join(projectRoot, 'src/Screen.tsx'))
   })
 
+  test('the bootstrap goes right after React Native setup, or first without it', () => {
+    const core = '/p/node_modules/react-native/Libraries/Core/InitializeCore.js'
+    expect(bootstrapInsertIndex([core, '/p/node_modules/@expo/metro-runtime/build/index.js'], core)).toBe(1)
+    expect(bootstrapInsertIndex(['/p/polyfill.js', 'C:\\p\\node_modules\\react-native\\src\\setup-env.js', '/p/x.js'], undefined)).toBe(2)
+    expect(bootstrapInsertIndex(['/p/node_modules/@expo/metro-runtime/build/index.js'], core)).toBe(0)
+    expect(bootstrapInsertIndex([], undefined)).toBe(0)
+  })
+
   test('withNucss configures sourceExts/assetExts, getModulesRunBeforeMainModule order, and RN 0.88+ vs 0.82–0.87 private interface resolution', () => {
     // RN 0.88+ project
     const dir88 = makeTempProject({}, { rnVersion: '0.88' })
@@ -239,7 +248,12 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
           assetExts: ['png', 'css'],
         },
         serializer: {
-          getModulesRunBeforeMainModule: () => ['/rn/InitializeCore.js', '/expo/prelude.js'],
+          // What Expo lists: React Native's setup, then its own modules, which load `ReactFabric` (`expo-asset`).
+          getModulesRunBeforeMainModule: () => [
+            '/app/node_modules/react-native/src/setup-env.js',
+            '/app/node_modules/expo/build/winter/index.js',
+            '/app/node_modules/@expo/metro-runtime/build/index.js',
+          ],
         },
       },
       { watch: false },
@@ -249,8 +263,13 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(cfg88.resolver?.assetExts).not.toContain('css')
 
     const beforeMain = cfg88.serializer!.getModulesRunBeforeMainModule!('/app/index.js')
-    expect(beforeMain.slice(0, 2)).toEqual(['/rn/InitializeCore.js', '/expo/prelude.js'])
-    expect(beforeMain[2]).toBe(realpathSync(resolve(packageRoot, 'src/bootstrap.ts')))
+    // The bootstrap runs right after React Native's setup, before the modules that load the renderer.
+    expect(beforeMain).toEqual([
+      '/app/node_modules/react-native/src/setup-env.js',
+      realpathSync(resolve(packageRoot, 'src/bootstrap.ts')),
+      '/app/node_modules/expo/build/winter/index.js',
+      '/app/node_modules/@expo/metro-runtime/build/index.js',
+    ])
 
     // Empty metroConfig without upstream getModulesRunBeforeMainModule prepends InitializeCore before src/bootstrap.ts.
     const cfgEmpty = withNucss({ projectRoot: dir88 }, { watch: false })

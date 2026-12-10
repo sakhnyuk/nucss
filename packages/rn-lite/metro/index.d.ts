@@ -116,6 +116,13 @@ export declare function getActiveGlobalCssWatcher(cacheFile: string): GlobalCssW
  * - RN 0.88+: `react-native/react-private-interface`
  * - RN 0.82–0.87: `react-native/Libraries/ReactPrivate/ReactNativePrivateInterface`
  */
+/**
+ * The index in Metro's modules run before the main module where `withNucss` puts its bootstrap: right after React
+ * Native's setup (`InitializeCore` or `src/setup-env.js`), or first when the list has neither. The bootstrap has to run
+ * before anything loads `ReactFabric`, which keeps the Fabric functions it finds when it loads.
+ */
+export declare function bootstrapInsertIndex(modules: readonly string[], initializeCorePath: string | undefined): number
+
 export declare function resolveRnPrivateInterfacePath(projectRoot: string): string
 
 /**

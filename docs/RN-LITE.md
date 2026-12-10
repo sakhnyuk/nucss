@@ -132,6 +132,13 @@ module.exports = withNucss(config, {
 })
 ```
 
+`withNucss` runs `@nucss/rn-lite/bootstrap` right after React Native's setup, before the modules Expo runs ahead of
+the app. The bootstrap wraps Fabric's node functions, and React Native's renderer keeps the functions it finds when it
+loads, so nothing may load the renderer first: Expo's `@expo/metro-runtime` does, through `expo-asset` and
+`Image`. A wrapper applied after `withNucss` that replaces `serializer.getModulesRunBeforeMainModule` has to keep that
+order. In development the bootstrap reports a renderer that loaded first with a console error; `className` then styles
+nothing.
+
 Then run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`.
 
 #### Config plugin options
