@@ -245,18 +245,24 @@ Invalid CSS syntax or unknown properties always fail compilation with an error. 
 
 | Category | Properties & values |
 |---|---|
-| Layout (Yoga) | `display` (`flex`, `none`, `contents`), `position` (`relative`, `absolute`, `static`), `flex-*`, `justify-content`, `align-items`, `align-self`, `align-content`, `gap`, `row-gap`, `column-gap`, `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding*`, `margin*`, `top`/`right`/`bottom`/`left`, logical `*-inline-*` / `*-block-*`, `overflow` (`visible`, `hidden`, `scroll`), `direction`, `z-index`, `box-sizing` |
+| Layout (Yoga) | `display` (`flex`, `none`, `contents`; `block` and the other flow values are web-only, see below), `position` (`relative`, `absolute`, `static`), `flex-*`, `justify-content`, `align-items`, `align-self`, `align-content`, `gap`, `row-gap`, `column-gap`, `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding*`, `margin*`, `top`/`right`/`bottom`/`left`, logical `*-inline-*` / `*-block-*`, `overflow` (`visible`, `hidden`, `scroll`), `direction`, `z-index`, `box-sizing` |
 | Visuals | `background-color`, `opacity`, `border-*-width`, `border-*-color`, `border-*-style` (`solid`, `dotted`, `dashed`, `none`), `border-*-radius` (single length or `%`), `outline-width`, `outline-style` (`solid`, `dotted`, `dashed`, `none`), `outline-color`, `outline-offset`, outer `box-shadow`, `visibility`, `pointer-events`, `color-scheme`, `accent-color` |
 | Transforms & compositing | `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `backface-visibility`, `filter` (standard CSS filter functions), `mix-blend-mode` |
 | Typography | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-transform`, `text-decoration-line` (`none`, `underline`, `line-through`), `text-decoration-color`, `text-decoration-style` (`solid`, `double`, `dotted`, `dashed`), `font-variant-numeric`, `font-variant-caps`, `line-clamp`, `text-overflow`, `text-wrap`, single `text-shadow`, `user-select` |
 | Images | `object-fit` (`cover`, `contain`, `fill`, `none`) |
 | Motion | `transition-*`, `animation-*` (`animation-timeline: auto`), `@keyframes`, `@starting-style`, `-nuc-spring()` |
 
+`@nucss/rn-lite` lays out with Yoga, where a native view is always a flex container. `display: block`, `flow-root`,
+`inline`, `inline-block` and `inline-flex` are web-only: the web keeps them, and iOS and Android drop them with a
+warning. To show a view hidden with `hidden`, use `flex`: `hidden md:flex`, not `hidden md:block`. Flow layout is
+planned for a separate library, not for `@nucss/rn-lite`.
+
 ### Dropped with a build warning (requires `@nucss/rn`)
 
 | Category | Dropped properties / values |
 |---|---|
-| Grid & order | `display: grid` / `inline-grid` / `block` / `inline` / `inline-block` / `inline-flex`, `grid-*`, `justify-items`, `justify-self`, `order` |
+| Grid & order | `display: grid` / `inline-grid`, `grid-*`, `justify-items`, `justify-self`, `order` |
+| Flow layout (web-only) | `display: block` / `flow-root` / `inline` / `inline-block` / `inline-flex` |
 | Positioning & sizing | `position: fixed` / `sticky`, `overflow: clip`, `min-content`, `max-content`, `fit-content`, `stretch`, `calc-size()`, mixed `%` + length `calc()` on Yoga dimensions, `interpolate-size: allow-keywords` |
 | Container queries | `container-type`, `container-name`, `cqw` / `cqh` / `cqi` / `cqb` / `cqmin` / `cqmax` units |
 | Custom paint & masks | `background-image` (except `none`), `background-size/position/repeat/origin/clip/blend-mode/attachment`, `mask-*`, `clip-path`, `corner-shape`, `backdrop-filter`, `filter: -nuc-material(...)`, inset `box-shadow`, elliptical `border-radius`, `calc()` in `border-radius`, `double`/`groove`/`ridge`/`inset`/`outset` borders |
@@ -280,5 +286,6 @@ Measured on Release builds of `apps/rn-lite-bench` (1,032 Fabric nodes, React Na
 - **`global.__nucRn is not installed`:** Confirm New Architecture (`RCT_NEW_ARCH_ENABLED=1` / `newArchEnabled=true`) is enabled and native dependencies were rebuilt (`pod install` on iOS, clean Gradle build on Android). Expo Go does not include custom native modules; use an Expo Development Build.
 - **`Only one global CSS file is supported`:** Remove additional `import './other.css'` statements from JS/TSX and combine stylesheets with `@import "./other.css";` inside the single entry configured in `withNucss(config, { input: './src/global.css' })`.
 - **Android 32-bit ABI warnings:** `@nucss/rn-lite` ships 64-bit prebuilt archives (`arm64-v8a` and `x86_64`). If `android/gradle.properties` lists `armeabi-v7a` or `x86`, `build.gradle` logs a warning and filters to the supported 64-bit ABIs automatically.
+- **`display: block` is web-only in `@nucss/rn-lite`** (or `inline-block`, `inline-flex`, `inline`, `flow-root`): a native view is always a flex container, so iOS and Android drop the value. A view hidden with `hidden` and shown with `md:block` stays hidden on a native tablet: write `hidden md:flex`. The web keeps `block`.
 - **Tailwind version mismatch:** `@nucss/tailwind` pins `@tailwindcss/node` and `@tailwindcss/oxide` to `4.3.5`. Install `tailwindcss@4.3.5` in the app so the compiler and CSS files match.
 - **JSX props ignored on React Native 0.88+:** Ensure `@react-native/babel-preset` has `useTransformReactJSXExperimental: true` alongside `@babel/plugin-transform-react-jsx` (`runtime: 'automatic'`, `importSource: '@nucss/rn-lite'`), and clear Metro's cache (`--reset-cache`) after changing `babel.config.js`.

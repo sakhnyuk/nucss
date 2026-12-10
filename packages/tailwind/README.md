@@ -108,6 +108,11 @@ missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/doc
   supported is a warning in the dev server's terminal and has no effect. The build succeeds.
 - A class that is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`), is a build error that names the class.
 
+With `@nucss/rn-lite`, which lays out with Yoga, `block`, `inline-block`, `inline-flex`, `inline` and `flow-root` are
+web-only: a native view is always a flex container, so iOS and Android drop them with a warning. Show a view hidden
+with `hidden` through `flex`: `hidden md:flex`. Flow layout is planned for a separate library, not for
+`@nucss/rn-lite`.
+
 ## Versions
 
 Tailwind CSS 4.3.5 exactly. `@nucss/tailwind` brings `@tailwindcss/node` and `@tailwindcss/oxide` at that version,

@@ -820,3 +820,36 @@ fn get_var_uses_target_node_local_color_scheme_and_currentcolor() {
     let (light_label, _) = engine.get_var(1, 2, "--label").expect("tag 2 --label");
     assert_eq!(light_label.color, 0xFF000000);
 }
+
+#[test]
+fn block_like_display_is_dropped_even_through_var() {
+    // Yoga has flex containers only: `block` and its relatives are web-only in `@nucss/rn-lite`. The compiler drops
+    // them for that profile; one that reaches the engine anyway is dropped too, as `grid` is. From a sheet compiled
+    // for another profile (this test's), the earlier `display: none` stays. Through `var()` the substituted
+    // declaration has already won the cascade, so `display` is left unset (the view is a plain flex view), as CSS
+    // does for a value that is invalid at computed-value time.
+    let css = r#"
+        :root { --shown: block; }
+        .hidden { display: none; }
+        .md-block { display: block; }
+        .md-var { display: var(--shown); }
+        .md-flex { display: flex; }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_bytes(css)).unwrap();
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+    engine.upsert_node(1, 2, 1, ComponentKind::View as u32, "hidden md-block", &[], &[]);
+    engine.upsert_node(1, 3, 1, ComponentKind::View as u32, "hidden md-var", &[], &[]);
+    engine.upsert_node(1, 4, 1, ComponentKind::View as u32, "hidden md-flex", &[], &[]);
+    engine.upsert_node(1, 5, 1, ComponentKind::View as u32, "md-block", &[], &[]);
+    let p = commit_map(&mut engine, 1);
+    let display = |tag: i32| {
+        p.get(&tag)
+            .filter(|n| n.present_layout_mask & NUC_RN_LAYOUT_DISPLAY != 0)
+            .map(|n| n.display)
+    };
+    assert_eq!(display(2), Some(NUC_RN_DISPLAY_NONE));
+    assert_eq!(display(3), None);
+    assert_eq!(display(4), Some(NUC_RN_DISPLAY_FLEX));
+    assert_eq!(display(5), None);
+}

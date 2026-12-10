@@ -215,6 +215,7 @@ const StyledView = withCss(View)
 | `outline`, `box-shadow` (outer), `filter`, `mix-blend-mode`, `transform` | Yes | Yes |
 | CSS `transition`, `@keyframes`, `@starting-style`, `-nuc-spring()` | Yes | Yes |
 | CSS Grid, `order`, `position: fixed/sticky`, intrinsic `min/max/fit-content` | Dropped with warning | Yes |
+| `display: block`, `inline-block`, `inline-flex`, `inline`, `flow-root` | Web only: a native view is always a flex container, so write `hidden md:flex`, not `hidden md:block` | Yes |
 | `@container` queries and `cq*` units | Dropped with warning | Yes |
 | `background-image` gradients, `mask-*`, `clip-path`, `backdrop-filter`, inset shadows | Dropped with warning | Yes |
 

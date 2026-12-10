@@ -971,15 +971,14 @@ fn extract_layout(
     for d in decls {
         match d {
             Decl::Display(v) => {
+                // Yoga has flex containers only. `block`, `inline-block`, `inline`, `flow-root` and `inline-flex`
+                // are web-only in `@nucss/rn-lite`: the compiler drops them with a warning
+                // (crates/css-compiler/src/profile.rs), and a value that arrives here anyway, through `var()` at
+                // runtime or a sheet compiled for another profile, is dropped the same way as `grid`.
                 let mapped = match v {
                     schema::Display::None => Some(NUC_RN_DISPLAY_NONE),
                     schema::Display::Contents => Some(NUC_RN_DISPLAY_CONTENTS),
-                    schema::Display::Flex
-                    | schema::Display::InlineFlex
-                    | schema::Display::Block
-                    | schema::Display::InlineBlock
-                    | schema::Display::FlowRoot
-                    | schema::Display::Inline => Some(NUC_RN_DISPLAY_FLEX),
+                    schema::Display::Flex => Some(NUC_RN_DISPLAY_FLEX),
                     _ => None,
                 };
                 if let Some(m) = mapped {

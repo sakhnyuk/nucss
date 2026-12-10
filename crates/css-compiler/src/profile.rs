@@ -435,11 +435,13 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
             | Display::Inline
             | Display::InlineBlock
             | Display::InlineFlex => Err(RnLiteRejection::value(
+                // Web-only by design: `@nucss/rn-lite` lays out with Yoga, where every view is a flex container.
+                // Flow layout (block and inline boxes) is for a separate library, not this one.
                 format!(
-                    "`display: {}` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
+                    "`display: {}` is web-only in `@nucss/rn-lite`: on iOS and Android a view is always a flex container",
                     d.name().unwrap_or("?")
                 ),
-                "Yoga supports `flex`, `none` and `contents`; use `display: flex` or upgrade to `@nucss/rn` (full profile)",
+                "to show a view hidden with `hidden`, use `flex` (for example `hidden md:flex`); the web keeps this value",
             )),
             _ => Err(RnLiteRejection::value(
                 "`display` value is not supported in `@nucss/rn-lite`",
@@ -942,15 +944,39 @@ mod tests {
     use css_schema::MediaQuery;
 
     #[test]
+    fn rn_lite_drops_block_like_display_as_web_only() {
+        // `@nucss/rn-lite` is Yoga only: a native view is always a flex container, so these values are dropped on
+        // iOS and Android, and the warning says how to show a view hidden with `hidden`.
+        for value in ["block", "flow-root", "inline", "inline-block", "inline-flex"] {
+            let css = format!(".hidden {{ display: none; }} .md\\:{value} {{ display: {value}; }}");
+            let out = compile_for(&[("app.css", css.as_str())], TargetProfile::RnLite).unwrap();
+            let warning = out
+                .warnings
+                .iter()
+                .find(|w| w.message.contains(&format!("`display: {value}`")))
+                .unwrap_or_else(|| panic!("no warning for `display: {value}`: {:?}", out.warnings));
+            assert!(warning.message.contains("web-only in `@nucss/rn-lite`"), "{:?}", warning.message);
+            assert!(
+                warning.help.as_deref().is_some_and(|h| h.contains("hidden md:flex")),
+                "{:?}",
+                warning.help
+            );
+            let kept = out
+                .sheet
+                .rules
+                .iter()
+                .flat_map(|r| r.decls.iter())
+                .filter(|d| matches!(d.known(), Some(Style::Display(v)) if v.name() == Some(value)))
+                .count();
+            assert_eq!(kept, 0, "`display: {value}` was kept: {:?}", out.sheet.rules);
+        }
+    }
+
+    #[test]
     fn rn_lite_warns_and_drops_unsupported_features() {
         let cases = [
             (".a { display: grid; }", "display: grid"),
             (".a { display: inline-grid; }", "display: inline-grid"),
-            (".a { display: block; }", "display: block"),
-            (".a { display: inline-block; }", "display: inline-block"),
-            (".a { display: inline-flex; }", "display: inline-flex"),
-            (".a { display: inline; }", "display: inline"),
-            (".a { display: flow-root; }", "display: flow-root"),
             (".a { grid-template-columns: 1fr 1fr; }", "grid-template-columns"),
             (".a { mask-image: linear-gradient(red, blue); }", "mask-image"),
             (".a { background-image: linear-gradient(red, blue); }", "background-image"),
