@@ -289,6 +289,7 @@ A Tailwind class whose CSS is not CSS is a warning when the class brings that CS
 | Typography | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-transform`, `text-decoration-line` (`none`, `underline`, `line-through`), `text-decoration-color`, `text-decoration-style` (`solid`, `double`, `dotted`, `dashed`), `font-variant-numeric`, `font-variant-caps`, `line-clamp`, `text-overflow`, `text-wrap`, single `text-shadow`, `user-select` |
 | Images | `object-fit` (`cover`, `contain`, `fill`, `none`) |
 | Motion | `transition-*`, `animation-*` (`animation-timeline: auto`), `@keyframes`, `@starting-style`, `-nuc-spring()` |
+| `@media` | `width`, `height`, `aspect-ratio`, `orientation`, `prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`, `platform`, and `resolution` / `min-resolution` / `max-resolution` (`dppx`, `x`, `dpi`, `dpcm`) from the device pixel ratio, followed live |
 
 `@nucss/rn-lite` lays out with Yoga, where a native view is always a flex container. `display: block`, `flow-root`,
 `inline`, `inline-block` and `inline-flex` are web-only: the web keeps them, and iOS and Android drop them with a

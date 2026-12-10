@@ -626,6 +626,12 @@ const NOTES: &[(&str, &str)] = &[
          follows a pointer (an iPad's trackpad or mouse), not a finger.",
     ),
     (
+        "resolution",
+        "`@nucss/rn-lite` answers `resolution`, `min-resolution` and `max-resolution` from the device pixel ratio \
+         (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, with a \
+         warning.",
+    ),
+    (
         "clip-path",
         "Drawn on iOS, not on Android (a debug build reports it).",
     ),

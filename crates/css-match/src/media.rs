@@ -58,6 +58,9 @@ pub struct Env {
     /// The `platform` feature (an extension): `ios`, `android`… (`Platform::from_name` reads the
     /// name).
     pub platform: Platform,
+    /// `resolution`: the device's pixels per CSS pixel (`dppx`, the device pixel ratio). `NaN`
+    /// when the host does not say: then no `resolution` condition holds.
+    pub resolution: f32,
 }
 
 impl Env {
@@ -67,7 +70,7 @@ impl Env {
     pub const ANY_FINE: u8 = 2;
 
     /// A `width` × `height` pt phone viewport on iOS: no insets, 16 pt `rem`, light, no
-    /// contrast or motion preference, a touch screen without hover.
+    /// contrast or motion preference, a touch screen without hover, no `resolution` known.
     pub const fn new(width: f32, height: f32) -> Self {
         Env {
             width,
@@ -94,6 +97,7 @@ impl Env {
             hover: Hover::None,
             any_hover: Hover::None,
             platform: Platform::Ios,
+            resolution: f32::NAN,
         }
     }
 
@@ -197,6 +201,9 @@ pub fn holds(q: &MediaQuery, env: &Env, depth: u32) -> bool {
                     _ => false,
                 },
                 MediaFeature::ReducedTransparency(r) => *r == env.reduced_transparency,
+                // Not known (`NaN`): neither comparison holds.
+                MediaFeature::MinResolution(r) => env.resolution >= *r,
+                MediaFeature::MaxResolution(r) => env.resolution <= *r,
             }
         }
     }

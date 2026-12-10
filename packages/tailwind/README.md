@@ -54,6 +54,7 @@ With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` an
 | `utilities` | `tailwindcss/utilities.css` | the same |
 | | | `variants.css`: the `ios:`, `android:`, `native:` and `web:` variants |
 | | | `roles.css`: the platform's color and text style roles as theme entries |
+| | | `hairline.css`: `border-hairline` and its sides |
 
 A native view has no default margins, list bullets or form chrome to reset.
 
@@ -80,6 +81,18 @@ unlayered, so they follow the cascade by specificity and order, as the resets do
 comes after react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role
 classes (`text-label`, `bg-background`) too. iOS and Android compile the same CSS. `source()` on it scopes the scan
 as on `@import "@nucss/tailwind"`.
+
+## Hairline borders
+
+`border-hairline` is a border one device pixel wide, as React Native's `StyleSheet.hairlineWidth`: 1px on a 1x
+screen, 0.5px on 2x, a third of a pixel from 3x up. Its sides are `border-t-hairline`, `border-r-hairline`,
+`border-b-hairline`, `border-l-hairline`, `border-x-hairline`, `border-y-hairline`, `border-s-hairline` and
+`border-e-hairline`. The style is the one `border-dashed` and its siblings set, or `solid`; the color is
+`border-*`'s.
+
+They are `@media (min-resolution: 2dppx)` and `(min-resolution: 3dppx)` queries. `@nucss/rn-lite` answers them from
+the device pixel ratio on iOS and Android, and the browser does on the web. NitroUI's engine does not have the ratio:
+there the border is 1px, with a warning.
 
 ## Which files are scanned
 

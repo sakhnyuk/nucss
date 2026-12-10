@@ -12,3 +12,4 @@
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./variants.css";
 @import "./roles.css";
+@import "./hairline.css";

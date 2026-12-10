@@ -1384,6 +1384,12 @@ impl NucRnEngine {
             left: 0.0,
         };
         me.root_font_size = self.root_font_size();
+        // `resolution`: the device pixel ratio (React Native's `PixelRatio`).
+        me.resolution = if self.env.scale.is_finite() && self.env.scale > 0.0 {
+            self.env.scale
+        } else {
+            f32::NAN
+        };
         me.dark = self.env.dark != 0;
         me.reduced_motion = self.env.reduced_motion != 0;
         me.contrast = if self.env.high_contrast != 0 {

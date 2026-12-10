@@ -31,6 +31,7 @@
     "./base.css": "./base.css",
     "./variants.css": "./variants.css",
     "./roles.css": "./roles.css",
+    "./hairline.css": "./hairline.css",
     "./react-native-web.css": "./react-native-web.css",
     "./bundler": "./bundler.ts",
     "./metro": {
@@ -44,6 +45,7 @@
     "base.css",
     "variants.css",
     "roles.css",
+    "hairline.css",
     "react-native-web.css",
     "core.mjs",
     "core.d.mts",

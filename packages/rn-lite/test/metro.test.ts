@@ -285,6 +285,32 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     })
   })
 
+  test('border-hairline and its sides compile for iOS and Android without a warning', () => {
+    const projectRoot = makeTempProject(
+      {
+        'global.css': '@import "@nucss/tailwind";\n',
+        'src/Row.tsx': `export const Row = () => <View className="border-hairline border-t-hairline border-x-hairline border-dashed" />\n`,
+      },
+      { withTailwind: true },
+    )
+    const tw = runTailwindSync({ appRoot: projectRoot, file: join(projectRoot, 'global.css'), css: '@import "@nucss/tailwind";\n', tailwindModulePath: tailwindMetroEntry })
+    for (const rule of ['.border-hairline {', '.border-t-hairline {', '.border-x-hairline {']) expect(tw.css).toContain(rule)
+    expect(tw.css).toContain('@media (min-resolution: 3dppx)')
+    expect(tw.css).not.toContain('.border-b-hairline')
+    const warnings: string[] = []
+    const out = compileGlobalCss({
+      file: 'global.css',
+      projectRoot,
+      allowedInput: 'global.css',
+      tailwind: true,
+      tailwindModulePath: tailwindMetroEntry,
+      warn: (m) => warnings.push(m),
+    })
+    expect(out.warnings).toEqual([])
+    expect(warnings).toEqual([])
+    expect(out.rules).toBeGreaterThanOrEqual(9)
+  })
+
   test('classOfRuleAt finds the class of the Tailwind rule around a position', () => {
     const css = ':root { --a: 1px; }\n.w-\\[12ppx\\] { width: 12ppx; }\n@media (width >= 40rem) { .md\\:p-4 { &:hover { padding: 1rem } } }\n'
     expect(classOfRuleAt(css, css.indexOf('--a'))).toBeUndefined()
@@ -570,7 +596,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
 
     const twPkgDir = join(nmProject, 'node_modules/@nucss/tailwind')
     mkdirSync(twPkgDir, { recursive: true })
-    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
+    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
       cpSync(resolve(tailwindPkgRoot, f), join(twPkgDir, f))
     }
     mkdirSync(join(nmProject, 'node_modules/@tailwindcss'), { recursive: true })

@@ -328,6 +328,24 @@ fn complex_selectors_are_checked_by_their_limits() {
 }
 
 #[test]
+fn resolution_is_the_device_pixel_ratio() {
+    let f = |f| MediaQuery::Feature(Ext::Known(f));
+    let at = |resolution: f32| Env {
+        resolution,
+        ..Env::new(390.0, 844.0)
+    };
+    let min2 = f(MediaFeature::MinResolution(2.0));
+    let max1 = f(MediaFeature::MaxResolution(1.0));
+    for (r, min, max) in [(1.0, false, true), (2.0, true, false), (3.0, true, false)] {
+        assert_eq!(holds(&min2, &at(r), 1), min, "{r}x");
+        assert_eq!(holds(&max1, &at(r), 1), max, "{r}x");
+    }
+    // A host that does not say: neither comparison holds.
+    assert!(!holds(&min2, &Env::new(390.0, 844.0), 1));
+    assert!(!holds(&max1, &Env::new(390.0, 844.0), 1));
+}
+
+#[test]
 fn the_features_of_series_s8() {
     let f = |f| MediaQuery::Feature(Ext::Known(f));
     let phone = Env::new(400.0, 800.0);

@@ -1,0 +1,106 @@
+/* `border-hairline`: a border one device pixel wide, as React Native's `StyleSheet.hairlineWidth`. 1px on a 1x
+   screen, 0.5px on a 2x one, a third of a pixel from 3x up. `resolution` is the device pixel ratio: on iOS and
+   Android `@nucss/rn-lite` answers it, and on the web the browser does. NitroUI's engine does not have the ratio:
+   there the queries are false (with a warning) and the border is 1px.
+
+   One side or two, as Tailwind's `border-*` utilities: `border-t-hairline`, `border-x-hairline`, `border-s-hairline`…
+   The style is the one `border-dashed` and its siblings set, or `solid`. */
+
+@utility border-hairline {
+  border-style: var(--tw-border-style, solid);
+  border-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-width: calc(1px / 3);
+  }
+}
+
+@utility border-x-hairline {
+  border-inline-style: var(--tw-border-style, solid);
+  border-inline-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-inline-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-inline-width: calc(1px / 3);
+  }
+}
+
+@utility border-y-hairline {
+  border-block-style: var(--tw-border-style, solid);
+  border-block-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-block-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-block-width: calc(1px / 3);
+  }
+}
+
+@utility border-s-hairline {
+  border-inline-start-style: var(--tw-border-style, solid);
+  border-inline-start-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-inline-start-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-inline-start-width: calc(1px / 3);
+  }
+}
+
+@utility border-e-hairline {
+  border-inline-end-style: var(--tw-border-style, solid);
+  border-inline-end-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-inline-end-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-inline-end-width: calc(1px / 3);
+  }
+}
+
+@utility border-t-hairline {
+  border-top-style: var(--tw-border-style, solid);
+  border-top-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-top-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-top-width: calc(1px / 3);
+  }
+}
+
+@utility border-r-hairline {
+  border-right-style: var(--tw-border-style, solid);
+  border-right-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-right-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-right-width: calc(1px / 3);
+  }
+}
+
+@utility border-b-hairline {
+  border-bottom-style: var(--tw-border-style, solid);
+  border-bottom-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-bottom-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-bottom-width: calc(1px / 3);
+  }
+}
+
+@utility border-l-hairline {
+  border-left-style: var(--tw-border-style, solid);
+  border-left-width: 1px;
+  @media (min-resolution: 2dppx) {
+    border-left-width: 0.5px;
+  }
+  @media (min-resolution: 3dppx) {
+    border-left-width: calc(1px / 3);
+  }
+}

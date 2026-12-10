@@ -345,7 +345,9 @@ impl Reader<'_> {
     /// `@media`'s condition, with what is CSS and false here as warnings.
     fn media_query(&mut self, p: &Prelude<'_>) -> Result<MediaQuery, Problem> {
         let mut notes = Vec::new();
-        let q = media::parse_noting(p.text, &mut notes)?;
+        // `resolution` reads the device pixel ratio, which `@nucss/rn-lite`'s engine has.
+        let resolution = self.profile == TargetProfile::RnLite;
+        let q = media::parse_noting(p.text, &mut notes, resolution)?;
         for note in notes {
             self.warn(p.at + note.offset, note.len, note.message, note.help);
         }
@@ -2697,6 +2699,8 @@ fn hash_media_query(q: &MediaQuery, h: &mut impl Hasher) {
                     MediaFeature::Pointer(v) => (13u8, v).hash(h),
                     MediaFeature::AnyPointer(v) => (14u8, v).hash(h),
                     MediaFeature::ReducedTransparency(v) => (15u8, *v).hash(h),
+                    MediaFeature::MinResolution(v) => (16u8, f32_bits(*v)).hash(h),
+                    MediaFeature::MaxResolution(v) => (17u8, f32_bits(*v)).hash(h),
                 }
             }
         }

@@ -853,3 +853,34 @@ fn block_like_display_is_dropped_even_through_var() {
     assert_eq!(display(4), Some(NUC_RN_DISPLAY_FLEX));
     assert_eq!(display(5), None);
 }
+
+#[test]
+fn resolution_media_follows_the_device_pixel_ratio() {
+    // A hairline: one device pixel at 1x, 2x and 3x, as `@nucss/tailwind`'s `border-hairline` writes it.
+    let css = r#"
+        .hairline { border-style: solid; border-width: 1px; }
+        @media (min-resolution: 2dppx) { .hairline { border-width: 0.5px; } }
+        @media (min-resolution: 3dppx) { .hairline { border-width: 0.333px; } }
+        @media (resolution < 192dpi) { .lowres { opacity: 0.5; } }
+    "#;
+    let compiled = css_compiler::compile_for(&[("test.css", css)], css_compiler::TargetProfile::RnLite)
+        .unwrap_or_else(|errs| panic!("CSS compile failed: {errs:?}"));
+    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+    let bytes = postcard::to_allocvec(&compiled.sheet).unwrap();
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&bytes).unwrap();
+    engine.set_environment(NucRnEnvironment { scale: 3.0, ..NucRnEnvironment::default() });
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+    engine.upsert_node(1, 2, 1, ComponentKind::View as u32, "hairline lowres", &[], &[]);
+    let p = commit_map(&mut engine, 1);
+    assert_eq!(p[&2].border_top_width, 0.333);
+    assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY, 0);
+
+    for (scale, width, low) in [(2.0, 0.5, false), (1.0, 1.0, true), (3.0, 0.333, false)] {
+        assert!(engine.set_environment(NucRnEnvironment { scale, ..NucRnEnvironment::default() }));
+        let p = commit_map(&mut engine, 1);
+        assert_eq!(p[&2].border_top_width, width, "at {scale}x");
+        assert_eq!(p[&2].border_left_width, width, "at {scale}x");
+        assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY != 0, low, "at {scale}x");
+    }
+}

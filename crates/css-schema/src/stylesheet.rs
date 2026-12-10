@@ -563,6 +563,10 @@ pub enum MediaFeature {
     AnyPointer(Pointer),
     /// `prefers-reduced-transparency: reduce` (true) or `no-preference` (false).
     ReducedTransparency(bool),
+    /// `min-resolution` / `resolution >=`: the device's pixels per CSS pixel (`dppx`).
+    MinResolution(f32),
+    /// `max-resolution` / `resolution <=`.
+    MaxResolution(f32),
 }
 
 code_enum! {
