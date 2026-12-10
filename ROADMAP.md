@@ -71,7 +71,13 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 |---|---|
 | The layout provider inside `@nucss/core` | The app installs `@nucss/layout` beside `@nucss/core` |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
+| `armeabi-v7a` in `@nucss/rn-lite` | `arm64-v8a` and `x86_64`; the config plugin sets `reactNativeArchitectures` to them |
 | Builds on a Linux or Windows host (NitroUI builds Android there) | Built and tested on macOS only |
+
+`armeabi-v7a` in `@nucss/rn-lite` takes: the Rust target `armv7-linux-androideabi` in
+`scripts/build-rn-lite-android.sh` and `scripts/install-android-tools.sh`; a `prebuilt/armeabi-v7a` archive in the
+package; the ABI lists in `packages/rn-lite/android/build.gradle` and the config plugin; and a test run on a real
+32-bit device or in a device farm. 32-bit `x86` is not planned.
 
 For contributors: engine tests on an x86_64 emulator in CI; motion test vectors independent of the platform's math
 library; a Chrome comparison of nested text that needs no device; unattended Yoga and Starlight bench builds on
