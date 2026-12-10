@@ -52,7 +52,9 @@ With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` an
 | `theme` | `tailwindcss/theme.css` | the same |
 | `base` | `tailwindcss/preflight.css`, a reset of a browser's default styles | `@nucss/core/base.css`: `box-sizing: border-box` |
 | `utilities` | `tailwindcss/utilities.css` | the same |
-| | | `variants.css`: the `ios:` and `android:` variants |
+| | | `variants.css`: the `ios:`, `android:`, `native:` and `web:` variants |
+| | | `roles.css`: the platform's color and text style roles as theme entries |
+| | | `hairline.css`: `border-hairline` and its sides |
 
 A native view has no default margins, list bullets or form chrome to reset.
 
@@ -63,6 +65,36 @@ A native view has no default margins, list bullets or form chrome to reset.
 Everything else is configured in CSS as Tailwind documents: `@theme`, `@utility`, `@custom-variant`, `@apply`,
 `@plugin`, `@config`, `@source`. The plugin takes no options.
 
+## On the web, with react-native-web
+
+For an app that also runs on the web (Expo web with `@nucss/rn-lite`), import this in place of `@nucss/tailwind`:
+
+```css
+@import "@nucss/tailwind/react-native-web.css";
+```
+
+react-native-web gives every `View` and `Text` its own reset as unlayered CSS: no padding or margin, a transparent
+background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
+specificity, so in a browser those resets beat the utilities in `@layer utilities`: `p-4` or `bg-white` does
+nothing on a `View`. This import keeps the theme in `@layer theme`, gates Tailwind's preflight in `@layer base`
+behind `(platform: web)` (which `@nucss/rn-lite`'s Metro plugin unwraps for the browser) while applying
+`@nucss/core/base.css` (`box-sizing: border-box`) on iOS and Android like `@nucss/tailwind`, and leaves the
+utilities unlayered so they follow the cascade by specificity and order and win where their stylesheet comes after
+react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
+(`text-label`, `bg-background`) too. `source()` on it scopes the scan as on `@import "@nucss/tailwind"`.
+
+## Hairline borders
+
+`border-hairline` is a border one device pixel wide, as React Native's `StyleSheet.hairlineWidth`: 1px on a 1x
+screen, 0.5px on 2x, a third of a pixel from 3x up. Its sides are `border-t-hairline`, `border-r-hairline`,
+`border-b-hairline`, `border-l-hairline`, `border-x-hairline`, `border-y-hairline`, `border-s-hairline` and
+`border-e-hairline`. The style is the one `border-dashed` and its siblings set, or `solid`; the color is
+`border-*`'s.
+
+They are `@media (min-resolution: 2dppx)` and `(min-resolution: 3dppx)` queries. `@nucss/rn-lite` answers them from
+the device pixel ratio on iOS and Android, and the browser does on the web. NitroUI's engine does not have the ratio:
+there the border is 1px, with a warning.
+
 ## Which files are scanned
 
 Tailwind's automatic source detection, from the app's folder: every file except those ignored by `.gitignore`,
@@ -71,7 +103,12 @@ those in `node_modules`, stylesheets and binaries. Narrow or widen it as in Tail
 ```css
 @import "@nucss/tailwind" source("../src");   /* only this folder */
 @source "../node_modules/my-ui-kit";                /* and a package's components */
+@source not "../docs";                               /* but not the notes */
 ```
+
+Every scanned file counts, Markdown included: a note that shows a class (or Tailwind 3 syntax, `bg-[--x]`) gives it
+CSS. Scoping the scan to the app's sources with `source()` keeps notes, agent skills and fixtures out of the
+stylesheet.
 
 A class removed from a file leaves the stylesheet at the next save. Tailwind's own dev plugins keep it until the
 dev server restarts.
@@ -91,7 +128,7 @@ dev server restarts.
 | `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
 | `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
 | `contrast-more:` `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS; on Android, and for `contrast-less:`, never applies |
-| `ios:` `android:` | the platform the app runs on |
+| `ios:` `android:` `native:` `web:` | the platform the app runs on; `native:` is iOS or Android. On web, `@nucss/rn-lite`'s Metro plugin resolves them, so the page needs no class |
 | `hover:` | never on a touch screen: Tailwind writes it inside `@media (hover: hover)`, as on the mobile web. Use `active:` |
 | `data-*:` `aria-*:` `inert:` | the components' `data-*` / `aria-*` props and `inert` |
 | `rtl:` `ltr:` | HTML directionality from `dir="rtl"` / `dir="ltr"` / `dir="auto"` and `documentElement.dir` (`:dir(rtl)` / `:dir(ltr)`) |
@@ -106,7 +143,15 @@ missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/doc
 
 - A class whose CSS has no meaning on a native screen (`float-left`, `cursor-pointer`, `table-cell`) or is not
   supported is a warning in the dev server's terminal and has no effect. The build succeeds.
-- A class that is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`), is a build error that names the class.
+- A class from a scanned file whose CSS is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`) or Tailwind 3
+  syntax in a note (`bg-[--x]`): with `@nucss/rn-lite`, a warning that names the class and where it was found, and
+  the class is left out of the stylesheet; with `@nucss/core`, a build error that names the class.
+- CSS the app writes that is not CSS (in the stylesheet, an `@utility`, the theme, an `@apply`) is a build error.
+
+With `@nucss/rn-lite`, which lays out with Yoga, `block`, `inline-block`, `inline-flex`, `inline` and `flow-root` are
+web-only: a native view is always a flex container, so iOS and Android drop them with a warning. Show a view hidden
+with `hidden` through `flex`: `hidden md:flex`. Flow layout is planned for a separate library, not for
+`@nucss/rn-lite`.
 
 ## Versions
 

@@ -479,6 +479,8 @@ void writeViewVisualRawProps(
     const ViewProps& baseView,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual,
     bool updateCollapsable,
@@ -626,6 +628,15 @@ void writeViewVisualRawProps(
       raw["mixBlendMode"] = blendModeStr(patch.mix_blend_mode);
     }
   }
+  syncBorderColorShorthand(
+      raw,
+      baselineRaw,
+      &baseView,
+      patch,
+      effPresentVisual,
+      writeVisual | resetVisual,
+      inlineVisual,
+      inlineLayout);
 
   // Unified visibility + opacity resolution: visibility:hidden always forces opacity=0,
   // and clearing visibility:hidden restores active CSS opacity or baseline/inline opacity.
@@ -686,6 +697,8 @@ void writeViewLayoutRawProps(
     folly::dynamic& raw,
     const folly::dynamic* baselineRaw,
     const NucRnStylePatch& patch,
+    uint64_t effPresentLayout,
+    uint64_t inlineLayout,
     uint64_t writeLayout,
     uint64_t resetLayout) {
   // ReactViewManager on Android only reads border*Width, overflow, and zIndex from rawProps;
@@ -704,6 +717,8 @@ void writeViewLayoutRawProps(
   syncBorder(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, "borderRightWidth", patch.border_right_width);
   syncBorder(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, "borderBottomWidth", patch.border_bottom_width);
   syncBorder(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, "borderLeftWidth", patch.border_left_width);
+  syncBorderWidthShorthand(
+      raw, baselineRaw, patch, effPresentLayout, writeLayout | resetLayout, inlineLayout);
 
   if ((writeLayout & NUC_RN_LAYOUT_OVERFLOW) != 0) {
     const char* ov = "visible";
@@ -805,6 +820,11 @@ void applyViewLayoutFields(
     if ((resetLayout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) ys.setBorder(yg::Edge::Right, bys.border(yg::Edge::Right));
     if ((resetLayout & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) ys.setBorder(yg::Edge::Bottom, bys.border(yg::Edge::Bottom));
     if ((resetLayout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) ys.setBorder(yg::Edge::Left, bys.border(yg::Edge::Left));
+  }
+  // Clear any `Edge::All` written earlier by the dynamic path whenever a border width side is
+  // written or reset on the fast path, restoring the baseline's `Edge::All`.
+  if (((writeLayout | resetLayout) & kBorderWidthSidesMask) != 0) {
+    ys.setBorder(yg::Edge::All, bys.border(yg::Edge::All));
   }
 
   if (writeLayout == 0) {
@@ -1038,6 +1058,8 @@ void applyViewVisualFields(
     const ViewProps& base,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual,
     FastPathCommitCache& cache,
@@ -1176,6 +1198,16 @@ void applyViewVisualFields(
     if ((writeVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
       dst.mixBlendMode = mapBlendMode(patch.mix_blend_mode);
       outAppliedVisual |= NUC_RN_VISUAL_MIX_BLEND_MODE;
+    }
+  }
+
+  // 2b. The color for the four sides (`sharedBorderColor`), else the inline style's own.
+  if (((writeVisual | resetVisual) & kBorderColorSidesMask) != 0) {
+    uint32_t c = 0;
+    if (sharedBorderColor(patch, effPresentVisual, inlineVisual, inlineLayout, c)) {
+      dst.borderColors.all = makeSharedColor(c, cache);
+    } else {
+      dst.borderColors.all = base.borderColors.all;
     }
   }
 
@@ -1504,6 +1536,9 @@ void copyBaselineVisualFields(ViewProps& dst, const ViewProps& prevBase, uint64_
   if ((preserveMask & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) {
     dst.borderColors.left = prevBase.borderColors.left;
   }
+  if ((preserveMask & kBorderColorSidesMask) != 0) {
+    dst.borderColors.all = prevBase.borderColors.all;
+  }
   if ((preserveMask & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
     dst.borderStyles = prevBase.borderStyles;
   }
@@ -1557,18 +1592,11 @@ void copyBaselineVisualFields(ViewProps& dst, const ViewProps& prevBase, uint64_
     if ((preserveMask & NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderTopRightRadius");
     if ((preserveMask & NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderBottomRightRadius");
     if ((preserveMask & NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderBottomLeftRadius");
-    constexpr uint64_t kAnyBorderColorMask =
-        NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
-        NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
     constexpr uint64_t kAnyBorderRadiusMask =
         NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
         NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS | NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
-    if ((preserveMask & kAnyBorderColorMask) != 0 && srcRaw != nullptr &&
-        dst.rawProps.count("borderColor") == 0) {
-      auto sit = srcRaw->find("borderColor");
-      if (sit != srcRaw->items().end()) {
-        dst.rawProps["borderColor"] = sit->second;
-      }
+    if ((preserveMask & kBorderColorSidesMask) != 0) {
+      copyOrEraseRawKey(dst.rawProps, srcRaw, "borderColor");
     }
     if ((preserveMask & kAnyBorderRadiusMask) != 0 && srcRaw != nullptr &&
         dst.rawProps.count("borderRadius") == 0) {
@@ -1695,6 +1723,7 @@ void copyBaselineLayoutFields(
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) ys.setBorder(yg::Edge::Right, bys.border(yg::Edge::Right));
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) ys.setBorder(yg::Edge::Bottom, bys.border(yg::Edge::Bottom));
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) ys.setBorder(yg::Edge::Left, bys.border(yg::Edge::Left));
+  if ((preserveMask & kBorderWidthSidesMask) != 0) ys.setBorder(yg::Edge::All, bys.border(yg::Edge::All));
 #ifdef RN_SERIALIZABLE_STATE
   if ((preserveMask & kAndroidRawLayoutMask) != 0 && dst.rawProps.isObject()) {
     const folly::dynamic* srcRaw = prevBase.rawProps.isObject() ? &prevBase.rawProps : nullptr;
@@ -1702,6 +1731,7 @@ void copyBaselineLayoutFields(
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderRightWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderBottomWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderLeftWidth");
+    if ((preserveMask & kBorderWidthSidesMask) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderWidth");
     if ((preserveMask & NUC_RN_LAYOUT_OVERFLOW) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "overflow");
     if ((preserveMask & NUC_RN_LAYOUT_Z_INDEX) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "zIndex");
   }
@@ -2246,6 +2276,8 @@ Props::Shared tryFastPathCloneProps(
         *baseView,
         req.patch,
         req.effPresentVisual,
+        req.inlineVisual,
+        req.inlineLayout,
         writeVisual,
         req.effResetVisual,
         cache,
@@ -2277,6 +2309,8 @@ Props::Shared tryFastPathCloneProps(
           cloned->rawProps,
           &baseView->rawProps,
           req.patch,
+          req.effPresentLayout,
+          req.inlineLayout,
           writeLayout,
           req.effResetLayout);
       writeViewVisualRawProps(
@@ -2284,6 +2318,8 @@ Props::Shared tryFastPathCloneProps(
           *baseView,
           req.patch,
           req.effPresentVisual,
+          req.inlineVisual,
+          req.inlineLayout,
           writeVisual,
           req.effResetVisual,
           updateCollapsable,
@@ -2302,6 +2338,8 @@ Props::Shared tryFastPathCloneProps(
           cloned->rawProps,
           &baseView->rawProps,
           req.patch,
+          req.effPresentLayout,
+          req.inlineLayout,
           writeLayout,
           req.effResetLayout);
       writeViewVisualRawProps(
@@ -2309,6 +2347,8 @@ Props::Shared tryFastPathCloneProps(
           *baseView,
           req.patch,
           req.effPresentVisual,
+          req.inlineVisual,
+          req.inlineLayout,
           writeVisual,
           req.effResetVisual,
           updateCollapsable,
@@ -2338,6 +2378,8 @@ Props::Shared tryFastPathCloneProps(
         *basePara,
         req.patch,
         req.effPresentVisual,
+        req.inlineVisual,
+        req.inlineLayout,
         writeVisual,
         req.effResetVisual,
         cache,
@@ -2375,6 +2417,8 @@ Props::Shared tryFastPathCloneProps(
             cloned->rawProps,
             &basePara->rawProps,
             req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
             writeLayout,
             req.effResetLayout);
       }
@@ -2384,6 +2428,8 @@ Props::Shared tryFastPathCloneProps(
             *basePara,
             req.patch,
             req.effPresentVisual,
+            req.inlineVisual,
+            req.inlineLayout,
             writeVisual,
             req.effResetVisual,
             /*updateCollapsable=*/false,
@@ -2410,6 +2456,8 @@ Props::Shared tryFastPathCloneProps(
             cloned->rawProps,
             &basePara->rawProps,
             req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
             writeLayout,
             req.effResetLayout);
       }
@@ -2419,6 +2467,8 @@ Props::Shared tryFastPathCloneProps(
             *basePara,
             req.patch,
             req.effPresentVisual,
+            req.inlineVisual,
+            req.inlineLayout,
             writeVisual,
             req.effResetVisual,
             /*updateCollapsable=*/false,
@@ -2969,6 +3019,8 @@ void applyVisualPatchToViewProps(
     const ViewProps& base,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual,
     FastPathCommitCache& cache,
@@ -2978,6 +3030,8 @@ void applyVisualPatchToViewProps(
       base,
       patch,
       effPresentVisual,
+      inlineVisual,
+      inlineLayout,
       writeVisual & kFastPathVisualMask,
       resetVisual & kFastPathVisualMask,
       cache,
@@ -3018,6 +3072,8 @@ folly::dynamic buildMotionVisualDynamic(
     const NucRnStylePatch& patch,
     const Props::Shared& baselineProps,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint64_t inlineLayout,
     uint64_t writeVisual,
     uint64_t resetVisual) {
   folly::dynamic obj = folly::dynamic::object();
@@ -3050,6 +3106,23 @@ folly::dynamic buildMotionVisualDynamic(
     obj["borderLeftColor"] = packColorDynamic(patch.border_left_color);
   } else if ((resetVisual & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) {
     obj["borderLeftColor"] = nullptr;
+  }
+  {
+    const folly::dynamic* baselineRaw = nullptr;
+#ifdef RN_SERIALIZABLE_STATE
+    if (baselineProps && baselineProps->rawProps.isObject()) {
+      baselineRaw = &baselineProps->rawProps;
+    }
+#endif
+    syncBorderColorShorthand(
+        obj,
+        baselineRaw,
+        baseView,
+        patch,
+        effPresentVisual,
+        writeVisual | resetVisual,
+        inlineVisual,
+        inlineLayout);
   }
   if ((writeVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
     obj["borderStyle"] = motionLineStyleStr(patch.border_style);

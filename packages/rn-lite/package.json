@@ -32,22 +32,22 @@
     "./src/bootstrap.ts": "./web/bootstrap.js",
     "./src/sheet.ts": "./web/sheet.js"
   },
-  "types": "src/index.ts",
+  "types": "types/src/index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.ts",
+      "types": "./types/src/index.d.ts",
       "react-native": "./src/index.ts",
       "browser": "./web/index.js",
       "default": "./web/index.js"
     },
     "./jsx-runtime": {
-      "types": "./jsx-runtime.ts",
+      "types": "./types/jsx-runtime.d.ts",
       "react-native": "./jsx-runtime.ts",
       "browser": "./web/jsx-runtime.js",
       "default": "./web/jsx-runtime.js"
     },
     "./jsx-dev-runtime": {
-      "types": "./jsx-dev-runtime.ts",
+      "types": "./types/jsx-dev-runtime.d.ts",
       "react-native": "./jsx-dev-runtime.ts",
       "browser": "./web/jsx-dev-runtime.js",
       "default": "./web/jsx-dev-runtime.js"
@@ -65,13 +65,13 @@
       "default": "./web/jsx-dev-runtime.js"
     },
     "./bootstrap": {
-      "types": "./src/bootstrap.ts",
+      "types": "./types/src/bootstrap.d.ts",
       "react-native": "./src/bootstrap.ts",
       "browser": "./web/bootstrap.js",
       "default": "./web/bootstrap.js"
     },
     "./sheet": {
-      "types": "./src/sheet.ts",
+      "types": "./types/src/sheet.d.ts",
       "react-native": "./src/sheet.ts",
       "browser": "./web/sheet.js",
       "default": "./web/sheet.js"
@@ -91,14 +91,20 @@
     "./css": {
       "types": "./css.d.ts"
     },
+    "./jest": {
+      "types": "./jest/index.d.cts",
+      "default": "./jest/index.cjs"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "src",
+    "types",
     "web",
     "plugin",
     "specs",
     "metro",
+    "jest",
     "cpp",
     "ios",
     "android",

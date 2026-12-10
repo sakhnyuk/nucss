@@ -61,7 +61,7 @@ if (!isMainThread && workerData?.nucssTailwindWorker === true) {
         processor = mod.createMetroTailwind(task.appRoot, { checkVersions: task.checkVersions })
         processors.set(cacheKey, processor)
       }
-      const result = await processor({ file: task.file, css: task.css })
+      const result = await processor({ file: task.file, css: task.css, exclude: task.exclude })
       const reply = { ok: true, result }
       task.replyPort.postMessage(reply)
     } catch (error) {
@@ -136,6 +136,7 @@ export function runTailwindSync(request, timeoutMs = 30_000) {
     appRoot: request.appRoot,
     file: request.file,
     css: request.css,
+    exclude: request.exclude,
     tailwindModulePath: request.tailwindModulePath,
     checkVersions: request.checkVersions !== false,
     signal,

@@ -1,0 +1,53 @@
+/* The platform's color and text style roles (docs/JS-VALUES.md) as theme entries: `text-label`, `bg-background`,
+   `border-separator`, `bg-accent text-on-accent`, `text-body`, `text-headline`. `inline`: a class reads the role where
+   it is used, so it follows the scheme, the contrast setting and (Android) the dynamic colors there. */
+@theme inline {
+  --color-label: var(--label);
+  --color-secondary-label: var(--secondary-label);
+  --color-tertiary-label: var(--tertiary-label);
+  --color-quaternary-label: var(--quaternary-label);
+  --color-placeholder: var(--placeholder);
+  --color-link: var(--link);
+  --color-accent: var(--accent);
+  --color-separator: var(--separator);
+  --color-background: var(--background);
+  --color-secondary-background: var(--secondary-background);
+  --color-tertiary-background: var(--tertiary-background);
+  --color-grouped-background: var(--grouped-background);
+  --color-secondary-grouped-background: var(--secondary-grouped-background);
+  --color-fill: var(--fill);
+  --color-secondary-fill: var(--secondary-fill);
+  --color-system-red: var(--system-red);
+  --color-system-orange: var(--system-orange);
+  --color-system-yellow: var(--system-yellow);
+  --color-system-green: var(--system-green);
+  --color-system-teal: var(--system-teal);
+  --color-system-blue: var(--system-blue);
+  --color-system-indigo: var(--system-indigo);
+  --color-system-purple: var(--system-purple);
+  --color-system-pink: var(--system-pink);
+  --color-system-gray: var(--system-gray);
+  --color-on-accent: var(--on-accent);
+  --text-large-title: var(--font-large-title);
+  --text-large-title--font-weight: var(--font-large-title);
+  --text-title: var(--font-title);
+  --text-title--font-weight: var(--font-title);
+  --text-title2: var(--font-title2);
+  --text-title2--font-weight: var(--font-title2);
+  --text-title3: var(--font-title3);
+  --text-title3--font-weight: var(--font-title3);
+  --text-headline: var(--font-headline);
+  --text-headline--font-weight: var(--font-headline);
+  --text-subheadline: var(--font-subheadline);
+  --text-subheadline--font-weight: var(--font-subheadline);
+  --text-body: var(--font-body);
+  --text-body--font-weight: var(--font-body);
+  --text-callout: var(--font-callout);
+  --text-callout--font-weight: var(--font-callout);
+  --text-footnote: var(--font-footnote);
+  --text-footnote--font-weight: var(--font-footnote);
+  --text-caption: var(--font-caption);
+  --text-caption--font-weight: var(--font-caption);
+  --text-caption2: var(--font-caption2);
+  --text-caption2--font-weight: var(--font-caption2);
+}

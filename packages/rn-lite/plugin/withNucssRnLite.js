@@ -7,6 +7,8 @@ import { join } from 'node:path'
 
 export const DEFAULT_IOS_DEPLOYMENT_TARGET = '15.1'
 export const DEFAULT_ANDROID_MIN_SDK_VERSION = 24
+/** The Android ABIs `@nucss/rn-lite` ships native code for. */
+export const SUPPORTED_ANDROID_ABIS = Object.freeze(['arm64-v8a', 'x86_64'])
 
 const VERSION_RE = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?$/
 
@@ -288,6 +290,76 @@ export function validateNucssRnLiteConfig(config, options) {
 }
 
 /**
+ * `reactNativeArchitectures` of `android/gradle.properties` (Expo's parsed form: `{ type, key, value }` entries) cut
+ * to the ABIs `@nucss/rn-lite` ships: an APK with a 32-bit ABI would install on a 32-bit device and fail there when
+ * it loads the library. Returns the new entries, the ABIs kept and those left out; throws when none of the listed ABIs is
+ * supported. Without the property, React Native builds every ABI, so it is added.
+ */
+export function sixtyFourBitArchitectures(properties) {
+  const entries = Array.isArray(properties) ? properties : []
+  // Gradle honors the last occurrence of a key in `gradle.properties`.
+  let lastIndex = -1
+  let count = 0
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]
+    if (e && e.type === 'property' && e.key === 'reactNativeArchitectures') {
+      lastIndex = i
+      count += 1
+    }
+  }
+  const requested =
+    lastIndex === -1
+      ? ['armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64']
+      : String(entries[lastIndex].value)
+          .split(',')
+          .map((abi) => abi.trim())
+          .filter((abi) => abi.length > 0)
+  const kept = [...new Set(requested.filter((abi) => SUPPORTED_ANDROID_ABIS.includes(abi)))]
+  const dropped = [...new Set(requested.filter((abi) => !SUPPORTED_ANDROID_ABIS.includes(abi)))]
+  if (kept.length === 0) {
+    throw new Error(
+      `[@nucss/rn-lite] None of the Android ABIs in reactNativeArchitectures (${requested.join(', ')}) is supported: ` +
+        `@nucss/rn-lite ships ${SUPPORTED_ANDROID_ABIS.join(' and ')}.`,
+    )
+  }
+  if (dropped.length === 0 && count === 1) return { properties: entries, kept, dropped }
+  const entry = { type: 'property', key: 'reactNativeArchitectures', value: kept.join(',') }
+  const next =
+    lastIndex === -1
+      ? [...entries, entry]
+      : entries
+          .filter((e, i) => !(e && e.type === 'property' && e.key === 'reactNativeArchitectures' && i !== lastIndex))
+          .map((e) => (e && e.type === 'property' && e.key === 'reactNativeArchitectures' ? entry : e))
+  return { properties: next, kept, dropped }
+}
+
+function tryLoadConfigPlugins(projectRoot) {
+  const bases = projectRoot ? [join(projectRoot, 'noop.js'), import.meta.url] : [import.meta.url]
+  for (const base of bases) {
+    const req = createRequire(base)
+    // Prefer `expo/config-plugins` (works under pnpm / isolated linkers where `@expo/config-plugins`
+    // is a transitive dependency of `expo`), then direct `@expo/config-plugins`, then resolving
+    // `@expo/config-plugins` from `expo`'s own package directory.
+    for (const specifier of ['expo/config-plugins', '@expo/config-plugins']) {
+      try {
+        const mod = req(specifier)
+        if (typeof mod?.withGradleProperties === 'function') return mod
+      } catch {
+        // Try next candidate
+      }
+    }
+    try {
+      const expoPkg = req.resolve('expo/package.json')
+      const mod = createRequire(expoPkg)('@expo/config-plugins')
+      if (typeof mod?.withGradleProperties === 'function') return mod
+    } catch {
+      // `expo` not visible from this base
+    }
+  }
+  return undefined
+}
+
+/**
  * Expo Config Plugin for `@nucss/rn-lite`.
  *
  * Autolinking (`NucssRnLite.podspec` and `react-native.config.cjs`) handles iOS and Android
@@ -295,7 +367,36 @@ export function validateNucssRnLiteConfig(config, options) {
  * `index.js` are needed.
  */
 export function withNucssRnLite(config, options) {
-  return validateNucssRnLiteConfig(config, options)
+  const validated = validateNucssRnLiteConfig(config, options)
+  const opts = validateNucssRnLiteOptions(options)
+  const projectRoot =
+    typeof validated._internal?.projectRoot === 'string' ? validated._internal.projectRoot : undefined
+  const plugins = tryLoadConfigPlugins(projectRoot)
+  if (plugins === undefined) {
+    if (projectRoot && !opts.silent) {
+      const message =
+        '[@nucss/rn-lite] Could not load `expo/config-plugins` or `@expo/config-plugins`, so ' +
+        '`reactNativeArchitectures` in `android/gradle.properties` was not restricted to ' +
+        `${SUPPORTED_ANDROID_ABIS.join(',')}.`
+      if (opts.warn) opts.warn(message)
+      else console.warn(message)
+    }
+    return validated
+  }
+  return plugins.withGradleProperties(validated, (modConfig) => {
+    const { properties, kept, dropped } = sixtyFourBitArchitectures(modConfig.modResults)
+    if (dropped.length > 0 && !opts.silent) {
+      const message =
+        `[@nucss/rn-lite] reactNativeArchitectures in android/gradle.properties is set to ${kept.join(',')}: ` +
+        `@nucss/rn-lite has no native code for ${dropped.join(', ')}.`
+      if (opts.warn) opts.warn(message)
+      else if (typeof plugins.WarningAggregator?.addWarningAndroid === 'function') {
+        plugins.WarningAggregator.addWarningAndroid('nucss-rn-lite-abis', message)
+      } else console.warn(message)
+    }
+    modConfig.modResults = properties
+    return modConfig
+  })
 }
 
 export default withNucssRnLite

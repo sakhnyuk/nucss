@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // The files each published package is expected to hold, written into scripts/release/expected/<package>.txt: what
 // git tracks under the manifest's `files` (without its `!` exclusions), README.md, LICENSE and package.json, and the
-// build products that are not in git (the engine archives, the wasm compiler). No build is needed.
+// build products that are not in git (the engine archives, the wasm compiler, rn-lite's declarations). No build is
+// needed.
 //
 //   bun scripts/release/expected-list.ts            rewrite the lists (read their diff: it is what the package gains)
 //   bun scripts/release/expected-list.ts --check    fail when a committed list is stale
@@ -71,6 +72,20 @@ function walkOrder(paths: string[]): string[] {
   visit(top, '')
   return out
 }
+
+/**
+ * rn-lite's declarations (scripts/rn-lite-types.ts, git-ignored): one `types/<path>.d.ts` for each tracked `.ts` source
+ * that packages/rn-lite/tsconfig.types.json compiles, and `types/src/types.d.ts`, which the script copies beside them.
+ */
+function rnLiteDeclarations(folder: string): string[] {
+  const listed = Bun.spawnSync(['git', 'ls-files', '--', 'jsx-runtime.ts', 'jsx-dev-runtime.ts', 'src'], { cwd: join(root, folder), stdout: 'pipe' })
+  if (listed.exitCode !== 0) throw new Error(`git ls-files failed in ${folder}`)
+  const sources = listed.stdout.toString().split('\n')
+    .filter((path) => path.endsWith('.ts') && path.endsWith('.d.ts') === false)
+    .map((path) => `types/${path.replace(/\.ts$/, '.d.ts')}`)
+  return [...sources, 'types/src/types.d.ts']
+}
+products['rn-lite']!.push(...rnLiteDeclarations(roles['rn-lite']!))
 
 let stale = false
 for (const [role, folder] of Object.entries(roles)) {

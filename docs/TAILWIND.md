@@ -123,6 +123,7 @@ as uncompared, because Chrome has no such color.
 | `aria-*:`, `inert:` | Match the props, forward supported `aria-*` attributes and `role` to VoiceOver and TalkBack, and `inert` hides the subtree from screen readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)) |
 | `hover:` | Never applies on a touch screen, as Tailwind writes it |
 | `contrast-more:`, `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS. On Android, and for `contrast-less:`, never applies |
+| `border-hairline` (`@nucss/tailwind`), `min-resolution:` queries | 1px, with a warning: NitroUI's engine has no device pixel ratio. `@nucss/rn-lite` answers `resolution` |
 | Preflight (`@import "tailwindcss"`) | Its universal rule applies to every view. Its cost on a device is not measured |
 | Tailwind versions | Only 4.3.5 is tested |
 

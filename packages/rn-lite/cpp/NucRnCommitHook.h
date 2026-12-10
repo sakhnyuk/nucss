@@ -9,9 +9,11 @@
 namespace nucss::rnlite {
 
 namespace detail {
+// `fromDidCommit`: called from `shadowTreeDidCommit`, on the thread that ran the commit's hooks.
 void finalizeCommittedRoot(
     facebook::react::SurfaceId surfaceId,
-    const facebook::react::RootShadowNode::Shared& rootShadowNode) noexcept;
+    const facebook::react::RootShadowNode::Shared& rootShadowNode,
+    bool fromDidCommit) noexcept;
 } // namespace detail
 
 template <typename T, typename = void>
@@ -33,7 +35,7 @@ class NucRnCommitHookBase<Base, true> : public Base {
       const facebook::react::RootShadowNode::Shared& rootShadowNode,
       const std::vector<const facebook::react::LayoutableShadowNode*>&
           /*affectedLayoutableNodes*/) noexcept override {
-    detail::finalizeCommittedRoot(shadowTree.getSurfaceId(), rootShadowNode);
+    detail::finalizeCommittedRoot(shadowTree.getSurfaceId(), rootShadowNode, /*fromDidCommit=*/true);
   }
 };
 

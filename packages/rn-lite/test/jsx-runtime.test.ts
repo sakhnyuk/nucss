@@ -1,11 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { Fragment, jsx, jsxs } from '../jsx-runtime.ts'
 import { jsxDEV } from '../jsx-dev-runtime.ts'
+import { withCss } from '../src/withCss.ts'
 import { decodeFlatMap, encodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
   NUC_INLINE_KEYS_PROP,
+  NUC_STYLE_CLASS_PROP,
+  NUC_STYLE_INLINE_FLAGS_PROP,
+  NUC_STYLE_INLINE_KEYS_PROP,
   NUC_VARS_PROP,
   resetPropsWarnings,
   transformNucProps,
@@ -263,5 +267,74 @@ describe('transformNucProps & jsx-runtime', () => {
     } finally {
       console.warn = origWarn
     }
+  })
+})
+
+describe('composites that give style to another host than their other props', () => {
+  // React Native's ActivityIndicator gives `style` to an outer View and spreads the rest onto
+  // the native indicator; ImageBackground gives `style` to an outer View and the rest to an Image.
+  function ActivityIndicator(): null {
+    return null
+  }
+  function ImageBackground(): null {
+    return null
+  }
+  mock.module('react-native', () => ({
+    TurboModuleRegistry: { get: () => null },
+    ActivityIndicator,
+    ImageBackground,
+  }))
+
+  test('className travels inside style, where React Native applies style', () => {
+    const spinner = jsx(ActivityIndicator, {
+      className: 'absolute inset-0 text-white',
+      style: { margin: 2 },
+      size: 'small',
+    }) as { props: Record<string, unknown> }
+    expect(spinner.props.className).toBeUndefined()
+    expect(spinner.props.size).toBe('small')
+    // Outer `style`'s inline keys travel only inside the style carrier, not on `...rest` (inner host).
+    expect(spinner.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(spinner.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(spinner.props.style).toEqual([
+      {
+        [NUC_STYLE_CLASS_PROP]: 'absolute inset-0 text-white',
+        [NUC_STYLE_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+        [NUC_STYLE_INLINE_KEYS_PROP]: 'margin',
+      },
+      { margin: 2 },
+    ])
+
+    // Non-style props on the inner host (e.g. `color` on ActivityIndicator) still normalize normally.
+    const coloredSpinner = jsx(ActivityIndicator, {
+      className: 'p-2',
+      style: { margin: 2 },
+      color: '#ff0000',
+    }) as { props: Record<string, unknown> }
+    expect(coloredSpinner.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(coloredSpinner.props[NUC_INLINE_FLAGS_PROP]).toBe(NucInlineFlag.ExplicitColor)
+
+    const background = jsxDEV(ImageBackground, { className: 'size-10', source: 1 }, undefined, false) as {
+      props: Record<string, unknown>
+    }
+    expect(background.props.className).toBeUndefined()
+    expect(background.props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'size-10' })
+
+    const Wrapped = withCss(ActivityIndicator)
+    const wrapped = (Wrapped as unknown as { render: (p: unknown, r: unknown) => { props: Record<string, unknown> } })
+      .render({ className: 'absolute' }, null)
+    expect(wrapped.props.className).toBeUndefined()
+    expect(wrapped.props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'absolute' })
+  })
+
+  test('other components keep className as a prop', () => {
+    function Card(): null {
+      return null
+    }
+    const view = jsx('View', { className: 'p-4' }) as { props: Record<string, unknown> }
+    expect(view.props.className).toBe('p-4')
+    const card = jsxs(Card, { className: 'p-4', style: { margin: 2 } }) as { props: Record<string, unknown> }
+    expect(card.props.className).toBe('p-4')
+    expect(card.props.style).toEqual({ margin: 2 })
   })
 })

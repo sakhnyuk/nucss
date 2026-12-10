@@ -547,8 +547,13 @@ export function transformNucProps<P>(props: P): P {
   }
 
   const hasColorProp = 'color' in raw
-  const hasStyleProp = 'style' in raw
   const styleResult = raw.style !== undefined ? scanStyle(raw.style) : undefined
+  // react-native-svg's root view (`bbWidth` / `bbHeight` are its `width` / `height` attributes): its `style` is the
+  // library's own array, the author's `style` plus a default border and background and the `width`, `height` and
+  // `opacity` attributes. Those attributes are presentational hints, which CSS overrides as on an `<svg>` in a
+  // browser, so only the author's style is inline: the keys the `<Svg>` element forwarded.
+  const isSvgRoot = 'bbWidth' in raw || 'bbHeight' in raw
+  const hasStyleProp = 'style' in raw && !isSvgRoot
 
   if (hasColorProp || hasStyleProp) {
     // React Native's iOS ActivityIndicator.js injects a default `color = '#999999'` on
@@ -724,6 +729,69 @@ export function transformNucProps<P>(props: P): P {
     delete next[NUC_INLINE_KEYS_PROP]
   }
   return next as P
+}
+
+declare const require: ((id: string) => unknown) | undefined
+
+let styleWrapperComposites: ReadonlySet<unknown> | undefined
+
+/**
+ * React Native composites that give `style` to an outer `View` and spread their other props onto
+ * an inner host: `ActivityIndicator` (the native indicator) and `ImageBackground` (the inner
+ * `Image`). Loaded lazily, and only in CommonJS/Metro runtimes, so the JSX runtime adds no eager
+ * `react-native` import.
+ */
+function getStyleWrapperComposites(): ReadonlySet<unknown> {
+  if (styleWrapperComposites !== undefined) return styleWrapperComposites
+  let rn: { ActivityIndicator?: unknown; ImageBackground?: unknown } | undefined
+  if (typeof require === 'function') {
+    try {
+      rn = require('react-native') as typeof rn
+    } catch {
+      rn = undefined
+    }
+  }
+  const found = new Set<unknown>()
+  if (rn?.ActivityIndicator != null) found.add(rn.ActivityIndicator)
+  if (rn?.ImageBackground != null) found.add(rn.ImageBackground)
+  // Not cached while React Native is unavailable (Node, tests that load it later).
+  if (found.size > 0) styleWrapperComposites = found
+  return found
+}
+
+/**
+ * Normalizes the props of a React element of `type` (the JSX runtime entry point).
+ *
+ * `className` is applied where React Native applies `style`, as `react-native-web` does. For a
+ * composite that gives `style` to a different host than its other props (`ActivityIndicator`,
+ * `ImageBackground`), `className` travels inside `style` to that host instead of reaching the
+ * inner one through `...rest`.
+ */
+export function transformNucElementProps<P>(type: unknown, props: P): P {
+  if (
+    props != null &&
+    typeof props === 'object' &&
+    typeof (props as Record<string, unknown>).className === 'string' &&
+    (typeof type === 'function' || (typeof type === 'object' && type !== null)) &&
+    getStyleWrapperComposites().has(type)
+  ) {
+    const raw = props as Record<string, unknown>
+    const hasStyle = 'style' in raw
+    const { className, style, ...rest } = raw
+    // `style` (with `className` and its inline keys/vars inside the carrier) goes to the outer
+    // `View`; transform only `rest` so outer `style` keys do not leak via `...rest` onto the
+    // inner `ActivityIndicatorView` or `Image`.
+    const composite = buildCompositeStyle(className, style)
+    const normalizedRest = transformNucProps(rest as P) as Record<string, unknown>
+    if (composite.changed) {
+      return { ...normalizedRest, style: composite.style } as P
+    }
+    if (hasStyle) {
+      return { ...normalizedRest, style } as P
+    }
+    return normalizedRest as P
+  }
+  return transformNucProps(props)
 }
 
 /** Resets one-time dev warnings (for tests). */

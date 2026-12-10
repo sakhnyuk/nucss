@@ -5,7 +5,7 @@ import type {
   PropsWithoutRef,
   RefAttributes,
 } from 'react'
-import type {} from '../src/types.d.ts'
+import type {} from '../types/src/types.d.ts'
 import type {
   NucInlineFlagBits,
   NucRnCommitMetrics,
@@ -13,47 +13,47 @@ import type {
   NucRnMotionMetrics,
   NucRnRuntime,
   NucRnRuntimeMetrics,
-} from '../src/nativeRuntime.ts'
+} from '../types/src/nativeRuntime.d.ts'
 import type {
   ModuleLoader,
   RnFabricUIManager,
   RnPrivateInterface,
   RnViewConfig,
   RnViewConfigRegistry,
-} from '../src/privateInterface.ts'
+} from '../types/src/privateInterface.d.ts'
 import type {
   CSSVars,
   CSSVarValue,
   NucDataAttributes,
   NucExtraProps,
-} from '../src/props.ts'
+} from '../types/src/props.d.ts'
 import type {
   AnimationEvent,
   MotionEventPropKey,
   NucMotionEventProps,
   ResetMotionOptions,
   TransitionEvent,
-} from '../src/motionEvents.ts'
-import type { InstallRuntimeOptions } from '../src/runtime.ts'
-import type { WithCssProps } from '../src/withCss.ts'
+} from '../types/src/motionEvents.d.ts'
+import type { InstallRuntimeOptions } from '../types/src/runtime.d.ts'
+import type { WithCssProps } from '../types/src/withCss.d.ts'
 import type {
   CssTargetChannel,
   CssTargetComponentKind,
   CssTargetConfig,
   CssTargetPropMapping,
-} from '../src/targets.ts'
+} from '../types/src/targets.d.ts'
 import type {
   DocumentClassList,
   DocumentElement,
   DocumentStyle,
-} from '../src/document.ts'
+} from '../types/src/document.d.ts'
 import type {
   ColorSchemeName,
   EnvironmentHost,
   SafeAreaInsets,
-} from '../src/environment.ts'
-import type { CSSScopeProps, CSSVariableTarget } from '../src/scope.ts'
-import type { CSSVariableRef, CSSVariableValue } from '../src/values.ts'
+} from '../types/src/environment.d.ts'
+import type { CSSScopeProps, CSSVariableTarget } from '../types/src/scope.d.ts'
+import type { CSSVariableRef, CSSVariableValue } from '../types/src/values.d.ts'
 
 export { bootstrapRnLite } from './bootstrap.d.ts'
 export { decodeBase64, registerEncodedStyles, registerStyles } from './sheet.d.ts'

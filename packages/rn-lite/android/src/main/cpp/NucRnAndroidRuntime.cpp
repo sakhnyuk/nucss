@@ -211,6 +211,8 @@ void NucRnAndroidRuntime::configurePlatformCallbacks() {
                 upd.patch.patch,
                 upd.baselineProps,
                 upd.effPresentVisual,
+                upd.inlineVisual,
+                upd.inlineLayout,
                 upd.effChangedVisual,
                 upd.effResetVisual);
             if (!dyn.isObject() || dyn.empty()) {

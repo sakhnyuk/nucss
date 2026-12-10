@@ -23,6 +23,7 @@ Vendor-prefixed names (`-webkit-…`, `-moz-…`) are not listed. They are dropp
 | `transform` | NitroUI's `translation`, `scale` and `rotation` props write the same view properties: the later write wins. On Android a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out (a debug build reports it). |
 | `::placeholder` | On iOS a multiline `TextInput`'s placeholder takes its color, not its font. |
 | `hover` | `(hover: hover)` never matches, so Tailwind's `hover:` utilities do not apply. The `:hover` pseudo-class follows a pointer (an iPad's trackpad or mouse), not a finger. |
+| `resolution` | `@nucss/rn-lite` answers `resolution`, `min-resolution` and `max-resolution` from the device pixel ratio (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, with a warning. |
 | `clip-path` | Drawn on iOS, not on Android (a debug build reports it). |
 | `mix-blend-mode` | Drawn on iOS, not on Android (a debug build reports it). |
 | `perspective` | On Android the property on a parent does not apply to its children (a debug build reports it). |

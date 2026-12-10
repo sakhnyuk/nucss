@@ -69,6 +69,11 @@ export interface WithNucssOptions {
   preprocess?: MetroCssPreprocessor
   /** Suppress `rn-lite` build-time compiler warnings. Default: `false`. */
   silentWarnings?: boolean
+  /**
+   * Print each compiler warning with its source. By default a warning is printed once per Metro process,
+   * grouped by message with a count. Default: `false`.
+   */
+  verboseWarnings?: boolean
   /** Explicit project root override (defaults to `metroConfig.projectRoot ?? process.cwd()`). */
   projectRoot?: string
   /**
@@ -116,6 +121,13 @@ export declare function getActiveGlobalCssWatcher(cacheFile: string): GlobalCssW
  * - RN 0.88+: `react-native/react-private-interface`
  * - RN 0.82–0.87: `react-native/Libraries/ReactPrivate/ReactNativePrivateInterface`
  */
+/**
+ * The index in Metro's modules run before the main module where `withNucss` puts its bootstrap: right after React
+ * Native's setup (`InitializeCore` or `src/setup-env.js`), or first when the list has neither. The bootstrap has to run
+ * before anything loads `ReactFabric`, which keeps the Fabric functions it finds when it loads.
+ */
+export declare function bootstrapInsertIndex(modules: readonly string[], initializeCorePath: string | undefined): number
+
 export declare function resolveRnPrivateInterfacePath(projectRoot: string): string
 
 /**
@@ -130,6 +142,7 @@ export declare function createGlobalCssWatcher(options: {
   checkTailwindVersions?: boolean
   preprocess?: MetroCssPreprocessor
   silentWarnings?: boolean
+  verboseWarnings?: boolean
   warn?: (message: string) => void
   debounceMs?: number
 }): GlobalCssWatcher

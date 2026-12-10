@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { App } from '../../core/bundler/test/app'
 import nucssTailwind, { tailwind } from '../bundler'
+import { createTailwind } from '../core.mjs'
 import { packageRoot, sheetOf, tailwindApp } from './fixture'
 
 let made: App | undefined
@@ -65,6 +66,31 @@ test('@import "tailwindcss" means Tailwind\'s own entry, preflight included', as
   expect(sheet.errors.map((error) => error.text)).toEqual([])
   expect(sheet.ok).toBe(true)
   expect(sheet.warnings.length).toBeGreaterThan(10)
+})
+
+test('@import "@nucss/tailwind/react-native-web.css": theme and preflight layered, utilities unlayered', async () => {
+  made = tailwindApp({
+    'src/Card.tsx': `<View className="p-4 bg-white text-label web:flex" />\n`,
+    'lib/Other.tsx': `<View className="grid" />\n`,
+  })
+  const { css, dependencies } = await run(made, 'src/app.css', '@import "@nucss/tailwind/react-native-web.css";\n')
+  // react-native-web's resets are unlayered: utilities in a layer would lose to them in a browser.
+  expect(css).toContain('@layer theme, base, components;')
+  expect(css).not.toContain('@layer utilities')
+  expect(css).toMatch(/@layer theme \{/)
+  expect(css).toMatch(/@media \(platform: web\) \{\s*@layer base \{[^]*::file-selector-button/)
+  expect(css).toMatch(/@layer base \{\s*\*,\s*::before,\s*::after \{\s*box-sizing: border-box;\s*\}\s*\}/)
+  for (const rule of ['.p-4 {', '.bg-white {', '.text-label {', '.web\\:flex']) expect(css).toContain(rule)
+  expect(css).toContain('color: var(--label)')
+  expect(dependencies).toContain(resolve(packageRoot, 'react-native-web.css'))
+  const sheet = sheetOf(made, [['src/app.css', css]])
+  expect(sheet.errors.map((error) => error.text)).toEqual([])
+  expect(sheet.ok).toBe(true)
+
+  // source() on the import scopes the scan, as on Tailwind's own entry.
+  const scoped = await run(made, 'src/app.css', '@import "@nucss/tailwind/react-native-web.css" source(none);\n@source "../lib";\n')
+  expect(scoped.css).toContain('.grid {')
+  expect(scoped.css).not.toContain('.p-4 {')
 })
 
 test('ios: and android: are variants over the platform media feature', async () => {
@@ -173,4 +199,27 @@ test('Tailwind\'s packages must be one version, and the app must have tailwindcs
   made.write('node_modules/tailwindcss/index.js', 'module.exports = {}\n')
   expect(() => nucssTailwind(context(made!))).toThrow(/must be one version, found @tailwindcss\/node 4\.3\.5, @tailwindcss\/oxide 4\.3\.5, tailwindcss \(the app's\) 4\.0\.0/)
   expect(() => nucssTailwind(context(made!), { content: [] })).toThrow('takes no options')
+})
+
+test('a class the caller excludes is left out, with where the scan found it', async () => {
+  made = tailwindApp({
+    'src/app.css': entry,
+    'src/Card.tsx': `export const Card = () => <View className="flex w-[12ppx]" />\n`,
+    // Text before the class that is not ASCII: the column counts characters.
+    'notes/guide.md': '# Grüße\n\nÜber `bg-[--brand]` and `w-[12ppx]`.\n',
+  })
+  const preprocess = createTailwind(made.root)
+  const first = await preprocess({ file: made.path('src/app.css'), css: entry })
+  expect(first.css).toContain('.w-\\[12ppx\\] {')
+  expect(first.excluded).toBeUndefined()
+
+  const next = await preprocess({ file: made.path('src/app.css'), css: entry, exclude: ['w-[12ppx]', 'bg-[--brand]', 'not-scanned'] })
+  expect(next.css).toContain('.flex {')
+  expect(next.css).not.toContain('12ppx')
+  expect(next.css).not.toContain('--brand')
+  const byName = Object.fromEntries((next.excluded ?? []).map(({ candidate, at }) => [candidate, at]))
+  expect(Object.keys(byName).sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+  expect(byName['bg-[--brand]']).toEqual([{ file: 'notes/guide.md', line: 3, column: 7 }])
+  expect(byName['w-[12ppx]']).toContainEqual({ file: 'notes/guide.md', line: 3, column: 26 })
+  expect(byName['w-[12ppx]']).toContainEqual({ file: 'src/Card.tsx', line: 1, column: 49 })
 })

@@ -35,7 +35,15 @@ export const NucInlineFlag = {
   PristineDefaultTextProps: 1 << 9,
   /** Bit shift for the 6-bit RN default `<Text>` prop signature (bits 10..15). */
   PristineTextSigShift: 10,
+  /**
+   * The node's inline style keys were derived from its Fabric props, because `@nucss/rn-lite`'s JSX runtime did not
+   * see the element (code compiled with another JSX runtime). Updates send `~+key,-key` changes to those keys.
+   */
+  DerivedInlineKeys: 1 << 16,
 } as const
+
+/** Prefix of an `inlineStyleKeys` value that changes derived keys (`~+key,-key`) instead of replacing them. */
+export const NUC_INLINE_KEYS_DELTA_PREFIX = '~'
 
 export type NucInlineFlagBits = number
 
@@ -96,6 +104,7 @@ export interface NucRnRuntime {
    * - `attrsEncoded` / `inlineVarsEncoded`: flat `\x1f`-separated `key\x1evalue` strings (`null` = unchanged/absent, `""` = cleared).
    * - `inlineFlags`: bitmask of `NucInlineFlag` (`-1` on partial update when unchanged).
    * - `inlineStyleKeys`: comma-separated explicit RN inline style keys (e.g. `"backgroundColor,color"`; `null` = unchanged/absent, `""` = cleared).
+   *   `~+key,-key` changes the keys of a node flagged `DerivedInlineKeys` (or of a node with no metadata yet).
    */
   setNodeMeta(
     tag: number,

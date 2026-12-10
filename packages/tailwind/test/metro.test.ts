@@ -88,7 +88,7 @@ test('stock Node.js loads @nucss/tailwind/metro via require() and import() from 
   try {
     const pkgDir = join(dir, 'node_modules/@nucss/tailwind')
     mkdirSync(pkgDir, { recursive: true })
-    for (const file of ['package.json', 'index.css', 'base.css', 'variants.css', 'core.mjs', 'metro.js']) {
+    for (const file of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
       cpSync(resolve(packageRoot, file), join(pkgDir, file))
     }
     // Link Tailwind runtime dependencies inside node_modules so stock Node resolves them cleanly.

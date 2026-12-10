@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Packs the published packages (scripts/release/packages.json) into npm tarballs.
 //
-//   bun scripts/release/stage.ts [--out dist/npm] [--publishable] [--name-map <file.json>]
+//   bun scripts/release/stage.ts [--out dist/npm] [--publishable] [--name-map <file.json>] [--only <role,...>]
 //
 // For each package: its `files` (every entry must exist: the binaries are built first, scripts/release/pack.sh), with
 // README.md, LICENSE and a manifest without `devDependencies` and `scripts`, are copied into <out>/stage/<folder>
@@ -13,7 +13,8 @@
 //   {"@nucss/core": "@nuc-probe/core", "@nucss/layout": "@nuc-probe/layout", "@nucss/tailwind": "@nuc-probe/tailwind"}
 // and renames the packages in the packed manifests only (names, dependencies, peers): for trying another set of
 // names without touching the sources. The sources still import their own names, so such tarballs install and are found
-// by NitroUI, but do not bundle.
+// by NitroUI, but do not bundle. --only packs the named roles of scripts/release/packages.json (for example
+// `rn-lite,tailwind`, scripts/pack-for-app.sh) the same way and leaves the others out.
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -26,11 +27,17 @@ const { values } = parseArgs({
     out: { type: 'string', default: 'dist/npm' },
     publishable: { type: 'boolean', default: false },
     'name-map': { type: 'string' },
+    only: { type: 'string' },
   },
 })
 const out = resolve(root, values.out)
 const names = values['name-map'] === undefined ? {} : JSON.parse(readFileSync(resolve(values['name-map']), 'utf8')) as Record<string, string>
-const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<string, string>
+const allRoles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<string, string>
+const only = values.only?.split(',').map((role) => role.trim()).filter((role) => role !== '')
+for (const role of only ?? []) {
+  if (allRoles[role] === undefined) throw new Error(`--only: no package ${role} in scripts/release/packages.json (${Object.keys(allRoles).join(', ')})`)
+}
+const roles = only === undefined ? allRoles : Object.fromEntries(Object.entries(allRoles).filter(([role]) => only.includes(role)))
 const skipped = new Set(['.DS_Store', 'node_modules', '.build', '.swiftpm', '.gradle', '.cxx', '.kotlin', 'build'])
 
 type Manifest = Record<string, unknown> & {

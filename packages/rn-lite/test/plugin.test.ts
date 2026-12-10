@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import withNucssRnLite, {
@@ -8,6 +9,7 @@ import withNucssRnLite, {
   validateNucssRnLiteOptions,
   type ExpoConfigLike,
 } from '../app.plugin.js'
+import { sixtyFourBitArchitectures } from '../plugin/withNucssRnLite.js'
 
 const packageRoot = resolve(import.meta.dir, '..')
 const tempDirs: string[] = []
@@ -221,5 +223,90 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       readFileSync(resolve(packageRoot, 'plugin/withNucssRnLite.js'), 'utf8')
     expect(pluginSrc).not.toMatch(/\bbridge\b/i)
     expect(pluginSrc).not.toMatch(/['"]@nucss\/core/)
+  })
+})
+
+describe('Android ABIs', () => {
+  const prop = (value: string) => ({ type: 'property' as const, key: 'reactNativeArchitectures', value })
+
+  test("cuts reactNativeArchitectures to the ABIs the package ships, or adds it", () => {
+    const others = [{ type: 'comment' as const, value: 'x' }, { type: 'property' as const, key: 'newArchEnabled', value: 'true' }]
+    const template = sixtyFourBitArchitectures([...others, prop('armeabi-v7a,arm64-v8a,x86,x86_64')])
+    expect(template.properties).toEqual([...others, prop('arm64-v8a,x86_64')])
+    expect(template.dropped).toEqual(['armeabi-v7a', 'x86'])
+    expect(sixtyFourBitArchitectures(others).properties).toEqual([...others, prop('arm64-v8a,x86_64')])
+    const fine = [prop('arm64-v8a')]
+    expect(sixtyFourBitArchitectures(fine)).toEqual({ properties: fine, kept: ['arm64-v8a'], dropped: [] })
+    // Duplicate entries: Gradle honors the last one; deduplicated to a single supported entry.
+    const dup = sixtyFourBitArchitectures([prop('arm64-v8a'), prop('armeabi-v7a,arm64-v8a,x86')])
+    expect(dup).toEqual({
+      properties: [prop('arm64-v8a')],
+      kept: ['arm64-v8a'],
+      dropped: ['armeabi-v7a', 'x86'],
+    })
+    expect(() => sixtyFourBitArchitectures([prop('armeabi-v7a, x86')])).toThrow(/None of the Android ABIs/)
+  })
+
+  test('resolves expo/config-plugins when @expo/config-plugins is transitive (isolated linkers)', () => {
+    const project = makeTempDir('nucss-plugin-expo-reexport-')
+    const expoDir = join(project, 'node_modules/expo')
+    mkdirSync(expoDir, { recursive: true })
+    writeFileSync(
+      join(expoDir, 'package.json'),
+      JSON.stringify({ name: 'expo', exports: { './config-plugins': './config-plugins.js' } }),
+    )
+    writeFileSync(
+      join(expoDir, 'config-plugins.js'),
+      'exports.withGradleProperties = (config, action) => ({ ...config, gradle: action });\n',
+    )
+    const config = withNucssRnLite(
+      { name: 'demo', _internal: { projectRoot: project } },
+      { silent: true },
+    ) as ExpoConfigLike & { gradle: (c: { modResults: unknown[] }) => { modResults: unknown[] } }
+    expect(typeof config.gradle).toBe('function')
+    expect(config.gradle({ modResults: [prop('armeabi-v7a,arm64-v8a')] }).modResults).toEqual([prop('arm64-v8a')])
+  })
+
+  test('a prebuild writes it through @expo/config-plugins, with a warning', () => {
+    const project = makeTempDir('nucss-plugin-abis-')
+    const plugins = join(project, 'node_modules/@expo/config-plugins')
+    mkdirSync(plugins, { recursive: true })
+    writeFileSync(join(plugins, 'package.json'), JSON.stringify({ name: '@expo/config-plugins', main: 'index.js' }))
+    writeFileSync(
+      join(plugins, 'index.js'),
+      'exports.withGradleProperties = (config, action) => ({ ...config, gradle: action });\n' +
+        'exports.androidWarnings = [];\n' +
+        'exports.WarningAggregator = { addWarningIOS() {}, addWarningAndroid(property, message) { exports.androidWarnings.push([property, message]) } };\n',
+    )
+    const warnings: string[] = []
+    const config = withNucssRnLite(
+      { name: 'demo', _internal: { projectRoot: project } },
+      { silent: false, warn: (m: string) => warnings.push(m) },
+    ) as ExpoConfigLike & { gradle: (c: { modResults: unknown[] }) => { modResults: unknown[] } }
+    warnings.length = 0
+    const out = config.gradle({ modResults: [prop('armeabi-v7a,arm64-v8a,x86,x86_64')] })
+    expect(out.modResults).toEqual([prop('arm64-v8a,x86_64')])
+    expect(warnings).toEqual([
+      '[@nucss/rn-lite] reactNativeArchitectures in android/gradle.properties is set to arm64-v8a,x86_64: ' +
+        '@nucss/rn-lite has no native code for armeabi-v7a, x86.',
+    ])
+
+    // Without `warn`, the warning goes to Expo's aggregator alone, once.
+    const consoleWarn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const aggregated = withNucssRnLite({ name: 'demo', _internal: { projectRoot: project } }, {}) as typeof config
+      aggregated.gradle({ modResults: [prop('arm64-v8a,x86')] })
+      const { androidWarnings } = createRequire(join(project, 'package.json'))('@expo/config-plugins')
+      expect(androidWarnings).toEqual([
+        [
+          'nucss-rn-lite-abis',
+          '[@nucss/rn-lite] reactNativeArchitectures in android/gradle.properties is set to arm64-v8a: ' +
+            '@nucss/rn-lite has no native code for x86.',
+        ],
+      ])
+      expect(consoleWarn.mock.calls.flat().filter((m) => String(m).includes('reactNativeArchitectures'))).toEqual([])
+    } finally {
+      consoleWarn.mockRestore()
+    }
   })
 })

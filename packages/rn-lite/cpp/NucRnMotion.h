@@ -28,6 +28,8 @@ struct VisualFrameUpdate {
   OwnedStylePatch patch;
   facebook::react::Props::Shared baselineProps;
   uint64_t effPresentVisual{0};
+  uint64_t inlineVisual{0};
+  uint64_t inlineLayout{0};
   uint64_t effChangedVisual{0};
   uint64_t effResetVisual{0};
   bool isFinalSync{false};

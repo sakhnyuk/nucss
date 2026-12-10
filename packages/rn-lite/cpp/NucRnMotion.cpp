@@ -359,6 +359,8 @@ void NucRnMotion::onFrame(double nowMsVal) {
           upd.patch = std::move(raw.patch);
           upd.baselineProps = nodeState.baselineProps;
           upd.effPresentVisual = effPresentVisual;
+          upd.inlineVisual = blockedVisual;
+          upd.inlineLayout = blockedLayout;
           upd.effChangedVisual = effChangedVisual;
           upd.effResetVisual = effResetVisual;
           upd.isFinalSync = isFinalSync;

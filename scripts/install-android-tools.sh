@@ -16,7 +16,10 @@ DOWNLOADS="${NUC_DOWNLOADS:-$NUC_TOOLS/downloads}"
 mkdir -p "$NUC_TOOLS" "$DOWNLOADS"
 
 # JDK 17
-if [ ! -x "$JAVA_HOME/bin/java" ]; then
+if [ ! -x "${JAVA_HOME:-}/bin/java" ] && [ -x "$NUC_TOOLS/jdk-17/Contents/Home/bin/java" ]; then
+  export JAVA_HOME="$NUC_TOOLS/jdk-17/Contents/Home" PATH="$NUC_TOOLS/jdk-17/Contents/Home/bin:$PATH"
+fi
+if [ ! -x "${JAVA_HOME:-}/bin/java" ]; then
   meta="$DOWNLOADS/temurin-17.json"
   curl -fsSL 'https://api.adoptium.net/v3/assets/latest/17/hotspot?architecture=aarch64&image_type=jdk&os=mac&vendor=eclipse' -o "$meta"
   link=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[0]["binary"]["package"]["link"])' "$meta")
@@ -27,6 +30,7 @@ if [ ! -x "$JAVA_HOME/bin/java" ]; then
   tar -xzf "$DOWNLOADS/jdk-17.tar.gz" -C "$DOWNLOADS/jdk-17" --strip-components 1
   rm -rf "$NUC_TOOLS/jdk-17" && mv "$DOWNLOADS/jdk-17" "$NUC_TOOLS/jdk-17"
   rm -f "$DOWNLOADS/jdk-17.tar.gz"
+  export JAVA_HOME="$NUC_TOOLS/jdk-17/Contents/Home" PATH="$NUC_TOOLS/jdk-17/Contents/Home/bin:$PATH"
 fi
 "$JAVA_HOME/bin/java" -version 2>&1 | sed -n 1p
 

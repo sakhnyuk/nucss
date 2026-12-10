@@ -1,0 +1,20 @@
+/* Tailwind CSS for an app that also runs on the web with react-native-web:
+   `@import "@nucss/tailwind/react-native-web.css";`
+
+   react-native-web gives every `View` and `Text` its own reset as unlayered CSS: no padding or margin, a transparent
+   background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
+   specificity, so here the utilities are unlayered and follow the cascade by specificity and order, as those resets
+   do. The theme stays in `@layer theme`. Tailwind's preflight is gated behind `(platform: web)` in `@layer base`
+   (unwrapped for the browser by `@nucss/rn-lite`'s Metro plugin), while iOS and Android apply `@nucss/core/base.css`
+   (`box-sizing: border-box`) like `@nucss/tailwind`.
+
+   `source()` on this import scopes the scan, as on `@import "tailwindcss"`. */
+@layer theme, base, components;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base) (platform: web);
+@import "@nucss/core/base.css" layer(base);
+@import "tailwindcss/utilities.css";
+@import "./variants.css";
+@import "./roles.css";
+@import "./hairline.css";

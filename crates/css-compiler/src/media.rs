@@ -8,7 +8,7 @@ use css_schema::{
 use crate::error::{Problem, did_you_mean};
 use crate::value::{self, T, Tok};
 
-const FEATURES: [&str; 20] = [
+const FEATURES: [&str; 23] = [
     "prefers-color-scheme",
     "prefers-contrast",
     "prefers-reduced-motion",
@@ -29,10 +29,30 @@ const FEATURES: [&str; 20] = [
     "any-pointer",
     "platform",
     "inline-size",
+    "min-resolution",
+    "max-resolution",
+    "resolution",
 ];
 
 /// The features that are compared (`width >= 600px`), and their `min-` / `max-` forms.
-const RANGES: [&str; 3] = ["width", "height", "aspect-ratio"];
+const RANGES: [&str; 4] = ["width", "height", "aspect-ratio", "resolution"];
+
+/// Whether a feature is `resolution`'s: an engine answers it only from the device pixel ratio.
+fn is_resolution(f: Option<&MediaFeature>) -> bool {
+    matches!(
+        f,
+        Some(MediaFeature::MinResolution(_) | MediaFeature::MaxResolution(_))
+    )
+}
+
+/// The first word of `ts` (at any depth) that `pred` accepts.
+fn word_in<'t>(ts: &'t [T], pred: &dyn Fn(&str) -> bool) -> Option<&'t T> {
+    ts.iter().find_map(|t| match &t.tok {
+        Tok::Ident(w) if pred(w) => Some(t),
+        Tok::Func(_, args) => args.iter().find_map(|arg| word_in(arg, pred)),
+        _ => None,
+    })
+}
 
 fn feature(f: MediaFeature) -> MediaQuery {
     MediaQuery::Feature(Ext::Known(f))
@@ -81,13 +101,21 @@ fn unanswered(ts: &[T], p: &Problem) -> Option<Problem> {
     })
 }
 
-/// The condition of an `@media` prelude; offsets are in the prelude's text.
+/// The condition of an `@media` prelude; offsets are in the prelude's text. `resolution` is
+/// answered only where noted ([`parse_noting`]).
+#[cfg(test)]
 pub(crate) fn parse(text: &str) -> Result<MediaQuery, Problem> {
-    parse_noting(text, &mut Vec::new())
+    parse_noting(text, &mut Vec::new(), false)
 }
 
-/// [`parse`], with what is CSS and false here said in `notes`.
-pub(crate) fn parse_noting(text: &str, notes: &mut Vec<Problem>) -> Result<MediaQuery, Problem> {
+/// The condition of an `@media` prelude, with what is CSS and false here said in `notes`.
+/// `resolution`: the engine knows the device pixel ratio (`@nucss/rn-lite`'s does); without it,
+/// a query that reads `resolution` is false, with a note.
+pub(crate) fn parse_noting(
+    text: &str,
+    notes: &mut Vec<Problem>,
+    resolution: bool,
+) -> Result<MediaQuery, Problem> {
     let ts = value::tokens(text)?;
     if ts.is_empty() {
         return Err(Problem::new(0, 1, "`@media` needs a condition"));
@@ -102,6 +130,17 @@ pub(crate) fn parse_noting(text: &str, notes: &mut Vec<Problem>) -> Result<Media
                 }
                 None => Err(p),
             },
+            Ok(q) if !resolution && reads(&q, &is_resolution) => {
+                let at = word_in(item, &|w| w.ends_with("resolution"));
+                let (offset, len) = at.map_or((0, text.len().max(1)), |t| (t.at, t.len));
+                let word = at.and_then(T::ident).unwrap_or("resolution");
+                notes.push(Problem::new(
+                    offset,
+                    len,
+                    format!("nucss has no answer to the media feature `{word}`: this query is false here"),
+                ));
+                Ok(never())
+            }
             ok => ok,
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -457,6 +496,10 @@ fn boolean(name: &str, t: &T) -> Result<MediaQuery, Problem> {
         "prefers-color-scheme" | "orientation" | "width" | "height" | "aspect-ratio" => {
             Ok(MediaQuery::All(Vec::new()))
         }
+        // A screen has a resolution: `(resolution)` is `(resolution > 0)`.
+        "resolution" => Ok(MediaQuery::Not(Box::new(feature(
+            MediaFeature::MaxResolution(0.0),
+        )))),
         // `(hover)`: the pointer hovers; `(pointer)`: there is a pointer.
         "hover" => Ok(feature(MediaFeature::Hover(Hover::Hover))),
         "any-hover" => Ok(feature(MediaFeature::AnyHover(Hover::Hover))),
@@ -503,10 +546,14 @@ fn plain(name: &str, name_t: &T, v: &T) -> Result<MediaQuery, Problem> {
             "no-preference" => feature(MediaFeature::ReducedTransparency(false)),
             w => return Err(bad(w, &["reduce", "no-preference"])),
         },
-        "min-width" | "min-height" | "min-aspect-ratio" => range_is(&name[4..], ">=", v)?,
-        "max-width" | "max-height" | "max-aspect-ratio" => range_is(&name[4..], "<=", v)?,
+        "min-width" | "min-height" | "min-aspect-ratio" | "min-resolution" => {
+            range_is(&name[4..], ">=", v)?
+        }
+        "max-width" | "max-height" | "max-aspect-ratio" | "max-resolution" => {
+            range_is(&name[4..], "<=", v)?
+        }
         // An exact value, as CSS: `(aspect-ratio: 16/9)`.
-        "width" | "height" | "aspect-ratio" => range_is(name, "=", v)?,
+        "width" | "height" | "aspect-ratio" | "resolution" => range_is(name, "=", v)?,
         "orientation" => {
             let w = word()?;
             feature(MediaFeature::Orientation(
@@ -572,6 +619,10 @@ fn range_is(name: &str, op: &str, v: &T) -> Result<MediaQuery, Problem> {
             let l = width_len(v)?;
             (MediaFeature::MinHeight(l), MediaFeature::MaxHeight(l))
         }
+        "resolution" => {
+            let r = dppx(v)?;
+            (MediaFeature::MinResolution(r), MediaFeature::MaxResolution(r))
+        }
         _ => {
             let r = match v.tok {
                 Tok::Number(n) if n > 0.0 && n.is_finite() => n,
@@ -588,6 +639,29 @@ fn range_is(name: &str, op: &str, v: &T) -> Result<MediaQuery, Problem> {
         }
     };
     Ok(compare(op, feature(min), feature(max)))
+}
+
+/// A `<resolution>` in `dppx`: `2dppx`, `2x`, `192dpi`, `75.6dpcm`, or `infinite`.
+fn dppx(v: &T) -> Result<f32, Problem> {
+    let help = "a resolution is `dppx` (or `x`), `dpi` or `dpcm`: `2dppx`, `2x`, `192dpi`";
+    let r = match &v.tok {
+        Tok::Dim(n, unit) => match unit.to_ascii_lowercase().as_str() {
+            "dppx" | "x" => *n,
+            "dpi" => n / 96.0,
+            "dpcm" => n * 2.54 / 96.0,
+            _ => {
+                return Err(v
+                    .problem(format!("`{unit}` is not a resolution unit"))
+                    .maybe_help(did_you_mean(unit, ["dppx", "x", "dpi", "dpcm"])));
+            }
+        },
+        Tok::Ident(w) if w.eq_ignore_ascii_case("infinite") => f32::INFINITY,
+        _ => return Err(v.problem("expected a resolution").help(help)),
+    };
+    if r.is_nan() || r < 0.0 {
+        return Err(v.problem("a resolution is not negative").help(help));
+    }
+    Ok(r)
 }
 
 /// A comparison from the `min-` and `max-` features of its value.
@@ -617,7 +691,7 @@ fn range_from_name(ts: &[T], whole: &T) -> Result<MediaQuery, Problem> {
         known(name, &ts[0])?;
         return Err(ts[0]
             .problem(format!("`{name}` can't be compared"))
-            .help("`width`, `height` and `aspect-ratio` are ranges"));
+            .help("`width`, `height`, `aspect-ratio` and `resolution` are ranges"));
     }
     let (op, i) = comparison(ts, 1)?;
     let v = ts
@@ -634,9 +708,9 @@ fn range_from_value(ts: &[T], whole: &T) -> Result<MediaQuery, Problem> {
     let name = ts
         .get(i)
         .and_then(T::ident)
-        .ok_or_else(|| whole.problem("expected `width`, `height` or `aspect-ratio`"))?;
+        .ok_or_else(|| whole.problem("expected `width`, `height`, `aspect-ratio` or `resolution`"))?;
     if !RANGES.contains(&name) {
-        return Err(ts[i].problem("`width`, `height` and `aspect-ratio` are ranges"));
+        return Err(ts[i].problem("`width`, `height`, `aspect-ratio` and `resolution` are ranges"));
     }
     let first = range_is(name, flip(op1), &ts[0])?;
     if i + 1 == ts.len() {
@@ -652,6 +726,41 @@ fn range_from_value(ts: &[T], whole: &T) -> Result<MediaQuery, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolution_in_dppx() {
+        let answered = |text: &str| parse_noting(text, &mut Vec::new(), true).unwrap();
+        let min = |r: f32| feature(MediaFeature::MinResolution(r));
+        let max = |r: f32| feature(MediaFeature::MaxResolution(r));
+        assert_eq!(answered("(min-resolution: 2dppx)"), min(2.0));
+        assert_eq!(answered("(min-resolution: 2DPPX)"), min(2.0));
+        assert_eq!(answered("(min-resolution: 2x)"), min(2.0));
+        assert_eq!(answered("(min-resolution: 192dpi)"), min(2.0));
+        assert_eq!(answered("(max-resolution: 1dppx)"), max(1.0));
+        assert_eq!(answered("(resolution >= 3x)"), min(3.0));
+        assert_eq!(answered("(resolution < 2x)"), MediaQuery::Not(Box::new(min(2.0))));
+        assert_eq!(answered("(2x <= resolution)"), min(2.0));
+        assert_eq!(answered("(resolution: infinite)"), MediaQuery::All(vec![min(f32::INFINITY), max(f32::INFINITY)]));
+        assert_eq!(answered("(resolution: INFINITE)"), MediaQuery::All(vec![min(f32::INFINITY), max(f32::INFINITY)]));
+        assert_eq!(answered("(resolution)"), MediaQuery::Not(Box::new(max(0.0))));
+        let dpcm = answered("(min-resolution: 75.6dpcm)");
+        let MediaQuery::Feature(Ext::Known(MediaFeature::MinResolution(r))) = dpcm else { panic!("{dpcm:?}") };
+        assert!((r - 2.0).abs() < 1e-3, "{r}");
+
+        let bad = |text: &str| parse_noting(text, &mut Vec::new(), true).unwrap_err().message;
+        assert_eq!(bad("(min-resolution: 2px)"), "`px` is not a resolution unit");
+        assert_eq!(bad("(min-resolution: 2)"), "expected a resolution");
+        assert_eq!(bad("(min-resolution: -1x)"), "a resolution is not negative");
+
+        // An engine without the device pixel ratio (`@nucss/core`): the query is false, with a note at the word.
+        let mut notes = Vec::new();
+        let text = "(min-resolution: 2dppx), (orientation: portrait)";
+        let q = parse_noting(text, &mut notes, false).unwrap();
+        assert_eq!(q, MediaQuery::Any(vec![never(), feature(MediaFeature::Orientation(Orientation::Portrait))]));
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].message, "nucss has no answer to the media feature `min-resolution`: this query is false here");
+        assert_eq!(&text[notes[0].offset..notes[0].offset + notes[0].len], "min-resolution");
+    }
 
     #[test]
     fn features_and_logic() {

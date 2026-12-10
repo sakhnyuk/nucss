@@ -1334,6 +1334,23 @@ folly::dynamic buildDynamicPatch(
   // 3. Layout props (skipped for TextSpan or kTargetFlagSkipLayout).
   if ((ruleFlags & kTargetFlagSkipLayout) == 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
     writeLayoutProps(obj, patch, layoutMask, outAppliedLayout);
+#ifdef RN_SERIALIZABLE_STATE
+    // Android's `BorderDrawable` needs the `borderWidth` shorthand for rounded dashed/dotted
+    // borders; iOS draws dashed/dotted borders from per-side widths alone and has no
+    // `baselineRaw`, so writing `borderWidth` there would risk erasing an inline shorthand or
+    // leaving Yoga `Edge::All` set across fast-path resets.
+    const folly::dynamic* baselineRaw = nullptr;
+    if (baselineProps && baselineProps->rawProps.isObject()) {
+      baselineRaw = &baselineProps->rawProps;
+    }
+    syncBorderWidthShorthand(
+        obj,
+        baselineRaw,
+        patch,
+        patch.present_layout_mask & ~effInlineMasks.layoutMask,
+        layoutMask | resetLayout,
+        effInlineMasks.layoutMask);
+#endif
   }
 
   // 4. Visual props (pointerEvents stays enabled even on kTargetFlagSkipStandardVisuals except TextSpan).
@@ -1355,6 +1372,23 @@ folly::dynamic buildDynamicPatch(
           remResetVisual,
           baselineProps,
           outAppliedVisual);
+      const folly::dynamic* baselineRaw = nullptr;
+#ifdef RN_SERIALIZABLE_STATE
+      if (baselineProps && baselineProps->rawProps.isObject()) {
+        baselineRaw = &baselineProps->rawProps;
+      }
+#endif
+      const auto* baselineView =
+          baselineProps ? dynamic_cast<const ViewProps*>(baselineProps.get()) : nullptr;
+      syncBorderColorShorthand(
+          obj,
+          baselineRaw,
+          baselineView,
+          patch,
+          effPresentVisual & ~handledVisualMask,
+          remVisualMask | remResetVisual,
+          effInlineMasks.visualMask,
+          effInlineMasks.layoutMask);
     }
   }
 
@@ -2118,7 +2152,9 @@ std::shared_ptr<const ShadowNode> applyClones(
             .effPresentLayout = effPresentLayout,
             .effChangedLayout = effChangedLayout,
             .effResetLayout = effResetLayout | restoredToInlineLayout,
+            .inlineLayout = effInlineMasks.layoutMask,
             .effPresentVisual = effPresentVisual,
+            .inlineVisual = effInlineMasks.visualMask,
             .effChangedVisual = effChangedVisual,
             .effResetVisual = effResetVisual | restoredToInlineVisual,
             .effPresentText = effPresentText,
@@ -2294,6 +2330,7 @@ std::shared_ptr<const ShadowNode> applyClones(
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) restoreKey("borderRightWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) restoreKey("borderBottomWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) restoreKey("borderLeftWidth");
+              if ((syncLayout & kBorderWidthLayoutMask) != 0) restoreKey("borderWidth");
             }
             if (syncVisual != 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
               if ((syncVisual & NUC_RN_VISUAL_POINTER_EVENTS) != 0) restoreKey("pointerEvents");
@@ -2342,6 +2379,7 @@ std::shared_ptr<const ShadowNode> applyClones(
                                           : SharedColor{},
                       "borderColor");
                 }
+                if ((syncVisual & kBorderColorSidesMask) != 0) restoreKey("borderColor");
                 if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) restoreKey("borderStyle");
                 auto restoreRadiusKey = [&](const char* key,
                                             const std::optional<ValueUnit>& corner,
@@ -2624,6 +2662,35 @@ std::shared_ptr<const ShadowNode> applyClones(
   });
 }
 
+// The in-flight commit that this thread's `shadowTreeWillCommit` recorded last. React Native calls
+// `shadowTreeDidCommit` on the same thread, from the same `ShadowTree::tryCommit`, with the root the commit hooks
+// returned. A hook that runs after nucss's (Reanimated's applies animated props) may return a clone of nucss's
+// root, so the root alone does not always identify the commit.
+struct ThreadInFlightCommit {
+  SurfaceId surfaceId{-1};
+  uint64_t commitIndex{0};
+};
+thread_local ThreadInFlightCommit tlLastInFlightCommit;
+
+// Releases the `awaitingDidCommit` protection on any prior in-flight commit owned by this thread
+// (e.g. when a speculative `tryCommit` aborted before `shadowTreeDidCommit`). Must be called under
+// `reg.mutex()`.
+void clearPreviousThreadInFlightLocked(NucRnRegistry& reg) noexcept {
+  if (tlLastInFlightCommit.surfaceId < 0) {
+    return;
+  }
+  auto sIt = reg.surfaces_.find(tlLastInFlightCommit.surfaceId);
+  if (sIt != reg.surfaces_.end()) {
+    for (auto& entry : sIt->second.inFlightCommits) {
+      if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
+        entry->awaitingDidCommit = false;
+        break;
+      }
+    }
+  }
+  tlLastInFlightCommit = ThreadInFlightCommit{};
+}
+
 } // namespace
 
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
@@ -2640,6 +2707,11 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     const RootShadowNode::Unshared& newRootShadowNode,
     const ShadowTreeCommitOptions& /*commitOptions*/) noexcept {
   if (!newRootShadowNode) {
+    if (tlLastInFlightCommit.surfaceId >= 0) {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      clearPreviousThreadInFlightLocked(reg);
+    }
     return newRootShadowNode;
   }
 
@@ -2657,6 +2729,8 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+
+    clearPreviousThreadInFlightLocked(reg);
 
     const double t0 = nowUs();
     auto& surface = surfaceId >= 0 ? reg.surfaces_[surfaceId] : reg.surfaces_[0];
@@ -2843,6 +2917,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      pending->awaitingDidCommit =
+          HasShadowTreeDidCommit<facebook::react::UIManagerCommitHook>::value;
+      pending->willCommitTime = std::chrono::steady_clock::now();
+      tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
       if (commitIndex <= 5) {
@@ -2947,6 +3025,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      pending->awaitingDidCommit =
+          HasShadowTreeDidCommit<facebook::react::UIManagerCommitHook>::value;
+      pending->willCommitTime = std::chrono::steady_clock::now();
+      tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
       if (commitIndex <= 10 || cloneStats.propsCloned > 0) {
@@ -2992,8 +3074,14 @@ namespace detail {
 
 void finalizeCommittedRoot(
     SurfaceId surfaceId,
-    const RootShadowNode::Shared& rootShadowNode) noexcept {
+    const RootShadowNode::Shared& rootShadowNode,
+    bool fromDidCommit) noexcept {
   if (!rootShadowNode) {
+    if (fromDidCommit && tlLastInFlightCommit.surfaceId >= 0) {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      clearPreviousThreadInFlightLocked(reg);
+    }
     return;
   }
   std::vector<Tag> svgInvalidations;
@@ -3005,19 +3093,39 @@ void finalizeCommittedRoot(
 
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt == reg.surfaces_.end()) {
+      if (fromDidCommit) {
+        clearPreviousThreadInFlightLocked(reg);
+      }
       return;
     }
     auto& surface = sIt->second;
 
     // Match rootShadowNode against tracked in-flight commits. If already finalized in a
     // subsequent willCommit or unmatched, do NOT finalize an unrelated speculative commit.
+    bool matched = false;
     for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
       auto& entry = surface.inFlightCommits[i];
       if (entry && entry->resultRoot.lock().get() == rootShadowNode.get()) {
         reg.finalizePendingCommitLocked(
             surfaceId, surface, i, svgInvalidations, &removedMotionTags);
+        matched = true;
         break;
       }
+    }
+    // A later commit hook replaced nucss's root: the commit is the one this thread's
+    // `shadowTreeWillCommit` recorded (`shadowTreeDidCommit` runs in the same `tryCommit`).
+    if (!matched && fromDidCommit && tlLastInFlightCommit.surfaceId == surfaceId) {
+      for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
+        auto& entry = surface.inFlightCommits[i];
+        if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
+          reg.finalizePendingCommitLocked(
+              surfaceId, surface, i, svgInvalidations, &removedMotionTags);
+          break;
+        }
+      }
+    }
+    if (fromDidCommit) {
+      clearPreviousThreadInFlightLocked(reg);
     }
 
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
@@ -3040,7 +3148,7 @@ void NucRnMountHook::shadowTreeDidMount(
   // the winning commit here before draining SVG invalidations. On RN 0.87+ this is an O(1) no-op
   // when shadowTreeDidCommit already finalized it.
   if (rootShadowNode) {
-    detail::finalizeCommittedRoot(rootShadowNode->getSurfaceId(), rootShadowNode);
+    detail::finalizeCommittedRoot(rootShadowNode->getSurfaceId(), rootShadowNode, /*fromDidCommit=*/false);
   }
   auto items = NucRnRegistry::instance().drainSvgInvalidations();
   if (items.empty()) {

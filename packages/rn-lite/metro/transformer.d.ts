@@ -25,6 +25,7 @@ export interface SerializedMetroConfig {
   tailwindModulePath?: string
   checkTailwindVersions?: boolean
   silentWarnings?: boolean
+  verboseWarnings?: boolean
   cacheFile?: string
 }
 
@@ -38,6 +39,8 @@ export interface CompileGlobalCssOptions {
   tailwindModulePath?: string
   checkTailwindVersions?: boolean
   silentWarnings?: boolean
+  /** Print each warning with its source instead of grouped by message. */
+  verboseWarnings?: boolean
   target?: RnLiteCompileTarget
   warn?: (message: string) => void
 }
@@ -71,6 +74,54 @@ export interface MetroTransformArgs {
 
 /** Resets auto-detected single global CSS tracking (for tests). */
 export declare function resetLockedGlobalCssInput(): void
+
+/**
+ * Whether a `.css` file on iOS or Android styles DOM elements rather than native views: a
+ * dependency's stylesheet (under `node_modules`) or a CSS module. The configured input never is.
+ */
+export declare function isForeignNativeCss(
+  projectRoot: string,
+  file: string,
+  allowedInput?: string,
+): boolean
+
+/** The module that replaces foreign CSS on iOS and Android. */
+export declare function foreignNativeCssModuleCode(file: string): string
+
+/** Warns once per file that foreign CSS does not style native views. */
+export declare function warnForeignNativeCss(
+  projectRoot: string,
+  file: string,
+  warn?: (message: string) => void,
+): void
+
+/** Resets the once-per-file foreign CSS warnings (for tests). */
+export declare function resetForeignCssWarnings(): void
+
+/**
+ * Prints a compile's warnings that this process has not printed before: grouped by message by default, each with
+ * its source under `verboseWarnings`.
+ */
+export declare function reportCompileWarnings(
+  relName: string,
+  warnings: ReadonlyArray<import('./compiler.d.ts').Diagnostic>,
+  options?: { warn?: (message: string) => void; verboseWarnings?: boolean },
+): void
+
+/** Forgets which warnings were printed (for tests). */
+export declare function resetShownWarnings(): void
+
+/** Resets cached blamed classes across rebuilds (for tests). */
+export declare function resetBlamedClasses(): void
+
+/** Unescapes a CSS identifier as a selector writes it: `w-\\[12ppx\\]` is `w-[12ppx]`. */
+export declare function unescapeCssIdentifier(text: string): string
+
+/**
+ * The class of the rule around character `index` of Tailwind's CSS: the first class of the outermost style rule
+ * there; `undefined` outside a style rule or in one without a class.
+ */
+export declare function classOfRuleAt(css: string, index: number): string | undefined
 
 /** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
 export declare function resolveTailwindMetroModule(projectRoot: string): string | undefined

@@ -9,6 +9,7 @@ DerivedData/
 /packages/layout/android/
 /packages/core/bundler/nuc_css.wasm
 /packages/rn-lite/metro/nuc_css.wasm
+/packages/rn-lite/types/
 /dist/
 /CLAUDE.local.md
 /packages/rn-lite/ios/NucssRnLite.xcframework/

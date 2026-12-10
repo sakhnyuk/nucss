@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -9,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -44,7 +46,15 @@ enum NucInlineFlagBits : uint32_t {
   kInlineFlagPristineDefaultText = 1u << 9,
   kInlineFlagPristineTextSigShift = 10u,
   kInlineFlagPristineTextSigMask = 0x3Fu << 10u,
+  kInlineFlagDerivedInlineKeys = 1u << 16,
 };
+
+// Marks `inlineStyleKeys` as a change to the keys of a node whose keys were derived from its Fabric props:
+// `~+key,-key`. See `NucInlineFlag.DerivedInlineKeys` in packages/rn-lite/src/nativeRuntime.ts.
+constexpr char kInlineKeysDeltaPrefix = '~';
+
+// Applies a `+key,-key` list to a comma-separated key list.
+std::string applyInlineKeysDelta(const std::string& keys, std::string_view delta);
 
 /* === rn-targets-states === */
 constexpr uint32_t kJsxManagedStateMask =
@@ -165,6 +175,12 @@ struct PendingCommitState {
   std::weak_ptr<const facebook::react::RootShadowNode> oldRoot;
   std::weak_ptr<const facebook::react::RootShadowNode> resultRoot;
   bool activeInEngine{false};
+  // True while the owning thread is between `shadowTreeWillCommit` and `shadowTreeDidCommit`
+  // (RN 0.87+). Prevents another thread's `pruneExpiredInFlightLocked` from rolling back a
+  // commit whose weak `resultRoot` expired immediately because a later commit hook (e.g.
+  // Reanimated) replaced nucss's root with a clone.
+  bool awaitingDidCommit{false};
+  std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
   std::unordered_set<facebook::react::Tag> newNodeTags;
   std::unordered_set<facebook::react::Tag> upsertedTags;

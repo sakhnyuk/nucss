@@ -16,6 +16,7 @@ import {
   wasmPath,
 } from './compiler.js'
 import { runTailwindSync } from './tailwindWorker.js'
+import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
 export const NUC_RN_LITE_METRO_ENV = 'NUC_RN_LITE_METRO_CONFIG'
 
@@ -43,6 +44,106 @@ function toImportSpecifier(fromFile, targetFile) {
   const rel = relative(dirname(fromFile), targetFile).split(sep).join('/')
   if (rel.startsWith('./') || rel.startsWith('../')) return rel
   return `./${rel}`
+}
+
+const DEPENDENCY_DIR = `${sep}node_modules${sep}`
+const CSS_MODULE_RE = /\.module\.(s?css|sass)$/
+const warnedForeignCss = new Set()
+
+/**
+ * Whether a `.css` file the bundler hands over on iOS or Android is CSS that styles DOM
+ * elements rather than the app's native views: a dependency's stylesheet (under `node_modules`)
+ * or a CSS module (`*.module.css`), as `'use dom'` components such as Expo's log-box overlay
+ * import. The configured `input` is never foreign.
+ */
+export function isForeignNativeCss(projectRoot, file, allowedInput) {
+  const abs = normalizePath(projectRoot, file)
+  if (allowedInput && normalizePath(projectRoot, allowedInput) === abs) return false
+  return abs.includes(DEPENDENCY_DIR) || CSS_MODULE_RE.test(abs)
+}
+
+/**
+ * The module that replaces foreign CSS on iOS and Android: the shape Expo's own transform
+ * worker gives CSS on native (an object for CSS modules, an empty module otherwise).
+ */
+export function foreignNativeCssModuleCode(file) {
+  return CSS_MODULE_RE.test(file) ? 'module.exports = { unstable_styles: {} };\n' : '\n'
+}
+
+/** Warns once per file that foreign CSS does not style native views. */
+export function warnForeignNativeCss(projectRoot, file, warn = (msg) => console.warn(msg)) {
+  const abs = normalizePath(projectRoot, file)
+  if (warnedForeignCss.has(abs)) return
+  warnedForeignCss.add(abs)
+  warn(
+    `[@nucss/rn-lite] ${appName(resolve(projectRoot), abs)} is not the global stylesheet: on iOS and Android ` +
+      `it styles nothing and is bundled as an empty module. Only the global CSS entry styles native views ` +
+      `(if this stylesheet is meant to be your global entry, set \`withNucss(config, { input: '...' })\`).`,
+  )
+}
+
+/** Resets the once-per-file foreign CSS warnings (for tests). */
+export function resetForeignCssWarnings() {
+  warnedForeignCss.clear()
+}
+
+const shownWarnings = new Set()
+
+/** The identity of a warning across rebuilds: its message and source, not where the source sits. */
+function warningKey(warning) {
+  const normalized = (warning.text || '')
+    .replace(/:\d+:\d+/g, ':#:#')
+    .replace(/^\s*\d*\s*\|/gm, ' # |')
+  return `${warning.file}\0${warning.message}\0${normalized}`
+}
+
+/**
+ * Prints a compile's warnings that this process has not printed before. Metro compiles the stylesheet for each
+ * platform and the dev watcher again after every saved file, so a warning is shown once, not on every compile.
+ * By default the new warnings are grouped by message, with a count and where the first ones are; with
+ * `verboseWarnings` each is printed with its source.
+ */
+export function reportCompileWarnings(relName, warnings, options = {}) {
+  const emitWarn = options.warn ?? ((msg) => console.warn(msg))
+  const fresh = []
+  for (const warning of warnings) {
+    const key = warningKey(warning)
+    if (shownWarnings.has(key)) continue
+    shownWarnings.add(key)
+    fresh.push(warning)
+  }
+  if (fresh.length === 0) return
+  if (options.verboseWarnings) {
+    for (const warning of fresh) {
+      emitWarn(`[@nucss/rn-lite] ${warning.text || warning.message}`)
+    }
+    return
+  }
+  const groups = new Map()
+  for (const warning of fresh) {
+    const group = groups.get(warning.message)
+    if (group) group.push(warning)
+    else groups.set(warning.message, [warning])
+  }
+  const lines = [
+    `[@nucss/rn-lite] ${relName}: ${fresh.length} ${fresh.length === 1 ? 'warning' : 'warnings'}` +
+      (fresh.length === warnings.length ? '' : ` (${warnings.length - fresh.length} shown before)`) +
+      `: CSS that iOS and Android cannot apply is dropped.`,
+  ]
+  for (const [message, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    const at = list
+      .slice(0, 3)
+      .map((w) => (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
+      .join(', ')
+    lines.push(`  ${String(list.length).padStart(3)}× ${message} (${at}${list.length > 3 ? ', …' : ''})`)
+  }
+  lines.push(`  Each warning with its source: withNucss(config, { verboseWarnings: true }).`)
+  emitWarn(lines.join('\n'))
+}
+
+/** Forgets which warnings were printed (for tests). */
+export function resetShownWarnings() {
+  shownWarnings.clear()
 }
 
 function assertSingleGlobalCss(projectRoot, file, allowedInput) {
@@ -88,19 +189,182 @@ function hashBytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function finalizeCompiledCss(absFile, cssText, extraDependencies, options) {
-  const relName = appName(options.projectRoot, absFile)
-  const compiled = compileRnLite(
-    [{ name: relName, css: cssText }],
-    appFiles(options.projectRoot),
-    options.target ?? 'rn-lite',
-  )
+function compileStylesheet(relName, cssText, options) {
+  return compileRnLite([{ name: relName, css: cssText }], appFiles(options.projectRoot), options.target ?? 'rn-lite')
+}
 
-  if (!options.silentWarnings && compiled.warnings.length > 0) {
-    const emitWarn = options.warn ?? ((msg) => console.warn(msg))
-    for (const warning of compiled.warnings) {
-      emitWarn(`[@nucss/rn-lite] ${warning.text || warning.message}`)
+/** Unescapes a CSS identifier as a selector writes it: `w-\[12ppx\]` is `w-[12ppx]`, `\32 xl` is `2xl`. */
+export function unescapeCssIdentifier(text) {
+  return text.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([^\n]))/g, (_, hex, char) => {
+    if (hex === undefined) return char
+    const cp = Number.parseInt(hex, 16)
+    if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\ufffd'
+    return String.fromCodePoint(cp)
+  })
+}
+
+const FIRST_CLASS = /\.((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n]|[\w\u00a0-\uffff-])+)/
+
+function stripCssComments(text) {
+  if (!text.includes('/*')) return text
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      if (end === -1) break
+      i = end + 1
+    } else if (c === '"' || c === "'") {
+      const start = i
+      for (i++; i < text.length && text[i] !== c; i++) {
+        if (text[i] === '\\') i++
+      }
+      out += text.slice(start, i + 1)
+    } else if (c === '\\') {
+      out += text.slice(i, i + 2)
+      i++
+    } else {
+      out += c
     }
+  }
+  return out
+}
+
+/**
+ * The class of the rule around character `index` of Tailwind's CSS: the first class of the outermost style rule
+ * there. Tailwind writes a utility as a rule for `.<the class, escaped>`, with its variants nested inside it or as
+ * at-rules around it. `undefined` outside a style rule, or in one without a class (the theme, preflight).
+ */
+export function classOfRuleAt(css, index) {
+  const open = []
+  let start = 0
+  for (let i = 0; i < index && i < css.length; i++) {
+    const char = css[i]
+    if (char === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      i = end === -1 ? css.length : end + 1
+    } else if (char === '"' || char === "'") {
+      for (i++; i < css.length && css[i] !== char; i++) if (css[i] === '\\') i++
+    } else if (char === '\\') {
+      i++
+    } else if (char === '{') {
+      open.push(stripCssComments(css.slice(start, i)).trim())
+      start = i + 1
+    } else if (char === '}') {
+      open.pop()
+      start = i + 1
+    } else if (char === ';') {
+      start = i + 1
+    }
+  }
+  const rule = open.find((prelude) => !prelude.startsWith('@'))
+  const match = rule === undefined ? null : FIRST_CLASS.exec(rule)
+  return match === null ? undefined : unescapeCssIdentifier(match[1])
+}
+
+/**
+ * Notes in `blame` (class -> the error) the classes of Tailwind's rules that `errors` are in, and says whether one is
+ * new. Only a class that brings its own CSS is blamed: an arbitrary value, property or variant (`w-[12ppx]`,
+ * `bg-(--x)`, `[&>p]:flex`). The CSS of any other class comes from the stylesheet (an `@utility`, the theme), so
+ * its mistake is the app's CSS and stays an error, as does an error outside Tailwind's rules or in another file.
+ */
+function blameClasses(relName, css, errors, blame) {
+  let added = false
+  let bytes
+  for (const error of errors) {
+    if (error.file !== relName || typeof error.offset !== 'number') continue
+    bytes ??= Buffer.from(css)
+    const index = bytes.subarray(0, error.offset).toString('utf8').length
+    const name = classOfRuleAt(css, index)
+    if (name === undefined || !/[[(]/.test(name) || blame.has(name)) continue
+    blame.set(name, error)
+    added = true
+  }
+  return added
+}
+
+const blamedClassesByFile = new Map()
+
+/** Resets cached blamed classes across rebuilds (for tests). */
+export function resetBlamedClasses() {
+  blamedClassesByFile.clear()
+}
+
+/**
+ * Compiles Tailwind's CSS. A class Tailwind found in a scanned source (a component, but also a Markdown note) whose
+ * CSS is not CSS is a warning that names the class and where it was found, and the class is left out: Tailwind
+ * makes the CSS again without it. CSS the app wrote that is not CSS stays an error. `generate(exclude)` runs
+ * Tailwind (synchronously or not); `then` receives the last output and its compile.
+ */
+function compileTailwindOutput(absFile, rawCss, relName, generate, options, then) {
+  const cssHash = hashBytes(rawCss)
+  const cached = blamedClassesByFile.get(absFile)
+  let blame
+  if (cached !== undefined && cached.cssHash === cssHash) {
+    blame = new Map(cached.blame)
+  } else {
+    if (cached !== undefined) blamedClassesByFile.delete(absFile)
+    blame = new Map()
+  }
+  let rounds = 0
+  const round = (processed) => {
+    const compiled = compileStylesheet(relName, processed.css, options)
+    // Each round leaves out every class its errors are in; a class left out can only reveal another one when its
+    // CSS hid the next mistake, so a few rounds settle. After them, what is still wrong is reported as an error.
+    if (!compiled.ok && rounds++ < 8 && blameClasses(relName, processed.css, compiled.errors, blame)) {
+      const next = generate([...blame.keys()])
+      return next instanceof Promise ? next.then(round) : round(next)
+    }
+    const excluded = processed.excluded ?? []
+    if (compiled.ok) {
+      if (blame.size > 0 && excluded.length > 0) {
+        const active = new Set(excluded.map((e) => e.candidate))
+        const kept = new Map()
+        for (const [candidate, error] of blame) {
+          if (active.has(candidate)) kept.set(candidate, error)
+        }
+        if (kept.size > 0) {
+          blamedClassesByFile.set(absFile, { cssHash, blame: kept })
+        } else {
+          blamedClassesByFile.delete(absFile)
+        }
+      } else {
+        blamedClassesByFile.delete(absFile)
+      }
+    }
+    const warnings = excluded.map(({ candidate, at }) =>
+      leftOutWarning(relName, candidate, at, blame.get(candidate)),
+    )
+    return then(processed, compiled, warnings)
+  }
+  const initialExclude = blame.size > 0 ? [...blame.keys()] : undefined
+  const first = generate(initialExclude)
+  return first instanceof Promise ? first.then(round) : round(first)
+}
+
+function leftOutWarning(relName, candidate, at, error) {
+  const place = at[0] ?? { file: relName }
+  const where = at.map((a) => (a.line ? `${a.file}:${a.line}:${a.column}` : a.file)).join(', ') || relName
+  const message = `\`${candidate}\` is not CSS${error ? ` (${error.message})` : ''}: the class is left out`
+  return {
+    file: place.file,
+    line: place.line,
+    column: place.column,
+    message,
+    help: 'fix or remove the class; to keep a folder out of the scan, use `@source not` or `source()` on the import',
+    text:
+      `${message}\n  found in ${where}` +
+      (error?.text ? `\n  Tailwind's CSS for it:\n${error.text.replace(/^/gm, '    ')}` : ''),
+  }
+}
+
+function finalizeCompiledCss(absFile, cssText, extraDependencies, options, compiled, extraWarnings = []) {
+  const relName = appName(options.projectRoot, absFile)
+  compiled ??= compileStylesheet(relName, cssText, options)
+  const warnings = [...extraWarnings, ...compiled.warnings]
+
+  if (!options.silentWarnings) {
+    reportCompileWarnings(relName, warnings, options)
   }
 
   if (!compiled.ok) {
@@ -126,7 +390,7 @@ function finalizeCompiledCss(absFile, cssText, extraDependencies, options) {
     base64,
     hash,
     rules: compiled.rules,
-    warnings: compiled.warnings,
+    warnings,
     files: compiled.files,
     dependencies: [...deps],
   }
@@ -147,15 +411,18 @@ export function compileGlobalCss(options) {
   if (tailwindMode !== false) {
     const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
     if (twPath !== undefined) {
-      const processed = runTailwindSync({
-        appRoot: options.projectRoot,
-        file: absFile,
-        css: cssText,
-        tailwindModulePath: twPath,
-        checkVersions: options.checkTailwindVersions !== false,
-      })
-      cssText = processed.css
-      extraDeps = processed.dependencies ?? []
+      const generate = (exclude) =>
+        runTailwindSync({
+          appRoot: options.projectRoot,
+          file: absFile,
+          css: cssText,
+          exclude,
+          tailwindModulePath: twPath,
+          checkVersions: options.checkTailwindVersions !== false,
+        })
+      return compileTailwindOutput(absFile, cssText, appName(options.projectRoot, absFile), generate, options, (processed, compiled, warnings) =>
+        finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
+      )
     } else if (tailwindMode === true) {
       throw new Error(
         `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,
@@ -213,9 +480,16 @@ export async function compileGlobalCssAsync(options) {
           twPath,
           options.checkTailwindVersions !== false,
         )
-        const processed = await processor({ file: absFile, css: cssText })
-        cssText = processed.css
-        extraDeps = processed.dependencies ?? []
+        const source = cssText
+        return compileTailwindOutput(
+          absFile,
+          source,
+          appName(options.projectRoot, absFile),
+          (exclude) => processor({ file: absFile, css: source, exclude }),
+          options,
+          (processed, compiled, warnings) =>
+            finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
+        )
       } else if (tailwindMode === true) {
         throw new Error(
           `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,
@@ -250,7 +524,7 @@ export function preprocessWebCss(options) {
       )
     }
   }
-  return { css: cssText, tailwindRan }
+  return { css: resolvePlatformMediaForWeb(cssText), tailwindRan }
 }
 
 export async function preprocessWebCssAsync(options) {
@@ -275,7 +549,7 @@ export async function preprocessWebCssAsync(options) {
       )
     }
   }
-  return { css: cssText, tailwindRan }
+  return { css: resolvePlatformMediaForWeb(cssText), tailwindRan }
 }
 
 export function readEnvConfig() {
@@ -290,6 +564,10 @@ export function readEnvConfig() {
 
 export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) {
   const absFile = normalizePath(projectRoot, file)
+  if (isForeignNativeCss(projectRoot, absFile, envCfg?.input)) {
+    if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
+    return foreignNativeCssModuleCode(absFile)
+  }
   assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
   // When a dev watcher manages the cached sheet module, forward the global CSS import to it so
@@ -311,6 +589,7 @@ export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) 
         tailwindModulePath: envCfg.tailwindModulePath,
         checkTailwindVersions: envCfg.checkTailwindVersions,
         silentWarnings: envCfg.silentWarnings,
+        verboseWarnings: envCfg.verboseWarnings,
       })
       mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
       writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
@@ -328,12 +607,17 @@ export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) 
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
     silentWarnings: envCfg?.silentWarnings,
+    verboseWarnings: envCfg?.verboseWarnings,
   })
   return compiled.code
 }
 
 export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev, envCfg }) {
   const absFile = normalizePath(projectRoot, file)
+  if (isForeignNativeCss(projectRoot, absFile, envCfg?.input)) {
+    if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
+    return foreignNativeCssModuleCode(absFile)
+  }
   assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
   if (
@@ -351,6 +635,7 @@ export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev,
         tailwindModulePath: envCfg.tailwindModulePath,
         checkTailwindVersions: envCfg.checkTailwindVersions,
         silentWarnings: envCfg.silentWarnings,
+        verboseWarnings: envCfg.verboseWarnings,
       })
       mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
       writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
@@ -368,6 +653,7 @@ export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
     silentWarnings: envCfg?.silentWarnings,
+    verboseWarnings: envCfg?.verboseWarnings,
   })
   return compiled.code
 }
@@ -505,6 +791,7 @@ export function getNucssCacheKeySegment(envCfg = readEnvConfig()) {
         String(envCfg?.tailwind ?? 'auto'),
         envCfg?.cacheFile ?? '',
         String(envCfg?.silentWarnings ?? false),
+        String(envCfg?.verboseWarnings ?? false),
         getWasmStamp(),
       ].join(':'),
     )

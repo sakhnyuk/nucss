@@ -71,5 +71,8 @@ NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPOR
 (cd conformance/css && bun tailwind.ts --out ../../docs/TAILWIND-PARITY.md)
 ```
 
+`@nucss/rn-lite`'s declarations (`packages/rn-lite/types/`) are generated, not checked in: `scripts/release/pack.sh` and
+`scripts/pack-for-app.sh` write them before packing, and `bun scripts/rn-lite-types.ts` writes them by hand.
+
 More: [architecture](docs/internals/ARCHITECTURE.md), [conformance](conformance/README.md),
 [Chrome harness](conformance/css/README.md), [benchmarks](docs/internals/BENCH.md).

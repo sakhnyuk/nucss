@@ -1,5 +1,6 @@
 #include "NucRnRegistry.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 
@@ -355,6 +356,48 @@ InlineStyleMasks computeInlineStyleMasks(
   return masks;
 }
 
+std::string applyInlineKeysDelta(const std::string& keys, std::string_view delta) {
+  std::vector<std::string_view> out;
+  size_t start = 0;
+  while (start < keys.size()) {
+    size_t comma = keys.find(',', start);
+    if (comma == std::string::npos) {
+      comma = keys.size();
+    }
+    if (comma > start) {
+      out.emplace_back(keys.data() + start, comma - start);
+    }
+    start = comma + 1;
+  }
+  // `out` views `keys`; tokens of `delta` stay valid for the call, and the result is built before return.
+  start = 0;
+  while (start < delta.size()) {
+    size_t comma = delta.find(',', start);
+    if (comma == std::string_view::npos) {
+      comma = delta.size();
+    }
+    if (comma > start + 1) {
+      const char op = delta[start];
+      const std::string_view key = delta.substr(start + 1, comma - start - 1);
+      auto it = std::find(out.begin(), out.end(), key);
+      if (op == '+' && it == out.end()) {
+        out.push_back(key);
+      } else if (op == '-' && it != out.end()) {
+        out.erase(it);
+      }
+    }
+    start = comma + 1;
+  }
+  std::string result;
+  for (const auto& key : out) {
+    if (!result.empty()) {
+      result.push_back(',');
+    }
+    result.append(key.data(), key.size());
+  }
+  return result;
+}
+
 void decodeFlatMapIntoAttrs(
     const std::string& encoded,
     std::vector<NucRnAttr>& outAttrs) {
@@ -671,12 +714,50 @@ void NucRnRegistry::onSetNodeMeta(
     }
   } else {
     NodeMeta merged{};
+    bool hadMeta = true;
     if (latestValid && latestIt->second.meta) {
       merged = *latestIt->second.meta;
     } else if (committedIt != surface.committedNodes.end() && committedIt->second.meta) {
       merged = *committedIt->second.meta;
     } else if (latestIt != surface.latestJsMetaByTag.end() && latestIt->second.meta) {
       merged = *latestIt->second.meta;
+    } else {
+      hadMeta = false;
+    }
+
+    // A change to keys derived from Fabric props (a node that `@nucss/rn-lite`'s JSX runtime did not see)
+    // never touches keys the JSX runtime sent, accepts deltas on nodes without JSX-authored inline style
+    // (including committed nodes holding `emptyNodeMeta()`), and drops standalone no-op changes without a
+    // new metadata revision.
+    const bool isKeysDelta = inlineStyleKeys.has_value() && !inlineStyleKeys->empty() &&
+        (*inlineStyleKeys)[0] == kInlineKeysDeltaPrefix;
+    const bool deltaAlone = !className.has_value() && !attrsEncoded.has_value() &&
+        !inlineVarsEncoded.has_value() && inlineFlags < 0;
+    if (isKeysDelta) {
+      const bool hasJsxAuthoredInlineStyle =
+          hadMeta && (merged.inlineFlags & kInlineFlagDerivedInlineKeys) == 0 &&
+          (!merged.inlineStyleKeys.empty() ||
+           (merged.inlineFlags & kInlineFlagHasInlineStyle) != 0);
+      if (hasJsxAuthoredInlineStyle) {
+        if (deltaAlone) {
+          return;
+        }
+      } else {
+        std::string nextKeys =
+            applyInlineKeysDelta(merged.inlineStyleKeys, std::string_view(*inlineStyleKeys).substr(1));
+        if ((!hadMeta && nextKeys.empty()) || (hadMeta && nextKeys == merged.inlineStyleKeys)) {
+          if (deltaAlone) {
+            return;
+          }
+        } else {
+          merged.inlineStyleKeys = std::move(nextKeys);
+          if (merged.inlineStyleKeys.empty()) {
+            merged.inlineFlags &= ~(kInlineFlagDerivedInlineKeys | kInlineFlagHasInlineStyle);
+          } else {
+            merged.inlineFlags |= kInlineFlagDerivedInlineKeys | kInlineFlagHasInlineStyle;
+          }
+        }
+      }
     }
 
     if (className.has_value()) {
@@ -698,8 +779,11 @@ void NucRnRegistry::onSetNodeMeta(
           ~(kInlineFlagPristinePure | kInlineFlagPristineDefaultText |
             kInlineFlagPristineTextSigMask);
     }
-    if (inlineStyleKeys.has_value()) {
+    if (inlineStyleKeys.has_value() && !isKeysDelta) {
       merged.inlineStyleKeys = *inlineStyleKeys;
+      if (inlineFlags < 0) {
+        merged.inlineFlags &= ~kInlineFlagDerivedInlineKeys;
+      }
     }
 
     if (merged.attrsEncoded.empty() && merged.inlineVarsEncoded.empty() &&
@@ -912,9 +996,14 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
 }
 
 void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState& surface) {
+  const auto now = std::chrono::steady_clock::now();
+  constexpr auto kAwaitingDidCommitTimeout = std::chrono::seconds(2);
   for (auto it = surface.inFlightCommits.begin(); it != surface.inFlightCommits.end();) {
     auto& entry = *it;
-    if (!entry || entry->resultRoot.expired()) {
+    const bool protectedByDidCommit =
+        entry && entry->awaitingDidCommit &&
+        (now - entry->willCommitTime) < kAwaitingDidCommitTimeout;
+    if (!entry || (entry->resultRoot.expired() && !protectedByDidCommit)) {
       if (entry && entry->activeInEngine) {
         rollbackCommitEngineOpsLocked(surfaceId, surface, *entry);
       } else if (entry) {

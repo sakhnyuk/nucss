@@ -23,4 +23,7 @@ TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core/test --noEmit
 "$TSC" -p packages/core/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit
+# Generate `@nucss/rn-lite`'s declarations (`packages/rn-lite/types/`, git-ignored) before checking `packages/rn-lite`
+# so `web/*.d.ts` imports into `../types/src/*.d.ts` resolve on a clean checkout.
+bun scripts/rn-lite-types.ts
 "$TSC" -p packages/rn-lite --noEmit
