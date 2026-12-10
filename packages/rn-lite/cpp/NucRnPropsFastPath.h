@@ -19,6 +19,122 @@
 
 namespace nucss::rnlite {
 
+inline constexpr uint64_t kBorderWidthSidesMask =
+    NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
+    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+
+// The `borderWidth` shorthand beside the four `border*Width` keys nucss writes. Android's
+// `BorderDrawable` draws a dashed or dotted border with rounded corners from the shorthand
+// alone (the dash interval comes from `Spacing.ALL`), so with per-side widths only such a
+// border is drawn solid. Whenever a side's width is written or reset (`touchedLayout`), the
+// shorthand follows: the one width when CSS gives all four sides the same one
+// (`effPresentLayout`), else the inline style's own shorthand or none (`baselineRaw`), so no
+// shorthand of an earlier style survives. When inline style owns a side (`inlineLayout`), the
+// shorthand is the inline style's. Per-side keys win over the shorthand on both platforms, so
+// what iOS draws does not change.
+inline void syncBorderWidthShorthand(
+    folly::dynamic& raw,
+    const folly::dynamic* baselineRaw,
+    const NucRnStylePatch& patch,
+    uint64_t effPresentLayout,
+    uint64_t touchedLayout,
+    uint64_t inlineLayout) {
+  if ((touchedLayout & kBorderWidthSidesMask) == 0) {
+    return;
+  }
+  const float w = patch.border_top_width;
+  if ((inlineLayout & kBorderWidthSidesMask) == 0 &&
+      (effPresentLayout & kBorderWidthSidesMask) == kBorderWidthSidesMask &&
+      patch.border_right_width == w && patch.border_bottom_width == w &&
+      patch.border_left_width == w) {
+    raw["borderWidth"] = static_cast<double>(w);
+    return;
+  }
+  if (baselineRaw != nullptr && baselineRaw->isObject()) {
+    auto it = baselineRaw->find("borderWidth");
+    if (it != baselineRaw->items().end()) {
+      raw["borderWidth"] = it->second;
+      return;
+    }
+  }
+  raw["borderWidth"] = nullptr;
+}
+
+inline constexpr uint64_t kBorderColorSidesMask =
+    NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+    NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+
+// The one color for the four sides, when nucss gives every side it colors the same one and
+// inline style colors none. A side without a border width has no color in the patch (it draws
+// nothing), so with `border-top: 2px dashed red` only the top is colored; React Native takes a
+// missing side's color from `borderColor`. Both platforms draw a `dashed` or `dotted` border only
+// when the four colors are equal (iOS's `RCTGetDashedOrDottedBorderImage`, Android's
+// `BorderDrawable`, which also compares them with `borderColor` for rounded corners), so this color
+// goes in `borderColor`. It changes no side that has a border width.
+inline bool sharedBorderColor(
+    const NucRnStylePatch& patch,
+    uint64_t effPresentVisual,
+    uint64_t inlineVisual,
+    uint32_t& out) {
+  const uint64_t present = effPresentVisual & kBorderColorSidesMask;
+  if (present == 0 || (inlineVisual & kBorderColorSidesMask) != 0) {
+    return false;
+  }
+  const uint64_t bits[4] = {
+      NUC_RN_VISUAL_BORDER_TOP_COLOR,
+      NUC_RN_VISUAL_BORDER_RIGHT_COLOR,
+      NUC_RN_VISUAL_BORDER_BOTTOM_COLOR,
+      NUC_RN_VISUAL_BORDER_LEFT_COLOR};
+  const uint32_t colors[4] = {
+      patch.border_top_color,
+      patch.border_right_color,
+      patch.border_bottom_color,
+      patch.border_left_color};
+  bool found = false;
+  uint32_t c = 0;
+  for (int side = 0; side < 4; ++side) {
+    if ((present & bits[side]) == 0) {
+      continue;
+    }
+    if (!found) {
+      c = colors[side];
+      found = true;
+    } else if (colors[side] != c) {
+      return false;
+    }
+  }
+  out = c;
+  return true;
+}
+
+// The `borderColor` key beside the four `border*Color` keys, kept as `syncBorderWidthShorthand`
+// keeps `borderWidth`: `sharedBorderColor` when there is one, else the inline style's own
+// `borderColor` or none, so no color of an earlier style survives.
+inline void syncBorderColorShorthand(
+    folly::dynamic& raw,
+    const folly::dynamic* baselineRaw,
+    const NucRnStylePatch& patch,
+    uint64_t effPresentVisual,
+    uint64_t touchedVisual,
+    uint64_t inlineVisual) {
+  if ((touchedVisual & kBorderColorSidesMask) == 0) {
+    return;
+  }
+  uint32_t c = 0;
+  if (sharedBorderColor(patch, effPresentVisual, inlineVisual, c)) {
+    raw["borderColor"] = static_cast<int64_t>(static_cast<int32_t>(c));
+    return;
+  }
+  if (baselineRaw != nullptr && baselineRaw->isObject()) {
+    auto it = baselineRaw->find("borderColor");
+    if (it != baselineRaw->items().end()) {
+      raw["borderColor"] = it->second;
+      return;
+    }
+  }
+  raw["borderColor"] = nullptr;
+}
+
 // Clones a concrete Props object (ViewProps, TextProps, ParagraphProps) across RN 0.82–0.89+.
 // RN 0.87+ enables Props(const Props&); RN 0.82–0.86 deletes it and clones via empty RawProps.
 template <typename PropsT>
@@ -154,7 +270,11 @@ struct FastPathRequest {
   uint64_t effPresentLayout{0};
   uint64_t effChangedLayout{0};
   uint64_t effResetLayout{0};
+  // The layout keys inline style owns (not overridden by `!important`).
+  uint64_t inlineLayout{0};
   uint64_t effPresentVisual{0};
+  // The visual keys inline style owns (not overridden by `!important`).
+  uint64_t inlineVisual{0};
   uint64_t effChangedVisual{0};
   uint64_t effResetVisual{0};
   uint64_t effPresentText{0};

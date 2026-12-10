@@ -293,6 +293,12 @@ Invalid CSS syntax or unknown properties always fail compilation with an error. 
 warning. To show a view hidden with `hidden`, use `flex`: `hidden md:flex`, not `hidden md:block`. Flow layout is
 planned for a separate library, not for `@nucss/rn-lite`.
 
+React Native draws a `dashed` or `dotted` border only when the four sides have one color: with different colors per
+side, iOS draws no such border and Android draws it solid. `@nucss/rn-lite` gives the sides without a width the color
+of the others, so `border-t-2 border-dashed` is dashed on iOS. On Android, a `dashed` or `dotted` border with rounded
+corners also needs one width for the four sides (`border-2 border-dashed rounded-lg`); with different widths per side,
+it is drawn solid.
+
 ### Dropped with a build warning (requires `@nucss/rn`)
 
 | Category | Dropped properties / values |

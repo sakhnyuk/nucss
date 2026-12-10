@@ -1334,6 +1334,19 @@ folly::dynamic buildDynamicPatch(
   // 3. Layout props (skipped for TextSpan or kTargetFlagSkipLayout).
   if ((ruleFlags & kTargetFlagSkipLayout) == 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
     writeLayoutProps(obj, patch, layoutMask, outAppliedLayout);
+    const folly::dynamic* baselineRaw = nullptr;
+#ifdef RN_SERIALIZABLE_STATE
+    if (baselineProps && baselineProps->rawProps.isObject()) {
+      baselineRaw = &baselineProps->rawProps;
+    }
+#endif
+    syncBorderWidthShorthand(
+        obj,
+        baselineRaw,
+        patch,
+        patch.present_layout_mask & ~effInlineMasks.layoutMask,
+        layoutMask | resetLayout,
+        effInlineMasks.layoutMask);
   }
 
   // 4. Visual props (pointerEvents stays enabled even on kTargetFlagSkipStandardVisuals except TextSpan).
@@ -1355,6 +1368,19 @@ folly::dynamic buildDynamicPatch(
           remResetVisual,
           baselineProps,
           outAppliedVisual);
+      const folly::dynamic* baselineRaw = nullptr;
+#ifdef RN_SERIALIZABLE_STATE
+      if (baselineProps && baselineProps->rawProps.isObject()) {
+        baselineRaw = &baselineProps->rawProps;
+      }
+#endif
+      syncBorderColorShorthand(
+          obj,
+          baselineRaw,
+          patch,
+          effPresentVisual & ~handledVisualMask,
+          remVisualMask | remResetVisual,
+          effInlineMasks.visualMask);
     }
   }
 
@@ -2118,7 +2144,9 @@ std::shared_ptr<const ShadowNode> applyClones(
             .effPresentLayout = effPresentLayout,
             .effChangedLayout = effChangedLayout,
             .effResetLayout = effResetLayout | restoredToInlineLayout,
+            .inlineLayout = effInlineMasks.layoutMask,
             .effPresentVisual = effPresentVisual,
+            .inlineVisual = effInlineMasks.visualMask,
             .effChangedVisual = effChangedVisual,
             .effResetVisual = effResetVisual | restoredToInlineVisual,
             .effPresentText = effPresentText,
@@ -2294,6 +2322,7 @@ std::shared_ptr<const ShadowNode> applyClones(
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) restoreKey("borderRightWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) restoreKey("borderBottomWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) restoreKey("borderLeftWidth");
+              if ((syncLayout & kBorderWidthLayoutMask) != 0) restoreKey("borderWidth");
             }
             if (syncVisual != 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
               if ((syncVisual & NUC_RN_VISUAL_POINTER_EVENTS) != 0) restoreKey("pointerEvents");
@@ -2342,6 +2371,7 @@ std::shared_ptr<const ShadowNode> applyClones(
                                           : SharedColor{},
                       "borderColor");
                 }
+                if ((syncVisual & kBorderColorSidesMask) != 0) restoreKey("borderColor");
                 if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) restoreKey("borderStyle");
                 auto restoreRadiusKey = [&](const char* key,
                                             const std::optional<ValueUnit>& corner,

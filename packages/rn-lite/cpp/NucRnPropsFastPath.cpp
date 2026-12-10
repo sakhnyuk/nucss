@@ -479,6 +479,7 @@ void writeViewVisualRawProps(
     const ViewProps& baseView,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
     uint64_t writeVisual,
     uint64_t resetVisual,
     bool updateCollapsable,
@@ -626,6 +627,8 @@ void writeViewVisualRawProps(
       raw["mixBlendMode"] = blendModeStr(patch.mix_blend_mode);
     }
   }
+  syncBorderColorShorthand(
+      raw, baselineRaw, patch, effPresentVisual, writeVisual | resetVisual, inlineVisual);
 
   // Unified visibility + opacity resolution: visibility:hidden always forces opacity=0,
   // and clearing visibility:hidden restores active CSS opacity or baseline/inline opacity.
@@ -686,6 +689,8 @@ void writeViewLayoutRawProps(
     folly::dynamic& raw,
     const folly::dynamic* baselineRaw,
     const NucRnStylePatch& patch,
+    uint64_t effPresentLayout,
+    uint64_t inlineLayout,
     uint64_t writeLayout,
     uint64_t resetLayout) {
   // ReactViewManager on Android only reads border*Width, overflow, and zIndex from rawProps;
@@ -704,6 +709,8 @@ void writeViewLayoutRawProps(
   syncBorder(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, "borderRightWidth", patch.border_right_width);
   syncBorder(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, "borderBottomWidth", patch.border_bottom_width);
   syncBorder(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, "borderLeftWidth", patch.border_left_width);
+  syncBorderWidthShorthand(
+      raw, baselineRaw, patch, effPresentLayout, writeLayout | resetLayout, inlineLayout);
 
   if ((writeLayout & NUC_RN_LAYOUT_OVERFLOW) != 0) {
     const char* ov = "visible";
@@ -1038,6 +1045,7 @@ void applyViewVisualFields(
     const ViewProps& base,
     const NucRnStylePatch& patch,
     uint64_t effPresentVisual,
+    uint64_t inlineVisual,
     uint64_t writeVisual,
     uint64_t resetVisual,
     FastPathCommitCache& cache,
@@ -1176,6 +1184,16 @@ void applyViewVisualFields(
     if ((writeVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
       dst.mixBlendMode = mapBlendMode(patch.mix_blend_mode);
       outAppliedVisual |= NUC_RN_VISUAL_MIX_BLEND_MODE;
+    }
+  }
+
+  // 2b. The color for the four sides (`sharedBorderColor`), else the inline style's own.
+  if (((writeVisual | resetVisual) & kBorderColorSidesMask) != 0) {
+    uint32_t c = 0;
+    if (sharedBorderColor(patch, effPresentVisual, inlineVisual, c)) {
+      dst.borderColors.all = makeSharedColor(c, cache);
+    } else {
+      dst.borderColors.all = base.borderColors.all;
     }
   }
 
@@ -1702,6 +1720,7 @@ void copyBaselineLayoutFields(
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderRightWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderBottomWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderLeftWidth");
+    if ((preserveMask & kBorderWidthSidesMask) == kBorderWidthSidesMask) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderWidth");
     if ((preserveMask & NUC_RN_LAYOUT_OVERFLOW) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "overflow");
     if ((preserveMask & NUC_RN_LAYOUT_Z_INDEX) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "zIndex");
   }
@@ -2246,6 +2265,7 @@ Props::Shared tryFastPathCloneProps(
         *baseView,
         req.patch,
         req.effPresentVisual,
+        req.inlineVisual,
         writeVisual,
         req.effResetVisual,
         cache,
@@ -2277,6 +2297,8 @@ Props::Shared tryFastPathCloneProps(
           cloned->rawProps,
           &baseView->rawProps,
           req.patch,
+          req.effPresentLayout,
+          req.inlineLayout,
           writeLayout,
           req.effResetLayout);
       writeViewVisualRawProps(
@@ -2284,6 +2306,7 @@ Props::Shared tryFastPathCloneProps(
           *baseView,
           req.patch,
           req.effPresentVisual,
+          req.inlineVisual,
           writeVisual,
           req.effResetVisual,
           updateCollapsable,
@@ -2302,6 +2325,8 @@ Props::Shared tryFastPathCloneProps(
           cloned->rawProps,
           &baseView->rawProps,
           req.patch,
+          req.effPresentLayout,
+          req.inlineLayout,
           writeLayout,
           req.effResetLayout);
       writeViewVisualRawProps(
@@ -2309,6 +2334,7 @@ Props::Shared tryFastPathCloneProps(
           *baseView,
           req.patch,
           req.effPresentVisual,
+          req.inlineVisual,
           writeVisual,
           req.effResetVisual,
           updateCollapsable,
@@ -2338,6 +2364,7 @@ Props::Shared tryFastPathCloneProps(
         *basePara,
         req.patch,
         req.effPresentVisual,
+        req.inlineVisual,
         writeVisual,
         req.effResetVisual,
         cache,
@@ -2375,6 +2402,8 @@ Props::Shared tryFastPathCloneProps(
             cloned->rawProps,
             &basePara->rawProps,
             req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
             writeLayout,
             req.effResetLayout);
       }
@@ -2384,6 +2413,7 @@ Props::Shared tryFastPathCloneProps(
             *basePara,
             req.patch,
             req.effPresentVisual,
+            req.inlineVisual,
             writeVisual,
             req.effResetVisual,
             /*updateCollapsable=*/false,
@@ -2410,6 +2440,8 @@ Props::Shared tryFastPathCloneProps(
             cloned->rawProps,
             &basePara->rawProps,
             req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
             writeLayout,
             req.effResetLayout);
       }
@@ -2419,6 +2451,7 @@ Props::Shared tryFastPathCloneProps(
             *basePara,
             req.patch,
             req.effPresentVisual,
+            req.inlineVisual,
             writeVisual,
             req.effResetVisual,
             /*updateCollapsable=*/false,
@@ -2973,11 +3006,14 @@ void applyVisualPatchToViewProps(
     uint64_t resetVisual,
     FastPathCommitCache& cache,
     uint64_t& outAppliedVisual) {
+  // Motion writes over what the commit applied, inline style included: `effPresentVisual`
+  // already leaves out what inline style owns.
   applyViewVisualFields(
       dst,
       base,
       patch,
       effPresentVisual,
+      0,
       writeVisual & kFastPathVisualMask,
       resetVisual & kFastPathVisualMask,
       cache,
