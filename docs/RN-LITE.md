@@ -275,7 +275,9 @@ is centered and white.
 
 ## Supported and dropped CSS (`TargetProfile::RnLite`)
 
-Invalid CSS syntax or unknown properties always fail compilation with an error. Valid CSS outside stock Fabric's capabilities emits a warning pointing to `@nucss/rn` (full profile) and is dropped cleanly.
+Invalid CSS syntax or unknown properties in the app's CSS fail compilation with an error. Valid CSS outside stock Fabric's capabilities emits a warning pointing to `@nucss/rn` (full profile) and is dropped cleanly.
+
+A Tailwind class whose CSS is not CSS is a warning when the class brings that CSS itself (an arbitrary value, property or variant: `w-[12ppx]`, `bg-[--x]`) and Tailwind found it in a scanned file. The warning names the class and the file, line and column it was found at, and the class is left out of the stylesheet; Tailwind runs again without it. A class from an `@utility` or the theme, an `@apply`, and any other CSS the app writes stay errors. To keep notes and fixtures out of the scan, use `source()` on the import or `@source not` (see the [Tailwind README](../packages/tailwind/README.md#which-files-are-scanned)).
 
 ### Supported
 

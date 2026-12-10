@@ -185,16 +185,121 @@ function hashBytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function finalizeCompiledCss(absFile, cssText, extraDependencies, options) {
-  const relName = appName(options.projectRoot, absFile)
-  const compiled = compileRnLite(
-    [{ name: relName, css: cssText }],
-    appFiles(options.projectRoot),
-    options.target ?? 'rn-lite',
+function compileStylesheet(relName, cssText, options) {
+  return compileRnLite([{ name: relName, css: cssText }], appFiles(options.projectRoot), options.target ?? 'rn-lite')
+}
+
+/** Unescapes a CSS identifier as a selector writes it: `w-\[12ppx\]` is `w-[12ppx]`, `\32 xl` is `2xl`. */
+export function unescapeCssIdentifier(text) {
+  return text.replace(/\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|([^\n]))/g, (_, hex, char) =>
+    hex !== undefined ? String.fromCodePoint(Number.parseInt(hex, 16) || 0xfffd) : char,
   )
+}
+
+const FIRST_CLASS = /\.((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n]|[\w\u00a0-\uffff-])+)/
+
+/**
+ * The class of the rule around character `index` of Tailwind's CSS: the first class of the outermost style rule
+ * there. Tailwind writes a utility as a rule for `.<the class, escaped>`, with its variants nested inside it or as
+ * at-rules around it. `undefined` outside a style rule, or in one without a class (the theme, preflight).
+ */
+export function classOfRuleAt(css, index) {
+  const open = []
+  let start = 0
+  for (let i = 0; i < index && i < css.length; i++) {
+    const char = css[i]
+    if (char === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      i = end === -1 ? css.length : end + 1
+    } else if (char === '"' || char === "'") {
+      for (i++; i < css.length && css[i] !== char; i++) if (css[i] === '\\') i++
+    } else if (char === '\\') {
+      i++
+    } else if (char === '{') {
+      open.push(css.slice(start, i).trim())
+      start = i + 1
+    } else if (char === '}') {
+      open.pop()
+      start = i + 1
+    } else if (char === ';') {
+      start = i + 1
+    }
+  }
+  const rule = open.find((prelude) => !prelude.startsWith('@'))
+  const match = rule === undefined ? null : FIRST_CLASS.exec(rule)
+  return match === null ? undefined : unescapeCssIdentifier(match[1])
+}
+
+/**
+ * Notes in `blame` (class -> the error) the classes of Tailwind's rules that `errors` are in, and says whether one is
+ * new. Only a class that brings its own CSS is blamed: an arbitrary value, property or variant (`w-[12ppx]`,
+ * `bg-(--x)`, `[&>p]:flex`). The CSS of any other class comes from the stylesheet (an `@utility`, the theme), so
+ * its mistake is the app's CSS and stays an error, as does an error outside Tailwind's rules or in another file.
+ */
+function blameClasses(relName, css, errors, blame) {
+  let added = false
+  let bytes
+  for (const error of errors) {
+    if (error.file !== relName || typeof error.offset !== 'number') continue
+    bytes ??= Buffer.from(css)
+    const index = bytes.subarray(0, error.offset).toString('utf8').length
+    const name = classOfRuleAt(css, index)
+    if (name === undefined || !/[[(]/.test(name) || blame.has(name)) continue
+    blame.set(name, error)
+    added = true
+  }
+  return added
+}
+
+/**
+ * Compiles Tailwind's CSS. A class Tailwind found in a scanned source (a component, but also a Markdown note) whose
+ * CSS is not CSS is a warning that names the class and where it was found, and the class is left out: Tailwind
+ * makes the CSS again without it. CSS the app wrote that is not CSS stays an error. `generate(exclude)` runs
+ * Tailwind (synchronously or not); `then` receives the last output and its compile.
+ */
+function compileTailwindOutput(relName, generate, options, then) {
+  const blame = new Map()
+  let rounds = 0
+  const round = (processed) => {
+    const compiled = compileStylesheet(relName, processed.css, options)
+    // Each round leaves out every class its errors are in; a class left out can only reveal another one when its
+    // CSS hid the next mistake, so a few rounds settle. After them, what is still wrong is reported as an error.
+    if (!compiled.ok && rounds++ < 8 && blameClasses(relName, processed.css, compiled.errors, blame)) {
+      const next = generate([...blame.keys()])
+      return next instanceof Promise ? next.then(round) : round(next)
+    }
+    const warnings = (processed.excluded ?? []).map(({ candidate, at }) =>
+      leftOutWarning(relName, candidate, at, blame.get(candidate)),
+    )
+    return then(processed, compiled, warnings)
+  }
+  const first = generate(undefined)
+  return first instanceof Promise ? first.then(round) : round(first)
+}
+
+function leftOutWarning(relName, candidate, at, error) {
+  const place = at[0] ?? { file: relName }
+  const where = at.map((a) => (a.line ? `${a.file}:${a.line}:${a.column}` : a.file)).join(', ') || relName
+  const message = `\`${candidate}\` is not CSS${error ? ` (${error.message})` : ''}: the class is left out`
+  return {
+    file: place.file,
+    line: place.line,
+    column: place.column,
+    message,
+    help: 'fix or remove the class; to keep a folder out of the scan, use `@source not` or `source()` on the import',
+    text:
+      `${message}\n  found in ${where}` +
+      (error?.text ? `\n  Tailwind's CSS for it:\n${error.text.replace(/^/gm, '    ')}` : ''),
+  }
+}
+
+function finalizeCompiledCss(absFile, cssText, extraDependencies, options, compiled, extraWarnings = []) {
+  const relName = appName(options.projectRoot, absFile)
+  compiled ??= compileStylesheet(relName, cssText, options)
+  const warnings = [...extraWarnings, ...compiled.warnings]
 
   if (!options.silentWarnings) {
-    reportCompileWarnings(relName, compiled.warnings, options)
+    reportCompileWarnings(relName, warnings, options)
   }
 
   if (!compiled.ok) {
@@ -220,7 +325,7 @@ function finalizeCompiledCss(absFile, cssText, extraDependencies, options) {
     base64,
     hash,
     rules: compiled.rules,
-    warnings: compiled.warnings,
+    warnings,
     files: compiled.files,
     dependencies: [...deps],
   }
@@ -241,15 +346,18 @@ export function compileGlobalCss(options) {
   if (tailwindMode !== false) {
     const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
     if (twPath !== undefined) {
-      const processed = runTailwindSync({
-        appRoot: options.projectRoot,
-        file: absFile,
-        css: cssText,
-        tailwindModulePath: twPath,
-        checkVersions: options.checkTailwindVersions !== false,
-      })
-      cssText = processed.css
-      extraDeps = processed.dependencies ?? []
+      const generate = (exclude) =>
+        runTailwindSync({
+          appRoot: options.projectRoot,
+          file: absFile,
+          css: cssText,
+          exclude,
+          tailwindModulePath: twPath,
+          checkVersions: options.checkTailwindVersions !== false,
+        })
+      return compileTailwindOutput(appName(options.projectRoot, absFile), generate, options, (processed, compiled, warnings) =>
+        finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
+      )
     } else if (tailwindMode === true) {
       throw new Error(
         `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,
@@ -307,9 +415,14 @@ export async function compileGlobalCssAsync(options) {
           twPath,
           options.checkTailwindVersions !== false,
         )
-        const processed = await processor({ file: absFile, css: cssText })
-        cssText = processed.css
-        extraDeps = processed.dependencies ?? []
+        const source = cssText
+        return compileTailwindOutput(
+          appName(options.projectRoot, absFile),
+          (exclude) => processor({ file: absFile, css: source, exclude }),
+          options,
+          (processed, compiled, warnings) =>
+            finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
+        )
       } else if (tailwindMode === true) {
         throw new Error(
           `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,

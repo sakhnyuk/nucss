@@ -29,6 +29,7 @@ import {
 import { appFiles, appName } from '../metro/compiler.js'
 import { runTailwindSync } from '../metro/tailwindWorker.js'
 import {
+  classOfRuleAt,
   getCacheKey,
   NUC_RN_LITE_METRO_ENV,
   reportCompileWarnings,
@@ -36,6 +37,7 @@ import {
   resetLockedGlobalCssInput,
   resetShownWarnings,
   transform,
+  unescapeCssIdentifier,
 } from '../metro/transformer.js'
 import {
   getCacheKey as getWorkerCacheKey,
@@ -228,6 +230,67 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(out.rules).toBeGreaterThan(3)
     expect(out.bytes.length).toBeGreaterThan(0)
     expect(out.dependencies).toContain(join(projectRoot, 'src/Screen.tsx'))
+  })
+
+  describe('a scanned class whose CSS is not CSS', () => {
+    const files = {
+      'global.css': '@import "@nucss/tailwind";\n',
+      'src/Screen.tsx': `export const Screen = () => <View className="flex p-4" />\n`,
+      // Notes with Tailwind 3 syntax and a typo: the scan finds them as it finds a component's classes.
+      'notes/guide.md': '# Notes\n\nUse `w-[12ppx]` for the rule,\nand `bg-[--brand]` for the header.\n',
+    }
+    const options = (projectRoot: string, warnings: string[]) => ({
+      file: 'global.css',
+      projectRoot,
+      allowedInput: 'global.css',
+      tailwind: true as const,
+      tailwindModulePath: tailwindMetroEntry,
+      warn: (m: string) => warnings.push(m),
+    })
+
+    test('is left out with a warning that names it and where it was found', () => {
+      const projectRoot = makeTempProject(files, { withTailwind: true })
+      const warnings: string[] = []
+      const out = compileGlobalCss(options(projectRoot, warnings))
+      expect(out.rules).toBeGreaterThan(1)
+      const left = out.warnings.filter((w: { message: string }) => w.message.includes('the class is left out'))
+      expect(left.map((w: { message: string }) => w.message.split('`')[1]).sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+      const typo = left.find((w: { message: string }) => w.message.startsWith('`w-[12ppx]`'))
+      expect(typo).toMatchObject({ file: 'notes/guide.md', line: 3, column: 6 })
+      expect(typo?.message).toContain('`ppx` is not a length unit')
+      expect(warnings.join('\n')).toContain('`w-[12ppx]` is not CSS')
+      expect(warnings.join('\n')).toContain('notes/guide.md:3:6')
+    })
+
+    test('is left out the same way by the async compile', async () => {
+      const projectRoot = makeTempProject(files, { withTailwind: true })
+      const out = await compileGlobalCssAsync(options(projectRoot, []))
+      const left = out.warnings.filter((w: { message: string }) => w.message.includes('the class is left out'))
+      expect(left.length).toBe(2)
+    })
+
+    test('the CSS the app wrote that is not CSS stays an error', () => {
+      for (const css of [
+        '@import "@nucss/tailwind";\n.card { width: 12ppx; }\n',
+        // A utility the app wrote: the class is plain, its CSS is the stylesheet's.
+        '@import "@nucss/tailwind";\n@utility hairline { border-width: 1ppx; }\n',
+        '@import "@nucss/tailwind";\n.card { @apply w-[12ppx]; }\n',
+      ]) {
+        const projectRoot = makeTempProject(
+          { ...files, 'global.css': css, 'src/Screen.tsx': `export const S = () => <View className="hairline card" />\n` },
+          { withTailwind: true },
+        )
+        expect(() => compileGlobalCss(options(projectRoot, []))).toThrow('`ppx` is not a length unit')
+      }
+    })
+  })
+
+  test('classOfRuleAt finds the class of the Tailwind rule around a position', () => {
+    const css = ':root { --a: 1px; }\n.w-\\[12ppx\\] { width: 12ppx; }\n@media (width >= 40rem) { .md\\:p-4 { &:hover { padding: 1rem } } }\n'
+    expect(classOfRuleAt(css, css.indexOf('--a'))).toBeUndefined()
+    expect(classOfRuleAt(css, css.indexOf('12ppx;'))).toBe('w-[12ppx]')
+    expect(classOfRuleAt(css, css.indexOf('padding'))).toBe('md:p-4')
+    expect(unescapeCssIdentifier('\\32 xl\\:flex')).toBe('2xl:flex')
   })
 
   test('the bootstrap goes right after React Native setup, or first without it', () => {

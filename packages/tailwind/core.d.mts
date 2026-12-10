@@ -1,18 +1,32 @@
 export interface TailwindInput {
   file: string
   css: string
+  /**
+   * Scanned classes to leave out of the CSS: those whose CSS the caller could not compile. A name the scan did not
+   * find is not left out.
+   */
+  exclude?: string[]
+}
+
+/** Where a scanned class was found: a file relative to the app, and its line and column when the file is text. */
+export interface TailwindFoundAt {
+  file: string
+  line?: number
+  column?: number
 }
 
 export interface TailwindOutput {
   css: string
   dependencies?: string[]
+  /** The classes of `exclude` that the scan found and that were left out, with where they were found. */
+  excluded?: Array<{ candidate: string; at: TailwindFoundAt[] }>
 }
 
 export type TailwindProcessor = (input: TailwindInput) => Promise<TailwindOutput>
 
 export declare class Root {
   constructor(file: string, appRoot: string)
-  generate(css: string): Promise<TailwindOutput | undefined>
+  generate(css: string, exclude?: Iterable<string>): Promise<TailwindOutput | undefined>
 }
 
 export declare function checkVersions(appRoot: string): void

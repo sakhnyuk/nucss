@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { App } from '../../core/bundler/test/app'
 import nucssTailwind, { tailwind } from '../bundler'
+import { createTailwind } from '../core.mjs'
 import { packageRoot, sheetOf, tailwindApp } from './fixture'
 
 let made: App | undefined
@@ -197,4 +198,27 @@ test('Tailwind\'s packages must be one version, and the app must have tailwindcs
   made.write('node_modules/tailwindcss/index.js', 'module.exports = {}\n')
   expect(() => nucssTailwind(context(made!))).toThrow(/must be one version, found @tailwindcss\/node 4\.3\.5, @tailwindcss\/oxide 4\.3\.5, tailwindcss \(the app's\) 4\.0\.0/)
   expect(() => nucssTailwind(context(made!), { content: [] })).toThrow('takes no options')
+})
+
+test('a class the caller excludes is left out, with where the scan found it', async () => {
+  made = tailwindApp({
+    'src/app.css': entry,
+    'src/Card.tsx': `export const Card = () => <View className="flex w-[12ppx]" />\n`,
+    // Text before the class that is not ASCII: the column counts characters.
+    'notes/guide.md': '# Grüße\n\nÜber `bg-[--brand]` and `w-[12ppx]`.\n',
+  })
+  const preprocess = createTailwind(made.root)
+  const first = await preprocess({ file: made.path('src/app.css'), css: entry })
+  expect(first.css).toContain('.w-\\[12ppx\\] {')
+  expect(first.excluded).toBeUndefined()
+
+  const next = await preprocess({ file: made.path('src/app.css'), css: entry, exclude: ['w-[12ppx]', 'bg-[--brand]', 'not-scanned'] })
+  expect(next.css).toContain('.flex {')
+  expect(next.css).not.toContain('12ppx')
+  expect(next.css).not.toContain('--brand')
+  const byName = Object.fromEntries((next.excluded ?? []).map(({ candidate, at }) => [candidate, at]))
+  expect(Object.keys(byName).sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
+  expect(byName['bg-[--brand]']).toEqual([{ file: 'notes/guide.md', line: 3, column: 7 }])
+  expect(byName['w-[12ppx]']).toContainEqual({ file: 'notes/guide.md', line: 3, column: 26 })
+  expect(byName['w-[12ppx]']).toContainEqual({ file: 'src/Card.tsx', line: 1, column: 49 })
 })

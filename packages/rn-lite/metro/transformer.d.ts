@@ -111,6 +111,15 @@ export declare function reportCompileWarnings(
 /** Forgets which warnings were printed (for tests). */
 export declare function resetShownWarnings(): void
 
+/** Unescapes a CSS identifier as a selector writes it: `w-\\[12ppx\\]` is `w-[12ppx]`. */
+export declare function unescapeCssIdentifier(text: string): string
+
+/**
+ * The class of the rule around character `index` of Tailwind's CSS: the first class of the outermost style rule
+ * there; `undefined` outside a style rule or in one without a class.
+ */
+export declare function classOfRuleAt(css: string, index: number): string | undefined
+
 /** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
 export declare function resolveTailwindMetroModule(projectRoot: string): string | undefined
 

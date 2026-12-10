@@ -89,7 +89,12 @@ those in `node_modules`, stylesheets and binaries. Narrow or widen it as in Tail
 ```css
 @import "@nucss/tailwind" source("../src");   /* only this folder */
 @source "../node_modules/my-ui-kit";                /* and a package's components */
+@source not "../docs";                               /* but not the notes */
 ```
+
+Every scanned file counts, Markdown included: a note that shows a class (or Tailwind 3 syntax, `bg-[--x]`) gives it
+CSS. Scoping the scan to the app's sources with `source()` keeps notes, agent skills and fixtures out of the
+stylesheet.
 
 A class removed from a file leaves the stylesheet at the next save. Tailwind's own dev plugins keep it until the
 dev server restarts.
@@ -124,7 +129,10 @@ missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/doc
 
 - A class whose CSS has no meaning on a native screen (`float-left`, `cursor-pointer`, `table-cell`) or is not
   supported is a warning in the dev server's terminal and has no effect. The build succeeds.
-- A class that is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`), is a build error that names the class.
+- A class from a scanned file whose CSS is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`) or Tailwind 3
+  syntax in a note (`bg-[--x]`): with `@nucss/rn-lite`, a warning that names the class and where it was found, and
+  the class is left out of the stylesheet; with `@nucss/core`, a build error that names the class.
+- CSS the app writes that is not CSS (in the stylesheet, an `@utility`, the theme, an `@apply`) is a build error.
 
 With `@nucss/rn-lite`, which lays out with Yoga, `block`, `inline-block`, `inline-flex`, `inline` and `flow-root` are
 web-only: a native view is always a flex container, so iOS and Android drop them with a warning. Show a view hidden

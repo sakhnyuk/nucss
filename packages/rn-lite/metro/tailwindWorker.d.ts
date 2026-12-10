@@ -4,11 +4,15 @@ export interface TailwindWorkerRequest {
   css: string
   tailwindModulePath: string
   checkVersions?: boolean
+  /** Scanned classes to leave out (their CSS did not compile). */
+  exclude?: string[]
 }
 
 export interface TailwindWorkerResult {
   css: string
   dependencies?: string[]
+  /** The classes of `exclude` the scan found and left out, with where they were found. */
+  excluded?: Array<{ candidate: string; at: Array<{ file: string; line?: number; column?: number }> }>
 }
 
 /**

@@ -5,7 +5,7 @@
 // can load it directly from `node_modules/` via `require()` or `import()` without a build step.
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as tailwindNode from '@tailwindcss/node'
 import { compile } from '@tailwindcss/node'
@@ -92,7 +92,7 @@ function candidatesOf(scanner, file) {
   try {
     bytes = readFileSync(file)
   } catch {
-    return [] // gone since the walk listed it
+    return { candidates: [], positions: undefined } // gone since the walk listed it
   }
   let text
   try {
@@ -101,11 +101,26 @@ function candidatesOf(scanner, file) {
     const alone = new Scanner({
       sources: [{ base: dirname(file), pattern: literalPattern(basename(file)), negated: false }],
     })
-    return alone.scan()
+    return { candidates: alone.scan(), positions: undefined }
   }
-  return scanner
-    .getCandidatesWithPositions({ content: text, extension: extname(file).slice(1) })
-    .map((entry) => entry.candidate)
+  const entries = scanner.getCandidatesWithPositions({ content: text, extension: extname(file).slice(1) })
+  // Where each candidate is first found (an index into the text), to name it in a report.
+  const positions = new Map()
+  for (const entry of entries) if (!positions.has(entry.candidate)) positions.set(entry.candidate, entry.position)
+  return { candidates: entries.map((entry) => entry.candidate), positions }
+}
+
+/** `line` and `column` (1-based) of `index` in the text of `file`, or nothing when it cannot be read again. */
+function lineAndColumn(file, index) {
+  let text
+  try {
+    text = utf8.decode(readFileSync(file))
+  } catch {
+    return {}
+  }
+  const before = text.slice(0, index)
+  const lineStart = before.lastIndexOf('\n') + 1
+  return { line: before.split('\n').length, column: index - lineStart + 1 }
 }
 
 /** One `.css` file the app imports, as Tailwind sees it. */
@@ -183,7 +198,7 @@ export class Root {
       const current =
         known !== undefined && !known.young && now.state !== null && known.state === now.state
           ? known
-          : { ...now, candidates: candidatesOf(scanner, file) }
+          : { ...now, ...candidatesOf(scanner, file) }
       found.set(file, current)
       for (const candidate of current.candidates) all.add(candidate)
     }
@@ -197,13 +212,29 @@ export class Root {
    * are one state, and a second call that started while the first was making a compiler for new text would find
    * the text already noted and build with the compiler of the old one.
    */
-  generate(css) {
-    const made = this.#running.then(() => this.#run(css))
+  generate(css, exclude = []) {
+    const made = this.#running.then(() => this.#run(css, new Set(exclude)))
     this.#running = made.catch(() => undefined)
     return made
   }
 
-  async #run(css) {
+  /**
+   * Where the scanned `candidate` was found: up to three `{ file, line, column }` (`line` and `column` are
+   * `undefined` for a file that is not text).
+   */
+  #whereFound(candidate) {
+    const at = []
+    for (const [file, entry] of this.#found) {
+      if (!entry.candidates.includes(candidate)) continue
+      const position = entry.positions?.get(candidate)
+      const place = position !== undefined ? lineAndColumn(file, position) : {}
+      at.push({ file: relative(this.#appRoot, file), ...place })
+      if (at.length === 3) break
+    }
+    return at
+  }
+
+  async #run(css, exclude) {
     const started = performance.now()
     if (this.#stale(css)) {
       const compiler = await this.#compile(css)
@@ -236,8 +267,14 @@ export class Root {
     if ((compiler.features & TAILWIND) === 0) return undefined
     const ready = performance.now()
     let candidates = new Set()
+    const excluded = []
     if ((compiler.features & Features.Utilities) !== 0) {
       candidates = this.#scan(scanner)
+      // Classes the caller leaves out (`exclude`): a scanned candidate whose CSS the caller could not compile. Only
+      // what the scan found is left out; any other name is not Tailwind's to drop.
+      for (const candidate of exclude) {
+        if (candidates.delete(candidate)) excluded.push({ candidate, at: this.#whereFound(candidate) })
+      }
       // Tailwind's compiler keeps every candidate it was given. When one whose rule is in the CSS is gone from the
       // sources, the compiler is made again, so the CSS is that of the sources as they are (and of a build).
       for (const candidate of this.#given) {
@@ -261,7 +298,7 @@ export class Root {
           `${built.length} bytes of CSS: compiler ${ms(started, ready)} ms, scan ${ms(ready, scanned)} ms, build ${ms(scanned, performance.now())} ms`,
       )
     }
-    return { css: built, dependencies: [...dependencies] }
+    return { css: built, dependencies: [...dependencies], ...(excluded.length > 0 ? { excluded } : {}) }
   }
 }
 
@@ -317,12 +354,12 @@ export function checkVersions(appRoot) {
  */
 export function createTailwind(appRoot) {
   const roots = new Map()
-  return async ({ file, css }) => {
+  return async ({ file, css, exclude }) => {
     let root = roots.get(file)
     if (root === undefined) {
       root = new Root(file, appRoot)
       roots.set(file, root)
     }
-    return (await root.generate(css)) ?? { css }
+    return (await root.generate(css, exclude)) ?? { css }
   }
 }
