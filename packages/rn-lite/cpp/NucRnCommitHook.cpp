@@ -2624,6 +2624,16 @@ std::shared_ptr<const ShadowNode> applyClones(
   });
 }
 
+// The in-flight commit that this thread's `shadowTreeWillCommit` recorded last. React Native calls
+// `shadowTreeDidCommit` on the same thread, from the same `ShadowTree::tryCommit`, with the root the commit hooks
+// returned. A hook that runs after nucss's (Reanimated's applies animated props) may return a clone of nucss's
+// root, so the root alone does not always identify the commit.
+struct ThreadInFlightCommit {
+  SurfaceId surfaceId{-1};
+  uint64_t commitIndex{0};
+};
+thread_local ThreadInFlightCommit tlLastInFlightCommit;
+
 } // namespace
 
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
@@ -2644,6 +2654,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   }
 
   const SurfaceId surfaceId = shadowTree.getSurfaceId();
+  tlLastInFlightCommit = ThreadInFlightCommit{};
   const double motionNowMs = NucRnMotion::nowMs();
   std::string deferredLog;
   std::vector<Tag> deferredSvgInvalidations;
@@ -2843,6 +2854,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
       if (commitIndex <= 5) {
@@ -2947,6 +2959,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
+      tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
       if (commitIndex <= 10 || cloneStats.propsCloned > 0) {
@@ -2992,7 +3005,8 @@ namespace detail {
 
 void finalizeCommittedRoot(
     SurfaceId surfaceId,
-    const RootShadowNode::Shared& rootShadowNode) noexcept {
+    const RootShadowNode::Shared& rootShadowNode,
+    bool fromDidCommit) noexcept {
   if (!rootShadowNode) {
     return;
   }
@@ -3011,13 +3025,30 @@ void finalizeCommittedRoot(
 
     // Match rootShadowNode against tracked in-flight commits. If already finalized in a
     // subsequent willCommit or unmatched, do NOT finalize an unrelated speculative commit.
+    bool matched = false;
     for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
       auto& entry = surface.inFlightCommits[i];
       if (entry && entry->resultRoot.lock().get() == rootShadowNode.get()) {
         reg.finalizePendingCommitLocked(
             surfaceId, surface, i, svgInvalidations, &removedMotionTags);
+        matched = true;
         break;
       }
+    }
+    // A later commit hook replaced nucss's root: the commit is the one this thread's
+    // `shadowTreeWillCommit` recorded (`shadowTreeDidCommit` runs in the same `tryCommit`).
+    if (!matched && fromDidCommit && tlLastInFlightCommit.surfaceId == surfaceId) {
+      for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
+        auto& entry = surface.inFlightCommits[i];
+        if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
+          reg.finalizePendingCommitLocked(
+              surfaceId, surface, i, svgInvalidations, &removedMotionTags);
+          break;
+        }
+      }
+    }
+    if (fromDidCommit) {
+      tlLastInFlightCommit = ThreadInFlightCommit{};
     }
 
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
@@ -3040,7 +3071,7 @@ void NucRnMountHook::shadowTreeDidMount(
   // the winning commit here before draining SVG invalidations. On RN 0.87+ this is an O(1) no-op
   // when shadowTreeDidCommit already finalized it.
   if (rootShadowNode) {
-    detail::finalizeCommittedRoot(rootShadowNode->getSurfaceId(), rootShadowNode);
+    detail::finalizeCommittedRoot(rootShadowNode->getSurfaceId(), rootShadowNode, /*fromDidCommit=*/false);
   }
   auto items = NucRnRegistry::instance().drainSvgInvalidations();
   if (items.empty()) {
