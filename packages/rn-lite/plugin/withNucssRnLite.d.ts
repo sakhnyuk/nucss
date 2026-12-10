@@ -35,8 +35,9 @@ export interface ExpoConfigLike {
 /**
  * Options for the `@nucss/rn-lite` Expo Config Plugin.
  *
- * These options configure prebuild validation and setup diagnostics only — the plugin does not
- * rewrite `metro.config.js` or `babel.config.js`.
+ * These options configure prebuild validation and setup diagnostics. The plugin does not rewrite
+ * `metro.config.js` or `babel.config.js`; in a prebuild it sets `reactNativeArchitectures` in
+ * `android/gradle.properties` to the ABIs the package ships.
  */
 export interface WithNucssRnLiteOptions {
   /** When `true`, validates during prebuild that `@nucss/tailwind` is installed in the project (does not edit Metro config). */
@@ -64,6 +65,24 @@ export interface NormalizedWithNucssRnLiteOptions {
 
 export declare const DEFAULT_IOS_DEPLOYMENT_TARGET: '15.1'
 export declare const DEFAULT_ANDROID_MIN_SDK_VERSION: 24
+/** The Android ABIs `@nucss/rn-lite` ships native code for. */
+export declare const SUPPORTED_ANDROID_ABIS: readonly ['arm64-v8a', 'x86_64']
+
+/** A parsed `gradle.properties` entry, as `@expo/config-plugins` gives it. */
+export type GradlePropertiesEntry =
+  | { type: 'property'; key: string; value: string }
+  | { type: 'comment'; value: string }
+  | { type: 'empty' }
+
+/**
+ * `reactNativeArchitectures` cut to the ABIs `@nucss/rn-lite` ships (added when absent: React Native then builds
+ * every ABI). Throws when none of the listed ABIs is supported.
+ */
+export declare function sixtyFourBitArchitectures(properties: readonly GradlePropertiesEntry[]): {
+  properties: GradlePropertiesEntry[]
+  kept: string[]
+  dropped: string[]
+}
 
 export declare function validateNucssRnLiteOptions(
   options?: WithNucssRnLiteOptions,

@@ -160,7 +160,7 @@ ones are.
 
 #### Config plugin options
 
-Plugin options configure prebuild validation and setup diagnostics only — the plugin does not rewrite `metro.config.js` or `babel.config.js`.
+Plugin options configure prebuild validation and setup diagnostics. The plugin does not rewrite `metro.config.js` or `babel.config.js`. It sets one value: `reactNativeArchitectures` in `android/gradle.properties`, to the ABIs `@nucss/rn-lite` ships native code for (`arm64-v8a` and `x86_64`), with a warning naming those it leaves out. Expo's template lists the 32-bit ABIs too, and an APK with them installs on a 32-bit device and fails there when it loads the library.
 
 | Option | Type | Default | Purpose |
 |---|---|---|---|
@@ -334,7 +334,7 @@ module.exports = {
 - **`Only one global CSS file is supported`:** Remove additional `import './other.css'` statements from the app's JS/TSX and combine stylesheets with `@import "./other.css";` inside the single entry configured in `withNucss(config, { input: './src/global.css' })`. CSS imported by a dependency does not raise it.
 - **`… is not the global stylesheet: on iOS and Android it styles nothing`:** A dependency or a CSS module imports CSS that only a browser can use; the native bundle gets an empty module in its place.
 - **`SyntaxError: Cannot use import statement outside a module` in Jest, or `B1 runtime bootstrap skipped` in tests:** Use `@nucss/rn-lite/jest` (see [Tests](#tests-jest)).
-- **Android 32-bit ABI warnings:** `@nucss/rn-lite` ships 64-bit prebuilt archives (`arm64-v8a` and `x86_64`). If `android/gradle.properties` lists `armeabi-v7a` or `x86`, `build.gradle` logs a warning and filters to the supported 64-bit ABIs automatically.
+- **Android 32-bit ABIs:** `@nucss/rn-lite` ships 64-bit prebuilt archives (`arm64-v8a` and `x86_64`). In an Expo prebuild the config plugin sets `reactNativeArchitectures` to them. In a bare app, set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties`: the library's `build.gradle` builds only the 64-bit ABIs and warns about the others, and fails when none of the listed ABIs is supported.
 - **`display: block` is web-only in `@nucss/rn-lite`** (or `inline-block`, `inline-flex`, `inline`, `flow-root`): a native view is always a flex container, so iOS and Android drop the value. A view hidden with `hidden` and shown with `md:block` stays hidden on a native tablet: write `hidden md:flex`. The web keeps `block`.
 - **Tailwind version mismatch:** `@nucss/tailwind` pins `@tailwindcss/node` and `@tailwindcss/oxide` to `4.3.5`. Install `tailwindcss@4.3.5` in the app so the compiler and CSS files match.
 - **JSX props ignored on React Native 0.88+:** Ensure `@react-native/babel-preset` has `useTransformReactJSXExperimental: true` alongside `@babel/plugin-transform-react-jsx` (`runtime: 'automatic'`, `importSource: '@nucss/rn-lite'`), and clear Metro's cache (`--reset-cache`) after changing `babel.config.js`.
