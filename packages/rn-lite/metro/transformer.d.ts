@@ -72,6 +72,29 @@ export interface MetroTransformArgs {
 /** Resets auto-detected single global CSS tracking (for tests). */
 export declare function resetLockedGlobalCssInput(): void
 
+/**
+ * Whether a `.css` file on iOS or Android styles DOM elements rather than native views: a
+ * dependency's stylesheet (under `node_modules`) or a CSS module. The configured input never is.
+ */
+export declare function isForeignNativeCss(
+  projectRoot: string,
+  file: string,
+  allowedInput?: string,
+): boolean
+
+/** The module that replaces foreign CSS on iOS and Android. */
+export declare function foreignNativeCssModuleCode(file: string): string
+
+/** Warns once per file that foreign CSS does not style native views. */
+export declare function warnForeignNativeCss(
+  projectRoot: string,
+  file: string,
+  warn?: (message: string) => void,
+): void
+
+/** Resets the once-per-file foreign CSS warnings (for tests). */
+export declare function resetForeignCssWarnings(): void
+
 /** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
 export declare function resolveTailwindMetroModule(projectRoot: string): string | undefined
 

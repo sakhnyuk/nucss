@@ -31,6 +31,7 @@ import { runTailwindSync } from '../metro/tailwindWorker.js'
 import {
   getCacheKey,
   NUC_RN_LITE_METRO_ENV,
+  resetForeignCssWarnings,
   resetLockedGlobalCssInput,
   transform,
 } from '../metro/transformer.js'
@@ -902,5 +903,63 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     const jsRes = { output: [{ type: 'js/module', data: { code: 'export const ok = 1;' } }] }
     cfg.cacheStores[0]!.set('js-key', jsRes)
     expect(stored.get('js-key')).toBe(jsRes)
+  })
+})
+
+describe('CSS that styles DOM elements on native (dependency stylesheets and CSS modules)', () => {
+  test('is bundled as an empty module with one warning, and never counts as the global stylesheet', () => {
+    const projectRoot = makeTempProject({
+      'src/global.css': '.card { opacity: 0.5; }\n',
+      'node_modules/@expo/log-box/build/overlay/Overlay.module.css': '.overlay { color: red; }\n',
+      'node_modules/some-lib/styles.css': '.lib { color: red; }\n',
+      'src/dom/Panel.module.css': '.panel { color: red; }\n',
+      'mockUpstream.cjs': `module.exports = { transform: (args) => ({ src: args.src }), getCacheKey: () => 'k1' };\n`,
+    })
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (msg: string) => warnings.push(msg)
+    try {
+      process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
+        projectRoot,
+        upstreamTransformerPath: join(projectRoot, 'mockUpstream.cjs'),
+        input: 'src/global.css',
+        tailwind: false,
+        silentWarnings: false,
+      })
+      const run = (filename: string, platform = 'ios') =>
+        transform({
+          filename,
+          src: readFileSync(join(projectRoot, filename), 'utf8'),
+          options: { projectRoot, dev: false, platform },
+        }) as { src: string }
+
+      const logBox = 'node_modules/@expo/log-box/build/overlay/Overlay.module.css'
+      expect(run(logBox).src).toBe('module.exports = { unstable_styles: {} };\n')
+      expect(run(logBox, 'android').src).toBe('module.exports = { unstable_styles: {} };\n')
+      expect(run('node_modules/some-lib/styles.css').src).toBe('\n')
+      expect(run('src/dom/Panel.module.css').src).toBe('module.exports = { unstable_styles: {} };\n')
+      // One warning per file, however often it is transformed.
+      expect(warnings.length).toBe(3)
+      expect(warnings[0]).toContain('Overlay.module.css is not the global stylesheet')
+
+      // The configured input still compiles, and another project stylesheet is still an error.
+      expect(run('src/global.css').src).toContain('registerEncodedStyles(')
+      writeFileSync(join(projectRoot, 'src/other.css'), '.other { opacity: 1; }\n')
+      expect(() => run('src/other.css')).toThrow(/Only one global CSS file is supported/)
+
+      // Without a configured input, dependency CSS seen first does not become the global stylesheet.
+      resetLockedGlobalCssInput()
+      process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
+        projectRoot,
+        upstreamTransformerPath: join(projectRoot, 'mockUpstream.cjs'),
+        tailwind: false,
+        silentWarnings: true,
+      })
+      expect(run(logBox).src).toBe('module.exports = { unstable_styles: {} };\n')
+      expect(run('src/global.css').src).toContain('registerEncodedStyles(')
+    } finally {
+      console.warn = originalWarn
+      resetForeignCssWarnings()
+    }
   })
 })

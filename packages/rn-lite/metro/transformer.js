@@ -45,6 +45,46 @@ function toImportSpecifier(fromFile, targetFile) {
   return `./${rel}`
 }
 
+const DEPENDENCY_DIR = `${sep}node_modules${sep}`
+const CSS_MODULE_RE = /\.module\.(s?css|sass)$/
+const warnedForeignCss = new Set()
+
+/**
+ * Whether a `.css` file the bundler hands over on iOS or Android is CSS that styles DOM
+ * elements rather than the app's native views: a dependency's stylesheet (under `node_modules`)
+ * or a CSS module (`*.module.css`), as `'use dom'` components such as Expo's log-box overlay
+ * import. The configured `input` is never foreign.
+ */
+export function isForeignNativeCss(projectRoot, file, allowedInput) {
+  const abs = normalizePath(projectRoot, file)
+  if (allowedInput && normalizePath(projectRoot, allowedInput) === abs) return false
+  return abs.includes(DEPENDENCY_DIR) || CSS_MODULE_RE.test(abs)
+}
+
+/**
+ * The module that replaces foreign CSS on iOS and Android: the shape Expo's own transform
+ * worker gives CSS on native (an object for CSS modules, an empty module otherwise).
+ */
+export function foreignNativeCssModuleCode(file) {
+  return CSS_MODULE_RE.test(file) ? 'module.exports = { unstable_styles: {} };\n' : '\n'
+}
+
+/** Warns once per file that foreign CSS does not style native views. */
+export function warnForeignNativeCss(projectRoot, file, warn = (msg) => console.warn(msg)) {
+  const abs = normalizePath(projectRoot, file)
+  if (warnedForeignCss.has(abs)) return
+  warnedForeignCss.add(abs)
+  warn(
+    `[@nucss/rn-lite] ${appName(resolve(projectRoot), abs)} is not the global stylesheet: on iOS and Android ` +
+      `it styles nothing and is bundled as an empty module. Only the global CSS entry styles native views.`,
+  )
+}
+
+/** Resets the once-per-file foreign CSS warnings (for tests). */
+export function resetForeignCssWarnings() {
+  warnedForeignCss.clear()
+}
+
 function assertSingleGlobalCss(projectRoot, file, allowedInput) {
   const root = resolve(projectRoot)
   const actual = normalizePath(root, file)
@@ -290,6 +330,10 @@ export function readEnvConfig() {
 
 export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) {
   const absFile = normalizePath(projectRoot, file)
+  if (isForeignNativeCss(projectRoot, absFile, envCfg?.input)) {
+    if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
+    return foreignNativeCssModuleCode(absFile)
+  }
   assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
   // When a dev watcher manages the cached sheet module, forward the global CSS import to it so
@@ -334,6 +378,10 @@ export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) 
 
 export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev, envCfg }) {
   const absFile = normalizePath(projectRoot, file)
+  if (isForeignNativeCss(projectRoot, absFile, envCfg?.input)) {
+    if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
+    return foreignNativeCssModuleCode(absFile)
+  }
   assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
   if (
