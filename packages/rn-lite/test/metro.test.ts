@@ -31,8 +31,10 @@ import { runTailwindSync } from '../metro/tailwindWorker.js'
 import {
   getCacheKey,
   NUC_RN_LITE_METRO_ENV,
+  reportCompileWarnings,
   resetForeignCssWarnings,
   resetLockedGlobalCssInput,
+  resetShownWarnings,
   transform,
 } from '../metro/transformer.js'
 import {
@@ -112,6 +114,7 @@ function collectSourceFiles(dir: string, out: string[] = []): string[] {
 afterEach(() => {
   closeGlobalCssWatchers()
   resetLockedGlobalCssInput()
+  resetShownWarnings()
   delete process.env[NUC_RN_LITE_METRO_ENV]
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
@@ -961,5 +964,53 @@ describe('CSS that styles DOM elements on native (dependency stylesheets and CSS
       console.warn = originalWarn
       resetForeignCssWarnings()
     }
+  })
+})
+
+describe('compiler warnings in a Metro session', () => {
+  const warning = (line: number, message: string, snippet: string) => ({
+    file: 'src/global.css',
+    line,
+    column: 3,
+    offset: 0,
+    len: 1,
+    message,
+    help: null,
+    text: `src/global.css:${line}:3: warning: ${message}\n${line} |   ${snippet}`,
+  })
+
+  test('are grouped by message and printed once, however often the stylesheet is compiled', () => {
+    const out: string[] = []
+    const warn = (m: string) => out.push(m)
+    const first = [
+      warning(10, '`cursor` is dropped', 'cursor: pointer;'),
+      warning(20, '`cursor` is dropped', 'cursor: default;'),
+      warning(30, 'element `button` does not exist here', 'button {'),
+    ]
+    reportCompileWarnings('src/global.css', first, { warn })
+    expect(out.length).toBe(1)
+    expect(out[0]).toContain('src/global.css: 3 warnings')
+    expect(out[0]).toContain('  2× `cursor` is dropped (src/global.css:10:3, src/global.css:20:3)')
+    expect(out[0]).toContain('  1× element `button` does not exist here (src/global.css:30:3)')
+    expect(out[0]).toContain('verboseWarnings: true')
+
+    // The same warnings again (another platform, or a rebuild after an edit moved them): nothing printed.
+    reportCompileWarnings('src/global.css', first.map((w) => ({ ...w, line: w.line + 5, text: w.text.replace(/\d+/g, (d) => String(Number(d) + 5)) })), { warn })
+    expect(out.length).toBe(1)
+
+    // A new warning among the old ones: only it is printed.
+    reportCompileWarnings('src/global.css', [...first, warning(40, '`scroll-snap-align` is dropped', 'scroll-snap-align: start;')], { warn })
+    expect(out.length).toBe(2)
+    expect(out[1]).toContain('1 warning (3 shown before)')
+    expect(out[1]).toContain('`scroll-snap-align` is dropped')
+    expect(out[1]).not.toContain('`cursor`')
+  })
+
+  test('verboseWarnings prints each new warning with its source', () => {
+    const out: string[] = []
+    const list = [warning(10, '`cursor` is dropped', 'cursor: pointer;')]
+    reportCompileWarnings('src/global.css', list, { warn: (m: string) => out.push(m), verboseWarnings: true })
+    reportCompileWarnings('src/global.css', list, { warn: (m: string) => out.push(m), verboseWarnings: true })
+    expect(out).toEqual(['[@nucss/rn-lite] src/global.css:10:3: warning: `cursor` is dropped\n10 |   cursor: pointer;'])
   })
 })

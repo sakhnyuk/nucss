@@ -86,6 +86,62 @@ export function resetForeignCssWarnings() {
   warnedForeignCss.clear()
 }
 
+const shownWarnings = new Set()
+
+/** The identity of a warning across rebuilds: its message and source, not where the source sits. */
+function warningKey(warning) {
+  return `${warning.file}\0${warning.message}\0${(warning.text || '').replace(/\d+/g, '#')}`
+}
+
+/**
+ * Prints a compile's warnings that this process has not printed before. Metro compiles the stylesheet for each
+ * platform and the dev watcher again after every saved file, so a warning is shown once, not on every compile.
+ * By default the new warnings are grouped by message, with a count and where the first ones are; with
+ * `verboseWarnings` each is printed with its source.
+ */
+export function reportCompileWarnings(relName, warnings, options = {}) {
+  const emitWarn = options.warn ?? ((msg) => console.warn(msg))
+  const fresh = []
+  for (const warning of warnings) {
+    const key = warningKey(warning)
+    if (shownWarnings.has(key)) continue
+    shownWarnings.add(key)
+    fresh.push(warning)
+  }
+  if (fresh.length === 0) return
+  if (options.verboseWarnings) {
+    for (const warning of fresh) {
+      emitWarn(`[@nucss/rn-lite] ${warning.text || warning.message}`)
+    }
+    return
+  }
+  const groups = new Map()
+  for (const warning of fresh) {
+    const group = groups.get(warning.message)
+    if (group) group.push(warning)
+    else groups.set(warning.message, [warning])
+  }
+  const lines = [
+    `[@nucss/rn-lite] ${relName}: ${fresh.length} ${fresh.length === 1 ? 'warning' : 'warnings'}` +
+      (fresh.length === warnings.length ? '' : ` (${warnings.length - fresh.length} shown before)`) +
+      `: CSS that iOS and Android cannot apply is dropped.`,
+  ]
+  for (const [message, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    const at = list
+      .slice(0, 3)
+      .map((w) => (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
+      .join(', ')
+    lines.push(`  ${String(list.length).padStart(3)}× ${message} (${at}${list.length > 3 ? ', …' : ''})`)
+  }
+  lines.push(`  Each warning with its source: withNucss(config, { verboseWarnings: true }).`)
+  emitWarn(lines.join('\n'))
+}
+
+/** Forgets which warnings were printed (for tests). */
+export function resetShownWarnings() {
+  shownWarnings.clear()
+}
+
 function assertSingleGlobalCss(projectRoot, file, allowedInput) {
   const root = resolve(projectRoot)
   const actual = normalizePath(root, file)
@@ -137,11 +193,8 @@ function finalizeCompiledCss(absFile, cssText, extraDependencies, options) {
     options.target ?? 'rn-lite',
   )
 
-  if (!options.silentWarnings && compiled.warnings.length > 0) {
-    const emitWarn = options.warn ?? ((msg) => console.warn(msg))
-    for (const warning of compiled.warnings) {
-      emitWarn(`[@nucss/rn-lite] ${warning.text || warning.message}`)
-    }
+  if (!options.silentWarnings) {
+    reportCompileWarnings(relName, compiled.warnings, options)
   }
 
   if (!compiled.ok) {
@@ -356,6 +409,7 @@ export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) 
         tailwindModulePath: envCfg.tailwindModulePath,
         checkTailwindVersions: envCfg.checkTailwindVersions,
         silentWarnings: envCfg.silentWarnings,
+        verboseWarnings: envCfg.verboseWarnings,
       })
       mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
       writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
@@ -373,6 +427,7 @@ export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) 
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
     silentWarnings: envCfg?.silentWarnings,
+    verboseWarnings: envCfg?.verboseWarnings,
   })
   return compiled.code
 }
@@ -400,6 +455,7 @@ export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev,
         tailwindModulePath: envCfg.tailwindModulePath,
         checkTailwindVersions: envCfg.checkTailwindVersions,
         silentWarnings: envCfg.silentWarnings,
+        verboseWarnings: envCfg.verboseWarnings,
       })
       mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
       writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
@@ -417,6 +473,7 @@ export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
     silentWarnings: envCfg?.silentWarnings,
+    verboseWarnings: envCfg?.verboseWarnings,
   })
   return compiled.code
 }
@@ -554,6 +611,7 @@ export function getNucssCacheKeySegment(envCfg = readEnvConfig()) {
         String(envCfg?.tailwind ?? 'auto'),
         envCfg?.cacheFile ?? '',
         String(envCfg?.silentWarnings ?? false),
+        String(envCfg?.verboseWarnings ?? false),
         getWasmStamp(),
       ].join(':'),
     )

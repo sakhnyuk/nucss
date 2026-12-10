@@ -235,6 +235,7 @@ export function createGlobalCssWatcher(options) {
         checkTailwindVersions: options.checkTailwindVersions,
         preprocess,
         silentWarnings: options.silentWarnings,
+        verboseWarnings: options.verboseWarnings,
         warn: options.warn,
       })
       if (result.hash === lastHash) {
@@ -378,6 +379,7 @@ export function withNucss(metroConfig, options = {}) {
       checkTailwindVersions: options.checkTailwindVersions,
       preprocess: options.preprocess,
       silentWarnings: options.silentWarnings,
+      verboseWarnings: options.verboseWarnings,
       warn: options.warn,
     })
     registerActiveWatcher(cacheFile, watcher)
@@ -411,6 +413,7 @@ export function withNucss(metroConfig, options = {}) {
       (options.tailwind === false ? undefined : resolveTailwindMetroModule(projectRoot)),
     checkTailwindVersions: options.checkTailwindVersions,
     silentWarnings: options.silentWarnings,
+    verboseWarnings: options.verboseWarnings,
     cacheFile,
   }
   process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify(serialized)

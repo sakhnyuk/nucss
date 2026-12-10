@@ -69,6 +69,11 @@ export interface WithNucssOptions {
   preprocess?: MetroCssPreprocessor
   /** Suppress `rn-lite` build-time compiler warnings. Default: `false`. */
   silentWarnings?: boolean
+  /**
+   * Print each compiler warning with its source. By default a warning is printed once per Metro process,
+   * grouped by message with a count. Default: `false`.
+   */
+  verboseWarnings?: boolean
   /** Explicit project root override (defaults to `metroConfig.projectRoot ?? process.cwd()`). */
   projectRoot?: string
   /**
@@ -137,6 +142,7 @@ export declare function createGlobalCssWatcher(options: {
   checkTailwindVersions?: boolean
   preprocess?: MetroCssPreprocessor
   silentWarnings?: boolean
+  verboseWarnings?: boolean
   warn?: (message: string) => void
   debounceMs?: number
 }): GlobalCssWatcher

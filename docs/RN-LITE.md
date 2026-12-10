@@ -141,6 +141,23 @@ nothing.
 
 Then run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`.
 
+#### `withNucss` options
+
+| Option | Default | Purpose |
+|---|---|---|
+| `input` | — | The global stylesheet, relative to the project root |
+| `tailwind` | `'auto'` | Tailwind CSS 4 through `@nucss/tailwind` (`'auto'`: when it is installed) |
+| `checkTailwindVersions` | `true` | Fails the build when `tailwindcss` and `@nucss/tailwind` disagree on the version |
+| `silentWarnings` | `false` | Prints no compiler warnings |
+| `verboseWarnings` | `false` | Prints each compiler warning with its source, instead of one summary |
+| `watch` | `true` (`false` in production and on CI) | Recompiles the stylesheet on save, for Hot CSS reload |
+| `warn` | `console.warn` | Where warnings go |
+
+The compiler warns about CSS that iOS and Android cannot apply (see [Supported and dropped
+CSS](#supported-and-dropped-css-targetprofilernlite)). A Metro process prints each warning once, whichever platform
+or recompile finds it: by default one summary per stylesheet, with a line per message, its count and where the first
+ones are.
+
 #### Config plugin options
 
 Plugin options configure prebuild validation and setup diagnostics only — the plugin does not rewrite `metro.config.js` or `babel.config.js`.

@@ -25,6 +25,7 @@ export interface SerializedMetroConfig {
   tailwindModulePath?: string
   checkTailwindVersions?: boolean
   silentWarnings?: boolean
+  verboseWarnings?: boolean
   cacheFile?: string
 }
 
@@ -38,6 +39,8 @@ export interface CompileGlobalCssOptions {
   tailwindModulePath?: string
   checkTailwindVersions?: boolean
   silentWarnings?: boolean
+  /** Print each warning with its source instead of grouped by message. */
+  verboseWarnings?: boolean
   target?: RnLiteCompileTarget
   warn?: (message: string) => void
 }
@@ -94,6 +97,19 @@ export declare function warnForeignNativeCss(
 
 /** Resets the once-per-file foreign CSS warnings (for tests). */
 export declare function resetForeignCssWarnings(): void
+
+/**
+ * Prints a compile's warnings that this process has not printed before: grouped by message by default, each with
+ * its source under `verboseWarnings`.
+ */
+export declare function reportCompileWarnings(
+  relName: string,
+  warnings: ReadonlyArray<import('./compiler.d.ts').Diagnostic>,
+  options?: { warn?: (message: string) => void; verboseWarnings?: boolean },
+): void
+
+/** Forgets which warnings were printed (for tests). */
+export declare function resetShownWarnings(): void
 
 /** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
 export declare function resolveTailwindMetroModule(projectRoot: string): string | undefined
