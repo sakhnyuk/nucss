@@ -731,6 +731,58 @@ export function transformNucProps<P>(props: P): P {
   return next as P
 }
 
+declare const require: ((id: string) => unknown) | undefined
+
+let styleWrapperComposites: ReadonlySet<unknown> | undefined
+
+/**
+ * React Native composites that give `style` to an outer `View` and spread their other props onto
+ * an inner host: `ActivityIndicator` (the native indicator) and `ImageBackground` (the inner
+ * `Image`). Loaded lazily, and only in CommonJS/Metro runtimes, so the JSX runtime adds no eager
+ * `react-native` import.
+ */
+function getStyleWrapperComposites(): ReadonlySet<unknown> {
+  if (styleWrapperComposites !== undefined) return styleWrapperComposites
+  let rn: { ActivityIndicator?: unknown; ImageBackground?: unknown } | undefined
+  if (typeof require === 'function') {
+    try {
+      rn = require('react-native') as typeof rn
+    } catch {
+      rn = undefined
+    }
+  }
+  const found = new Set<unknown>()
+  if (rn?.ActivityIndicator != null) found.add(rn.ActivityIndicator)
+  if (rn?.ImageBackground != null) found.add(rn.ImageBackground)
+  // Not cached while React Native is unavailable (Node, tests that load it later).
+  if (found.size > 0) styleWrapperComposites = found
+  return found
+}
+
+/**
+ * Normalizes the props of a React element of `type` (the JSX runtime entry point).
+ *
+ * `className` is applied where React Native applies `style`, as `react-native-web` does. For a
+ * composite that gives `style` to a different host than its other props (`ActivityIndicator`,
+ * `ImageBackground`), `className` travels inside `style` to that host instead of reaching the
+ * inner one through `...rest`.
+ */
+export function transformNucElementProps<P>(type: unknown, props: P): P {
+  if (
+    props != null &&
+    typeof props === 'object' &&
+    typeof (props as Record<string, unknown>).className === 'string' &&
+    (typeof type === 'function' || (typeof type === 'object' && type !== null)) &&
+    getStyleWrapperComposites().has(type)
+  ) {
+    const { className, ...rest } = props as Record<string, unknown>
+    const composite = buildCompositeStyle(className, rest.style)
+    if (composite.changed) rest.style = composite.style
+    return transformNucProps(rest as P)
+  }
+  return transformNucProps(props)
+}
+
 /** Resets one-time dev warnings (for tests). */
 export function resetPropsWarnings(): void {
   warnedOnce.clear()

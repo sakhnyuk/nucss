@@ -4,7 +4,7 @@
 import './src/bootstrap.ts'
 import type {} from './src/types.d.ts'
 import * as ReactJSXDevRuntime from 'react/jsx-dev-runtime'
-import { transformNucProps } from './src/props.ts'
+import { transformNucElementProps } from './src/props.ts'
 
 export { Fragment } from 'react/jsx-dev-runtime'
 export type { JSX } from 'react/jsx-dev-runtime'
@@ -29,7 +29,7 @@ export function jsxDEV(
   }
   return ReactJSXDevRuntime.jsxDEV(
     type as never,
-    transformNucProps(props),
+    transformNucElementProps(type, props),
     key,
     isStaticChildren as never,
     source as never,

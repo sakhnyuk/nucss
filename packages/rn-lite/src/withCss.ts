@@ -1,6 +1,6 @@
 // Explicit opt-in wrapper for components when `jsxImportSource: '@nucss/rn-lite'` is not configured.
 import { createElement, forwardRef, type ComponentPropsWithRef, type ComponentType, type ForwardRefExoticComponent, type PropsWithoutRef, type RefAttributes } from 'react'
-import { transformNucProps, type CSSVars, type NucExtraProps } from './props.ts'
+import { transformNucElementProps, type CSSVars, type NucExtraProps } from './props.ts'
 
 type WithCssStyle<S> = S extends undefined ? S : S | (S & CSSVars)
 
@@ -19,7 +19,7 @@ export function withCss<C extends ComponentType<any>>(
     RefAttributes<ComponentPropsWithRef<C> extends { ref?: infer R } ? R : unknown>
 > {
   const Wrapped = forwardRef<unknown, Record<string, unknown>>((props, ref) => {
-    const normalized = transformNucProps(props)
+    const normalized = transformNucElementProps(Component, props)
     if (ref != null) {
       return createElement(Component, { ...normalized, ref })
     }

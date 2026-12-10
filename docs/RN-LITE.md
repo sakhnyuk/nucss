@@ -249,6 +249,14 @@ registerCssTarget(['MyIconView', 'MySymbolView'], {
 
 Registrations made before native initialization are buffered and flushed automatically during bootstrap.
 
+### Composite components
+
+`className` styles the element React Native gives `style` to. `ActivityIndicator` and `ImageBackground` give `style`
+to an outer `View` and their other props to an inner indicator or `Image`, so on native the JSX runtime and `withCss()`
+pass their `className` inside `style` to that `View`, as `react-native-web` does. The indicator inherits `color` from
+it: `<ActivityIndicator className="absolute inset-0 text-white" />` covers its containing block, and the indicator
+is centered and white.
+
 ### Composite list props
 
 - `contentContainerClassName` on `ScrollView`, `FlatList`, and `SectionList` styles the inner scroll content container while keeping `contentContainerStyle` inline priority intact.
