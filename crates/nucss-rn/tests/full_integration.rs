@@ -2262,3 +2262,60 @@ fn css_view_animation_cancel_matches_spec_across_remove_replace_hide_and_finishe
     assert_eq!(ev6[0].0, 6);
     assert_eq!(ev6[0].1, "pulse");
 }
+
+#[test]
+fn css_view_starting_style_to_default_values_emits_paint_null_records() {
+    let css = r#"
+        .ring {
+            transition: rotate 500ms ease-out, opacity 400ms ease-out;
+        }
+        @starting-style {
+            .ring {
+                rotate: -50deg;
+                opacity: 0;
+            }
+        }
+        .row {
+            opacity: 1;
+            translate: 0 0;
+            background-color: #ffffff;
+            transition: opacity 420ms ease-out, translate 420ms ease-out;
+        }
+        @starting-style {
+            .row {
+                opacity: 0;
+                translate: 28px 0;
+            }
+        }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    engine.set_now_ms(1000.0);
+
+    // 1. `.ring` omits `rotate` / `opacity` in its base rule (both resolve to defaults).
+    engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "ring", &[], &[]);
+    // 2. `.row` declares explicit default `opacity: 1; translate: 0 0;` alongside background-color.
+    engine.upsert_node(1, 2, 0, ComponentKind::CssView as u32, "row", &[], &[]);
+    engine.commit(1, |_| {});
+
+    let (ring_motion, ring_mrev) = engine.get_motion_bytes(1, 1).expect("ring motion");
+    assert!(ring_mrev > 0 && !ring_motion.is_empty(), "ring must emit Transition records");
+    let (ring_paint, ring_prev) = engine.get_paint_bytes(1, 1).expect("ring paint");
+    assert!(
+        ring_prev > 0 && !ring_paint.is_empty(),
+        "ring must emit Null paint records for default rotate/opacity so native CssPaint runs @starting-style transitions"
+    );
+    // Verify `ring_paint` holds exactly the two Null records (opacity + rotate, 3 bytes each = 6 bytes).
+    assert_eq!(ring_paint.len(), 6, "expected exactly 2 Null records (opacity + rotate), got {} bytes", ring_paint.len());
+    assert_eq!(ring_paint[2], 0, "first record tag must be Null");
+    assert_eq!(ring_paint[5], 0, "second record tag must be Null");
+
+    // 2. `.row` has `translate` (which may require box geometry) -> transitions finalize on first layout.
+    let _ = layout_map(&mut engine, 1, 2, 200.0, 40.0);
+    let (row_motion, row_mrev) = engine.get_motion_bytes(1, 2).expect("row motion");
+    assert!(row_mrev > 0 && !row_motion.is_empty(), "row must emit Transition records after first layout");
+    let (row_paint, row_prev) = engine.get_paint_bytes(1, 2).expect("row paint");
+    assert!(row_prev > 0 && !row_paint.is_empty());
+    // Verify `row_paint` includes the two Null records (opacity + translate) in addition to background-color.
+    assert!(row_paint.len() > 7, "row_paint should contain background-color plus opacity/translate Null records");
+}

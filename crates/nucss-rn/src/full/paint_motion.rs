@@ -230,6 +230,18 @@ fn apply_held_filter(
     list.sort_by_key(|(p, _)| p.code());
 }
 
+fn register_transition_props(ever_painted_props: &mut Vec<StyleProp>, records: &[Record]) {
+    for record in records {
+        if let Record::Transition(t) = record {
+            let prop = t.style;
+            let code = prop.code();
+            if let Err(pos) = ever_painted_props.binary_search_by_key(&code, |e| e.code()) {
+                ever_painted_props.insert(pos, prop);
+            }
+        }
+    }
+}
+
 fn encode_pending_motion(pending: &[(u64, Record)]) -> Vec<u8> {
     if pending.is_empty() {
         return Vec::new();
@@ -797,6 +809,7 @@ impl NucRnEngine {
                 full.paint_list = new_list;
             }
 
+            register_transition_props(&mut full.ever_painted_props, &records);
             encode_paint_snapshot(full, skip_box_nulls);
             push_motion_records(full, records);
 
@@ -1104,6 +1117,7 @@ impl NucRnEngine {
                 }
 
                 full.paint_list = effective_list;
+                register_transition_props(&mut full.ever_painted_props, &records);
                 encode_paint_snapshot(full, false);
                 push_motion_records(full, records);
 

@@ -5,7 +5,7 @@ import { ThemeToggleButton } from '../../../src/components/ThemeToggleButton';
 
 export default function ScreensStackLayout() {
   return (
-    <Stack>
+    <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
       <Stack.Screen
         name="index"
         options={{

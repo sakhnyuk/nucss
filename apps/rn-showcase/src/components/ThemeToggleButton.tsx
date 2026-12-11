@@ -1,25 +1,21 @@
 import React from 'react';
 import { Text } from 'react-native';
-import { Monitor, Moon, Sun } from 'lucide-react-native';
+import { Moon, Sun } from 'lucide-react-native';
 import { useAppTheme } from '../theme/ThemeProvider';
 import { CssPressable } from './CssPressable';
 
 export function ThemeToggleButton({ lightOnDark = false }: { lightOnDark?: boolean }) {
-  const { preference, resolved, cyclePreference } = useAppTheme();
+  const { resolved, setPreference } = useAppTheme();
 
-  const iconColor = lightOnDark
-    ? '#ffffff'
-    : resolved === 'dark'
-      ? '#f8fafc'
-      : '#0f172a';
-
-  const label = preference === 'system' ? 'Auto' : preference === 'dark' ? 'Dark' : 'Light';
-  const Icon = preference === 'system' ? Monitor : preference === 'dark' ? Moon : Sun;
+  const isDark = resolved === 'dark';
+  const iconColor = lightOnDark ? '#ffffff' : isDark ? '#f8fafc' : '#0f172a';
+  const label = isDark ? 'Dark' : 'Light';
+  const Icon = isDark ? Moon : Sun;
 
   return (
     <CssPressable
-      onPress={cyclePreference}
-      accessibilityLabel={`Switch theme (current: ${label})`}
+      onPress={() => setPreference(isDark ? 'light' : 'dark')}
+      accessibilityLabel={`Switch to ${isDark ? 'Light' : 'Dark'} mode`}
       className={
         lightOnDark
           ? 'flex flex-row items-center gap-1.5 rounded-full bg-black/25 px-2.5 py-1 ios:bg-transparent ios:px-1 active:scale-95'

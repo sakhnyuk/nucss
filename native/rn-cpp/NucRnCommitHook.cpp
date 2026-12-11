@@ -2065,9 +2065,12 @@ void diffWalk(
   const auto committedIt = surface.committedNodes.find(tag);
   const bool isNew = (committedIt == surface.committedNodes.end());
 
-  // Resolve B1 metadata bound to this exact ShadowNode* revision.
+  // Resolve B1 metadata bound to this exact ShadowNode* revision (or its Props::Shared when Fabric
+  // re-cloned the ShadowNode during a concurrent State rebase — e.g. `:active` `commitSurface()` —
+  // or `cloneNodeWithNewChildren`, both of which preserve `newNode->getProps()`).
   // Wave 1a seam #1: if setNodeMeta was not called (e.g. inline style value changed with same keys),
   // inherit the committed NodeMeta (preserving className + inlineStyleMasks!).
+  const Props::Shared& incomingProps = newNode->getProps();
   SharedNodeMeta effectiveMeta = emptyNodeMeta();
   bool hasPendingMeta = false;
   auto pmIt = surface.pendingMetaByNode.find(newNode.get());
@@ -2077,20 +2080,39 @@ void diffWalk(
     }
     hasPendingMeta = true;
     ctx.pending->consumedPendingMetaPtrs.push_back(newNode.get());
-  } else if (!isNew) {
-    if (committedIt->second.meta) {
-      effectiveMeta = committedIt->second.meta;
+    if (incomingProps) {
+      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
     }
-  } else {
-    auto latestIt = surface.latestJsMetaByTag.find(tag);
-    if (latestIt != surface.latestJsMetaByTag.end() &&
-        (!latestIt->second.hasShadowNode || !latestIt->second.nodeWeak.expired()) &&
-        latestIt->second.meta) {
-      effectiveMeta = latestIt->second.meta;
+  } else if (incomingProps) {
+    auto pmPropsIt = surface.pendingMetaByProps.find(incomingProps.get());
+    if (pmPropsIt != surface.pendingMetaByProps.end() &&
+        !pmPropsIt->second.propsWeak.expired() &&
+        pmPropsIt->second.propsWeak.lock() == incomingProps) {
+      if (pmPropsIt->second.meta) {
+        effectiveMeta = pmPropsIt->second.meta;
+      }
+      hasPendingMeta = true;
+      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
+      if (pmPropsIt->second.nodePtr != nullptr) {
+        ctx.pending->consumedPendingMetaPtrs.push_back(pmPropsIt->second.nodePtr);
+      }
+    }
+  }
+  if (!hasPendingMeta) {
+    if (!isNew) {
+      if (committedIt->second.meta) {
+        effectiveMeta = committedIt->second.meta;
+      }
+    } else {
+      auto latestIt = surface.latestJsMetaByTag.find(tag);
+      if (latestIt != surface.latestJsMetaByTag.end() &&
+          (!latestIt->second.hasShadowNode || !latestIt->second.nodeWeak.expired()) &&
+          latestIt->second.meta) {
+        effectiveMeta = latestIt->second.meta;
+      }
     }
   }
 
-  const Props::Shared& incomingProps = newNode->getProps();
   const bool prevPropsMatch =
       (!isNew && committedIt->second.lastAppliedProps.lock() == incomingProps);
 

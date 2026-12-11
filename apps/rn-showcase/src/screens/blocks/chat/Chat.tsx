@@ -299,12 +299,14 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
     };
   }, []);
 
-  const composerPaddingBottom =
+  const composerBottom =
     Platform.OS === 'ios' && !keyboardOpen
       ? Platform.isPad
-        ? Math.max(insets.bottom, 10)
-        : insets.bottom + 62
-      : 10;
+        ? Math.max(insets.bottom, 8)
+        : insets.bottom + 56
+      : Platform.OS === 'ios'
+        ? 6
+        : 8;
 
   const mutedColor = resolved === 'dark' ? '#9ca3af' : '#6b7280';
   const accentColor = resolved === 'dark' ? '#a78bfa' : '#7c3aed';
@@ -338,54 +340,57 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : headerHeight}
     >
-      <FlatList
-        ref={listRef}
-        data={data}
-        keyExtractor={(item) => item.key}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ paddingTop: 8, paddingBottom: 16 }}
-        renderItem={({ item }) => {
-          if (item.type === 'day') {
-            return (
-              <View className="ch-cell ch-day">
-                <Text className="ch-day-label">{item.label}</Text>
-              </View>
-            );
-          }
-          if (item.type === 'typing') {
-            return <TypingCell who={item.who} />;
-          }
-          return <RunCell run={item.run} group={group} votes={votes} accentColor={accentColor} />;
-        }}
-      />
-      <View
-        className="ch-composer"
-        data-empty={draft.trim() === '' ? '' : undefined}
-        style={{ paddingBottom: composerPaddingBottom }}
-      >
-        <CssPressable className="ch-round ch-attach" onPress={() => setDraft('See you at the lake!')}>
-          <BlockIcon name="plus" size={20} color={mutedColor} />
-        </CssPressable>
-        <View className="ch-field">
-          <TextInput
-            className="ch-input"
-            placeholder="Message"
-            placeholderTextColor={mutedColor}
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={send}
-            returnKeyType="send"
-          />
-          <BlockIcon name="smile" size={20} color={mutedColor} />
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={listRef}
+          data={data}
+          keyExtractor={(item) => item.key}
+          style={{ flex: 1 }}
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: composerBottom + 66 }}
+          renderItem={({ item }) => {
+            if (item.type === 'day') {
+              return (
+                <View className="ch-cell ch-day">
+                  <Text className="ch-day-label">{item.label}</Text>
+                </View>
+              );
+            }
+            if (item.type === 'typing') {
+              return <TypingCell who={item.who} />;
+            }
+            return <RunCell run={item.run} group={group} votes={votes} accentColor={accentColor} />;
+          }}
+        />
+        <View
+          className="ch-composer"
+          data-empty={draft.trim() === '' ? '' : undefined}
+          style={{ bottom: composerBottom }}
+        >
+          <CssPressable className="ch-round ch-attach" onPress={() => setDraft('See you at the lake!')}>
+            <BlockIcon name="plus" size={18} color={mutedColor} />
+          </CssPressable>
+          <View className="ch-field">
+            <TextInput
+              className="ch-input"
+              placeholder="Message"
+              placeholderTextColor={mutedColor}
+              value={draft}
+              onChangeText={setDraft}
+              onSubmitEditing={send}
+              returnKeyType="send"
+            />
+            <BlockIcon name="smile" size={18} color={mutedColor} />
+          </View>
+          <CssPressable className="ch-round ch-send" onPress={send}>
+            <View className="ch-send-icon">
+              <BlockIcon name="send-horizontal" size={16} color="#ffffff" />
+            </View>
+            <View className="ch-mic-icon">
+              <BlockIcon name="mic" size={16} color="#ffffff" />
+            </View>
+          </CssPressable>
         </View>
-        <CssPressable className="ch-round ch-send" onPress={send}>
-          <View className="ch-send-icon">
-            <BlockIcon name="send-horizontal" size={18} color="#ffffff" />
-          </View>
-          <View className="ch-mic-icon">
-            <BlockIcon name="mic" size={18} color="#ffffff" />
-          </View>
-        </CssPressable>
       </View>
     </KeyboardAvoidingView>
   );

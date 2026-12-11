@@ -827,6 +827,24 @@ void NucRnRegistry::onSetNodeMeta(
         }
       }
     }
+    if (const auto& props = shadowNode->getProps()) {
+      if (surface.pendingMetaByProps.size() > 256) {
+        for (auto it = surface.pendingMetaByProps.begin();
+             it != surface.pendingMetaByProps.end();) {
+          if (it->second.propsWeak.expired()) {
+            it = surface.pendingMetaByProps.erase(it);
+          } else {
+            ++it;
+          }
+        }
+      }
+      surface.pendingMetaByProps[props.get()] = PendingPropsMetaEntry{
+          .propsWeak = props,
+          .nodePtr = shadowNode.get(),
+          .jsRevision = jsRevision,
+          .meta = sharedMeta,
+      };
+    }
     surface.pendingMetaByNode[shadowNode.get()] = PendingNodeMetaEntry{
         .nodeWeak = shadowNode,
         .jsRevision = jsRevision,
@@ -1186,10 +1204,22 @@ void NucRnRegistry::finalizePendingCommitLocked(
   for (const ShadowNode* ptr : pending->consumedPendingMetaPtrs) {
     surface.pendingMetaByNode.erase(ptr);
   }
+  for (const Props* ptr : pending->consumedPendingMetaPropsPtrs) {
+    surface.pendingMetaByProps.erase(ptr);
+  }
   if (surface.pendingMetaByNode.size() > 64) {
     for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
       if (it->second.nodeWeak.expired()) {
         it = surface.pendingMetaByNode.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  if (surface.pendingMetaByProps.size() > 64) {
+    for (auto it = surface.pendingMetaByProps.begin(); it != surface.pendingMetaByProps.end();) {
+      if (it->second.propsWeak.expired()) {
+        it = surface.pendingMetaByProps.erase(it);
       } else {
         ++it;
       }
