@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  FlatList,
   Image,
   Keyboard,
   KeyboardAvoidingView,
@@ -287,7 +286,12 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
   const [chosen, setChosen] = useState<number | undefined>(undefined);
   const [draft, setDraft] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const listRef = useRef<FlatList<ThreadRow>>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const layoutHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const userScrolledRef = useRef(false);
+  const mountTimeRef = useRef(Date.now());
+  const pendingSendScrollRef = useRef(false);
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
@@ -299,11 +303,10 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
     };
   }, []);
 
+  const topInset = Platform.OS === 'ios' ? (headerHeight > 0 ? headerHeight : insets.top) : 0;
   const composerBottom =
     Platform.OS === 'ios' && !keyboardOpen
-      ? Platform.isPad
-        ? Math.max(insets.bottom, 8)
-        : insets.bottom + 56
+      ? Math.max(insets.bottom + 4, 10)
       : Platform.OS === 'ios'
         ? 6
         : 8;
@@ -318,20 +321,29 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
     vote: (i) => setChosen((c) => (c === i ? undefined : i)),
   };
 
-  const data = groupRows([...chat.items, ...sent.map((m) => ({ ...m, isNew: true }))]);
+  const rows = groupRows([...chat.items, ...sent.map((m) => ({ ...m, isNew: true }))]);
   if (typing !== undefined) {
-    data.push({ key: `typing-${String(sent.length)}`, type: 'typing', who: typing });
+    rows.push({ key: `typing-${String(sent.length)}`, type: 'typing', who: typing });
   }
+
+  const scrollToBottomIfOverflowing = (animated: boolean) => {
+    const lh = layoutHeightRef.current;
+    const ch = contentHeightRef.current;
+    if (lh <= 0 || ch <= 0) return;
+    const targetY = ch - lh;
+    if (targetY <= 0) return;
+    scrollRef.current?.scrollTo({ y: targetY, animated });
+  };
 
   const send = () => {
     const text = draft.trim();
     if (text === '') return;
+    pendingSendScrollRef.current = true;
     setSent((s) => [
       ...s,
       { kind: 'text', id: `sent-${String(s.length)}`, from: 'me', text, time: 'Now' },
     ]);
     setDraft('');
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
   };
 
   return (
@@ -340,28 +352,60 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : headerHeight}
     >
-      <View style={{ flex: 1 }}>
-        <FlatList
-          ref={listRef}
-          data={data}
-          keyExtractor={(item) => item.key}
-          style={{ flex: 1 }}
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingTop: 8, paddingBottom: composerBottom + 66 }}
-          renderItem={({ item }) => {
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={{
+            paddingTop: topInset + 8,
+            paddingBottom: composerBottom + 60,
+          }}
+          onScrollBeginDrag={() => {
+            userScrolledRef.current = true;
+          }}
+          onLayout={(e) => {
+            const lh = e.nativeEvent.layout.height;
+            if (lh > 0) {
+              layoutHeightRef.current = lh;
+              if (!userScrolledRef.current && Date.now() - mountTimeRef.current < 800) {
+                requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
+              }
+            }
+          }}
+          onContentSizeChange={(_w, h) => {
+            if (h > 0) {
+              contentHeightRef.current = h;
+              if (pendingSendScrollRef.current) {
+                pendingSendScrollRef.current = false;
+                requestAnimationFrame(() => scrollToBottomIfOverflowing(true));
+              } else if (!userScrolledRef.current && Date.now() - mountTimeRef.current < 800) {
+                requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
+              }
+            }
+          }}
+        >
+          {rows.map((item) => {
             if (item.type === 'day') {
               return (
-                <View className="ch-cell ch-day">
+                <View key={item.key} className="ch-cell ch-day">
                   <Text className="ch-day-label">{item.label}</Text>
                 </View>
               );
             }
             if (item.type === 'typing') {
-              return <TypingCell who={item.who} />;
+              return <TypingCell key={item.key} who={item.who} />;
             }
-            return <RunCell run={item.run} group={group} votes={votes} accentColor={accentColor} />;
-          }}
-        />
+            return (
+              <RunCell
+                key={item.key}
+                run={item.run}
+                group={group}
+                votes={votes}
+                accentColor={accentColor}
+              />
+            );
+          })}
+        </ScrollView>
         <View
           className="ch-composer"
           data-empty={draft.trim() === '' ? '' : undefined}
@@ -389,8 +433,7 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
             <View className="ch-mic-icon">
               <BlockIcon name="mic" size={16} color="#ffffff" />
             </View>
-          </CssPressable>
-        </View>
+        </CssPressable>
       </View>
     </KeyboardAvoidingView>
   );
