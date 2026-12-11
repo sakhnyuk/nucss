@@ -105,7 +105,6 @@ cpp/NucRnTargetRegistry.cpp
 cpp/NucRnTargetRegistry.h
 cpp/NucRnValues.cpp
 cpp/NucRnValues.h
-cpp/test/CssViewUnitTest.cpp
 css.d.ts
 ios/CssViewComponentView.h
 ios/CssViewComponentView.mm

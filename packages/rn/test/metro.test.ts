@@ -310,7 +310,7 @@ describe('@nucss/rn/metro (TargetProfile::RnFull, mode 4)', () => {
       transformer: { babelTransformerPath: string }
       serializer: {
         getModulesRunBeforeMainModule: (entry: string) => string[]
-        customSerializer?: () => string[]
+        customSerializer?: () => string
       }
     } = {
       projectRoot,
@@ -320,12 +320,18 @@ describe('@nucss/rn/metro (TargetProfile::RnFull, mode 4)', () => {
       },
     }
     const capturedSerializer = expoConfig.serializer
-    capturedSerializer.customSerializer = () =>
-      capturedSerializer.getModulesRunBeforeMainModule('node_modules/expo-router/entry.js')
+    let serializedPreModules: string[] = []
+    capturedSerializer.customSerializer = () => {
+      serializedPreModules = capturedSerializer.getModulesRunBeforeMainModule(
+        'node_modules/expo-router/entry.js',
+      )
+      return ''
+    }
 
     withNucss(expoConfig, { input: './global.css', tailwind: false, watch: false })
+    capturedSerializer.customSerializer()
 
-    expect(capturedSerializer.customSerializer()).toEqual([
+    expect(serializedPreModules).toEqual([
       setupEnv,
       realpathSync(resolve(packageRoot, 'src/bootstrap.ts')),
       expoWinter,

@@ -108,6 +108,7 @@
     "metro",
     "jest",
     "cpp",
+    "!cpp/test",
     "ios",
     "android",
     "app.plugin.js",
