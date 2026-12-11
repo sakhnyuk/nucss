@@ -17,12 +17,20 @@ import { dirname, join, resolve } from 'node:path'
 import {
   bootstrapInsertIndex,
   closeGlobalCssWatchers,
+  collectOrderedCssFiles,
   compileGlobalCss,
   compileGlobalCssAsync,
   compileRnLite,
+  compileStylesheets,
+  compileStylesheetsAsync,
   createGlobalCssWatcher,
+  createNucssSerializer,
+  generatePlaceholderSheetModuleCode,
+  generateSheetModuleCode,
   getActiveGlobalCssWatcher,
+  replaceSheetPayloadInCode,
   resolveRnPrivateInterfacePath,
+  SHEET_PLACEHOLDER,
   shutdownTailwindWorker,
   withNucss,
 } from '../metro/index.js'
@@ -31,9 +39,11 @@ import { runTailwindSync } from '../metro/tailwindWorker.js'
 import {
   classOfRuleAt,
   getCacheKey,
+  mayUseTailwindCss,
   NUC_RN_LITE_METRO_ENV,
   reportCompileWarnings,
   resetBlamedClasses,
+  resetDiscoveredCssTracking,
   resetForeignCssWarnings,
   resetLockedGlobalCssInput,
   resetShownWarnings,
@@ -117,6 +127,7 @@ function collectSourceFiles(dir: string, out: string[] = []): string[] {
 afterEach(() => {
   closeGlobalCssWatchers()
   resetLockedGlobalCssInput()
+  resetDiscoveredCssTracking()
   resetShownWarnings()
   resetBlamedClasses()
   delete process.env[NUC_RN_LITE_METRO_ENV]
@@ -198,7 +209,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(out.code).toContain('module.hot.accept()')
     expect(decodeBase64(out.base64)).toEqual(out.bytes)
 
-    // Second independent CSS file is rejected.
+    // Direct compileGlobalCss with explicit allowedInput rejects a mismatched file.
     expect(() =>
       compileGlobalCss({
         file: 'other.css',
@@ -206,7 +217,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
         allowedInput: 'global.css',
         tailwind: false,
       }),
-    ).toThrow(/Only one global CSS file is supported/)
+    ).toThrow(/Expected CSS input/)
   })
 
   test('compileGlobalCss runs @nucss/tailwind/metro synchronously via worker_threads without @nucss/core', () => {
@@ -284,7 +295,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       try {
         const built = await watcher.rebuild()
         expect(built.updated).toBe(true)
-        const left = built.result.warnings.filter((w: { message: string }) => w.message.includes('the class is left out'))
+        const left = built.result!.warnings.filter((w: { message: string }) => w.message.includes('the class is left out'))
         expect(left.map((w: { message: string }) => w.message.split('`')[1]).sort()).toEqual(['bg-[--brand]', 'w-[12ppx]'])
         expect(warnings.join('\n')).toContain('`w-[12ppx]` is not CSS')
       } finally {
@@ -550,7 +561,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     )
     const unchanged = await watcher.rebuild()
     expect(unchanged.updated).toBe(false)
-    expect(unchanged.result.hash).toBe(first.result.hash)
+    expect(unchanged.result!.hash).toBe(first.result!.hash)
     expect(statSync(watcher.cacheFile).mtimeMs).toBe(mtime1)
 
     // Adding a new utility class updates the compiled stylesheet hash and writes the cache file!
@@ -561,7 +572,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     )
     const updated = await watcher.rebuild()
     expect(updated.updated).toBe(true)
-    expect(updated.result.hash).not.toBe(first.result.hash)
+    expect(updated.result!.hash).not.toBe(first.result!.hash)
     const content2 = readFileSync(watcher.cacheFile, 'utf8')
     expect(content2).not.toBe(content1)
 
@@ -687,16 +698,21 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     const rnPkgDir = join(nmProject, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(rnPkgDir, 'metro'), { recursive: true })
     mkdirSync(join(rnPkgDir, 'src'), { recursive: true })
+    mkdirSync(join(rnPkgDir, 'web'), { recursive: true })
     cpSync(resolve(packageRoot, 'package.json'), join(rnPkgDir, 'package.json'))
-    for (const f of ['index.js', 'compiler.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'webPlatform.js', 'nuc_css.wasm']) {
+    for (const f of ['index.js', 'compiler.js', 'serializer.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'webPlatform.js', 'nuc_css.wasm']) {
       cpSync(resolve(packageRoot, 'metro', f), join(rnPkgDir, 'metro', f))
     }
     cpSync(resolve(packageRoot, 'src/bootstrap.ts'), join(rnPkgDir, 'src/bootstrap.ts'))
     cpSync(resolve(packageRoot, 'src/privateInterfaceTarget.ts'), join(rnPkgDir, 'src/privateInterfaceTarget.ts'))
+    cpSync(resolve(packageRoot, 'jsx-runtime.ts'), join(rnPkgDir, 'jsx-runtime.ts'))
+    cpSync(resolve(packageRoot, 'jsx-dev-runtime.ts'), join(rnPkgDir, 'jsx-dev-runtime.ts'))
+    cpSync(resolve(packageRoot, 'web/jsx-runtime.js'), join(rnPkgDir, 'web/jsx-runtime.js'))
+    cpSync(resolve(packageRoot, 'web/jsx-dev-runtime.js'), join(rnPkgDir, 'web/jsx-dev-runtime.js'))
 
     const twPkgDir = join(nmProject, 'node_modules/@nucss/tailwind')
     mkdirSync(twPkgDir, { recursive: true })
-    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
+    for (const f of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'safe-area.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
       cpSync(resolve(tailwindPkgRoot, f), join(twPkgDir, f))
     }
     mkdirSync(join(nmProject, 'node_modules/@tailwindcss'), { recursive: true })
@@ -713,20 +729,46 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
         const cfg = metro.withNucss({
           projectRoot: ${JSON.stringify(nmProject)},
           transformer: { babelTransformerPath: ${JSON.stringify(join(nmProject, 'mockUpstream.cjs'))} },
+          serializer: {
+            customSerializer: (_ep, _pre, graph) => {
+              const sheetMod = graph.dependencies.get(sheetFile);
+              return sheetMod.output[0].data.code;
+            },
+          },
         }, { input: './global.css', watch: false });
+        const sheetFile = require('node:path').resolve(${JSON.stringify(nmProject)}, 'node_modules/.cache/nucss/global.sheet.js');
         const transformer = require(cfg.transformer.babelTransformerPath);
         const transformed = transformer.transform({
           filename: 'global.css',
           src: '@import "@nucss/tailwind";\\n',
           options: { projectRoot: ${JSON.stringify(nmProject)}, dev: false },
         });
+        const entryFile = require('node:path').resolve(${JSON.stringify(nmProject)}, 'index.js');
+        const globalCssFile = require('node:path').resolve(${JSON.stringify(nmProject)}, 'global.css');
+        const sheetSrc = require('node:fs').readFileSync(sheetFile, 'utf8');
+        const graph = {
+          entryPoints: new Set([entryFile]),
+          transformOptions: { platform: 'ios', dev: false },
+          dependencies: new Map([
+            [entryFile, { path: entryFile, dependencies: new Map([['g', { absolutePath: globalCssFile, data: { data: { asyncType: null } } }]]), output: [{ type: 'js/module', data: { code: '', lineCount: 1 } }] }],
+            [globalCssFile, { path: globalCssFile, dependencies: new Map([['s', { absolutePath: sheetFile, data: { data: { asyncType: null } } }]]), output: [{ type: 'js/module', data: { code: transformed.src, lineCount: 1 } }] }],
+            [sheetFile, { path: sheetFile, dependencies: new Map(), output: [{ type: 'js/module', data: { code: sheetSrc, lineCount: 6 } }] }],
+          ]),
+        };
+        const jsxResolved = cfg.resolver.resolveRequest(
+          { originModulePath: require('node:path').resolve(${JSON.stringify(nmProject)}, 'src/App.tsx'), resolveRequest: () => ({ type: 'empty' }) },
+          'react/jsx-runtime',
+          'ios',
+        );
+        const serializedCode = await cfg.serializer.customSerializer(entryFile, [], graph, {});
         const cacheKey = transformer.getCacheKey();
         await metro.shutdownTailwindWorker();
         console.log(JSON.stringify({
           metroSame: metro.withNucss === metroEsm.withNucss,
           twSame: tw.createMetroTailwind === twEsm.createMetroTailwind,
           isJsTransformer: cfg.transformer.babelTransformerPath.endsWith('transformer.js'),
-          transformedOk: transformed.ok === true && transformed.src.includes('registerEncodedStyles('),
+          jsxRedirectOk: jsxResolved.type === 'sourceFile' && jsxResolved.filePath.endsWith('jsx-runtime.ts'),
+          transformedOk: transformed.ok === true && transformed.src.includes('global.sheet.js') && serializedCode.includes('registerEncodedStyles(') && !serializedCode.includes(metro.SHEET_PLACEHOLDER),
           hasCacheKey: typeof cacheKey === 'string' && cacheKey.length === 64,
         }));
       };
@@ -738,6 +780,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       metroSame: true,
       twSame: true,
       isJsTransformer: true,
+      jsxRedirectOk: true,
       transformedOk: true,
       hasCacheKey: true,
     })
@@ -797,9 +840,9 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       options: { projectRoot, dev: true },
     }) as { src: string }
 
-    // Synchronous compile wrote cacheFile and returned a relative import specifier.
+    // Forwarder creates the placeholder sheet file and returns a relative import specifier.
     expect(statSync(cacheFile).isFile()).toBe(true)
-    expect(readFileSync(cacheFile, 'utf8')).toContain('registerEncodedStyles(')
+    expect(readFileSync(cacheFile, 'utf8')).toContain(SHEET_PLACEHOLDER)
     expect(transformed.src).toBe('import "./node_modules/.cache/nucss/global.sheet.js";\n')
 
     // Repeated withNucss() calls close the previous watcher and do not pollute watchFolders.
@@ -821,13 +864,17 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
 
   test('createGlobalCssWatcher caches createMetroTailwind instance across rebuilds (B4)', async () => {
     const projectRoot = makeTempProject({
-      'global.css': '.a { display: flex; }\n',
+      'global.css': '@import "@nucss/tailwind";\n',
       'mockTw.mjs': [
         'let factoryCalls = 0;',
+        'let callCount = 0;',
         'export function getFactoryCalls() { return factoryCalls; }',
         'export function createMetroTailwind() {',
         '  factoryCalls += 1;',
-        '  return async ({ css }) => ({ css, dependencies: [] });',
+        '  return async () => {',
+        '    callCount += 1;',
+        '    return { css: callCount === 1 ? ".a { display: flex; }\\n" : ".a { display: flex; opacity: 0.5; }\\n", dependencies: [] };',
+        '  };',
         '}',
       ].join('\n'),
     })
@@ -841,7 +888,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     })
 
     await watcher.rebuild()
-    writeFileSync(join(projectRoot, 'global.css'), '.a { display: flex; opacity: 0.5; }\n')
+    writeFileSync(join(projectRoot, 'global.css'), '@import "@nucss/tailwind";\n/* edited */\n')
     await watcher.rebuild()
     watcher.close()
 
@@ -849,7 +896,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(mod.getFactoryCalls()).toBe(1)
   })
 
-  test('transformer locks first CSS entry when input is omitted and getCacheKey tracks cacheFile and silentWarnings (M4)', () => {
+  test('transformer accepts multiple app CSS files and getCacheKey tracks sheetFile and silentWarnings (M4)', () => {
     const projectRoot = makeTempProject({
       'first.css': '.first { display: flex; }\n',
       'second.css': '.second { opacity: 0.5; }\n',
@@ -862,34 +909,28 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       tailwind: false,
     })
 
-    // First CSS file is accepted and locked.
-    transform({
+    // Multiple app CSS files are both accepted cleanly.
+    const first = transform({
       filename: 'first.css',
       src: '.first { display: flex; }\n',
       options: { projectRoot, dev: false },
-    })
-    // Re-transforming the same first CSS file succeeds.
-    transform({
-      filename: 'first.css',
-      src: '.first { display: flex; opacity: 0.9; }\n',
-      options: { projectRoot, dev: false },
-    })
-    // A second independent CSS file is rejected even when options.input was omitted.
-    expect(() =>
-      transform({
-        filename: 'second.css',
-        src: '.second { opacity: 0.5; }\n',
-        options: { projectRoot, dev: false },
-      }),
-    ).toThrow(/Only one global CSS file is supported/)
+    }) as { src: string }
+    expect(first.src).toContain('registerEncodedStyles(')
 
-    // getCacheKey changes when cacheFile or silentWarnings change.
+    const second = transform({
+      filename: 'second.css',
+      src: '.second { opacity: 0.5; }\n',
+      options: { projectRoot, dev: false },
+    }) as { src: string }
+    expect(second.src).toContain('registerEncodedStyles(')
+
+    // getCacheKey changes when sheetFile/cacheFile or silentWarnings change.
     const keyBase = getCacheKey()
     process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
       projectRoot,
       upstreamTransformerPath: join(projectRoot, 'mockUpstream.cjs'),
       tailwind: false,
-      cacheFile: join(projectRoot, 'node_modules/.cache/nucss/global.sheet.js'),
+      sheetFile: join(projectRoot, 'node_modules/.cache/nucss/global.sheet.js'),
     })
     const keyWithCache = getCacheKey()
     expect(keyWithCache).not.toBe(keyBase)
@@ -898,7 +939,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       projectRoot,
       upstreamTransformerPath: join(projectRoot, 'mockUpstream.cjs'),
       tailwind: false,
-      cacheFile: join(projectRoot, 'node_modules/.cache/nucss/global.sheet.js'),
+      sheetFile: join(projectRoot, 'node_modules/.cache/nucss/global.sheet.js'),
       silentWarnings: true,
     })
     const keySilent = getCacheKey()
@@ -1006,7 +1047,8 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
 
     const cssBuf = Buffer.from(readFileSync(join(projectRoot, 'src/global.css'), 'utf8'), 'utf8')
 
-    // Native (iOS): compiles CSS BEFORE Expo worker and passes `${filename}.js` so Expo does not stub it.
+    // Native (iOS): transforms CSS BEFORE Expo worker into a forwarder to global.sheet.js and
+    // passes `${filename}.js` so Expo does not stub it.
     const iosRes = (await workerTransform(
       {},
       projectRoot,
@@ -1016,8 +1058,49 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     )) as { filename: string; text: string; stubbedByExpo: boolean }
     expect(iosRes.stubbedByExpo).toBe(false)
     expect(iosRes.filename).toBe('src/global.css.js')
-    expect(iosRes.text).toContain('registerEncodedStyles(')
-    expect(iosRes.text).toContain(`import '@nucss/rn-lite/bootstrap';`)
+    expect(iosRes.text).toBe('import "../node_modules/.cache/nucss/global.sheet.js";\n')
+
+    // Serializer compiles the stylesheet and injects real base64 into the sheet module.
+    const sheetFile = join(projectRoot, 'node_modules/.cache/nucss/global.sheet.js')
+    const entryFile = join(projectRoot, 'index.js')
+    const globalCssFile = join(projectRoot, 'src/global.css')
+    let serializedSheetCode = ''
+    const serializedCfg = withNucss(
+      {
+        projectRoot,
+        transformerPath: mockWorkerPath,
+        serializer: {
+          customSerializer: (_ep, _pre, graph) => {
+            serializedSheetCode = graph.dependencies.get(sheetFile)!.output[0]!.data.code!
+            return serializedSheetCode
+          },
+        },
+      },
+      {
+        input: './src/global.css',
+        tailwind: true,
+        tailwindModulePath: tailwindMetroEntry,
+        silentWarnings: true,
+        watch: false,
+      },
+    )
+    await serializedCfg.serializer.customSerializer(
+      entryFile,
+      [],
+      {
+        entryPoints: new Set([entryFile]),
+        transformOptions: { platform: 'ios', dev: false },
+        dependencies: new Map([
+          [entryFile, { path: entryFile, dependencies: new Map([['g', { absolutePath: globalCssFile, data: { data: { asyncType: null } } }]]), output: [{ type: 'js/module', data: { code: '', lineCount: 1 } }] }],
+          [globalCssFile, { path: globalCssFile, dependencies: new Map([['s', { absolutePath: sheetFile, data: { data: { asyncType: null } } }]]), output: [{ type: 'js/module', data: { code: iosRes.text, lineCount: 1 } }] }],
+          [sheetFile, { path: sheetFile, dependencies: new Map(), output: [{ type: 'js/module', data: { code: readFileSync(sheetFile, 'utf8'), lineCount: 6 } }] }],
+        ]),
+      },
+      {},
+    )
+    expect(serializedSheetCode).toContain('registerEncodedStyles(')
+    expect(serializedSheetCode).toContain(`import '@nucss/rn-lite/bootstrap';`)
+    expect(serializedSheetCode).not.toContain(SHEET_PLACEHOLDER)
 
     // Web: runs Tailwind and forwards standard CSS Buffer to Expo worker with original `.css` filename.
     const webRes = (await workerTransform(
@@ -1079,17 +1162,33 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     ) as unknown as { cacheStores: Array<{ get: (k: string) => unknown; set: (k: string, v: unknown) => void }> }
 
     const cssBuf = Buffer.from(readFileSync(join(projectRoot, 'src/global.css'), 'utf8'), 'utf8')
-    const nativeCssRes = (await workerTransform(
+    // Under `withNucss()`, `.css` transforms to a deterministic forwarder module -> safe to cache.
+    const forwarderRes = (await workerTransform(
       {},
       projectRoot,
       'src/global.css',
       cssBuf,
       { dev: false, platform: 'ios', type: 'module' },
     )) as { output: Array<{ data: { __nucssNoCache?: boolean } }> }
-    expect(nativeCssRes.output[0]!.data.__nucssNoCache).toBe(true)
+    expect(forwarderRes.output[0]!.data.__nucssNoCache).toBeUndefined()
+    cfg.cacheStores[0]!.set('forwarder-key', forwarderRes)
+    expect(stored.get('forwarder-key')).toBe(forwarderRes)
 
-    // Production native CSS output is NOT persisted to the cache store; ordinary JS modules ARE cached.
-    cfg.cacheStores[0]!.set('css-key', nativeCssRes)
+    // Standalone direct native CSS compile (without sheetFile) sets `__nucssNoCache` and is skipped.
+    process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
+      projectRoot,
+      upstreamMetroWorkerPath: join(projectRoot, 'mockExpoWorker.cjs'),
+      tailwind: false,
+    })
+    const directRes = (await workerTransform(
+      {},
+      projectRoot,
+      'src/global.css',
+      cssBuf,
+      { dev: false, platform: 'ios', type: 'module' },
+    )) as { output: Array<{ data: { __nucssNoCache?: boolean } }> }
+    expect(directRes.output[0]!.data.__nucssNoCache).toBe(true)
+    cfg.cacheStores[0]!.set('css-key', directRes)
     expect(stored.has('css-key')).toBe(false)
 
     const jsRes = { output: [{ type: 'js/module', data: { code: 'export const ok = 1;' } }] }
@@ -1132,15 +1231,14 @@ describe('CSS that styles DOM elements on native (dependency stylesheets and CSS
       expect(run('src/dom/Panel.module.css').src).toBe('module.exports = { unstable_styles: {} };\n')
       // One warning per file, however often it is transformed.
       expect(warnings.length).toBe(3)
-      expect(warnings[0]).toContain('Overlay.module.css is not the global stylesheet')
-      expect(warnings[0]).toContain("withNucss(config, { input: '...' })")
+      expect(warnings[0]).toContain('Overlay.module.css is foreign CSS')
 
-      // The configured input still compiles, and another project stylesheet is still an error.
+      // App CSS files (including a second component stylesheet) both compile cleanly.
       expect(run('src/global.css').src).toContain('registerEncodedStyles(')
       writeFileSync(join(projectRoot, 'src/other.css'), '.other { opacity: 1; }\n')
-      expect(() => run('src/other.css')).toThrow(/Only one global CSS file is supported/)
+      expect(run('src/other.css').src).toContain('registerEncodedStyles(')
 
-      // Without a configured input, dependency CSS seen first does not become the global stylesheet.
+      // Without a configured input, dependency CSS still stays foreign while app CSS compiles.
       resetLockedGlobalCssInput()
       process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
         projectRoot,
@@ -1214,5 +1312,816 @@ describe('compiler warnings in a Metro session', () => {
     expect(out.length).toBe(1)
     expect(out[0]).toContain('src/global.css: 2 warnings')
     expect(out[0]).toContain('  2× `grid-template-columns` is dropped')
+  })
+})
+
+describe('multi-file per-component CSS, DFS serializer, and multi-file Hot CSS reload', () => {
+  type DepSpec = string | { path: string; async?: boolean; asyncType?: string | null } | { unresolved: true }
+
+  function makeGraph(
+    entryPoint: string,
+    nodes: Record<string, { deps?: DepSpec[]; code?: string }>,
+    platform: string | null = 'ios',
+  ) {
+    const dependencies = new Map<
+      string,
+      {
+        path: string
+        dependencies: Map<string, { absolutePath?: string; data: { name: string; data: { asyncType: string | null } } }>
+        output: Array<{ type: string; data: { code: string; lineCount: number } }>
+      }
+    >()
+    for (const [modPath, spec] of Object.entries(nodes)) {
+      const depMap = new Map<string, { absolutePath?: string; data: { name: string; data: { asyncType: string | null } } }>()
+      ;(spec.deps ?? []).forEach((dep, idx) => {
+        if (typeof dep === 'string') {
+          depMap.set(`d${idx}`, { absolutePath: dep, data: { name: dep, data: { asyncType: null } } })
+        } else if ('unresolved' in dep) {
+          depMap.set(`d${idx}`, { data: { name: 'optional-missing', data: { asyncType: null } } })
+        } else {
+          const asyncType = dep.asyncType !== undefined ? dep.asyncType : dep.async ? 'async' : null
+          depMap.set(`d${idx}`, {
+            absolutePath: dep.path,
+            data: { name: dep.path, data: { asyncType } },
+          })
+        }
+      })
+      const code = spec.code ?? `// ${modPath}`
+      dependencies.set(modPath, {
+        path: modPath,
+        dependencies: depMap,
+        output: [{ type: 'js/module', data: { code, lineCount: code.split('\n').length } }],
+      })
+    }
+    return {
+      entryPoints: new Set([entryPoint]),
+      transformOptions: { platform, dev: false },
+      dependencies,
+    }
+  }
+
+  test('collectOrderedCssFiles walks static imports in exact post-order DFS, handles cycles/diamonds, puts import() last, and excludes foreign CSS', () => {
+    const projectRoot = makeTempProject({
+      'src/global.css': '.global { opacity: 1; }\n',
+      'src/shared.css': '.shared { opacity: 0.9; }\n',
+      'src/Button.css': '.btn { opacity: 0.8; }\n',
+      'src/Card.css': '.card { opacity: 0.7; }\n',
+      'src/Lazy.css': '.lazy { opacity: 0.6; }\n',
+      'src/NestedLazy.css': '.nested { opacity: 0.5; }\n',
+      'src/Weak.css': '.weak { opacity: 0.2; }\n',
+      'src/Prefetch.css': '.prefetch { opacity: 0.1; }\n',
+      'src/Panel.module.css': '.panel { opacity: 0.4; }\n',
+      'node_modules/ui-lib/lib.css': '.lib { opacity: 0.3; }\n',
+    })
+    const p = (rel: string) => join(projectRoot, rel)
+
+    const graph = makeGraph(p('index.js'), {
+      [p('index.js')]: {
+        deps: [
+          p('src/global.css'),
+          { path: p('src/Lazy.tsx'), async: true },
+          { path: p('src/Weak.tsx'), asyncType: 'weak' },
+          { path: p('src/Prefetch.tsx'), asyncType: 'prefetch' },
+          p('src/Button.tsx'),
+          p('src/Card.tsx'),
+          p('src/Panel.module.css'),
+          p('node_modules/ui-lib/lib.css'),
+          { unresolved: true },
+        ],
+      },
+      [p('src/global.css')]: {},
+      [p('src/Button.tsx')]: { deps: [p('src/shared.css'), p('src/Button.css'), p('src/Card.tsx')] },
+      [p('src/Card.tsx')]: { deps: [p('src/shared.css'), p('src/Card.css'), p('src/Button.tsx')] },
+      [p('src/shared.css')]: {},
+      [p('src/Button.css')]: {},
+      [p('src/Card.css')]: {},
+      [p('src/Panel.module.css')]: {},
+      [p('node_modules/ui-lib/lib.css')]: {},
+      [p('src/Lazy.tsx')]: { deps: [p('src/Lazy.css'), { path: p('src/NestedLazy.tsx'), async: true }] },
+      [p('src/Lazy.css')]: {},
+      [p('src/NestedLazy.tsx')]: { deps: [p('src/NestedLazy.css')] },
+      [p('src/NestedLazy.css')]: {},
+      [p('src/Weak.tsx')]: { deps: [p('src/Weak.css')] },
+      [p('src/Weak.css')]: {},
+      [p('src/Prefetch.tsx')]: { deps: [p('src/Prefetch.css')] },
+      [p('src/Prefetch.css')]: {},
+    })
+
+    const ordered = collectOrderedCssFiles(p('index.js'), graph, { projectRoot })
+    expect(ordered).toEqual([
+      p('src/global.css'),
+      p('src/shared.css'),
+      p('src/Button.css'),
+      p('src/Card.css'),
+      p('src/Lazy.css'),
+      p('src/NestedLazy.css'),
+    ])
+  })
+
+  test('compileStylesheets compiles multiple CSS files in one call preserving @layer order across files', () => {
+    const projectRoot = makeTempProject({
+      'src/layers.css': '@layer base, components;\n',
+      'src/Button.css': '@layer components { .btn { opacity: 0.25; } }\n',
+      'src/Base.css': '@layer base { .btn { opacity: 0.9; } }\n',
+    })
+
+    const multi = compileStylesheets({
+      files: ['src/layers.css', 'src/Button.css', 'src/Base.css'],
+      projectRoot,
+      tailwind: false,
+      silentWarnings: true,
+    })
+    const combined = compileRnLite(
+      [
+        { name: 'src/layers.css', css: readFileSync(join(projectRoot, 'src/layers.css'), 'utf8') },
+        { name: 'src/Button.css', css: readFileSync(join(projectRoot, 'src/Button.css'), 'utf8') },
+        { name: 'src/Base.css', css: readFileSync(join(projectRoot, 'src/Base.css'), 'utf8') },
+      ],
+      appFiles(projectRoot),
+    )
+
+    expect(multi.rules).toBe(2)
+    expect(multi.bytes).toEqual(combined.bytes)
+    expect(multi.files).toEqual(['src/layers.css', 'src/Button.css', 'src/Base.css'])
+
+    // Reversing file order changes cascade bytes when unlayered rules collide.
+    writeFileSync(join(projectRoot, 'src/a.css'), '.box { opacity: 0.2; }\n')
+    writeFileSync(join(projectRoot, 'src/b.css'), '.box { opacity: 0.8; }\n')
+    const ab = compileStylesheets({ files: ['src/a.css', 'src/b.css'], projectRoot, tailwind: false })
+    const ba = compileStylesheets({ files: ['src/b.css', 'src/a.css'], projectRoot, tailwind: false })
+    expect(ab.hash).not.toBe(ba.hash)
+  })
+
+  test('Tailwind runs only on files with Tailwind features while plain component CSS bypasses scanning', async () => {
+    const projectRoot = makeTempProject(
+      {
+        'src/global.css': '@import "@nucss/tailwind";\n',
+        'src/Button.css': '.btn { display: flex; background-color: #0a84ff; opacity: 0.9; }\n',
+        'src/Screen.tsx': `export const Screen = () => <View className="flex p-4 btn" />\n`,
+        'spyTw.mjs': [
+          `import { createMetroTailwind as realCreate } from ${JSON.stringify(tailwindMetroEntry)};`,
+          'export const processedFiles = [];',
+          'export function createMetroTailwind(root, opts) {',
+          '  const real = realCreate(root, opts);',
+          '  return async (input) => {',
+          '    processedFiles.push(input.file);',
+          '    return real(input);',
+          '  };',
+          '}',
+        ].join('\n'),
+      },
+      { withTailwind: true },
+    )
+
+    expect(mayUseTailwindCss('.btn { display: flex; }')).toBe(false)
+    expect(mayUseTailwindCss('@import "@nucss/tailwind";')).toBe(true)
+    expect(mayUseTailwindCss('.btn { @apply p-4; }')).toBe(true)
+    expect(mayUseTailwindCss('@tailwind utilities;')).toBe(true)
+    expect(mayUseTailwindCss('@tailwind utilities source("../src");')).toBe(true)
+
+    // Pure `@tailwind utilities;` (no `@import`) triggers Tailwind preprocessing (M2).
+    writeFileSync(join(projectRoot, 'src/tw-directive.css'), '@tailwind utilities;\n')
+    const twDirectiveOut = await compileStylesheetsAsync({
+      files: ['src/tw-directive.css'],
+      projectRoot,
+      tailwind: true,
+      tailwindModulePath: tailwindMetroEntry,
+      silentWarnings: true,
+    })
+    expect(twDirectiveOut.rules).toBeGreaterThanOrEqual(1)
+
+    const spyPath = join(projectRoot, 'spyTw.mjs')
+    const compiled = await compileStylesheetsAsync({
+      files: ['src/global.css', 'src/Button.css'],
+      projectRoot,
+      tailwind: true,
+      tailwindModulePath: spyPath,
+      silentWarnings: true,
+    })
+
+    const spy = (await import(spyPath)) as { processedFiles: string[] }
+    expect(spy.processedFiles).toEqual([join(projectRoot, 'src/global.css')])
+    expect(compiled.rules).toBeGreaterThan(2)
+    expect(compiled.files).toContain('src/Button.css')
+    expect(compiled.dependencies).toContain(join(projectRoot, 'src/Screen.tsx'))
+
+    // Multi-file M8 blame: bad arbitrary Tailwind class in global.css is left out with a warning
+    // while valid plain Button.css compiles; a syntax error in plain Button.css still fails the build.
+    writeFileSync(join(projectRoot, 'notes.md'), 'Use `w-[12ppx]` here\n')
+    const blameWarnings: string[] = []
+    const blamed = await compileStylesheetsAsync({
+      files: ['src/global.css', 'src/Button.css'],
+      projectRoot,
+      tailwind: true,
+      tailwindModulePath: tailwindMetroEntry,
+      warn: (m) => blameWarnings.push(m),
+    })
+    expect(blamed.rules).toBeGreaterThan(2)
+    expect(blameWarnings.join('\n')).toContain('`w-[12ppx]` is not CSS')
+
+    writeFileSync(join(projectRoot, 'src/Button.css'), '.btn { colr: red; }\n')
+    await expect(
+      compileStylesheetsAsync({
+        files: ['src/global.css', 'src/Button.css'],
+        projectRoot,
+        tailwind: true,
+        tailwindModulePath: tailwindMetroEntry,
+        silentWarnings: true,
+      }),
+    ).rejects.toThrow(/colr/)
+  })
+
+  test('withNucss customSerializer injects DFS-compiled base64 without mutating graph, supports optional input, dev reloads, and web pass-through', async () => {
+    const projectRoot = makeTempProject({
+      'src/global.css': '.root { opacity: 0.9; }\n',
+      'src/Button.css': '.btn { opacity: 0.5; }\n',
+    })
+    const p = (rel: string) => join(projectRoot, rel)
+    const sheetFile = p('node_modules/.cache/nucss/global.sheet.js')
+
+    let seenCode = ''
+    let upstreamCalls = 0
+    // Omit `options.input` completely!
+    const cfg = withNucss(
+      {
+        projectRoot,
+        serializer: {
+          customSerializer: (_ep, _pre, graph) => {
+            upstreamCalls += 1
+            seenCode = graph.dependencies.get(sheetFile)!.output[0]!.data.code!
+            return seenCode
+          },
+        },
+      },
+      { tailwind: false, watch: false },
+    )
+
+    // Placeholder sheet file exists immediately after withNucss().
+    const placeholderSrc = readFileSync(sheetFile, 'utf8')
+    expect(placeholderSrc).toContain(SHEET_PLACEHOLDER)
+
+    const graph = makeGraph(p('index.js'), {
+      [p('index.js')]: { deps: [p('src/global.css'), p('src/Button.tsx')] },
+      [p('src/Button.tsx')]: { deps: [p('src/Button.css')] },
+      [p('src/global.css')]: { deps: [sheetFile] },
+      [p('src/Button.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: placeholderSrc },
+    })
+
+    const expected = await compileStylesheetsAsync({
+      files: [p('src/global.css'), p('src/Button.css')],
+      projectRoot,
+      tailwind: false,
+    })
+
+    const bundle1 = await cfg.serializer.customSerializer(p('index.js'), [], graph, {})
+    expect(upstreamCalls).toBe(1)
+    expect(bundle1).toContain(`registerEncodedStyles(${JSON.stringify(expected.base64)}, 0)`)
+    expect(bundle1).not.toContain(SHEET_PLACEHOLDER)
+    // Original graph is NEVER mutated!
+    expect(graph.dependencies.get(sheetFile)!.output[0]!.data.code).toContain(SHEET_PLACEHOLDER)
+
+    // Dev reload case: sheetModule on disk already contains a previous base64 payload instead of placeholder.
+    const staleBase64 = Buffer.from([1, 2, 3]).toString('base64')
+    const reloadGraph = makeGraph(p('index.js'), {
+      [p('index.js')]: { deps: [p('src/global.css'), p('src/Button.tsx')] },
+      [p('src/Button.tsx')]: { deps: [p('src/Button.css')] },
+      [p('src/global.css')]: { deps: [sheetFile] },
+      [p('src/Button.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: `(0,_sheet.registerEncodedStyles)("${staleBase64}",0);` },
+    })
+    const reloaded = await cfg.serializer.customSerializer(p('index.js'), [], reloadGraph, {})
+    expect(reloaded).toBe(`(0,_sheet.registerEncodedStyles)("${expected.base64}",0);`)
+
+    // Web platform: delegates untouched without compiling native stylesheet.
+    const webGraph = makeGraph(
+      p('index.js'),
+      {
+        [p('index.js')]: { deps: [p('src/global.css')] },
+        [p('src/global.css')]: { deps: [sheetFile] },
+        [sheetFile]: { code: placeholderSrc },
+      },
+      'web',
+    )
+    const webOut = await cfg.serializer.customSerializer(p('index.js'), [], webGraph, {})
+    expect(webOut).toBe(placeholderSrc)
+
+    // Explicit `options.input` absent from graph is prepended; present in graph stays at its DFS place.
+    const withUnimportedInput = withNucss(
+      {
+        projectRoot,
+        serializer: {
+          customSerializer: (_ep, _pre, g) => g.dependencies.get(sheetFile)!.output[0]!.data.code!,
+        },
+      },
+      { input: './src/global.css', tailwind: false, watch: false },
+    )
+    const onlyButtonGraph = makeGraph(p('index.js'), {
+      [p('index.js')]: { deps: [p('src/Button.css')] },
+      [p('src/Button.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: placeholderSrc },
+    })
+    const withInputOut = await withUnimportedInput.serializer.customSerializer(p('index.js'), [], onlyButtonGraph, {})
+    expect(withInputOut).toContain(`registerEncodedStyles(${JSON.stringify(expected.base64)}, 0)`)
+  })
+
+  test('dev watcher handles empty file list cleanly without options.input, updates on component CSS edit, and picks up newly added HMR CSS via discoveredFile', async () => {
+    const projectRoot = makeTempProject({
+      'src/global.css': '.global { opacity: 0.9; }\n',
+      'src/Button.css': '.btn { opacity: 0.5; }\n',
+      'mockUpstream.cjs': `module.exports = { transform: (args) => ({ src: args.src }), getCacheKey: () => 'dev-u1' };\n`,
+    })
+    const p = (rel: string) => join(projectRoot, rel)
+    const sheetFile = p('node_modules/.cache/nucss/global.sheet.js')
+
+    const cfg = withNucss(
+      {
+        projectRoot,
+        transformer: { babelTransformerPath: p('mockUpstream.cjs') },
+        serializer: {
+          customSerializer: (_ep, _pre, g) => g.dependencies.get(sheetFile)!.output[0]!.data.code!,
+        },
+      },
+      { tailwind: false, watch: true },
+    )
+
+    const watcher = getActiveGlobalCssWatcher(sheetFile)!
+    expect(watcher).toBeDefined()
+
+    // Before any serializer pass or discovered CSS: rebuild() is a clean no-op and leaves placeholder intact!
+    const beforeAny = await watcher.rebuild()
+    expect(beforeAny).toEqual({ updated: false, result: undefined })
+    expect(readFileSync(sheetFile, 'utf8')).toContain(SHEET_PLACEHOLDER)
+
+    // Initial bundle syncs DFS order to watcher; sheetFile on disk still holds the empty placeholder.
+    const graph = makeGraph(p('index.js'), {
+      [p('index.js')]: { deps: [p('src/global.css'), p('src/Button.css')] },
+      [p('src/global.css')]: { deps: [sheetFile] },
+      [p('src/Button.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: readFileSync(sheetFile, 'utf8') },
+    })
+    await cfg.serializer.customSerializer(p('index.js'), [], graph, {})
+    expect(watcher.getFiles()).toEqual([p('src/global.css'), p('src/Button.css')])
+
+    // First rebuild writes disk because sheetFile still holds the empty placeholder (m3),
+    // ensuring HMR re-adding CSS never serves an empty sheet; a second identical rebuild skips.
+    const firstDiskSync = await watcher.rebuild()
+    expect(firstDiskSync.updated).toBe(true)
+    expect(readFileSync(sheetFile, 'utf8')).toContain(firstDiskSync.result!.base64)
+    const unchanged = await watcher.rebuild()
+    expect(unchanged.updated).toBe(false)
+
+    // Edit component CSS -> watcher rebuilds single sheet in DFS order and writes sheetFile!
+    writeFileSync(p('src/Button.css'), '.btn { opacity: 0.25; }\n')
+    const afterEdit = await watcher.rebuild()
+    expect(afterEdit.updated).toBe(true)
+    expect(readFileSync(sheetFile, 'utf8')).toContain(afterEdit.result!.base64)
+
+    // Hot-add a brand-new `src/Card.css` during HMR without full reload:
+    // worker transforms `src/Card.css` and appends to discoveredFile; watcher picks it up!
+    writeFileSync(p('src/Card.css'), '.card { display: flex; opacity: 0.75; }\n')
+    const cardTransformed = transform({
+      filename: 'src/Card.css',
+      src: '.card { display: flex; opacity: 0.75; }\n',
+      options: { projectRoot, dev: true, platform: 'ios' },
+    }) as { src: string }
+    expect(cardTransformed.src).toBe('import "../node_modules/.cache/nucss/global.sheet.js";\n')
+
+    expect(watcher.getFiles()).toEqual([p('src/global.css'), p('src/Button.css'), p('src/Card.css')])
+    const afterAdd = await watcher.rebuild()
+    expect(afterAdd.updated).toBe(true)
+    expect(afterAdd.result!.rules).toBe(3)
+    expect(readFileSync(sheetFile, 'utf8')).toContain(afterAdd.result!.base64)
+
+    // syncFromSerializer clears non-empty discoveredFile and skips writing when already empty (m1).
+    const discoveredFile = p('node_modules/.cache/nucss/discovered-css.txt')
+    expect(readFileSync(discoveredFile, 'utf8').length).toBeGreaterThan(0)
+    watcher.syncFromSerializer([p('src/global.css'), p('src/Button.css'), p('src/Card.css')], afterAdd.result!.hash)
+    expect(readFileSync(discoveredFile, 'utf8')).toBe('')
+    const mtimeAfterClear = statSync(discoveredFile).mtimeMs
+    await Bun.sleep(20)
+    watcher.syncFromSerializer([p('src/global.css'), p('src/Button.css'), p('src/Card.css')], afterAdd.result!.hash)
+    expect(statSync(discoveredFile).mtimeMs).toBe(mtimeAfterClear)
+  })
+
+  test('replaceSheetPayloadInCode handles runtime-safe placeholder, minified empty string, and existing base64 while preserving line count (M1, M2)', async () => {
+    // Placeholder uses empty string `""` which decodes safely to Uint8Array(0) if ever executed directly.
+    const placeholder = generatePlaceholderSheetModuleCode()
+    expect(placeholder).toContain('registerEncodedStyles("", 0);')
+    expect(decodeBase64('')).toEqual(new Uint8Array(0))
+
+    const replaced = replaceSheetPayloadInCode(placeholder, 'AAAA')
+    expect(replaced).toContain('registerEncodedStyles("AAAA", 0);')
+    expect(replaced).not.toContain(SHEET_PLACEHOLDER)
+    expect(replaced.split('\n').length).toBe(placeholder.split('\n').length)
+
+    // Minified output where comments are stripped still replaces `""` cleanly.
+    const minified = '(0,e.registerEncodedStyles)("",0);'
+    expect(replaceSheetPayloadInCode(minified, 'CCCC==')).toBe('(0,e.registerEncodedStyles)("CCCC==",0);')
+
+    const again = replaceSheetPayloadInCode(replaced, 'BBBB==')
+    expect(again).toContain('registerEncodedStyles("BBBB==", 0);')
+    expect(again.split('\n').length).toBe(placeholder.split('\n').length)
+
+    // Repeated withNucss({ watch: true }) never clobbers an existing dev sheetFile on disk (M1),
+    // while non-watch/production withNucss({ watch: false }) resets stale dev bytes back to the
+    // safe empty placeholder (M2), and relative cacheFile resolves against projectRoot (m5).
+    const projectRoot = makeTempProject({
+      'src/global.css': '.ok { opacity: 0.8; }\n',
+    })
+    const customRelCache = '.cache/custom.sheet.js'
+    const expectedCache = join(projectRoot, customRelCache)
+    withNucss({ projectRoot }, { tailwind: false, watch: true, cacheFile: customRelCache })
+    expect(statSync(expectedCache).isFile()).toBe(true)
+    const populated = generateSheetModuleCode('AAAA', 0)
+    writeFileSync(expectedCache, populated, 'utf8')
+    withNucss({ projectRoot }, { tailwind: false, watch: true, cacheFile: customRelCache })
+    expect(readFileSync(expectedCache, 'utf8')).toBe(populated)
+    closeGlobalCssWatchers()
+
+    // Production / non-watch config resets stale dev sheet back to the runtime-safe placeholder (M2).
+    withNucss({ projectRoot }, { tailwind: false, watch: false, cacheFile: customRelCache })
+    expect(readFileSync(expectedCache, 'utf8')).toBe(generatePlaceholderSheetModuleCode())
+
+    const watcher = createGlobalCssWatcher({ projectRoot, cacheFile: customRelCache, tailwind: false })
+    expect(watcher.cacheFile).toBe(expectedCache)
+    watcher.close()
+
+    // Serializer throws loudly if sheet module JS output has no injectable placeholder/call (M2).
+    const badCfg = withNucss(
+      {
+        projectRoot,
+        serializer: {
+          customSerializer: (_ep, _pre, g) => g.dependencies.get(expectedCache)!.output[0]!.data.code!,
+        },
+      },
+      { tailwind: false, watch: false, cacheFile: customRelCache },
+    )
+    const badGraph = makeGraph(join(projectRoot, 'index.js'), {
+      [join(projectRoot, 'index.js')]: { deps: [join(projectRoot, 'src/global.css')] },
+      [join(projectRoot, 'src/global.css')]: { deps: [expectedCache] },
+      [expectedCache]: { code: '/* unexpected transform with no register call */' },
+    })
+    await expect(
+      badCfg.serializer.customSerializer(join(projectRoot, 'index.js'), [], badGraph, {}),
+    ).rejects.toThrow(/Failed to inject compiled stylesheet payload/)
+  })
+
+  test('lazy chunks (modulesOnly: true) report DFS CSS additively across reloads, while runModule: false full bundles still inject (B1, M1, m2, m4)', async () => {
+    const projectRoot = makeTempProject({
+      'src/global.css': '.global { opacity: 0.9; }\n',
+      'src/Button.css': '.btn { opacity: 0.5; }\n',
+      'src/Lazy.tsx': 'export const Lazy = () => null;\n',
+      'src/LazyA.css': '.lazy-a { opacity: 0.4; }\n',
+      'src/LazyB.css': '.lazy-b { opacity: 0.3; }\n',
+    })
+    const workspacePkg = mkdtempSync(join(tmpdir(), 'nucss-watchfolder-'))
+    tempDirs.push(workspacePkg)
+    const p = (rel: string) => join(projectRoot, rel)
+    const sheetFile = p('node_modules/.cache/nucss/global.sheet.js')
+
+    const cfg = withNucss(
+      {
+        projectRoot,
+        watchFolders: [workspacePkg],
+        serializer: {
+          customSerializer: (_ep, _pre, g) => g.dependencies.get(sheetFile)?.output[0]?.data.code ?? '',
+        },
+      },
+      { tailwind: false, watch: true },
+    )
+    const watcher = getActiveGlobalCssWatcher(sheetFile)!
+
+    const placeholderSrc = readFileSync(sheetFile, 'utf8')
+    const mainGraph = makeGraph(p('index.js'), {
+      [p('index.js')]: { deps: [p('src/global.css'), p('src/Button.css')] },
+      [p('src/global.css')]: { deps: [sheetFile] },
+      [p('src/Button.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: placeholderSrc },
+    })
+    // 1. Initial main bundle serializes [global.css, Button.css].
+    const mainOut = await cfg.serializer.customSerializer(p('index.js'), [], mainGraph, {
+      modulesOnly: false,
+      runModule: true,
+    })
+    expect(mainOut).not.toContain('registerEncodedStyles("", 0)')
+    expect(watcher.getFiles()).toEqual([p('src/global.css'), p('src/Button.css')])
+
+    // 2. Lazy split chunk (`modulesOnly: true`) delegates chunk output untouched AND records its
+    //    DFS-ordered CSS files additively on the watcher without clobbering `graphFiles`.
+    const chunkGraph = makeGraph(p('src/Lazy.tsx'), {
+      [p('src/Lazy.tsx')]: { deps: [p('src/LazyA.css'), p('src/LazyB.css')] },
+      [p('src/LazyA.css')]: { deps: [sheetFile] },
+      [p('src/LazyB.css')]: { deps: [sheetFile] },
+      [sheetFile]: { code: placeholderSrc },
+    })
+    const chunkModulesOnly = await cfg.serializer.customSerializer(p('src/Lazy.tsx'), [], chunkGraph, {
+      modulesOnly: true,
+      runModule: false,
+    })
+    expect(chunkModulesOnly).toBe(placeholderSrc)
+    expect(watcher.getFiles()).toEqual([
+      p('src/global.css'),
+      p('src/Button.css'),
+      p('src/LazyA.css'),
+      p('src/LazyB.css'),
+    ])
+
+    // Watcher compiles all 4 stylesheets and writes global.sheet.js.
+    const withChunk = await watcher.rebuild()
+    expect(withChunk.updated).toBe(true)
+    expect(withChunk.result!.rules).toBe(4)
+    const diskBytesAfterChunk = readFileSync(sheetFile, 'utf8')
+
+    // 3. Full app reload (`r`): main bundle re-serializes with main graph `[global.css, Button.css]`.
+    //    Dev serializer appends recorded chunk CSS (`LazyA.css`, `LazyB.css`) directly into the
+    //    reloaded bundle so lazy components are already styled on reload (M1), and `watcher.getFiles()`
+    //    retains all 4 files.
+    const reloadedMainOut = await cfg.serializer.customSerializer(p('index.js'), [], mainGraph, {
+      modulesOnly: false,
+      runModule: true,
+    })
+    expect(reloadedMainOut).toContain(`registerEncodedStyles(${JSON.stringify(withChunk.result!.base64)}, 0)`)
+    expect(watcher.getFiles()).toEqual([
+      p('src/global.css'),
+      p('src/Button.css'),
+      p('src/LazyA.css'),
+      p('src/LazyB.css'),
+    ])
+    // Because the reloaded bundle already delivered the 4-file hash and disk has it too, no-op rebuild skips.
+    expect((await watcher.rebuild()).updated).toBe(false)
+
+    // 4. If runtime ever served a different hash than what is already on disk (`lastServedHash !== lastDiskHash`),
+    //    `rebuild()` writes strictly DIFFERENT bytes (monotonic revision comment) so Metro's SHA-1 delta check
+    //    emits an HMR update instead of dropping it as unchanged (M1).
+    watcher.syncFromSerializer([p('src/global.css'), p('src/Button.css')], 'stale-main-only-hash')
+    const redelivered = await watcher.rebuild()
+    expect(redelivered.updated).toBe(true)
+    const diskBytesAfterRedeliver = readFileSync(sheetFile, 'utf8')
+    expect(diskBytesAfterRedeliver).not.toBe(diskBytesAfterChunk)
+    expect(diskBytesAfterRedeliver).toContain('// nucss-hmr-rev: 1')
+    expect(diskBytesAfterRedeliver).toContain(withChunk.result!.base64)
+    expect((await watcher.rebuild()).updated).toBe(false)
+
+    // A second diverged rewrite increments to `rev: 2` so consecutive same-hash rewrites never repeat bytes.
+    watcher.syncFromSerializer([p('src/global.css'), p('src/Button.css')], 'stale-main-only-hash-2')
+    const redelivered2 = await watcher.rebuild()
+    expect(redelivered2.updated).toBe(true)
+    const diskBytesAfterRedeliver2 = readFileSync(sheetFile, 'utf8')
+    expect(diskBytesAfterRedeliver2).not.toBe(diskBytesAfterRedeliver)
+    expect(diskBytesAfterRedeliver2).toContain('// nucss-hmr-rev: 2')
+
+    // 5. If the lazy chunk later drops all its CSS imports, reporting an empty list clears the stale entry.
+    const emptyChunkGraph = makeGraph(p('src/Lazy.tsx'), {
+      [p('src/Lazy.tsx')]: { deps: [] },
+    })
+    await cfg.serializer.customSerializer(p('src/Lazy.tsx'), [], emptyChunkGraph, {
+      modulesOnly: true,
+      runModule: false,
+    })
+    expect(watcher.getFiles()).toEqual([p('src/global.css'), p('src/Button.css')])
+
+    // Full bundle with `modulesOnly: false, runModule: false` MUST still get injected CSS (m2).
+    const fullNoRun = await cfg.serializer.customSerializer(p('index.js'), [], mainGraph, {
+      modulesOnly: false,
+      runModule: false,
+    })
+    expect(fullNoRun).not.toContain('registerEncodedStyles("", 0)')
+  })
+
+  test('createNucssSerializer delegates to real installed Metro default serializer (baseJSBundle + bundleToString) when no upstream customSerializer is set', async () => {
+    const benchMetroDir = resolve(packageRoot, '../../apps/rn-lite-bench/node_modules/metro')
+    let hasMetro = false
+    try {
+      hasMetro = statSync(benchMetroDir).isDirectory()
+    } catch {
+      hasMetro = false
+    }
+    const projectRoot = makeTempProject({
+      'src/global.css': '.a { opacity: 0.9; }\n',
+      'src/Button.css': '.b { opacity: 0.4; }\n',
+    })
+    if (hasMetro) {
+      symlinkSync(benchMetroDir, join(projectRoot, 'node_modules/metro'))
+    } else {
+      // Minimal stub implementing Metro >=0.83 `exports: { "./private/*": "./src/*.js" }` contract
+      // when `apps/rn-lite-bench/node_modules/metro` is not installed (e.g. fresh CI worktree).
+      const metroStub = join(projectRoot, 'node_modules/metro')
+      mkdirSync(join(metroStub, 'src/DeltaBundler/Serializers'), { recursive: true })
+      mkdirSync(join(metroStub, 'src/lib'), { recursive: true })
+      writeFileSync(
+        join(metroStub, 'package.json'),
+        JSON.stringify({ name: 'metro', version: '0.87.3', exports: { './private/*': './src/*.js' } }),
+      )
+      writeFileSync(
+        join(metroStub, 'src/DeltaBundler/Serializers/baseJSBundle.js'),
+        `exports.default = function baseJSBundle(_entry, _pre, graph, opts) {
+          return { pre: '', post: '', modules: [...graph.dependencies.values()].map((m) => [opts.createModuleId(m.path), m.output[0].data.code]) };
+        };\n`,
+      )
+      writeFileSync(
+        join(metroStub, 'src/lib/bundleToString.js'),
+        `exports.default = function bundleToString(b) { return { code: b.modules.map(([, c]) => c).join('\\n') }; };\n`,
+      )
+    }
+    const p = (rel: string) => join(projectRoot, rel)
+    const sheetFile = p('node_modules/.cache/nucss/global.sheet.js')
+    mkdirSync(dirname(sheetFile), { recursive: true })
+    const sheetCode = `__d(function(g,r,i,a,m,e,d){(0,r(d[0]).registerEncodedStyles)("${SHEET_PLACEHOLDER}",0);});`
+    writeFileSync(sheetFile, sheetCode)
+
+    const serializer = createNucssSerializer({
+      projectRoot,
+      sheetFile,
+      tailwind: false,
+    })
+
+    const graph = makeGraph(p('index.js'), {
+      [p('index.js')]: {
+        deps: [p('src/global.css'), p('src/Button.css')],
+        code: '__d(function(g,r,i,a,m,e,d){r(d[0]);r(d[1]);});',
+      },
+      [p('src/global.css')]: {
+        deps: [sheetFile],
+        code: '__d(function(g,r,i,a,m,e,d){r(d[0]);});',
+      },
+      [p('src/Button.css')]: {
+        deps: [sheetFile],
+        code: '__d(function(g,r,i,a,m,e,d){r(d[0]);});',
+      },
+      [sheetFile]: { code: sheetCode },
+    })
+
+    const ids = new Map<string, number>()
+    const createModuleId = (abs: string) => {
+      let id = ids.get(abs)
+      if (id === undefined) {
+        id = ids.size
+        ids.set(abs, id)
+      }
+      return id
+    }
+    const bundleCode = await serializer(p('index.js'), [], graph, {
+      asyncRequireModulePath: 'metro-runtime/src/modules/asyncRequire',
+      createModuleId,
+      dev: false,
+      getRunModuleStatement: (id: number) => `__r(${id});`,
+      globalPrefix: '',
+      includeAsyncPaths: false,
+      modulesOnly: false,
+      processModuleFilter: () => true,
+      projectRoot,
+      runBeforeMainModule: [],
+      runModule: true,
+      serverRoot: projectRoot,
+      shouldAddToIgnoreList: () => false,
+    })
+
+    const expected = await compileStylesheetsAsync({
+      files: [p('src/global.css'), p('src/Button.css')],
+      projectRoot,
+      tailwind: false,
+    })
+    expect(typeof bundleCode).toBe('string')
+    expect(bundleCode as string).toContain(expected.base64)
+    expect(bundleCode as string).not.toContain(SHEET_PLACEHOLDER)
+  })
+})
+
+describe('zero-Babel JSX runtime redirect in resolver.resolveRequest', () => {
+  test('redirects react/jsx-runtime and react/jsx-dev-runtime for app files (native vs web) and respects jsxRuntime: false', () => {
+    const projectRoot = makeTempProject({
+      'src/App.tsx': 'export const App = () => null;\n',
+      'src/my_node_modules_helper.tsx': 'export const Helper = () => null;\n',
+      'node_modules/third-party/Button.js': 'export const Button = () => null;\n',
+    })
+    const fallback = { type: 'sourceFile' as const, filePath: '/react/jsx-runtime.js' }
+    const callResolve = (
+      cfg: ReturnType<typeof withNucss>,
+      originModulePath: string | undefined,
+      moduleName: string,
+      platform: string | null,
+    ) =>
+      cfg.resolver.resolveRequest(
+        {
+          originModulePath,
+          resolveRequest: () => fallback,
+        },
+        moduleName,
+        platform,
+      )
+
+    const cfg = withNucss({ projectRoot }, { tailwind: false, watch: false })
+    const appPath = join(projectRoot, 'src/App.tsx')
+
+    // Native (ios / android) -> jsx-runtime.ts / jsx-dev-runtime.ts
+    expect(callResolve(cfg, appPath, 'react/jsx-runtime', 'ios')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'jsx-runtime.ts')),
+    })
+    expect(callResolve(cfg, appPath, 'react/jsx-dev-runtime', 'android')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'jsx-dev-runtime.ts')),
+    })
+
+    // Web -> web/jsx-runtime.js / web/jsx-dev-runtime.js
+    expect(callResolve(cfg, appPath, 'react/jsx-runtime', 'web')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'web/jsx-runtime.js')),
+    })
+    expect(callResolve(cfg, appPath, 'react/jsx-dev-runtime', 'web')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'web/jsx-dev-runtime.js')),
+    })
+
+    // Path segment boundary: `my_node_modules_helper.tsx` is app code, NOT node_modules.
+    expect(callResolve(cfg, join(projectRoot, 'src/my_node_modules_helper.tsx'), 'react/jsx-runtime', 'ios')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'jsx-runtime.ts')),
+    })
+
+    // node_modules/ third-party library passes through untouched.
+    expect(callResolve(cfg, join(projectRoot, 'node_modules/third-party/Button.js'), 'react/jsx-runtime', 'ios')).toEqual(
+      fallback,
+    )
+
+    // Missing originModulePath passes through untouched.
+    expect(callResolve(cfg, undefined, 'react/jsx-runtime', 'ios')).toEqual(fallback)
+
+    // Unrelated module specifier passes through untouched.
+    expect(callResolve(cfg, appPath, 'react', 'ios')).toEqual(fallback)
+
+    // Opt-out via `jsxRuntime: false` (e.g. for `withCss()`-only projects).
+    const cfgOptOut = withNucss({ projectRoot }, { tailwind: false, watch: false, jsxRuntime: false })
+    expect(callResolve(cfgOptOut, appPath, 'react/jsx-runtime', 'ios')).toEqual(fallback)
+    expect(callResolve(cfgOptOut, appPath, 'react/jsx-dev-runtime', 'web')).toEqual(fallback)
+  })
+
+  test('never recurses on @nucss/rn-lite internal files (even with jsxInclude: () => true), supports jsxInclude and symlinked workspace packages', () => {
+    const projectRoot = makeTempProject({
+      'node_modules/@acme/ui/Button.js': 'export const Button = () => null;\n',
+      'node_modules/other-lib/Card.js': 'export const Card = () => null;\n',
+      'node_modules/@nucss/rn-lite/jsx-runtime.ts': '// duplicate copy\n',
+    })
+    // Workspace package outside node_modules, symlinked into node_modules/@workspace/kit
+    const workspacePkg = mkdtempSync(join(tmpdir(), 'nucss-workspace-kit-'))
+    tempDirs.push(workspacePkg)
+    writeFileSync(join(workspacePkg, 'Chip.tsx'), 'export const Chip = () => null;\n')
+    mkdirSync(join(projectRoot, 'node_modules/@workspace'), { recursive: true })
+    symlinkSync(workspacePkg, join(projectRoot, 'node_modules/@workspace/kit'))
+
+    const fallback = { type: 'sourceFile' as const, filePath: '/real-react/jsx-runtime.js' }
+    const callResolve = (
+      cfg: ReturnType<typeof withNucss>,
+      originModulePath: string,
+      moduleName: string,
+      platform: string | null = 'ios',
+    ) =>
+      cfg.resolver.resolveRequest(
+        { originModulePath, resolveRequest: () => fallback },
+        moduleName,
+        platform,
+      )
+
+    // Recursion guard: own jsx-runtime files (native & web) and duplicate node_modules/@nucss/rn-lite
+    // MUST ALWAYS delegate to real React, even with `jsxInclude: () => true`!
+    const cfgBroad = withNucss({ projectRoot }, { tailwind: false, watch: false, jsxInclude: () => true })
+    for (const selfFile of [
+      resolve(packageRoot, 'jsx-runtime.ts'),
+      resolve(packageRoot, 'jsx-dev-runtime.ts'),
+      resolve(packageRoot, 'web/jsx-runtime.js'),
+      resolve(packageRoot, 'web/jsx-dev-runtime.js'),
+      join(projectRoot, 'node_modules/@nucss/rn-lite/jsx-runtime.ts'),
+    ]) {
+      expect(callResolve(cfgBroad, selfFile, 'react/jsx-runtime', 'ios')).toEqual(fallback)
+      expect(callResolve(cfgBroad, selfFile, 'react/jsx-dev-runtime', 'web')).toEqual(fallback)
+    }
+
+    // Selective `jsxInclude` opts in `node_modules/@acme/ui` while skipping `other-lib`.
+    const cfgSelective = withNucss(
+      { projectRoot },
+      {
+        tailwind: false,
+        watch: false,
+        jsxInclude: (filePath) => filePath.includes('@acme/ui'),
+      },
+    )
+    expect(callResolve(cfgSelective, join(projectRoot, 'node_modules/@acme/ui/Button.js'), 'react/jsx-runtime', 'ios')).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'jsx-runtime.ts')),
+    })
+    expect(callResolve(cfgSelective, join(projectRoot, 'node_modules/other-lib/Card.js'), 'react/jsx-runtime', 'ios')).toEqual(
+      fallback,
+    )
+
+    // Symlinked workspace package whose realpath is outside node_modules is automatically included
+    // even WITHOUT `jsxInclude`!
+    const cfgDefault = withNucss({ projectRoot }, { tailwind: false, watch: false })
+    expect(
+      callResolve(cfgDefault, join(projectRoot, 'node_modules/@workspace/kit/Chip.tsx'), 'react/jsx-runtime', 'ios'),
+    ).toEqual({
+      type: 'sourceFile',
+      filePath: realpathSync(resolve(packageRoot, 'jsx-runtime.ts')),
+    })
   })
 })

@@ -1,15 +1,18 @@
-import type { TailwindInput, TailwindOutput, TailwindProcessor } from './core.mjs'
+import type { CheckVersionsOptions, TailwindInput, TailwindOutput, TailwindProcessor } from './core.mjs'
 
+export type { CheckVersionsOptions }
 export type MetroTailwindInput = TailwindInput
 export type MetroTailwindOutput = TailwindOutput
 export type MetroCssPreprocessor = TailwindProcessor
 
 export interface MetroTailwindOptions {
-  /** Verify matching Tailwind package versions (`@tailwindcss/node`, `@tailwindcss/oxide`, `tailwindcss`). Default: true. */
+  /** Verify compatible Tailwind CSS v4 package versions (`@tailwindcss/node`, `@tailwindcss/oxide`, optional `tailwindcss`). Default: true. */
   checkVersions?: boolean
+  /** Logger for non-fatal minor/patch version mismatch warnings. Defaults to `console.warn`. */
+  warn?: (message: string) => void
 }
 
-export declare function checkVersions(appRoot: string): void
+export declare function checkVersions(appRoot: string, options?: CheckVersionsOptions): void
 
 /**
  * Creates a Tailwind CSS 4 preprocessor for Metro (`@nucss/rn-lite/metro`).

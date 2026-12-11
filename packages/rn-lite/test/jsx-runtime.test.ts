@@ -320,6 +320,58 @@ describe('composites that give style to another host than their other props', ()
     expect(background.props.className).toBeUndefined()
     expect(background.props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'size-10' })
 
+    // ImageBackground with both outer className/style and inner imageClassName/imageStyle:
+    // className+style go to the outer View via style carrier; imageClassName+imageStyle go to the
+    // inner Image via imageStyle carrier without outer style keys leaking into __nucInlineKeys.
+    const styledBg = jsx(ImageBackground, {
+      className: 'w-full h-40',
+      style: { margin: 8 },
+      imageClassName: 'rounded-xl opacity-80',
+      imageStyle: { tintColor: '#ff0000' },
+      source: 1,
+    }) as { props: Record<string, unknown> }
+    expect(styledBg.props.className).toBeUndefined()
+    expect('imageClassName' in styledBg.props).toBe(false)
+    expect(styledBg.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(styledBg.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(styledBg.props.style).toEqual([
+      {
+        [NUC_STYLE_CLASS_PROP]: 'w-full h-40',
+        [NUC_STYLE_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+        [NUC_STYLE_INLINE_KEYS_PROP]: 'margin',
+      },
+      { margin: 8 },
+    ])
+    expect(styledBg.props.imageStyle).toEqual([
+      {
+        [NUC_STYLE_CLASS_PROP]: 'rounded-xl opacity-80',
+        [NUC_STYLE_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+        [NUC_STYLE_INLINE_KEYS_PROP]: 'tintColor',
+      },
+      { tintColor: '#ff0000' },
+    ])
+
+    // ImageBackground with outer style + imageClassName (no outer className): outer style keys
+    // must still not leak into __nucInlineKeys on the inner Image.
+    const imageClassOnlyBg = jsx(ImageBackground, {
+      style: { opacity: 1 },
+      imageClassName: 'opacity-50',
+      source: 1,
+    }) as { props: Record<string, unknown> }
+    expect('imageClassName' in imageClassOnlyBg.props).toBe(false)
+    expect(imageClassOnlyBg.props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+    expect(imageClassOnlyBg.props[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(imageClassOnlyBg.props.style).toEqual({ opacity: 1 })
+    expect(imageClassOnlyBg.props.imageStyle).toEqual({ [NUC_STYLE_CLASS_PROP]: 'opacity-50' })
+
+    const WrappedBg = withCss(ImageBackground)
+    const wrappedBg = (WrappedBg as unknown as { render: (p: unknown, r: unknown) => { props: Record<string, unknown> } })
+      .render({ className: 'h-32', imageClassName: 'rounded-lg', source: 1 }, null)
+    expect(wrappedBg.props.className).toBeUndefined()
+    expect('imageClassName' in wrappedBg.props).toBe(false)
+    expect(wrappedBg.props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'h-32' })
+    expect(wrappedBg.props.imageStyle).toEqual({ [NUC_STYLE_CLASS_PROP]: 'rounded-lg' })
+
     const Wrapped = withCss(ActivityIndicator)
     const wrapped = (Wrapped as unknown as { render: (p: unknown, r: unknown) => { props: Record<string, unknown> } })
       .render({ className: 'absolute' }, null)

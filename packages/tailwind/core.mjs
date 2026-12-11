@@ -8,27 +8,136 @@ import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as tailwindNode from '@tailwindcss/node'
-import { compile } from '@tailwindcss/node'
-import { clearRequireCache } from '@tailwindcss/node/require-cache'
-import { Scanner } from '@tailwindcss/oxide'
+import * as tailwindOxide from '@tailwindcss/oxide'
 
 /** `NUCSS_DEBUG=1` prints, for every run of Tailwind, what it scanned and how long it took. */
 const debug = process.env.NUCSS_DEBUG === '1'
 
+const ownRequire = createRequire(import.meta.url)
+
+const compile = tailwindNode.compile
+if (typeof compile !== 'function') {
+  throw new Error(
+    '@nucss/tailwind: @tailwindcss/node does not export `compile`. Ensure @tailwindcss/node 4.x is installed.',
+  )
+}
+
+const Scanner = tailwindOxide.Scanner
+if (typeof Scanner !== 'function') {
+  throw new Error(
+    '@nucss/tailwind: @tailwindcss/oxide does not export `Scanner`. Ensure @tailwindcss/oxide 4.x is installed.',
+  )
+}
+
+let clearRequireCache = (files) => {
+  const cache = ownRequire.cache
+  if (!cache) return
+  for (const file of files) delete cache[file]
+}
+try {
+  const requireCache = ownRequire('@tailwindcss/node/require-cache')
+  if (typeof requireCache?.clearRequireCache === 'function') {
+    clearRequireCache = requireCache.clearRequireCache
+  }
+} catch {
+  // Fallback above clears CJS require.cache directly if @tailwindcss/node/require-cache is absent.
+}
+
 const Features = tailwindNode.Features
+if (
+  typeof Features !== 'object' ||
+  Features === null ||
+  typeof Features.AtApply !== 'number' ||
+  typeof Features.JsPluginCompat !== 'number' ||
+  typeof Features.ThemeFunction !== 'number' ||
+  typeof Features.Utilities !== 'number' ||
+  typeof Features.Variants !== 'number'
+) {
+  throw new Error(
+    '@nucss/tailwind: @tailwindcss/node does not export the expected `Features` bitmask. Ensure @tailwindcss/node 4.x is installed.',
+  )
+}
+const FEATURE_UTILITIES = Features.Utilities
 
 /** What makes a `.css` file Tailwind's business; a file with none of these is plain CSS. */
 const TAILWIND =
   Features.AtApply |
   Features.JsPluginCompat |
   Features.ThemeFunction |
-  Features.Utilities |
+  FEATURE_UTILITIES |
   Features.Variants
 
 /** A file written less than this many ms ago may be written again without its state changing (a file system's clock). */
 const YOUNG = 20
 
 const fallbackBaseCss = realpathSync(fileURLToPath(new URL('./base.css', import.meta.url)))
+
+let cachedTailwindNodeRequire
+
+function getTailwindNodeRequire() {
+  if (cachedTailwindNodeRequire !== undefined) return cachedTailwindNodeRequire
+  try {
+    cachedTailwindNodeRequire = createRequire(realpathSync(ownRequire.resolve('@tailwindcss/node')))
+  } catch {
+    cachedTailwindNodeRequire = null
+  }
+  return cachedTailwindNodeRequire
+}
+
+/**
+ * Resolves `tailwindcss` or `tailwindcss/*` CSS entrypoints using `req` so that CSS imports always
+ * match the compiler's own `tailwindcss` package (never returning `dist/lib.js` for `'tailwindcss'`).
+ */
+function resolveTailwindCssFrom(id, req) {
+  let pkgJsonPath
+  try {
+    pkgJsonPath = req.resolve('tailwindcss/package.json')
+  } catch {
+    return undefined
+  }
+  const twDir = dirname(pkgJsonPath)
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(pkgJsonPath, 'utf8'))
+  } catch {
+    manifest = undefined
+  }
+  if (id === 'tailwindcss') {
+    const styleEntry =
+      typeof manifest?.exports?.['.']?.style === 'string'
+        ? manifest.exports['.'].style
+        : typeof manifest?.style === 'string'
+          ? manifest.style
+          : './index.css'
+    try {
+      return realpathSync(join(twDir, styleEntry))
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    return realpathSync(req.resolve(id))
+  } catch {
+    const sub = `./${id.slice('tailwindcss/'.length)}`
+    const target = manifest?.exports?.[sub]
+    const rel =
+      typeof target === 'string'
+        ? target
+        : typeof target?.style === 'string'
+          ? target.style
+          : typeof target?.default === 'string'
+            ? target.default
+            : undefined
+    if (rel !== undefined) {
+      try {
+        return realpathSync(join(twDir, rel))
+      } catch {
+        return undefined
+      }
+    }
+    return undefined
+  }
+}
 
 /**
  * A file as it is when read: its state (modification time, size, inode; `null` when it can't be read), and whether
@@ -163,8 +272,9 @@ export class Root {
       // rebased onto the importing file, as Tailwind's own Vite and PostCSS plugins have it (their default). Without
       // it `url("../assets/x.svg")` in `src/kit/icons.css` named `assets/x.svg` beside the app folder.
       shouldRewriteUrls: true,
-      // When `@nucss/core` is not installed (e.g. `@nucss/rn-lite` apps), resolve `@nucss/core/base.css`
-      // from `index.css` to `@nucss/tailwind`'s own identical `base.css`.
+      // Resolve `@nucss/core/base.css` (falling back to our identical `base.css` when `@nucss/core`
+      // is absent) and resolve `tailwindcss` / `tailwindcss/*` from `@tailwindcss/node`'s own context
+      // so the CSS entrypoints always match the compiler version regardless of the app's lockfile.
       customCssResolver: async (id) => {
         if (id === '@nucss/core/base.css') {
           try {
@@ -172,6 +282,15 @@ export class Root {
           } catch {
             return fallbackBaseCss
           }
+        }
+        if (id === 'tailwindcss' || id.startsWith('tailwindcss/')) {
+          const nodeReq = getTailwindNodeRequire()
+          if (nodeReq) {
+            const resolved = resolveTailwindCssFrom(id, nodeReq)
+            if (resolved !== undefined) return resolved
+          }
+          const appResolved = resolveTailwindCssFrom(id, createRequire(join(this.#appRoot, 'noop.js')))
+          if (appResolved !== undefined) return appResolved
         }
         return undefined
       },
@@ -268,7 +387,7 @@ export class Root {
     const ready = performance.now()
     let candidates = new Set()
     const excluded = []
-    if ((compiler.features & Features.Utilities) !== 0) {
+    if ((compiler.features & FEATURE_UTILITIES) !== 0) {
       candidates = this.#scan(scanner)
       // Classes the caller leaves out (`exclude`): a scanned candidate whose CSS the caller could not compile. Only
       // what the scan found is left out; any other name is not Tailwind's to drop.
@@ -304,9 +423,16 @@ export class Root {
 
 /** The version of the package `name` that `from` (a folder or a file in it) resolves, or `undefined` when it resolves none. */
 function versionOf(name, from) {
+  const req = createRequire(join(from, 'noop.js'))
+  try {
+    const manifest = JSON.parse(readFileSync(req.resolve(`${name}/package.json`), 'utf8'))
+    if (manifest.name === name) return manifest.version
+  } catch {
+    // Package may not export `./package.json` (e.g. `@tailwindcss/node`); fall back to walking up from entry.
+  }
   let entry
   try {
-    entry = createRequire(join(from, 'noop.js')).resolve(name)
+    entry = req.resolve(name)
   } catch {
     return undefined
   }
@@ -321,30 +447,62 @@ function versionOf(name, from) {
   return undefined
 }
 
+function parseMajor(version) {
+  if (typeof version !== 'string') return undefined
+  const match = /^(\d+)\./.exec(version)
+  return match ? Number(match[1]) : undefined
+}
+
+const warnedVersionMismatches = new Set()
+
 /**
- * Tailwind's packages are released together and work only as one version: the compiler (`tailwindcss`, which
- * `@tailwindcss/node` runs), the scanner, and the `tailwindcss` whose CSS files the app's `@import "tailwindcss"`
- * names. Two versions in one install would compile one version's CSS with another's code.
+ * Verifies that `@tailwindcss/node` and `@tailwindcss/oxide` are installed at major version 4,
+ * and that any optional `tailwindcss` installed in `appRoot` is also major version 4.
+ * A minor/patch skew between packages logs a single deduplicated warning rather than failing the build
+ * because `customCssResolver` resolves Tailwind CSS files from `@tailwindcss/node`'s own context.
  */
-export function checkVersions(appRoot) {
+export function checkVersions(appRoot, options) {
   const here = dirname(fileURLToPath(import.meta.url))
   const node = versionOf('@tailwindcss/node', here)
-  const found = [
+  const oxide = versionOf('@tailwindcss/oxide', here)
+  const appTailwind = versionOf('tailwindcss', appRoot)
+
+  const required = [
     ['@tailwindcss/node', node],
-    ['@tailwindcss/oxide', versionOf('@tailwindcss/oxide', here)],
-    ["tailwindcss (the app's)", versionOf('tailwindcss', appRoot)],
+    ['@tailwindcss/oxide', oxide],
   ]
-  const missing = found.filter(([, version]) => version === undefined).map(([name]) => name)
+  const missing = required.filter(([, version]) => version === undefined).map(([name]) => name)
   if (missing.length > 0) {
     throw new Error(
-      `@nucss/tailwind: ${missing.join(' and ')} not found. Install tailwindcss${node === undefined ? '' : `@${node}`} in the app (this package brings @tailwindcss/node and @tailwindcss/oxide itself).`,
+      `@nucss/tailwind: ${missing.join(' and ')} not found. Reinstall @nucss/tailwind (it depends on @tailwindcss/node and @tailwindcss/oxide ^4.3.5).`,
     )
   }
-  if (found.some(([, version]) => version !== node)) {
-    const list = found.map(([name, version]) => `${name} ${version}`).join(', ')
+
+  const present = [
+    ['@tailwindcss/node', node],
+    ['@tailwindcss/oxide', oxide],
+    ...(appTailwind === undefined ? [] : [["tailwindcss (the app's)", appTailwind]]),
+  ]
+  const wrongMajor = present.filter(([, version]) => parseMajor(version) !== 4)
+  if (wrongMajor.length > 0) {
+    const list = wrongMajor.map(([name, version]) => `${name} ${version}`).join(', ')
     throw new Error(
-      `@nucss/tailwind: Tailwind's packages must be one version, found ${list}. Install tailwindcss@${node} in the app: this package is built for that version.`,
+      `@nucss/tailwind: Tailwind CSS 4.x is required, found ${list}. Install Tailwind CSS v4 (major version 4).`,
     )
+  }
+
+  if (present.some(([, version]) => version !== node)) {
+    const key = `${appRoot}\0${node}\0${oxide}\0${appTailwind ?? ''}`
+    if (!warnedVersionMismatches.has(key)) {
+      warnedVersionMismatches.add(key)
+      const list = present.map(([name, version]) => `${name} ${version}`).join(', ')
+      const warn = options?.warn ?? console.warn
+      const detail =
+        oxide !== node
+          ? `Align @tailwindcss/node and @tailwindcss/oxide to the same 4.x version to avoid compiler/scanner mismatches.`
+          : `Using @tailwindcss/node's own tailwindcss CSS (${node}) for compilation.`
+      warn(`@nucss/tailwind: Tailwind package versions differ (${list}). ${detail}`)
+    }
   }
 }
 

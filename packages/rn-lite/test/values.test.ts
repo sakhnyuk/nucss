@@ -3,7 +3,9 @@ import React, { createElement, type ReactElement, type ReactNode } from 'react'
 import { documentElement, resetDocumentElementForTests } from '../src/document.ts'
 import {
   connectEnvironment,
+  getColorSchemePreference,
   resetEnvironmentForTests,
+  setColorScheme,
   type EnvironmentHost,
 } from '../src/environment.ts'
 import {
@@ -869,6 +871,31 @@ describe('useCSSVariable, <CSSScope>, and useColorScheme', () => {
     await flushMicrotasks()
     expect(observed).toBe('dark')
     expect(renders).toBe(2)
+
+    // Manual setColorScheme('light') overrides OS 'dark' -> +1 render.
+    setColorScheme('light')
+    await flushMicrotasks()
+    expect(getColorSchemePreference()).toBe('light')
+    expect(observed).toBe('light')
+    expect(renders).toBe(3)
+
+    // Repeating same override -> 0 extra renders.
+    setColorScheme('light')
+    await flushMicrotasks()
+    expect(renders).toBe(3)
+
+    // OS change while override active -> 0 extra renders.
+    schemeListener?.({ colorScheme: 'dark' })
+    await flushMicrotasks()
+    expect(observed).toBe('light')
+    expect(renders).toBe(3)
+
+    // Returning to 'system' -> restores OS 'dark' with +1 render.
+    setColorScheme('system')
+    await flushMicrotasks()
+    expect(getColorSchemePreference()).toBe('system')
+    expect(observed).toBe('dark')
+    expect(renders).toBe(4)
 
     renderer.unmount()
   })

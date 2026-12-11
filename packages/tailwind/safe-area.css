@@ -1,0 +1,548 @@
+/* Safe-area inset utilities over CSS `env(safe-area-inset-*, 0px)`:
+   - Static: `p-safe`, `pt-safe`, `pr-safe`, `pb-safe`, `pl-safe`, `px-safe`, `py-safe`, `ps-safe`, `pe-safe`,
+     and the matching `m-*-safe` and `inset/top/right/bottom/left/start/end-safe` utilities.
+   - Offset (`calc(env(...) + ...)`): `p-safe-offset-*`, `pt-safe-offset-*`, …, `m-*-safe-offset-*`,
+     `inset-*-safe-offset-*`, `top/right/bottom/left/start/end-safe-offset-*`.
+   - Minimum (`max(env(...), ...)`): `p-safe-or-*`, `pt-safe-or-*`, …, `m-*-safe-or-*`,
+     `inset-*-safe-or-*`, `top/right/bottom/left/start/end-safe-or-*`.
+
+   Logical inline sides (`ps`, `pe`, `ms`, `me`, `start`, `end`) swap `safe-area-inset-left` and
+   `safe-area-inset-right` under `&:where(:dir(rtl))`, keeping utility specificity at (0, 1, 0) so
+   later utilities (such as `md:ps-8`) still override by source order. */
+
+/* ---------- Padding: static ---------- */
+
+@utility p-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility py-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility ps-safe {
+  padding-inline-start: env(safe-area-inset-left, 0px);
+  &:where(:dir(rtl)) {
+    padding-inline-start: env(safe-area-inset-right, 0px);
+  }
+}
+
+@utility pe-safe {
+  padding-inline-end: env(safe-area-inset-right, 0px);
+  &:where(:dir(rtl)) {
+    padding-inline-end: env(safe-area-inset-left, 0px);
+  }
+}
+
+/* ---------- Margin: static ---------- */
+
+@utility m-safe {
+  margin-top: env(safe-area-inset-top, 0px);
+  margin-right: env(safe-area-inset-right, 0px);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+  margin-left: env(safe-area-inset-left, 0px);
+}
+
+@utility mt-safe {
+  margin-top: env(safe-area-inset-top, 0px);
+}
+
+@utility mr-safe {
+  margin-right: env(safe-area-inset-right, 0px);
+}
+
+@utility mb-safe {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility ml-safe {
+  margin-left: env(safe-area-inset-left, 0px);
+}
+
+@utility mx-safe {
+  margin-left: env(safe-area-inset-left, 0px);
+  margin-right: env(safe-area-inset-right, 0px);
+}
+
+@utility my-safe {
+  margin-top: env(safe-area-inset-top, 0px);
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility ms-safe {
+  margin-inline-start: env(safe-area-inset-left, 0px);
+  &:where(:dir(rtl)) {
+    margin-inline-start: env(safe-area-inset-right, 0px);
+  }
+}
+
+@utility me-safe {
+  margin-inline-end: env(safe-area-inset-right, 0px);
+  &:where(:dir(rtl)) {
+    margin-inline-end: env(safe-area-inset-left, 0px);
+  }
+}
+
+/* ---------- Inset: static ---------- */
+
+@utility inset-safe {
+  top: env(safe-area-inset-top, 0px);
+  right: env(safe-area-inset-right, 0px);
+  bottom: env(safe-area-inset-bottom, 0px);
+  left: env(safe-area-inset-left, 0px);
+}
+
+@utility inset-x-safe {
+  left: env(safe-area-inset-left, 0px);
+  right: env(safe-area-inset-right, 0px);
+}
+
+@utility inset-y-safe {
+  top: env(safe-area-inset-top, 0px);
+  bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility top-safe {
+  top: env(safe-area-inset-top, 0px);
+}
+
+@utility right-safe {
+  right: env(safe-area-inset-right, 0px);
+}
+
+@utility bottom-safe {
+  bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility left-safe {
+  left: env(safe-area-inset-left, 0px);
+}
+
+@utility start-safe {
+  inset-inline-start: env(safe-area-inset-left, 0px);
+  &:where(:dir(rtl)) {
+    inset-inline-start: env(safe-area-inset-right, 0px);
+  }
+}
+
+@utility end-safe {
+  inset-inline-end: env(safe-area-inset-right, 0px);
+  &:where(:dir(rtl)) {
+    inset-inline-end: env(safe-area-inset-left, 0px);
+  }
+}
+
+/* ---------- Padding: offset (`calc(env(...) + ...)`) ---------- */
+
+@utility p-safe-offset-* {
+  padding-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  padding-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  padding-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  padding-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  padding-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+  padding-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility pt-safe-offset-* {
+  padding-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  padding-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility pr-safe-offset-* {
+  padding-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  padding-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility pb-safe-offset-* {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility pl-safe-offset-* {
+  padding-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  padding-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility px-safe-offset-* {
+  padding-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  padding-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  padding-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  padding-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility py-safe-offset-* {
+  padding-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  padding-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility ps-safe-offset-* {
+  padding-inline-start: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  padding-inline-start: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    padding-inline-start: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+    padding-inline-start: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+@utility pe-safe-offset-* {
+  padding-inline-end: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  padding-inline-end: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    padding-inline-end: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+    padding-inline-end: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+/* ---------- Margin: offset (`calc(env(...) + ...)`) ---------- */
+
+@utility m-safe-offset-* {
+  margin-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  margin-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  margin-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  margin-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  margin-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+  margin-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility mt-safe-offset-* {
+  margin-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  margin-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility mr-safe-offset-* {
+  margin-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  margin-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility mb-safe-offset-* {
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility ml-safe-offset-* {
+  margin-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  margin-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility mx-safe-offset-* {
+  margin-left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  margin-right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  margin-left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  margin-right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility my-safe-offset-* {
+  margin-top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  margin-top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  margin-bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility ms-safe-offset-* {
+  margin-inline-start: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  margin-inline-start: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    margin-inline-start: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+    margin-inline-start: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+@utility me-safe-offset-* {
+  margin-inline-end: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  margin-inline-end: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    margin-inline-end: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+    margin-inline-end: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+/* ---------- Inset: offset (`calc(env(...) + ...)`) ---------- */
+
+@utility inset-safe-offset-* {
+  top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+  left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility inset-x-safe-offset-* {
+  left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility inset-y-safe-offset-* {
+  top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility top-safe-offset-* {
+  top: calc(env(safe-area-inset-top, 0px) + --spacing(--value(number)));
+  top: calc(env(safe-area-inset-top, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility right-safe-offset-* {
+  right: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  right: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility bottom-safe-offset-* {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --spacing(--value(number)));
+  bottom: calc(env(safe-area-inset-bottom, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility left-safe-offset-* {
+  left: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  left: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+}
+
+@utility start-safe-offset-* {
+  inset-inline-start: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+  inset-inline-start: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    inset-inline-start: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+    inset-inline-start: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+@utility end-safe-offset-* {
+  inset-inline-end: calc(env(safe-area-inset-right, 0px) + --spacing(--value(number)));
+  inset-inline-end: calc(env(safe-area-inset-right, 0px) + --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    inset-inline-end: calc(env(safe-area-inset-left, 0px) + --spacing(--value(number)));
+    inset-inline-end: calc(env(safe-area-inset-left, 0px) + --value(--spacing-*, [length]));
+  }
+}
+
+/* ---------- Padding: minimum (`max(env(...), ...)`) ---------- */
+
+@utility p-safe-or-* {
+  padding-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  padding-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  padding-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  padding-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  padding-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+  padding-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility pt-safe-or-* {
+  padding-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  padding-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+}
+
+@utility pr-safe-or-* {
+  padding-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  padding-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility pb-safe-or-* {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility pl-safe-or-* {
+  padding-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  padding-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility px-safe-or-* {
+  padding-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  padding-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  padding-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  padding-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility py-safe-or-* {
+  padding-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  padding-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility ps-safe-or-* {
+  padding-inline-start: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  padding-inline-start: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    padding-inline-start: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+    padding-inline-start: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  }
+}
+
+@utility pe-safe-or-* {
+  padding-inline-end: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  padding-inline-end: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    padding-inline-end: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+    padding-inline-end: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  }
+}
+
+/* ---------- Margin: minimum (`max(env(...), ...)`) ---------- */
+
+@utility m-safe-or-* {
+  margin-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  margin-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  margin-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  margin-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  margin-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+  margin-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility mt-safe-or-* {
+  margin-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  margin-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+}
+
+@utility mr-safe-or-* {
+  margin-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  margin-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility mb-safe-or-* {
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility ml-safe-or-* {
+  margin-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  margin-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility mx-safe-or-* {
+  margin-left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  margin-right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  margin-left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  margin-right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility my-safe-or-* {
+  margin-top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  margin-top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  margin-bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility ms-safe-or-* {
+  margin-inline-start: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  margin-inline-start: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    margin-inline-start: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+    margin-inline-start: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  }
+}
+
+@utility me-safe-or-* {
+  margin-inline-end: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  margin-inline-end: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    margin-inline-end: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+    margin-inline-end: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  }
+}
+
+/* ---------- Inset: minimum (`max(env(...), ...)`) ---------- */
+
+@utility inset-safe-or-* {
+  top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+  left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility inset-x-safe-or-* {
+  left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility inset-y-safe-or-* {
+  top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+  bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility top-safe-or-* {
+  top: max(env(safe-area-inset-top, 0px), --spacing(--value(number)));
+  top: max(env(safe-area-inset-top, 0px), --value(--spacing-*, [length]));
+}
+
+@utility right-safe-or-* {
+  right: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  right: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+}
+
+@utility bottom-safe-or-* {
+  bottom: max(env(safe-area-inset-bottom, 0px), --spacing(--value(number)));
+  bottom: max(env(safe-area-inset-bottom, 0px), --value(--spacing-*, [length]));
+}
+
+@utility left-safe-or-* {
+  left: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  left: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+}
+
+@utility start-safe-or-* {
+  inset-inline-start: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+  inset-inline-start: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    inset-inline-start: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+    inset-inline-start: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  }
+}
+
+@utility end-safe-or-* {
+  inset-inline-end: max(env(safe-area-inset-right, 0px), --spacing(--value(number)));
+  inset-inline-end: max(env(safe-area-inset-right, 0px), --value(--spacing-*, [length]));
+  &:where(:dir(rtl)) {
+    inset-inline-end: max(env(safe-area-inset-left, 0px), --spacing(--value(number)));
+    inset-inline-end: max(env(safe-area-inset-left, 0px), --value(--spacing-*, [length]));
+  }
+}

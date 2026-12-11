@@ -4,7 +4,7 @@
 // and JS-synced Safe Area insets.
 //
 // Preserves the B2 Node.js import invariant: zero static value imports of `'react-native'`.
-import { applyDefaultEnvironmentDir } from './document.ts'
+import { applyDefaultEnvironmentDir, documentElement } from './document.ts'
 import {
   notifyJsRootValuesChanged,
   tryGetNativeRuntime,
@@ -15,6 +15,7 @@ import {
 declare const require: ((id: string) => unknown) | undefined
 
 export type ColorSchemeName = 'light' | 'dark'
+export type ColorSchemePreference = 'light' | 'dark' | 'system'
 
 export interface SafeAreaInsets {
   top: number
@@ -37,6 +38,9 @@ export interface WindowMetricsLike {
 export interface EnvironmentHost {
   Appearance?: {
     getColorScheme?: () => string | null | undefined
+    setColorScheme?: (
+      colorScheme: 'light' | 'dark' | 'unspecified' | 'auto' | null | undefined,
+    ) => void
     addChangeListener?: (
       listener: (preferences: { colorScheme?: string | null }) => void,
     ) => EventSubscriptionLike | undefined
@@ -58,6 +62,12 @@ export interface EnvironmentHost {
       handler: (enabled: boolean) => void,
     ) => EventSubscriptionLike | undefined
   }
+  AppState?: {
+    addEventListener?: (
+      type: 'change',
+      handler: (state: string) => void,
+    ) => EventSubscriptionLike | undefined
+  }
 }
 
 export interface RnModuleLike extends EnvironmentHost {
@@ -66,6 +76,7 @@ export interface RnModuleLike extends EnvironmentHost {
 }
 
 const ENV_STATE_SYMBOL = Symbol.for('nucss.rnLite.environment')
+const DEFAULT_SYSTEM_RECONCILE_MS = 250
 
 interface EnvironmentState {
   connected: boolean
@@ -73,11 +84,18 @@ interface EnvironmentState {
   subscriptions: EventSubscriptionLike[]
   env: NucRnEnvironment
   envPushed: boolean
+  colorSchemePreference: ColorSchemePreference
+  systemColorScheme: ColorSchemeName
+  systemColorSchemeKnown: boolean
+  pendingOverrideEchoes: ColorSchemeName[]
+  systemReconcileTimer: ReturnType<typeof setTimeout> | undefined
+  systemReconcileDelayMs: number
   reducedMotion: boolean
   reducedMotionPushed: boolean
   safeArea: SafeAreaInsets
   safeAreaSet: boolean
   customHost: EnvironmentHost | undefined
+  activeHost: EnvironmentHost | undefined
 }
 
 function createInitialState(): EnvironmentState {
@@ -93,11 +111,18 @@ function createInitialState(): EnvironmentState {
       colorScheme: 'light',
     },
     envPushed: false,
+    colorSchemePreference: 'system',
+    systemColorScheme: 'light',
+    systemColorSchemeKnown: false,
+    pendingOverrideEchoes: [],
+    systemReconcileTimer: undefined,
+    systemReconcileDelayMs: DEFAULT_SYSTEM_RECONCILE_MS,
     reducedMotion: false,
     reducedMotionPushed: false,
     safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
     safeAreaSet: false,
     customHost: undefined,
+    activeHost: undefined,
   }
 }
 
@@ -175,16 +200,65 @@ function pushReducedMotion(state: EnvironmentState, enabled: boolean, force = fa
   }
 }
 
-function readInitialEnvironment(host: EnvironmentHost, prev: NucRnEnvironment): NucRnEnvironment {
+function readInitialEnvironment(
+  host: EnvironmentHost,
+  prev: NucRnEnvironment,
+  state: EnvironmentState,
+): NucRnEnvironment {
   const win = host.Dimensions?.get?.('window')
-  const scheme = host.Appearance?.getColorScheme?.()
+  const rawScheme = host.Appearance?.getColorScheme?.()
+  if (rawScheme !== undefined) {
+    state.systemColorScheme = normalizeColorScheme(rawScheme)
+    state.systemColorSchemeKnown = true
+  }
+  const effectiveScheme =
+    state.colorSchemePreference !== 'system'
+      ? state.colorSchemePreference
+      : rawScheme !== undefined
+        ? normalizeColorScheme(rawScheme)
+        : prev.colorScheme
   return {
     width: finiteOr(win?.width, prev.width),
     height: finiteOr(win?.height, prev.height),
     scale: finiteOr(win?.scale, prev.scale),
     fontScale: finiteOr(win?.fontScale, prev.fontScale),
-    colorScheme: scheme !== undefined ? normalizeColorScheme(scheme) : prev.colorScheme,
+    colorScheme: effectiveScheme,
   }
+}
+
+const MAX_PENDING_OVERRIDE_ECHOES = 16
+
+function clearSystemReconcileTimer(state: EnvironmentState): void {
+  if (state.systemReconcileTimer !== undefined) {
+    clearTimeout(state.systemReconcileTimer)
+    state.systemReconcileTimer = undefined
+  }
+}
+
+function reconcileSystemColorScheme(state: EnvironmentState): void {
+  if (state.colorSchemePreference !== 'system') return
+  const raw = state.activeHost?.Appearance?.getColorScheme?.()
+  if (raw === undefined) return
+  const actual = normalizeColorScheme(raw)
+  state.systemColorScheme = actual
+  state.systemColorSchemeKnown = true
+  if (actual !== state.env.colorScheme) {
+    pushEnvironment(state, { ...state.env, colorScheme: actual })
+  }
+}
+
+function applyNativeAppearanceOverride(
+  state: EnvironmentState,
+  host: EnvironmentHost | undefined,
+  scheme: ColorSchemeName,
+): void {
+  const setNative = host?.Appearance?.setColorScheme
+  if (typeof setNative !== 'function') return
+  if (state.pendingOverrideEchoes.length >= MAX_PENDING_OVERRIDE_ECHOES) {
+    state.pendingOverrideEchoes.shift()
+  }
+  state.pendingOverrideEchoes.push(scheme)
+  setNative(scheme)
 }
 
 /**
@@ -225,8 +299,9 @@ export function connectEnvironment(host?: EnvironmentHost): boolean {
 
   state.connected = true
   state.customHost = host
+  state.activeHost = resolvedHost
 
-  const initialEnv = readInitialEnvironment(resolvedHost, state.env)
+  const initialEnv = readInitialEnvironment(resolvedHost, state.env, state)
   pushEnvironment(state, initialEnv, true)
 
   if (resolvedHost.I18nManager?.isRTL === true) {
@@ -235,11 +310,30 @@ export function connectEnvironment(host?: EnvironmentHost): boolean {
 
   const appearanceSub = resolvedHost.Appearance?.addChangeListener?.(({ colorScheme }) => {
     const nextScheme = normalizeColorScheme(colorScheme)
+    // Ignore echoes triggered by our own `Appearance.setColorScheme(...)` calls so they never
+    // overwrite the true underlying `systemColorScheme`.
+    const echoIdx = state.pendingOverrideEchoes.indexOf(nextScheme)
+    if (echoIdx !== -1) {
+      state.pendingOverrideEchoes.splice(0, echoIdx + 1)
+      return
+    }
+    // A genuine native appearance event supersedes any pending post-reset reconcile timer.
+    clearSystemReconcileTimer(state)
+    state.systemColorScheme = nextScheme
+    state.systemColorSchemeKnown = true
+    if (state.colorSchemePreference !== 'system') return
     if (nextScheme === state.env.colorScheme) return
     pushEnvironment(state, { ...state.env, colorScheme: nextScheme })
   })
   if (appearanceSub !== undefined) {
     state.subscriptions.push(appearanceSub)
+  }
+
+  // If `setColorScheme('light' | 'dark')` was called before `connectEnvironment()`, propagate the
+  // override to React Native's `Appearance` now that we have read the true initial OS scheme and
+  // attached the echo-aware change listener.
+  if (state.colorSchemePreference !== 'system') {
+    applyNativeAppearanceOverride(state, resolvedHost, state.colorSchemePreference)
   }
 
   const dimensionsSub = resolvedHost.Dimensions?.addEventListener?.('change', ({ window }) => {
@@ -265,6 +359,15 @@ export function connectEnvironment(host?: EnvironmentHost): boolean {
   )
   if (reduceMotionSub !== undefined) {
     state.subscriptions.push(reduceMotionSub)
+  }
+
+  const appStateSub = resolvedHost.AppState?.addEventListener?.('change', (nextState: string) => {
+    if (nextState === 'active') {
+      reconcileSystemColorScheme(state)
+    }
+  })
+  if (appStateSub !== undefined) {
+    state.subscriptions.push(appStateSub)
   }
 
   const connectGen = ++state.connectGeneration
@@ -310,6 +413,77 @@ export function disconnectEnvironment(): void {
   state.connected = false
   state.connectGeneration++
   state.customHost = undefined
+  state.activeHost = undefined
+  state.pendingOverrideEchoes = []
+  clearSystemReconcileTimer(state)
+}
+
+/**
+ * Overrides the active color scheme (`'light'` or `'dark'`) or returns to following the system
+ * preference (`'system'`).
+ *
+ * Updates CSS `prefers-color-scheme`, `dark:`, `light-dark()`, `useColorScheme()`, native
+ * `Appearance` chrome, and `documentElement`'s `data-color-scheme` attribute synchronously.
+ */
+export function setColorScheme(preference: ColorSchemePreference): void {
+  if (preference !== 'light' && preference !== 'dark' && preference !== 'system') {
+    throw new TypeError(
+      `[@nucss/rn-lite] setColorScheme expects 'light', 'dark', or 'system' (received ${String(preference)}).`,
+    )
+  }
+
+  const state = getState()
+  const prevPreference = state.colorSchemePreference
+  state.colorSchemePreference = preference
+  clearSystemReconcileTimer(state)
+
+  if (preference === 'system') {
+    state.pendingOverrideEchoes.length = 0
+    documentElement.removeAttribute('data-color-scheme')
+    const host = state.activeHost
+    // Call `Appearance.setColorScheme('unspecified')` unconditionally when a host is connected so
+    // calling `setColorScheme('system')` after a JS reload clears any persisted native override.
+    // RN 0.88+ `NativeAppearance.setColorScheme` accepts `'unspecified'` (non-null String) on
+    // iOS and Android; RN 0.82–0.87 also passes `'unspecified'` directly to native.
+    host?.Appearance?.setColorScheme?.('unspecified')
+    let nextScheme: ColorSchemeName
+    if (state.systemColorSchemeKnown) {
+      nextScheme = state.systemColorScheme
+    } else {
+      const raw = host?.Appearance?.getColorScheme?.()
+      nextScheme = raw !== undefined ? normalizeColorScheme(raw) : state.systemColorScheme
+    }
+    pushEnvironment(state, { ...state.env, colorScheme: nextScheme })
+
+    // Native `Appearance.setColorScheme('unspecified')` runs asynchronously on the UI/main thread
+    // and emits no change event when the OS switched to the same scheme as the previous override
+    // while overridden (or when clearing a persisted native override after JS reload). Wait past
+    // the normal native event window (250 ms) before re-reading `Appearance.getColorScheme()`;
+    // any non-echo `appearanceChanged` cancels this timer so normal resets never flash back.
+    if (
+      host?.Appearance?.getColorScheme !== undefined &&
+      typeof setTimeout === 'function'
+    ) {
+      const gen = state.connectGeneration
+      state.systemReconcileTimer = setTimeout(() => {
+        state.systemReconcileTimer = undefined
+        if (!state.connected || state.connectGeneration !== gen) return
+        reconcileSystemColorScheme(state)
+      }, state.systemReconcileDelayMs)
+    }
+    return
+  }
+
+  documentElement.setAttribute('data-color-scheme', preference)
+  if (prevPreference !== preference) {
+    applyNativeAppearanceOverride(state, state.activeHost, preference)
+  }
+  pushEnvironment(state, { ...state.env, colorScheme: preference })
+}
+
+/** Returns the active color scheme preference (`'light' | 'dark' | 'system'`). */
+export function getColorSchemePreference(): ColorSchemePreference {
+  return getState().colorSchemePreference
 }
 
 /**
@@ -355,7 +529,7 @@ export function getCurrentEnvironment(): Readonly<NucRnEnvironment> {
 export function flushEnvironmentToNative(runtime: NucRnRuntime | undefined = tryGetNativeRuntime()): void {
   if (runtime === undefined) return
   const state = getState()
-  if (state.connected || state.envPushed) {
+  if (state.connected || state.envPushed || state.colorSchemePreference !== 'system') {
     runtime.setEnvironment(state.env)
     state.envPushed = true
   }
@@ -367,6 +541,11 @@ export function flushEnvironmentToNative(runtime: NucRnRuntime | undefined = try
     const { top, right, bottom, left } = state.safeArea
     runtime.setSafeAreaInsets(top, right, bottom, left)
   }
+}
+
+/** Overrides the post-reset system color scheme reconcile delay (for tests). */
+export function setSystemReconcileDelayForTests(delayMs: number): void {
+  getState().systemReconcileDelayMs = delayMs
 }
 
 /** Disconnects listeners and resets all cached environment state (for tests). */

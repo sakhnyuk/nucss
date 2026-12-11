@@ -2,6 +2,9 @@ import type {
   CompiledGlobalCssModule,
   CompileGlobalCssAsyncOptions,
   CompileGlobalCssOptions,
+  CompileStylesheetsAsyncOptions,
+  CompileStylesheetsOptions,
+  CssFileEntry,
   MetroCssPreprocessor,
   MetroCssPreprocessorInput,
   MetroCssPreprocessorOutput,
@@ -13,6 +16,14 @@ import type {
   RnLiteCompileTarget,
   Source,
 } from './compiler.d.ts'
+import type {
+  CreateNucssSerializerOptions,
+  MetroCustomSerializer,
+  MetroGraphDependency,
+  MetroGraphLike,
+  MetroGraphModule,
+  MetroModuleOutput,
+} from './serializer.d.ts'
 
 export interface MetroResolutionContext {
   originModulePath?: string
@@ -51,14 +62,21 @@ export interface MetroConfigLike {
   }
   serializer?: {
     getModulesRunBeforeMainModule?: (entryFilePath: string) => string[]
+    customSerializer?: MetroCustomSerializer
     [key: string]: unknown
   }
   [key: string]: unknown
 }
 
 export interface WithNucssOptions {
-  /** Path to the single global CSS entry (relative to `projectRoot` or absolute). */
+  /**
+   * Optional path to a base/global CSS entry (relative to `projectRoot` or absolute).
+   * When imported in JS it stays at its DFS position; when omitted, all reachable app `.css`
+   * files are discovered automatically from Metro's module graph.
+   */
   input?: string
+  /** Optional override for the shared sheet cache file (default: `node_modules/.cache/nucss/global.sheet.js`). */
+  cacheFile?: string
   /** Enable Tailwind CSS 4 via `@nucss/tailwind/metro` (`'auto'` detects installation). Default: `'auto'`. */
   tailwind?: boolean | 'auto'
   /** Explicit path to `@nucss/tailwind/metro` (advanced / testing). */
@@ -77,10 +95,22 @@ export interface WithNucssOptions {
   /** Explicit project root override (defaults to `metroConfig.projectRoot ?? process.cwd()`). */
   projectRoot?: string
   /**
-   * Start background dev file watcher for Hot CSS reload when `input` is provided.
+   * Start background dev file watcher for Hot CSS reload.
    * Defaults to `false` under `NODE_ENV === 'production'` or `CI === 'true'`, otherwise `true`.
    */
   watch?: boolean
+  /**
+   * Automatically redirect `react/jsx-runtime` and `react/jsx-dev-runtime` to `@nucss/rn-lite`'s
+   * JSX runtime for app source files (and symlinked workspace packages outside `node_modules`) so
+   * no Babel config changes are required. Set to `false` to opt out (e.g. when using `withCss()`).
+   * Default: `'auto'`.
+   */
+  jsxRuntime?: 'auto' | false
+  /**
+   * Optional predicate to include specific files inside `node_modules/` in automatic JSX runtime
+   * redirection (e.g. internal UI packages installed under `node_modules/@acme/ui/`).
+   */
+  jsxInclude?: (filePath: string) => boolean
   /** Custom warning sink (defaults to `console.warn`). */
   warn?: (message: string) => void
 }
@@ -88,9 +118,19 @@ export interface WithNucssOptions {
 export interface GlobalCssWatcher {
   readonly cacheFile: string
   readonly closed: boolean
+  /** Returns the current effective list of watched `.css` files in compilation order. */
+  getFiles(): string[]
+  /** Returns DFS-ordered `.css` files recorded from lazy split chunks (`modulesOnly: true`). */
+  getChunkFiles(): string[]
+  /** Updates the authoritative DFS-ordered `.css` file list. */
+  setFiles(files: ReadonlyArray<string>): void
+  /** Records DFS-ordered `.css` files from a lazy split chunk (`modulesOnly: true`) additively. */
+  recordChunkFiles(entryPoint: string, files: ReadonlyArray<string>): void
+  /** Synchronizes the watcher with the latest `customSerializer` pass without writing `cacheFile`. */
+  syncFromSerializer(files: ReadonlyArray<string>, hash?: string): void
   /** Runs one compile pass and writes `cacheFile` only when stylesheet bytes hash changed. */
-  rebuild(): Promise<{ updated: boolean; result: CompiledGlobalCssModule }>
-  /** Starts recursive `fs.watch` over `projectRoot` with debounce. */
+  rebuild(): Promise<{ updated: boolean; result: CompiledGlobalCssModule | undefined }>
+  /** Starts recursive `fs.watch` over `projectRoot` (and `discoveredFile` if configured) with debounce. */
   start(): void
   /** Stops watching and clears pending debounce timers. */
   close(): void
@@ -107,6 +147,7 @@ export type WithNucssMetroConfig<T extends MetroConfigLike> = T & {
   }
   serializer: NonNullable<T['serializer']> & {
     getModulesRunBeforeMainModule: (entryFilePath: string) => string[]
+    customSerializer: MetroCustomSerializer
   }
 }
 
@@ -117,26 +158,29 @@ export declare function closeGlobalCssWatchers(): void
 export declare function getActiveGlobalCssWatcher(cacheFile: string): GlobalCssWatcher | undefined
 
 /**
- * Resolves the exact React Native private interface file installed in `projectRoot`:
- * - RN 0.88+: `react-native/react-private-interface`
- * - RN 0.82–0.87: `react-native/Libraries/ReactPrivate/ReactNativePrivateInterface`
- */
-/**
  * The index in Metro's modules run before the main module where `withNucss` puts its bootstrap: right after React
  * Native's setup (`InitializeCore` or `src/setup-env.js`), or first when the list has neither. The bootstrap has to run
  * before anything loads `ReactFabric`, which keeps the Fabric functions it finds when it loads.
  */
 export declare function bootstrapInsertIndex(modules: readonly string[], initializeCorePath: string | undefined): number
 
+/**
+ * Resolves the exact React Native private interface file installed in `projectRoot`:
+ * - RN 0.88+: `react-native/react-private-interface`
+ * - RN 0.82–0.87: `react-native/Libraries/ReactPrivate/ReactNativePrivateInterface`
+ */
 export declare function resolveRnPrivateInterfacePath(projectRoot: string): string
 
 /**
- * Creates a hash-deduplicated Hot CSS reload manager for a single `global.css` entry.
+ * Creates a hash-deduplicated Hot CSS reload manager for one or more app `.css` files.
  */
 export declare function createGlobalCssWatcher(options: {
   projectRoot: string
-  input: string
+  watchFolders?: ReadonlyArray<string>
+  input?: string
+  inputs?: ReadonlyArray<string>
   cacheFile?: string
+  discoveredFile?: string
   tailwind?: boolean | 'auto'
   tailwindModulePath?: string
   checkTailwindVersions?: boolean
@@ -158,8 +202,17 @@ export declare function withNucss<T extends MetroConfigLike>(
 export {
   compileGlobalCss,
   compileGlobalCssAsync,
+  compileStylesheets,
+  compileStylesheetsAsync,
+  generatePlaceholderSheetModuleCode,
   generateSheetModuleCode,
+  SHEET_PLACEHOLDER,
 } from './transformer.d.ts'
+export {
+  collectOrderedCssFiles,
+  createNucssSerializer,
+  replaceSheetPayloadInCode,
+} from './serializer.d.ts'
 export { compileRnLite, formatDiagnostics, stylesheetFiles } from './compiler.d.ts'
 export { shutdownTailwindWorker } from './tailwindWorker.d.ts'
 export type {
@@ -171,7 +224,16 @@ export type {
   CompiledGlobalCssModule,
   CompileGlobalCssAsyncOptions,
   CompileGlobalCssOptions,
+  CompileStylesheetsAsyncOptions,
+  CompileStylesheetsOptions,
+  CssFileEntry,
   MetroCssPreprocessor,
   MetroCssPreprocessorInput,
   MetroCssPreprocessorOutput,
+  CreateNucssSerializerOptions,
+  MetroCustomSerializer,
+  MetroGraphDependency,
+  MetroGraphLike,
+  MetroGraphModule,
+  MetroModuleOutput,
 }

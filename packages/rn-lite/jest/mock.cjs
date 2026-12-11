@@ -11,6 +11,7 @@ const notify = () => {
 const classes = new Set()
 const attributes = new Map()
 const rootVars = new Map()
+let colorSchemePreference = 'system'
 
 const documentElement = {
   classList: {
@@ -116,9 +117,56 @@ function useCSSVariable(name) {
   return React.useSyncExternalStore(subscribeCSSValues, () => getCSSVariable(name), () => getCSSVariable(name))
 }
 
+function setColorScheme(preference) {
+  if (preference !== 'light' && preference !== 'dark' && preference !== 'system') {
+    throw new TypeError(
+      `[@nucss/rn-lite] setColorScheme expects 'light', 'dark', or 'system' (received ${String(preference)}).`,
+    )
+  }
+  const prev = colorSchemePreference
+  colorSchemePreference = preference
+  if (preference === 'system') {
+    documentElement.removeAttribute('data-color-scheme')
+  } else {
+    documentElement.setAttribute('data-color-scheme', preference)
+  }
+  if (prev !== preference) {
+    notify()
+  }
+}
+
+function getColorSchemePreference() {
+  return colorSchemePreference
+}
+
+let cachedRnModule
+let rnModuleLoaded = false
+
+function getReactNative() {
+  if (!rnModuleLoaded) {
+    rnModuleLoaded = true
+    try {
+      cachedRnModule = require('react-native')
+    } catch {
+      cachedRnModule = undefined
+    }
+  }
+  return cachedRnModule
+}
+
 function useColorScheme() {
-  const scheme = require('react-native').useColorScheme?.()
-  return scheme === 'dark' ? 'dark' : 'light'
+  const rn = getReactNative()
+  const rnScheme =
+    typeof rn?.useColorScheme === 'function'
+      ? rn.useColorScheme()
+      : rn?.Appearance?.getColorScheme?.()
+  const pref = React.useSyncExternalStore(
+    subscribeCSSValues,
+    getColorSchemePreference,
+    getColorSchemePreference,
+  )
+  if (pref !== 'system') return pref
+  return rnScheme === 'dark' ? 'dark' : 'light'
 }
 
 const CSSScope = React.forwardRef(function CSSScope({ children, ...props }, ref) {
@@ -161,6 +209,8 @@ module.exports = {
   getCSSVariable,
   useCSSVariable,
   useColorScheme,
+  setColorScheme,
+  getColorSchemePreference,
   CSSScope,
   withCss,
   setSafeAreaInsets: noop,

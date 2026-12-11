@@ -238,12 +238,12 @@ With Tailwind CSS 4, add its package and list `"@nucss/tailwind/bundler"` as the
 `"@nucss/core/bundler"` ([setup](packages/tailwind/README.md)):
 
 ```sh
-bun add @nucss/tailwind tailwindcss@4.3.5
+bun add @nucss/tailwind tailwindcss
 ```
 
 - npm as the package manager: `npm install @nucss/core @nucss/layout`, then `npx nitro-ui prepare` and
-  `npm run start`. With Tailwind: `npm install --save-exact @nucss/tailwind tailwindcss@4.3.5`; without
-  `--save-exact`, npm writes `^4.3.5` and a later update can leave the one version the plugin accepts. NitroUI's own
+  `npm run start`. With Tailwind: `npm install @nucss/tailwind tailwindcss` (any Tailwind v4 `^4.0.0`, or omit
+  `tailwindcss` and use the version `@nucss/tailwind` resolves). NitroUI's own
   tools run in Bun under either.
 - `i` builds for a booted iPhone simulator, or boots one; `a` builds for the first device `adb devices` lists. To
   choose the device, leave the dev server running and build from another terminal:

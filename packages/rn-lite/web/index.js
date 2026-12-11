@@ -1043,6 +1043,7 @@ function isDarkForElement(computed, win) {
   const scheme = typeof computed?.colorScheme === 'string' ? computed.colorScheme.toLowerCase() : ''
   if (scheme.includes('dark') && !scheme.includes('light')) return true
   if (scheme.includes('light') && !scheme.includes('dark')) return false
+  if (colorSchemePreference !== 'system') return colorSchemePreference === 'dark'
   return win.matchMedia?.('(prefers-color-scheme: dark)')?.matches === true
 }
 
@@ -1436,7 +1437,8 @@ function observeElementAttributes(el, cb) {
 }
 
 const getServerUndefined = () => undefined
-const getServerLight = () => 'light'
+const getServerColorScheme = () =>
+  colorSchemePreference === 'system' ? 'light' : colorSchemePreference
 
 /**
  * Reactive hook reading a computed CSS custom property via `getComputedStyle` + `MutationObserver`
@@ -1568,22 +1570,108 @@ export function useCSSVariable(name, target) {
   return value
 }
 
+let colorSchemePreference = 'system'
+let colorSchemePreferenceExplicit = false
+let appliedInlineColorScheme = false
+const colorSchemeListeners = new Set()
+
+function getEffectiveColorSchemePreference() {
+  if (colorSchemePreferenceExplicit) return colorSchemePreference
+  const attr = getDomDocumentElement()?.getAttribute?.('data-color-scheme')
+  if (attr === 'light' || attr === 'dark') return attr
+  return colorSchemePreference
+}
+
+/**
+ * Overrides the active color scheme (`'light'` or `'dark'`) or returns to following the system
+ * preference (`'system'`). Updates `document.documentElement.style.colorScheme`,
+ * `data-color-scheme`, `useColorScheme()`, and `subscribeCSSValues()` listeners. Client-side call;
+ * SSR-safe as a no-op on DOM writes.
+ */
+export function setColorScheme(preference) {
+  if (preference !== 'light' && preference !== 'dark' && preference !== 'system') {
+    throw new TypeError(
+      `[@nucss/rn-lite] setColorScheme expects 'light', 'dark', or 'system' (received ${String(preference)}).`,
+    )
+  }
+  const docEl = getDomDocumentElement()
+  const hasStaleDomAttr =
+    preference === 'system' &&
+    docEl !== undefined &&
+    (typeof docEl.hasAttribute === 'function'
+      ? docEl.hasAttribute('data-color-scheme')
+      : docEl.getAttribute?.('data-color-scheme') != null)
+  if (colorSchemePreferenceExplicit && preference === colorSchemePreference && !hasStaleDomAttr) {
+    return
+  }
+  const prevEffective = getEffectiveColorSchemePreference()
+  if (!colorSchemePreferenceExplicit && preference === 'system' && prevEffective === 'system' && !hasStaleDomAttr) {
+    colorSchemePreferenceExplicit = true
+    return
+  }
+  colorSchemePreference = preference
+  colorSchemePreferenceExplicit = true
+  if (docEl !== undefined) {
+    if (preference === 'system') {
+      if (appliedInlineColorScheme && docEl.style) {
+        if (typeof docEl.style.removeProperty === 'function') {
+          docEl.style.removeProperty('color-scheme')
+        } else {
+          docEl.style.colorScheme = ''
+        }
+      }
+      appliedInlineColorScheme = false
+      if (typeof docEl.removeAttribute === 'function') {
+        docEl.removeAttribute('data-color-scheme')
+      }
+    } else {
+      if (docEl.style) {
+        if (typeof docEl.style.setProperty === 'function') {
+          docEl.style.setProperty('color-scheme', preference)
+        } else {
+          docEl.style.colorScheme = preference
+        }
+        appliedInlineColorScheme = true
+      }
+      if (typeof docEl.setAttribute === 'function') {
+        docEl.setAttribute('data-color-scheme', preference)
+      }
+    }
+  } else if (preference === 'system') {
+    appliedInlineColorScheme = false
+  }
+  for (const listener of [...colorSchemeListeners]) listener()
+  notifyRootListeners()
+}
+
+/** Returns the active color scheme preference (`'light' | 'dark' | 'system'`). */
+export function getColorSchemePreference() {
+  return getEffectiveColorSchemePreference()
+}
+
 function getColorSchemeSnapshot() {
+  const effective = getEffectiveColorSchemePreference()
+  if (effective !== 'system') return effective
   return getDomWindow()?.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light'
 }
 
 function subscribeColorScheme(onStoreChange) {
+  colorSchemeListeners.add(onStoreChange)
   const mql = getDomWindow()?.matchMedia?.('(prefers-color-scheme: dark)')
-  if (mql == null) return () => {}
-  return attachMediaChange(mql, onStoreChange)
+  const detachMedia = mql != null ? attachMediaChange(mql, onStoreChange) : undefined
+  return () => {
+    colorSchemeListeners.delete(onStoreChange)
+    detachMedia?.()
+  }
 }
 
 /**
- * Returns `'light'` or `'dark'` from `window.matchMedia('(prefers-color-scheme: dark)')`.
- * Returns `'light'` during SSR.
+ * Returns `'light'` or `'dark'` (reflecting any active `setColorScheme()` override, else
+ * `window.matchMedia('(prefers-color-scheme: dark)')`). During SSR returns the active override
+ * or `'light'`.
  */
 export function useColorScheme() {
-  return useSyncExternalStore(subscribeColorScheme, getColorSchemeSnapshot, getServerLight)
+  return useSyncExternalStore(subscribeColorScheme, getColorSchemeSnapshot, getServerColorScheme)
 }
 
 export const MOTION_EVENT_PROP_KEYS = Object.freeze([

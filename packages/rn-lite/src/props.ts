@@ -325,6 +325,12 @@ function isRelevantPropKey(key: string, value: unknown): boolean {
     key === 'contentContainerStyle' ||
     key === 'columnWrapperClassName' ||
     key === 'columnWrapperStyle' ||
+    key === 'imageClassName' ||
+    key === 'imageStyle' ||
+    key === 'ListHeaderComponentClassName' ||
+    key === 'ListHeaderComponentStyle' ||
+    key === 'ListFooterComponentClassName' ||
+    key === 'ListFooterComponentStyle' ||
     key === 'color' ||
     key === 'dir' ||
     key === 'role' ||
@@ -629,7 +635,8 @@ export function transformNucProps<P>(props: P): P {
       ? [...inlineKeysSet].sort().join(',')
       : undefined
 
-  // Composite style props: `contentContainerClassName` and `columnWrapperClassName`.
+  // Composite style props: `contentContainerClassName`, `columnWrapperClassName`,
+  // `imageClassName`, `ListHeaderComponentClassName`, and `ListFooterComponentClassName`.
   const hasContentContainerClass = 'contentContainerClassName' in raw
   const hasContentContainerStyle = 'contentContainerStyle' in raw
   let contentContainerRes: { style: unknown; changed: boolean } | undefined
@@ -663,6 +670,33 @@ export function transformNucProps<P>(props: P): P {
     }
   }
 
+  const hasImageClass = 'imageClassName' in raw
+  const hasImageStyle = 'imageStyle' in raw
+  let imageRes: { style: unknown; changed: boolean } | undefined
+  if (hasImageClass || hasImageStyle) {
+    imageRes = buildCompositeStyle(raw.imageClassName, raw.imageStyle)
+  }
+
+  const hasListHeaderClass = 'ListHeaderComponentClassName' in raw
+  const hasListHeaderStyle = 'ListHeaderComponentStyle' in raw
+  let listHeaderRes: { style: unknown; changed: boolean } | undefined
+  if (hasListHeaderClass || hasListHeaderStyle) {
+    listHeaderRes = buildCompositeStyle(
+      raw.ListHeaderComponentClassName,
+      raw.ListHeaderComponentStyle,
+    )
+  }
+
+  const hasListFooterClass = 'ListFooterComponentClassName' in raw
+  const hasListFooterStyle = 'ListFooterComponentStyle' in raw
+  let listFooterRes: { style: unknown; changed: boolean } | undefined
+  if (hasListFooterClass || hasListFooterStyle) {
+    listFooterRes = buildCompositeStyle(
+      raw.ListFooterComponentClassName,
+      raw.ListFooterComponentStyle,
+    )
+  }
+
   const encodedAttrs = attrs !== undefined ? encodeFlatMap(attrs) : undefined
   const encodedVars = mergedVars !== undefined ? encodeFlatMap(mergedVars) : undefined
 
@@ -679,6 +713,9 @@ export function transformNucProps<P>(props: P): P {
   const needsContentContainerChange =
     hasContentContainerClass || contentContainerRes?.changed === true
   const needsColumnWrapperChange = hasColumnWrapperClass || columnWrapperRes?.changed === true
+  const needsImageChange = hasImageClass || imageRes?.changed === true
+  const needsListHeaderChange = hasListHeaderClass || listHeaderRes?.changed === true
+  const needsListFooterChange = hasListFooterClass || listFooterRes?.changed === true
 
   if (
     !needsAttrs &&
@@ -687,7 +724,10 @@ export function transformNucProps<P>(props: P): P {
     !needsInlineKeys &&
     !needsStyleChange &&
     !needsContentContainerChange &&
-    !needsColumnWrapperChange
+    !needsColumnWrapperChange &&
+    !needsImageChange &&
+    !needsListHeaderChange &&
+    !needsListFooterChange
   ) {
     return props
   }
@@ -707,6 +747,24 @@ export function transformNucProps<P>(props: P): P {
   }
   if (columnWrapperRes?.changed === true) {
     next.columnWrapperStyle = columnWrapperRes.style
+  }
+  if (hasImageClass) {
+    delete next.imageClassName
+  }
+  if (imageRes?.changed === true) {
+    next.imageStyle = imageRes.style
+  }
+  if (hasListHeaderClass) {
+    delete next.ListHeaderComponentClassName
+  }
+  if (listHeaderRes?.changed === true) {
+    next.ListHeaderComponentStyle = listHeaderRes.style
+  }
+  if (hasListFooterClass) {
+    delete next.ListFooterComponentClassName
+  }
+  if (listFooterRes?.changed === true) {
+    next.ListFooterComponentStyle = listFooterRes.style
   }
   if (nextAttrs !== undefined) {
     next[NUC_ATTRS_PROP] = nextAttrs
@@ -771,7 +829,8 @@ export function transformNucElementProps<P>(type: unknown, props: P): P {
   if (
     props != null &&
     typeof props === 'object' &&
-    typeof (props as Record<string, unknown>).className === 'string' &&
+    (typeof (props as Record<string, unknown>).className === 'string' ||
+      'imageClassName' in (props as Record<string, unknown>)) &&
     (typeof type === 'function' || (typeof type === 'object' && type !== null)) &&
     getStyleWrapperComposites().has(type)
   ) {

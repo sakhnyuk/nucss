@@ -2922,7 +2922,7 @@ pub fn compile_locating_for(
     // Selectors of every rule.
     let mut sels: Vec<Vec<Sel>> = Vec::with_capacity(raw.len());
     for r in &raw {
-        match select::selectors(&r.prelude) {
+        match select::selectors_for(&r.prelude, profile) {
             Ok(s) => sels.push(s),
             Err(p) => {
                 // A nested selector's mistake is at what was written.
@@ -3900,7 +3900,7 @@ fn supports_in_parens(
         .get(t.at + name.len() + 1..(t.at + t.len).saturating_sub(1))
         .unwrap_or("");
     match name.as_str() {
-        "selector" => Ok(if select::selectors(inner).is_ok() {
+        "selector" => Ok(if select::selectors_for(inner, profile).is_ok() {
             MediaQuery::All(Vec::new())
         } else {
             MediaQuery::Any(Vec::new())

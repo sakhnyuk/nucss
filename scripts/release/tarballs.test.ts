@@ -256,9 +256,12 @@ test('the manifests: one version, exact dependencies between the packages, nothi
     expect([layout.manifest.name, main.manifest.name, 'nitro-core']).not.toContain(dep)
     expect(dep.startsWith('nitro-ui-')).toBe(false)
   }
-  const tailwindVersion = tailwind.manifest.peerDependencies?.tailwindcss
-  expect(tailwindVersion).toMatch(/^\d+\.\d+\.\d+$/)
-  expect(tailwind.manifest.dependencies).toEqual({ '@tailwindcss/node': tailwindVersion!, '@tailwindcss/oxide': tailwindVersion! })
+  const tailwindPeer = tailwind.manifest.peerDependencies?.tailwindcss
+  expect(tailwindPeer).toMatch(/^\^4\.\d+\.\d+$/)
+  expect(tailwind.manifest.peerDependenciesMeta?.tailwindcss?.optional).toBe(true)
+  const tailwindDep = tailwind.manifest.dependencies?.['@tailwindcss/node']
+  expect(tailwindDep).toMatch(/^\^4\.\d+\.\d+$/)
+  expect(tailwind.manifest.dependencies).toEqual({ '@tailwindcss/node': tailwindDep!, '@tailwindcss/oxide': tailwindDep! })
   for (const { manifest } of [layout, main, tailwind, rnLite]) {
     expect(manifest.devDependencies, manifest.name).toBeUndefined()
     expect(manifest.scripts, manifest.name).toBeUndefined()

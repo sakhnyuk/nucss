@@ -10,7 +10,7 @@ export { checkVersions }
  */
 export function createMetroTailwind(appRoot, options) {
   if (options?.checkVersions !== false) {
-    checkVersions(appRoot)
+    checkVersions(appRoot, options?.warn ? { warn: options.warn } : undefined)
   }
   return createTailwind(appRoot)
 }

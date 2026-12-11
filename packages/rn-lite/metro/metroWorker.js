@@ -2,9 +2,9 @@
 // `expo/metro-config` or any Metro config with a custom top-level `transformerPath`).
 //
 // Intercepts `.css` BEFORE upstream `@expo/metro-config/build/transform-worker/transform-worker`:
-// - Native (`options.platform !== 'web'`): compiles the single global `.css` entry to a JS module
-//   (`registerEncodedStyles(...)` or the Hot CSS cache file) and hands it to the upstream worker
-//   as `${filename}.js` so Expo's native CSS-stripping branch does not replace it with an empty buffer.
+// - Native (`options.platform !== 'web'`): transforms non-foreign app `.css` files into imports
+//   of the shared sheet module (compiled in DFS order by `serializer.js`) and hands them to the
+//   upstream worker as `${filename}.js` so Expo's native CSS-stripping branch does not stub them.
 // - Web (`options.platform === 'web'`): preprocesses Tailwind CSS 4 when enabled and forwards the
 //   resulting standard CSS `Buffer` into Expo's native Web CSS / lightningcss / HMR pipeline.
 // - Non-`.css` and asset files pass straight through to the upstream worker untouched.
@@ -105,10 +105,16 @@ export async function transform(config, projectRoot, filename, data, options) {
     Buffer.from(jsCode, 'utf8'),
     options,
   )
-  // Direct native CSS compiles (no dev cacheFile, e.g. `expo export -p ios` / Release builds)
-  // depend on scanned `.tsx` sources and `@import`ed CSS files, not just `global.css` bytes.
-  // Mark the transform result so `withNucss()`'s cacheStore wrapper skips persisting stale bytes.
-  if (!envCfg?.cacheFile && result?.output?.[0]?.data && typeof result.output[0].data === 'object') {
+  // Direct native CSS compiles (no shared sheetFile, e.g. standalone worker invocations outside
+  // `withNucss()`) depend on scanned `.tsx` sources and `@import`ed CSS files, not just `.css` bytes.
+  // Mark such outputs so `withNucss()`'s cacheStore wrapper skips persisting stale bytes; normal
+  // forwarder modules (`import ".../global.sheet.js";`) are deterministic and safe to cache.
+  if (
+    !envCfg?.sheetFile &&
+    !envCfg?.cacheFile &&
+    result?.output?.[0]?.data &&
+    typeof result.output[0].data === 'object'
+  ) {
     result.output[0].data.__nucssNoCache = true
   }
   return result

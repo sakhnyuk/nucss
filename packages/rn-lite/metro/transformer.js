@@ -1,10 +1,21 @@
-// Metro `babelTransformerPath` for `@nucss/rn-lite`: compiles the single global `.css` entry
-// (with `@import` and optional `@nucss/tailwind/metro`) via `nuc_css.wasm` (`TargetProfile::RnLite`)
-// into a JS module that registers the stylesheet and accepts Hot CSS reload updates.
+// Metro `babelTransformerPath` for `@nucss/rn-lite`: transforms native app `.css` files into
+// imports of the shared stylesheet module (`node_modules/.cache/nucss/global.sheet.js`) whose
+// payload is compiled in deterministic DFS module-graph order by `serializer.js` (with optional
+// `@nucss/tailwind/metro` and hash-deduplicated Hot CSS reload in dev).
 // Pure ESM JavaScript so stock Node.js >=22.18 can load it directly from `node_modules/`
 // (including via Metro's `require(babelTransformerPath)`).
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -20,11 +31,59 @@ import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
 export const NUC_RN_LITE_METRO_ENV = 'NUC_RN_LITE_METRO_CONFIG'
 
-const lockedInputsByRoot = new Map()
+/** Placeholder base64 token replaced at serialization time with the compiled stylesheet payload. */
+export const SHEET_PLACEHOLDER = '__NUCSS_SHEET_PLACEHOLDER__'
 
-/** Resets auto-detected single global CSS tracking (for tests). */
+const MAY_USE_TAILWIND_RE =
+  /@(?:import|tailwind|apply|theme|utility|variant|custom-variant|reference|source|plugin|config)\b|\btheme\s*\(|--(?:spacing|alpha)\s*\(/i
+
+/**
+ * Fast conservative check for whether a CSS file may invoke Tailwind CSS 4 features.
+ * Plain component CSS without `@import` or Tailwind directives skips `@tailwindcss/node` entirely;
+ * files with `@import` still go through Tailwind whose `Features` bitmask checks transitive imports
+ * without scanning when no Tailwind features are present.
+ */
+export function mayUseTailwindCss(css) {
+  return MAY_USE_TAILWIND_RE.test(css)
+}
+
+/** Resolves symlinks safely, falling back to `path.resolve` if the path does not yet exist. */
+export function safeRealpath(filePath) {
+  try {
+    return realpathSync(filePath)
+  } catch {
+    return resolve(filePath)
+  }
+}
+
+/** Atomically writes `content` to `filePath` via a sibling temp file + rename. */
+export function writeFileAtomic(filePath, content) {
+  const dir = dirname(filePath)
+  mkdirSync(dir, { recursive: true })
+  const tmp = join(dir, `.nucss-${process.pid}-${Math.random().toString(36).slice(2, 10)}.tmp`)
+  try {
+    writeFileSync(tmp, content, 'utf8')
+    renameSync(tmp, filePath)
+  } catch (error) {
+    try {
+      unlinkSync(tmp)
+    } catch {
+      // Ignore cleanup error.
+    }
+    throw error
+  }
+}
+
+const reportedDiscoveredCss = new Set()
+
+/** Resets per-worker discovered CSS tracking (for tests). */
+export function resetDiscoveredCssTracking() {
+  reportedDiscoveredCss.clear()
+}
+
+/** Clears per-worker discovered CSS tracking (compatibility no-op for external callers/tests). */
 export function resetLockedGlobalCssInput() {
-  lockedInputsByRoot.clear()
+  reportedDiscoveredCss.clear()
 }
 
 /** Attempts to resolve `@nucss/tailwind/metro` from `projectRoot`. */
@@ -46,7 +105,7 @@ function toImportSpecifier(fromFile, targetFile) {
   return `./${rel}`
 }
 
-const DEPENDENCY_DIR = `${sep}node_modules${sep}`
+const NODE_MODULES_SEGMENT_RE = /(?:^|[\\/])node_modules(?:[\\/]|$)/
 const CSS_MODULE_RE = /\.module\.(s?css|sass)$/
 const warnedForeignCss = new Set()
 
@@ -58,8 +117,11 @@ const warnedForeignCss = new Set()
  */
 export function isForeignNativeCss(projectRoot, file, allowedInput) {
   const abs = normalizePath(projectRoot, file)
-  if (allowedInput && normalizePath(projectRoot, allowedInput) === abs) return false
-  return abs.includes(DEPENDENCY_DIR) || CSS_MODULE_RE.test(abs)
+  if (allowedInput && safeRealpath(normalizePath(projectRoot, allowedInput)) === safeRealpath(abs)) {
+    return false
+  }
+  const realAbs = safeRealpath(abs)
+  return NODE_MODULES_SEGMENT_RE.test(realAbs) || CSS_MODULE_RE.test(abs)
 }
 
 /**
@@ -76,9 +138,8 @@ export function warnForeignNativeCss(projectRoot, file, warn = (msg) => console.
   if (warnedForeignCss.has(abs)) return
   warnedForeignCss.add(abs)
   warn(
-    `[@nucss/rn-lite] ${appName(resolve(projectRoot), abs)} is not the global stylesheet: on iOS and Android ` +
-      `it styles nothing and is bundled as an empty module. Only the global CSS entry styles native views ` +
-      `(if this stylesheet is meant to be your global entry, set \`withNucss(config, { input: '...' })\`).`,
+    `[@nucss/rn-lite] ${appName(resolve(projectRoot), abs)} is foreign CSS (dependency stylesheet or CSS module): ` +
+      `on iOS and Android it styles nothing and is bundled as an empty module.`,
   )
 }
 
@@ -146,28 +207,14 @@ export function resetShownWarnings() {
   shownWarnings.clear()
 }
 
-function assertSingleGlobalCss(projectRoot, file, allowedInput) {
+function assertAllowedSingleInput(projectRoot, file, allowedInput) {
+  if (!allowedInput) return
   const root = resolve(projectRoot)
   const actual = normalizePath(root, file)
-  if (allowedInput) {
-    const expected = normalizePath(root, allowedInput)
-    if (actual !== expected) {
-      throw new Error(
-        `[@nucss/rn-lite] Only one global CSS file is supported (configured input: ${appName(root, expected)}, ` +
-          `got: ${appName(root, actual)}). Combine additional stylesheets via \`@import\` inside your global CSS entry.`,
-      )
-    }
-    return
-  }
-  const locked = lockedInputsByRoot.get(root)
-  if (locked === undefined) {
-    lockedInputsByRoot.set(root, actual)
-    return
-  }
-  if (actual !== locked) {
+  const expected = normalizePath(root, allowedInput)
+  if (safeRealpath(actual) !== safeRealpath(expected)) {
     throw new Error(
-      `[@nucss/rn-lite] Only one global CSS file is supported (first CSS entry: ${appName(root, locked)}, ` +
-        `got: ${appName(root, actual)}). Combine additional stylesheets via \`@import\` inside your global CSS entry, or configure \`input\` in \`withNucss()\`.`,
+      `[@nucss/rn-lite] Expected CSS input ${appName(root, expected)}, got ${appName(root, actual)}.`,
     )
   }
 }
@@ -189,8 +236,8 @@ function hashBytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function compileStylesheet(relName, cssText, options) {
-  return compileRnLite([{ name: relName, css: cssText }], appFiles(options.projectRoot), options.target ?? 'rn-lite')
+function compileSourceList(sources, options) {
+  return compileRnLite(sources, appFiles(options.projectRoot), options.target ?? 'rn-lite')
 }
 
 /** Unescapes a CSS identifier as a selector writes it: `w-\[12ppx\]` is `w-[12ppx]`, `\32 xl` is `2xl`. */
@@ -290,58 +337,6 @@ export function resetBlamedClasses() {
   blamedClassesByFile.clear()
 }
 
-/**
- * Compiles Tailwind's CSS. A class Tailwind found in a scanned source (a component, but also a Markdown note) whose
- * CSS is not CSS is a warning that names the class and where it was found, and the class is left out: Tailwind
- * makes the CSS again without it. CSS the app wrote that is not CSS stays an error. `generate(exclude)` runs
- * Tailwind (synchronously or not); `then` receives the last output and its compile.
- */
-function compileTailwindOutput(absFile, rawCss, relName, generate, options, then) {
-  const cssHash = hashBytes(rawCss)
-  const cached = blamedClassesByFile.get(absFile)
-  let blame
-  if (cached !== undefined && cached.cssHash === cssHash) {
-    blame = new Map(cached.blame)
-  } else {
-    if (cached !== undefined) blamedClassesByFile.delete(absFile)
-    blame = new Map()
-  }
-  let rounds = 0
-  const round = (processed) => {
-    const compiled = compileStylesheet(relName, processed.css, options)
-    // Each round leaves out every class its errors are in; a class left out can only reveal another one when its
-    // CSS hid the next mistake, so a few rounds settle. After them, what is still wrong is reported as an error.
-    if (!compiled.ok && rounds++ < 8 && blameClasses(relName, processed.css, compiled.errors, blame)) {
-      const next = generate([...blame.keys()])
-      return next instanceof Promise ? next.then(round) : round(next)
-    }
-    const excluded = processed.excluded ?? []
-    if (compiled.ok) {
-      if (blame.size > 0 && excluded.length > 0) {
-        const active = new Set(excluded.map((e) => e.candidate))
-        const kept = new Map()
-        for (const [candidate, error] of blame) {
-          if (active.has(candidate)) kept.set(candidate, error)
-        }
-        if (kept.size > 0) {
-          blamedClassesByFile.set(absFile, { cssHash, blame: kept })
-        } else {
-          blamedClassesByFile.delete(absFile)
-        }
-      } else {
-        blamedClassesByFile.delete(absFile)
-      }
-    }
-    const warnings = excluded.map(({ candidate, at }) =>
-      leftOutWarning(relName, candidate, at, blame.get(candidate)),
-    )
-    return then(processed, compiled, warnings)
-  }
-  const initialExclude = blame.size > 0 ? [...blame.keys()] : undefined
-  const first = generate(initialExclude)
-  return first instanceof Promise ? first.then(round) : round(first)
-}
-
 function leftOutWarning(relName, candidate, at, error) {
   const place = at[0] ?? { file: relName }
   const where = at.map((a) => (a.line ? `${a.file}:${a.line}:${a.column}` : a.file)).join(', ') || relName
@@ -358,13 +353,70 @@ function leftOutWarning(relName, candidate, at, error) {
   }
 }
 
-function finalizeCompiledCss(absFile, cssText, extraDependencies, options, compiled, extraWarnings = []) {
-  const relName = appName(options.projectRoot, absFile)
-  compiled ??= compileStylesheet(relName, cssText, options)
+function normalizeFileEntries(projectRoot, files) {
+  const root = resolve(projectRoot)
+  return files.map((entry) => {
+    const file = typeof entry === 'string' ? entry : entry.file
+    const absFile = normalizePath(root, file)
+    const rawCss = typeof entry === 'string' || entry.css === undefined ? readFileSync(absFile, 'utf8') : entry.css
+    return {
+      absFile,
+      relName: appName(root, absFile),
+      rawCss,
+      cssHash: hashBytes(rawCss),
+      css: rawCss,
+      dependencies: [],
+      excluded: [],
+      usesTailwind: false,
+      blame: undefined,
+    }
+  })
+}
+
+function initBlameForEntry(entry) {
+  const cached = blamedClassesByFile.get(entry.absFile)
+  if (cached !== undefined && cached.cssHash === entry.cssHash) {
+    entry.blame = new Map(cached.blame)
+  } else {
+    if (cached !== undefined) blamedClassesByFile.delete(entry.absFile)
+    entry.blame = new Map()
+  }
+}
+
+function commitBlameCaches(entries, compiledOk) {
+  const extraWarnings = []
+  for (const entry of entries) {
+    if (!entry.usesTailwind || entry.blame === undefined) continue
+    const excluded = entry.excluded ?? []
+    if (compiledOk) {
+      if (entry.blame.size > 0 && excluded.length > 0) {
+        const active = new Set(excluded.map((e) => e.candidate))
+        const kept = new Map()
+        for (const [candidate, error] of entry.blame) {
+          if (active.has(candidate)) kept.set(candidate, error)
+        }
+        if (kept.size > 0) {
+          blamedClassesByFile.set(entry.absFile, { cssHash: entry.cssHash, blame: kept })
+        } else {
+          blamedClassesByFile.delete(entry.absFile)
+        }
+      } else {
+        blamedClassesByFile.delete(entry.absFile)
+      }
+    }
+    for (const { candidate, at } of excluded) {
+      extraWarnings.push(leftOutWarning(entry.relName, candidate, at, entry.blame.get(candidate)))
+    }
+  }
+  return extraWarnings
+}
+
+function finalizeCompiledEntries(entries, options, compiled, extraWarnings = []) {
   const warnings = [...extraWarnings, ...compiled.warnings]
+  const summaryLabel = entries.length === 1 ? entries[0].relName : `${entries.length} stylesheets`
 
   if (!options.silentWarnings) {
-    reportCompileWarnings(relName, warnings, options)
+    reportCompileWarnings(summaryLabel, warnings, options)
   }
 
   if (!compiled.ok) {
@@ -375,14 +427,19 @@ function finalizeCompiledCss(absFile, cssText, extraDependencies, options, compi
   const hash = hashBytes(compiled.bytes)
   const code = generateSheetModuleCode(base64, 0)
 
+  const entrySet = new Set(entries.map((e) => e.absFile))
   const deps = new Set()
   for (const f of compiled.files) {
     deps.add(normalizePath(options.projectRoot, f))
   }
-  for (const d of extraDependencies) {
-    deps.add(d)
+  for (const entry of entries) {
+    for (const d of entry.dependencies) {
+      deps.add(d)
+    }
   }
-  deps.delete(absFile)
+  for (const abs of entrySet) {
+    deps.delete(abs)
+  }
 
   return {
     code,
@@ -396,41 +453,103 @@ function finalizeCompiledCss(absFile, cssText, extraDependencies, options, compi
   }
 }
 
-/**
- * Synchronously compiles the single global CSS file for `@nucss/rn-lite` (used inside Metro's
- * synchronous `babelTransformer.transform()`).
- */
-export function compileGlobalCss(options) {
-  const absFile = normalizePath(options.projectRoot, options.file)
-  assertSingleGlobalCss(options.projectRoot, absFile, options.allowedInput)
+function emptyCompiledResult() {
+  const bytes = new Uint8Array(0)
+  return {
+    code: generateSheetModuleCode('', 0),
+    bytes,
+    base64: '',
+    hash: hashBytes(bytes),
+    rules: 0,
+    warnings: [],
+    files: [],
+    dependencies: [],
+  }
+}
 
-  let cssText = options.css ?? readFileSync(absFile, 'utf8')
-  let extraDeps = []
+/**
+ * Synchronously compiles an ordered list of CSS files into a single `@nucss/rn-lite` stylesheet
+ * in one `compileRnLite(...)` call. Only files that may use Tailwind CSS 4 features are run
+ * through `@nucss/tailwind/metro`; plain component CSS bypasses Tailwind scanning completely.
+ */
+export function compileStylesheets(options) {
+  const entries = normalizeFileEntries(options.projectRoot, options.files)
+  if (entries.length === 0) return emptyCompiledResult()
 
   const tailwindMode = options.tailwind ?? 'auto'
+  let twPath
   if (tailwindMode !== false) {
-    const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
-    if (twPath !== undefined) {
-      const generate = (exclude) =>
-        runTailwindSync({
-          appRoot: options.projectRoot,
-          file: absFile,
-          css: cssText,
-          exclude,
-          tailwindModulePath: twPath,
-          checkVersions: options.checkTailwindVersions !== false,
-        })
-      return compileTailwindOutput(absFile, cssText, appName(options.projectRoot, absFile), generate, options, (processed, compiled, warnings) =>
-        finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
-      )
-    } else if (tailwindMode === true) {
+    twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
+    if (twPath === undefined && tailwindMode === true) {
       throw new Error(
         `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,
       )
     }
   }
 
-  return finalizeCompiledCss(absFile, cssText, extraDeps, options)
+  const runTwEntry = (entry) => {
+    const exclude = entry.blame.size > 0 ? [...entry.blame.keys()] : undefined
+    const processed = runTailwindSync({
+      appRoot: options.projectRoot,
+      file: entry.absFile,
+      css: entry.rawCss,
+      exclude,
+      tailwindModulePath: twPath,
+      checkVersions: options.checkTailwindVersions !== false,
+    })
+    entry.css = processed.css
+    entry.dependencies = processed.dependencies ?? []
+    entry.excluded = processed.excluded ?? []
+  }
+
+  if (twPath !== undefined) {
+    for (const entry of entries) {
+      if (!mayUseTailwindCss(entry.rawCss)) continue
+      entry.usesTailwind = true
+      initBlameForEntry(entry)
+      runTwEntry(entry)
+    }
+  }
+
+  let compiled = compileSourceList(
+    entries.map((e) => ({ name: e.relName, css: e.css })),
+    options,
+  )
+
+  let rounds = 0
+  while (!compiled.ok && rounds++ < 8) {
+    const affected = []
+    for (const entry of entries) {
+      if (!entry.usesTailwind || entry.blame === undefined) continue
+      if (blameClasses(entry.relName, entry.css, compiled.errors, entry.blame)) {
+        affected.push(entry)
+      }
+    }
+    if (affected.length === 0) break
+    for (const entry of affected) {
+      runTwEntry(entry)
+    }
+    compiled = compileSourceList(
+      entries.map((e) => ({ name: e.relName, css: e.css })),
+      options,
+    )
+  }
+
+  const extraWarnings = commitBlameCaches(entries, compiled.ok)
+  return finalizeCompiledEntries(entries, options, compiled, extraWarnings)
+}
+
+/**
+ * Synchronously compiles a single CSS file for `@nucss/rn-lite` (retained for direct callers and
+ * standalone `babelTransformer.transform()` calls outside `withNucss()`).
+ */
+export function compileGlobalCss(options) {
+  const absFile = normalizePath(options.projectRoot, options.file)
+  assertAllowedSingleInput(options.projectRoot, absFile, options.allowedInput)
+  return compileStylesheets({
+    ...options,
+    files: [{ file: absFile, css: options.css }],
+  })
 }
 
 const tailwindProcessorCache = new Map()
@@ -456,40 +575,43 @@ async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersion
 }
 
 /**
- * Async version of `compileGlobalCss` used by the Hot CSS dev watcher, Expo Metro `transformerPath`
- * worker, and custom async preprocessors.
+ * Asynchronously compiles an ordered list of CSS files into a single `@nucss/rn-lite` stylesheet
+ * in one `compileRnLite(...)` call. Used by `serializer.js`, the multi-file Hot CSS dev watcher,
+ * and custom async preprocessors.
  */
-export async function compileGlobalCssAsync(options) {
-  const absFile = normalizePath(options.projectRoot, options.file)
-  assertSingleGlobalCss(options.projectRoot, absFile, options.allowedInput)
+export async function compileStylesheetsAsync(options) {
+  const entries = normalizeFileEntries(options.projectRoot, options.files)
+  if (entries.length === 0) return emptyCompiledResult()
 
-  let cssText = options.css ?? readFileSync(absFile, 'utf8')
-  let extraDeps = []
-
+  let processor
   if (options.preprocess !== undefined) {
-    const processed = await options.preprocess({ file: absFile, css: cssText })
-    cssText = processed.css
-    extraDeps = processed.dependencies ?? []
+    for (const entry of entries) {
+      const processed = await options.preprocess({ file: entry.absFile, css: entry.rawCss })
+      entry.css = processed.css
+      entry.dependencies = processed.dependencies ?? []
+    }
   } else {
     const tailwindMode = options.tailwind ?? 'auto'
     if (tailwindMode !== false) {
       const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
       if (twPath !== undefined) {
-        const processor = await getCachedAsyncTailwindProcessor(
-          options.projectRoot,
-          twPath,
-          options.checkTailwindVersions !== false,
-        )
-        const source = cssText
-        return compileTailwindOutput(
-          absFile,
-          source,
-          appName(options.projectRoot, absFile),
-          (exclude) => processor({ file: absFile, css: source, exclude }),
-          options,
-          (processed, compiled, warnings) =>
-            finalizeCompiledCss(absFile, processed.css, processed.dependencies ?? [], options, compiled, warnings),
-        )
+        const tailwindEntries = entries.filter((entry) => mayUseTailwindCss(entry.rawCss))
+        if (tailwindEntries.length > 0) {
+          processor = await getCachedAsyncTailwindProcessor(
+            options.projectRoot,
+            twPath,
+            options.checkTailwindVersions !== false,
+          )
+          for (const entry of tailwindEntries) {
+            entry.usesTailwind = true
+            initBlameForEntry(entry)
+            const exclude = entry.blame.size > 0 ? [...entry.blame.keys()] : undefined
+            const processed = await processor({ file: entry.absFile, css: entry.rawCss, exclude })
+            entry.css = processed.css
+            entry.dependencies = processed.dependencies ?? []
+            entry.excluded = processed.excluded ?? []
+          }
+        }
       } else if (tailwindMode === true) {
         throw new Error(
           `[@nucss/rn-lite] tailwind: true was configured, but @nucss/tailwind/metro could not be resolved from ${options.projectRoot}.`,
@@ -498,7 +620,51 @@ export async function compileGlobalCssAsync(options) {
     }
   }
 
-  return finalizeCompiledCss(absFile, cssText, extraDeps, options)
+  let compiled = compileSourceList(
+    entries.map((e) => ({ name: e.relName, css: e.css })),
+    options,
+  )
+
+  let rounds = 0
+  while (!compiled.ok && processor !== undefined && rounds++ < 8) {
+    const affected = []
+    for (const entry of entries) {
+      if (!entry.usesTailwind || entry.blame === undefined) continue
+      if (blameClasses(entry.relName, entry.css, compiled.errors, entry.blame)) {
+        affected.push(entry)
+      }
+    }
+    if (affected.length === 0) break
+    for (const entry of affected) {
+      const processed = await processor({
+        file: entry.absFile,
+        css: entry.rawCss,
+        exclude: [...entry.blame.keys()],
+      })
+      entry.css = processed.css
+      entry.dependencies = processed.dependencies ?? []
+      entry.excluded = processed.excluded ?? []
+    }
+    compiled = compileSourceList(
+      entries.map((e) => ({ name: e.relName, css: e.css })),
+      options,
+    )
+  }
+
+  const extraWarnings = commitBlameCaches(entries, compiled.ok)
+  return finalizeCompiledEntries(entries, options, compiled, extraWarnings)
+}
+
+/**
+ * Async version of `compileGlobalCss` (retained for direct callers and custom async preprocessors).
+ */
+export async function compileGlobalCssAsync(options) {
+  const absFile = normalizePath(options.projectRoot, options.file)
+  assertAllowedSingleInput(options.projectRoot, absFile, options.allowedInput)
+  return compileStylesheetsAsync({
+    ...options,
+    files: [{ file: absFile, css: options.css }],
+  })
 }
 
 export function preprocessWebCss(options) {
@@ -506,7 +672,7 @@ export function preprocessWebCss(options) {
   let cssText = options.css ?? readFileSync(absFile, 'utf8')
   let tailwindRan = false
   const tailwindMode = options.tailwind ?? 'auto'
-  if (tailwindMode !== false) {
+  if (tailwindMode !== false && mayUseTailwindCss(cssText)) {
     const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
     if (twPath !== undefined) {
       const processed = runTailwindSync({
@@ -532,7 +698,7 @@ export async function preprocessWebCssAsync(options) {
   let cssText = options.css ?? readFileSync(absFile, 'utf8')
   let tailwindRan = false
   const tailwindMode = options.tailwind ?? 'auto'
-  if (tailwindMode !== false) {
+  if (tailwindMode !== false && mayUseTailwindCss(cssText)) {
     const twPath = options.tailwindModulePath ?? resolveTailwindMetroModule(options.projectRoot)
     if (twPath !== undefined) {
       const processor = await getCachedAsyncTailwindProcessor(
@@ -562,47 +728,56 @@ export function readEnvConfig() {
   }
 }
 
+function recordDiscoveredCss(discoveredFile, absFile) {
+  if (!discoveredFile) return
+  const key = `${discoveredFile}\0${absFile}`
+  if (reportedDiscoveredCss.has(key)) return
+  reportedDiscoveredCss.add(key)
+  try {
+    mkdirSync(dirname(discoveredFile), { recursive: true })
+    appendFileSync(discoveredFile, `${absFile}\n`, 'utf8')
+  } catch {
+    // Ignore transient filesystem errors during discovery hint writes.
+  }
+}
+
+/**
+ * Generates a runtime-safe placeholder sheet module whose empty base64 payload decodes cleanly to
+ * `Uint8Array(0)` if ever evaluated before serialization, while `serializer.js` replaces the empty
+ * payload with the compiled stylesheet bytes.
+ */
+export function generatePlaceholderSheetModuleCode() {
+  return `/* ${SHEET_PLACEHOLDER} */\n${generateSheetModuleCode('', 0)}`
+}
+
+function ensureSheetPlaceholderFile(sheetFile) {
+  if (existsSync(sheetFile)) return
+  writeFileAtomic(sheetFile, generatePlaceholderSheetModuleCode())
+}
+
 export function compileNativeCssModule({ file, css, projectRoot, dev, envCfg }) {
   const absFile = normalizePath(projectRoot, file)
   if (isForeignNativeCss(projectRoot, absFile, envCfg?.input)) {
     if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
     return foreignNativeCssModuleCode(absFile)
   }
-  assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
-  // When a dev watcher manages the cached sheet module, forward the global CSS import to it so
-  // Metro delivers single-module Hot CSS reload patches without resetting React state.
-  // On a cold start before the async watcher finishes its first write, compile synchronously here
-  // so `cacheFile` is guaranteed to exist before Metro resolves the forwarded import.
-  if (
-    dev !== false &&
-    envCfg?.cacheFile &&
-    (!envCfg.input || normalizePath(projectRoot, envCfg.input) === absFile)
-  ) {
-    if (!existsSync(envCfg.cacheFile)) {
-      const compiled = compileGlobalCss({
-        file: absFile,
-        css,
-        projectRoot,
-        allowedInput: envCfg.input,
-        tailwind: envCfg.tailwind,
-        tailwindModulePath: envCfg.tailwindModulePath,
-        checkTailwindVersions: envCfg.checkTailwindVersions,
-        silentWarnings: envCfg.silentWarnings,
-        verboseWarnings: envCfg.verboseWarnings,
-      })
-      mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
-      writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
+  // Under `withNucss()`, every non-foreign app `.css` file forwards to the single shared sheet
+  // module (`node_modules/.cache/nucss/global.sheet.js`), whose payload is compiled in exact DFS
+  // module-graph order by `serializer.js` (and updated in-place by the dev watcher on Hot CSS reload).
+  const sheetFile = envCfg?.sheetFile ?? envCfg?.cacheFile
+  if (sheetFile) {
+    ensureSheetPlaceholderFile(sheetFile)
+    if (dev !== false && envCfg?.discoveredFile) {
+      recordDiscoveredCss(envCfg.discoveredFile, absFile)
     }
-    const relCachePath = toImportSpecifier(absFile, envCfg.cacheFile)
-    return `import ${JSON.stringify(relCachePath)};\n`
+    const relSheetPath = toImportSpecifier(absFile, sheetFile)
+    return `import ${JSON.stringify(relSheetPath)};\n`
   }
 
-  const compiled = compileGlobalCss({
-    file: absFile,
-    css,
+  const compiled = compileStylesheets({
+    files: [{ file: absFile, css }],
     projectRoot,
-    allowedInput: envCfg?.input,
     tailwind: envCfg?.tailwind,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
@@ -618,37 +793,20 @@ export async function compileNativeCssModuleAsync({ file, css, projectRoot, dev,
     if (!envCfg?.silentWarnings) warnForeignNativeCss(projectRoot, absFile)
     return foreignNativeCssModuleCode(absFile)
   }
-  assertSingleGlobalCss(projectRoot, absFile, envCfg?.input)
 
-  if (
-    dev !== false &&
-    envCfg?.cacheFile &&
-    (!envCfg.input || normalizePath(projectRoot, envCfg.input) === absFile)
-  ) {
-    if (!existsSync(envCfg.cacheFile)) {
-      const compiled = await compileGlobalCssAsync({
-        file: absFile,
-        css,
-        projectRoot,
-        allowedInput: envCfg.input,
-        tailwind: envCfg.tailwind,
-        tailwindModulePath: envCfg.tailwindModulePath,
-        checkTailwindVersions: envCfg.checkTailwindVersions,
-        silentWarnings: envCfg.silentWarnings,
-        verboseWarnings: envCfg.verboseWarnings,
-      })
-      mkdirSync(dirname(envCfg.cacheFile), { recursive: true })
-      writeFileSync(envCfg.cacheFile, compiled.code, 'utf8')
+  const sheetFile = envCfg?.sheetFile ?? envCfg?.cacheFile
+  if (sheetFile) {
+    ensureSheetPlaceholderFile(sheetFile)
+    if (dev !== false && envCfg?.discoveredFile) {
+      recordDiscoveredCss(envCfg.discoveredFile, absFile)
     }
-    const relCachePath = toImportSpecifier(absFile, envCfg.cacheFile)
-    return `import ${JSON.stringify(relCachePath)};\n`
+    const relSheetPath = toImportSpecifier(absFile, sheetFile)
+    return `import ${JSON.stringify(relSheetPath)};\n`
   }
 
-  const compiled = await compileGlobalCssAsync({
-    file: absFile,
-    css,
+  const compiled = await compileStylesheetsAsync({
+    files: [{ file: absFile, css }],
     projectRoot,
-    allowedInput: envCfg?.input,
     tailwind: envCfg?.tailwind,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
@@ -671,8 +829,8 @@ const METRO_RESOLVER_ANCHORS = [
 /**
  * Resolves a Metro package from `projectRoot`, falling back through transitive Metro anchor
  * packages (`@react-native/metro-config` -> `metro-config` -> `metro`, etc.) so isolated
- * `node_modules` linkers (pnpm, `bun --linker=isolated`) can still locate `metro-transform-worker`
- * and `metro-babel-transformer`.
+ * `node_modules` linkers (pnpm, `bun --linker=isolated`) can still locate `metro-transform-worker`,
+ * `metro-babel-transformer`, and Metro's default serializer modules.
  */
 export function resolveMetroModule(projectRoot, specifier) {
   const roots = [join(projectRoot, 'noop.js')]
@@ -786,10 +944,11 @@ export function getNucssCacheKeySegment(envCfg = readEnvConfig()) {
   return createHash('sha256')
     .update(
       [
-        '@nucss/rn-lite/metro:v3',
+        '@nucss/rn-lite/metro:v4',
         envCfg?.input ?? '',
         String(envCfg?.tailwind ?? 'auto'),
-        envCfg?.cacheFile ?? '',
+        envCfg?.sheetFile ?? envCfg?.cacheFile ?? '',
+        envCfg?.discoveredFile ?? '',
         String(envCfg?.silentWarnings ?? false),
         String(envCfg?.verboseWarnings ?? false),
         getWasmStamp(),

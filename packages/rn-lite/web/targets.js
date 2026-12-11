@@ -1,7 +1,8 @@
 // Web target detection and `react-native-web` prop adaptation (`$$css` / `dataSet`).
 // Pure ESM JavaScript with zero static dependency on `react-native` or `react-native-web`.
 //
-// Adapts `className` (plus `contentContainerClassName` / `columnWrapperClassName`) and `data-*`
+// Adapts `className` (plus `contentContainerClassName` / `columnWrapperClassName` /
+// `imageClassName` / `ListHeaderComponentClassName` / `ListFooterComponentClassName`) and `data-*`
 // ONLY for real `react-native-web` host components and components explicitly registered via
 // `registerCssTarget(Component)` on Web. Intrinsic DOM strings, `Fragment`, `<CSSScope>`, and
 // ordinary user React/DOM components pass through untouched with zero allocations.
@@ -23,30 +24,42 @@ function readFnSource(fn) {
 function detectRnwHostComponent(type) {
   if (typeof type === 'function') {
     const proto = type.prototype
-    if (!proto || !proto.isReactComponent) return false
-    // FlatList, SectionList, VirtualizedList
-    if (
-      typeof proto.getScrollResponder === 'function' &&
-      (typeof proto.scrollToEnd === 'function' || typeof proto.scrollToLocation === 'function')
-    ) {
-      return true
+    if (proto && proto.isReactComponent) {
+      // FlatList, SectionList, VirtualizedList
+      if (
+        typeof proto.getScrollResponder === 'function' &&
+        (typeof proto.scrollToEnd === 'function' || typeof proto.scrollToLocation === 'function')
+      ) {
+        return true
+      }
+      // KeyboardAvoidingView
+      if (
+        typeof proto.relativeKeyboardHeight === 'function' &&
+        typeof proto.onKeyboardChange === 'function'
+      ) {
+        return true
+      }
+      // RefreshControl (class component fallback)
+      const classSrc = readFnSource(type)
+      if (
+        classSrc.includes('progressViewOffset') &&
+        classSrc.includes('progressBackgroundColor')
+      ) {
+        return true
+      }
+      // RNW AnimatedComponent class (`Animated(View)`, `Animated(ScrollView)`, etc.)
+      if (
+        typeof type.displayName === 'string' &&
+        type.displayName.startsWith('Animated(') &&
+        (typeof proto.setNativeProps === 'function' || classSrc.includes('AnimatedProps'))
+      ) {
+        return true
+      }
+      return false
     }
-    // KeyboardAvoidingView
-    if (
-      typeof proto.relativeKeyboardHeight === 'function' &&
-      typeof proto.onKeyboardChange === 'function'
-    ) {
-      return true
-    }
-    // RNW AnimatedComponent class (`Animated(View)`, `Animated(ScrollView)`, etc.)
-    if (
-      typeof type.displayName === 'string' &&
-      type.displayName.startsWith('Animated(') &&
-      (typeof proto.setNativeProps === 'function' || readFnSource(type).includes('AnimatedProps'))
-    ) {
-      return true
-    }
-    return false
+    // RNW RefreshControl is a plain function component (not forwardRef, no displayName).
+    const fnSrc = readFnSource(type)
+    return fnSrc.includes('progressViewOffset') && fnSrc.includes('progressBackgroundColor')
   }
 
   if (typeof type !== 'object' || type === null) return false
@@ -89,6 +102,10 @@ function detectRnwHostComponent(type) {
     if (name === 'SafeAreaView') {
       const src = readFnSource(render)
       return src.includes('.root') && src.includes('style')
+    }
+    if (name === 'RefreshControl') {
+      const src = readFnSource(render)
+      return src.includes('progressViewOffset') && src.includes('progressBackgroundColor')
     }
     // RNW Modal is a forwardRef component without a displayName.
     if (name === undefined) {
@@ -217,8 +234,9 @@ export function prependCssStyle(className, existingStyle) {
 }
 
 /**
- * Adapts `className`, `contentContainerClassName`, `columnWrapperClassName`, and `data-*` props
- * for `react-native-web` host components and explicitly registered Web CSS targets.
+ * Adapts `className`, `contentContainerClassName`, `columnWrapperClassName`, `imageClassName`,
+ * `ListHeaderComponentClassName`, `ListFooterComponentClassName`, and `data-*` props for
+ * `react-native-web` host components and explicitly registered Web CSS targets.
  * Returns `props` untouched for DOM strings, `Fragment`, `<CSSScope>`, and ordinary user components.
  */
 export function adaptWebTargetProps(type, props) {
@@ -232,12 +250,31 @@ export function adaptWebTargetProps(type, props) {
   }
 
   const hasClassName = typeof props.className === 'string' && props.className.trim().length > 0
+  const hasContentClassKey = 'contentContainerClassName' in props
   const hasContentClass =
+    hasContentClassKey &&
     typeof props.contentContainerClassName === 'string' &&
     props.contentContainerClassName.trim().length > 0
+  const hasColumnClassKey = 'columnWrapperClassName' in props
   const hasColumnClass =
+    hasColumnClassKey &&
     typeof props.columnWrapperClassName === 'string' &&
     props.columnWrapperClassName.trim().length > 0
+  const hasImageClassKey = 'imageClassName' in props
+  const hasImageClass =
+    hasImageClassKey &&
+    typeof props.imageClassName === 'string' &&
+    props.imageClassName.trim().length > 0
+  const hasListHeaderClassKey = 'ListHeaderComponentClassName' in props
+  const hasListHeaderClass =
+    hasListHeaderClassKey &&
+    typeof props.ListHeaderComponentClassName === 'string' &&
+    props.ListHeaderComponentClassName.trim().length > 0
+  const hasListFooterClassKey = 'ListFooterComponentClassName' in props
+  const hasListFooterClass =
+    hasListFooterClassKey &&
+    typeof props.ListFooterComponentClassName === 'string' &&
+    props.ListFooterComponentClassName.trim().length > 0
 
   let dataMap
   for (const key in props) {
@@ -251,7 +288,15 @@ export function adaptWebTargetProps(type, props) {
     }
   }
 
-  if (!hasClassName && !hasContentClass && !hasColumnClass && dataMap === undefined) {
+  if (
+    !hasClassName &&
+    !hasContentClassKey &&
+    !hasColumnClassKey &&
+    !hasImageClassKey &&
+    !hasListHeaderClassKey &&
+    !hasListFooterClassKey &&
+    dataMap === undefined
+  ) {
     return props
   }
 
@@ -259,17 +304,47 @@ export function adaptWebTargetProps(type, props) {
   if (hasClassName) {
     next.style = prependCssStyle(props.className, props.style)
   }
-  if (hasContentClass) {
-    next.contentContainerStyle = prependCssStyle(
-      props.contentContainerClassName,
-      props.contentContainerStyle,
-    )
+  if (hasContentClassKey) {
+    delete next.contentContainerClassName
+    if (hasContentClass) {
+      next.contentContainerStyle = prependCssStyle(
+        props.contentContainerClassName,
+        props.contentContainerStyle,
+      )
+    }
   }
-  if (hasColumnClass) {
-    next.columnWrapperStyle = prependCssStyle(
-      props.columnWrapperClassName,
-      props.columnWrapperStyle,
-    )
+  if (hasColumnClassKey) {
+    delete next.columnWrapperClassName
+    if (hasColumnClass) {
+      next.columnWrapperStyle = prependCssStyle(
+        props.columnWrapperClassName,
+        props.columnWrapperStyle,
+      )
+    }
+  }
+  if (hasImageClassKey) {
+    delete next.imageClassName
+    if (hasImageClass) {
+      next.imageStyle = prependCssStyle(props.imageClassName, props.imageStyle)
+    }
+  }
+  if (hasListHeaderClassKey) {
+    delete next.ListHeaderComponentClassName
+    if (hasListHeaderClass) {
+      next.ListHeaderComponentStyle = prependCssStyle(
+        props.ListHeaderComponentClassName,
+        props.ListHeaderComponentStyle,
+      )
+    }
+  }
+  if (hasListFooterClassKey) {
+    delete next.ListFooterComponentClassName
+    if (hasListFooterClass) {
+      next.ListFooterComponentStyle = prependCssStyle(
+        props.ListFooterComponentClassName,
+        props.ListFooterComponentStyle,
+      )
+    }
   }
   if (dataMap !== undefined) {
     next.dataSet =

@@ -105,6 +105,15 @@ component takes `data-*` and `aria-*` props ([selectors](SELECTORS.md)).
 and `--accent` on `:root`, replaces the role where its declaration reaches. The parity check reports a role's paint
 as uncompared, because Chrome has no such color.
 
+## Safe-area utilities
+
+`@nucss/tailwind` (and `@nucss/tailwind/react-native-web.css`) includes `safe-area.css`, which defines Tailwind 4
+`@utility` rules over `env(safe-area-inset-*, 0px)`:
+
+- Static utilities: `p/m/inset-*-safe` (all physical sides, `x`/`y` axes, and RTL-aware logical sides `ps`/`pe`/`ms`/`me`/`start`/`end` via `&:where(:dir(rtl))`).
+- Functional offset utilities: `*-safe-offset-*` (`calc(env(safe-area-inset-*, 0px) + ...)`) accepting spacing scale numbers, `--spacing-*` theme tokens, and CSS `<length>` arbitrary values (for CSS variables, include Tailwind's length type hint such as `pt-safe-offset-[length:var(--gap)]`).
+- Functional minimum utilities: `*-safe-or-*` (`max(env(safe-area-inset-*, 0px), ...)`), accepting the same spacing scale, theme tokens, and `<length>` arbitrary values.
+
 ## Limits
 
 | What | Result |
@@ -118,14 +127,15 @@ as uncompared, because Chrome has no such color.
 | `mask-*` composed of several gradients | Not drawn: the engine sends no mask |
 | `overflow-x-auto` alone | The other axis stays `visible`; CSS makes it `auto` |
 | Negative conic gradients | Paint differs from Chrome |
-| `checked:`, `indeterminate:`, `invalid:` | Select nothing, with a warning. Use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
+| `checked:`, `invalid:` | In `@nucss/rn-lite`, match checked and invalid control states (`:checked`, `:invalid`, including `not-checked:`, `peer-checked:`, `group-checked:`, `has-checked:`). In NitroUI (`@nucss/core`), select nothing with a warning; use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
+| `indeterminate:` | Selects nothing, with a warning. Use `aria-checked="mixed"` or `data-[state=indeterminate]:` |
 | `disabled:`, `enabled:`, `read-only:`, `read-write:` | Follow a `View` given `disabled` and a `TextInput` ([selectors](SELECTORS.md#form-states)) |
 | `aria-*:`, `inert:` | Match the props, forward supported `aria-*` attributes and `role` to VoiceOver and TalkBack, and `inert` hides the subtree from screen readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)) |
 | `hover:` | Never applies on a touch screen, as Tailwind writes it |
 | `contrast-more:`, `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS. On Android, and for `contrast-less:`, never applies |
 | `border-hairline` (`@nucss/tailwind`), `min-resolution:` queries | 1px, with a warning: NitroUI's engine has no device pixel ratio. `@nucss/rn-lite` answers `resolution` |
 | Preflight (`@import "tailwindcss"`) | Its universal rule applies to every view. Its cost on a device is not measured |
-| Tailwind versions | Only 4.3.5 is tested |
+| Tailwind versions | Tailwind CSS 4 (`^4.3.5`; tested with 4.3.5). `@nucss/tailwind` bundles `@tailwindcss/node` and `@tailwindcss/oxide` (`^4.3.5`) and resolves Tailwind CSS files from `@tailwindcss/node`; installing `tailwindcss` v4 in the app is optional (minor/patch skew logs a one-time warning; non-v4 major is an error) |
 
 Images (`bg-[url(…)]`, `mask-[url(…)]`) are drawn on both platforms, and their files ship with the app
 ([images and fonts](FONTS-AND-IMAGES.md)).

@@ -384,14 +384,12 @@
   padding: 10px;
 }
 
-.state-checked-box:checked,
-.state-checked-box[aria-checked="true"] {
+.state-checked-box:checked {
   background-color: #dcfce7;
   border-color: #16a34a;
 }
 
-.state-invalid-input:invalid,
-.state-invalid-input[aria-invalid="true"] {
+.state-invalid-input:invalid {
   border-color: #ef4444;
   background-color: #fee2e2;
 }

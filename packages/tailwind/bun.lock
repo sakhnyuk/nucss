@@ -5,18 +5,19 @@
     "": {
       "name": "@nucss/tailwind",
       "dependencies": {
-        "@tailwindcss/node": "4.3.5",
-        "@tailwindcss/oxide": "4.3.5",
+        "@tailwindcss/node": "^4.3.5",
+        "@tailwindcss/oxide": "^4.3.5",
       },
       "devDependencies": {
         "tailwindcss": "4.3.5",
       },
       "peerDependencies": {
-        "@nucss/core": "0.1.0",
-        "tailwindcss": "4.3.5",
+        "@nucss/core": "0.2.0",
+        "tailwindcss": "^4.0.0",
       },
       "optionalPeers": [
         "@nucss/core",
+        "tailwindcss",
       ],
     },
   },

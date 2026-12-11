@@ -6,7 +6,11 @@
 // Both steps are idempotent across Fast Refresh reloads and safe in Jest/Node environments.
 import { installRnLiteRuntime, type InstallRuntimeOptions } from './runtime.ts'
 import { flushDocumentElementToNative } from './document.ts'
-import { connectEnvironment, type EnvironmentHost } from './environment.ts'
+import {
+  connectEnvironment,
+  flushEnvironmentToNative,
+  type EnvironmentHost,
+} from './environment.ts'
 import { flushPendingCssTargets } from './targets.ts'
 
 declare const require: ((id: string) => unknown) | undefined
@@ -96,7 +100,9 @@ export function bootstrapRnLite(options?: BootstrapOptions): boolean {
 
   flushPendingCssTargets()
   flushDocumentElementToNative()
-  connectEnvironment(options?.environmentHost)
+  if (!connectEnvironment(options?.environmentHost)) {
+    flushEnvironmentToNative()
+  }
 
   if (installed) {
     g[BOOTSTRAPPED_SYMBOL] = true

@@ -20,6 +20,7 @@ import {
 } from 'react'
 import {
   ensureEnvironmentConnected,
+  getColorSchemePreference,
   getCurrentColorScheme,
   loadReactNative,
   type ColorSchemeName,
@@ -318,7 +319,10 @@ interface TargetBinding {
 }
 
 const getServerUndefined = (): CSSVariableValue => undefined
-const getServerLight = (): ColorSchemeName => 'light'
+const getServerColorScheme = (): ColorSchemeName => {
+  const pref = getColorSchemePreference()
+  return pref === 'system' ? 'light' : pref
+}
 
 /**
  * Reactive hook for reading a computed CSS custom property: re-renders only when the computed
@@ -456,6 +460,10 @@ export function useCSSVariable(name: string, target?: CSSVariableRef): CSSVariab
 
 function getColorSchemeSnapshot(): ColorSchemeName {
   ensureEnvironmentConnected()
+  const pref = getColorSchemePreference()
+  if (pref !== 'system') {
+    return pref
+  }
   const runtime = tryGetNativeRuntime()
   if (runtime?.isDark !== undefined) {
     return runtime.isDark() ? 'dark' : 'light'
@@ -464,11 +472,12 @@ function getColorSchemeSnapshot(): ColorSchemeName {
 }
 
 /**
- * Returns `'light'` or `'dark'`: `prefers-color-scheme` as the stylesheet engine sees it.
- * Re-renders only when the active color scheme changes.
+ * Returns `'light'` or `'dark'`: `prefers-color-scheme` as the stylesheet engine sees it
+ * (reflecting any active `setColorScheme()` override). Re-renders only when the effective
+ * color scheme changes.
  */
 export function useColorScheme(): ColorSchemeName {
-  return useSyncExternalStore(subscribeCSSValues, getColorSchemeSnapshot, getServerLight)
+  return useSyncExternalStore(subscribeCSSValues, getColorSchemeSnapshot, getServerColorScheme)
 }
 
 /** Resets internal subscription state (for tests). */

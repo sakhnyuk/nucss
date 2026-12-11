@@ -136,7 +136,7 @@ read it.
 | `@nucss/core` | `@nucss/layout` | the same version, exact | the engine binary and the code that calls it are one build |
 | `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.5.0` | the provider contract |
 | `@nucss/tailwind` | `@nucss/core` (peer) | the same version, exact | NitroUI finds native modules among the app's own dependencies |
-| `@nucss/tailwind` | `tailwindcss` (peer) | exactly `4.3.5` | Tailwind's packages work only as one version ([Tailwind](../TAILWIND.md)) |
+| `@nucss/tailwind` | `tailwindcss` (optional peer) | `^4.0.0` | `@tailwindcss/node` (`^4.3.5`) provides matching Tailwind CSS; tested with `4.3.5` ([Tailwind](../TAILWIND.md)) |
 
 The range says what nucss is built against; the pin says what it is tested against. While the pin is a `main` commit
 between two releases, the ranges are those of the earlier release: NitroUI's packages keep its version number.

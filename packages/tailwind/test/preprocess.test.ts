@@ -187,17 +187,28 @@ test('two calls for one file at once, as two modules of one round make them, bot
   }
 })
 
-test('Tailwind\'s packages must be one version, and the app must have tailwindcss', () => {
+test('Tailwind version check allows optional app tailwindcss, warns on 4.x skew, and rejects non-v4 majors', () => {
   const bare = tailwindApp({}, ['tailwindcss'])
   try {
-    expect(() => nucssTailwind(context(bare))).toThrow('tailwindcss (the app\'s) not found')
+    expect(() => nucssTailwind(context(bare))).not.toThrow()
   } finally {
     bare.remove()
   }
   made = tailwindApp({}, ['tailwindcss'])
   made.write('node_modules/tailwindcss/package.json', '{ "name": "tailwindcss", "version": "4.0.0", "main": "index.js" }')
   made.write('node_modules/tailwindcss/index.js', 'module.exports = {}\n')
-  expect(() => nucssTailwind(context(made!))).toThrow(/must be one version, found @tailwindcss\/node 4\.3\.5, @tailwindcss\/oxide 4\.3\.5, tailwindcss \(the app's\) 4\.0\.0/)
+  const origWarn = console.warn
+  const warnings: string[] = []
+  console.warn = (...args: unknown[]) => warnings.push(args.join(' '))
+  try {
+    expect(() => nucssTailwind(context(made!))).not.toThrow()
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatch(/Tailwind package versions differ.*tailwindcss \(the app's\) 4\.0\.0/)
+  } finally {
+    console.warn = origWarn
+  }
+  made.write('node_modules/tailwindcss/package.json', '{ "name": "tailwindcss", "version": "5.0.0", "main": "index.js" }')
+  expect(() => nucssTailwind(context(made!))).toThrow(/Tailwind CSS 4\.x is required.*5\.0\.0/)
   expect(() => nucssTailwind(context(made!), { content: [] })).toThrow('takes no options')
 })
 

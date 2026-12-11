@@ -1343,4 +1343,66 @@ mod tests {
             assert!(out.images.is_empty(), "images: {:?}", out.images);
         }
     }
+
+    #[test]
+    fn rn_lite_unlocks_checked_and_invalid_selectors_and_supports() {
+        let css = r#"
+            .a:checked { background-color: #2563eb; }
+            .b:invalid { border-color: #dc2626; }
+            .c:not(:checked) { opacity: 0.5; }
+            .row:has(:checked) { padding-left: 12px; }
+            .group:checked .child { color: #ffffff; }
+            .peer:invalid ~ .hint { color: #ef4444; }
+        "#;
+        let rn = compile_for(&[("app.css", css)], TargetProfile::RnLite).unwrap();
+        assert!(rn.warnings.is_empty(), "unexpected warnings: {:?}", rn.warnings);
+        assert_eq!(rn.sheet.rules.len(), 6);
+        assert_eq!(rn.sheet.rules[0].selector.subject.states, css_schema::State::CHECKED);
+        assert_eq!(rn.sheet.rules[1].selector.subject.states, css_schema::State::INVALID);
+
+        let nitro = compile_for(&[("app.css", ".a:checked { color: red; } .b:invalid { color: blue; }")], TargetProfile::Nitro).unwrap();
+        assert_eq!(nitro.warnings.len(), 2, "warnings: {:?}", nitro.warnings);
+        assert!(nitro.warnings[0].message.contains("`:checked` selects nothing here"));
+        assert!(nitro.warnings[1].message.contains("`:invalid` selects nothing here"));
+        assert!(nitro.sheet.rules.iter().all(|r| select::never_matches(&r.selector)));
+        assert!(nitro.sheet.rules.iter().all(|r| r.selector.subject.states == 0));
+
+        for sel in [":checked", ":invalid", "div", "::before"] {
+            let q = format!("@supports selector({sel}) {{ .x {{ color: red; }} }}");
+            for profile in [TargetProfile::RnLite, TargetProfile::Nitro] {
+                let out = compile_for(&[("app.css", q.as_str())], profile).unwrap();
+                assert!(out.warnings.is_empty(), "{profile:?} {sel}: {:?}", out.warnings);
+                // `@supports selector(...)` checks CSS selector syntax (matching Chrome), so valid
+                // selectors compile as unconditionally active rules even if they match nothing.
+                assert!(out.sheet.media.is_empty(), "{profile:?} {sel}: {:?}", out.sheet.media);
+                assert_eq!(out.sheet.rules.len(), 1);
+                assert_eq!(out.sheet.rules[0].media, None);
+            }
+        }
+
+        // `not selector(div)` must stay false in both profiles (never activating fallback rules).
+        for profile in [TargetProfile::RnLite, TargetProfile::Nitro] {
+            let neg = compile_for(
+                &[("app.css", "@supports not selector(div) { .x { color: red; } }")],
+                profile,
+            )
+            .unwrap();
+            assert!(neg.warnings.is_empty(), "{profile:?}: {:?}", neg.warnings);
+            assert_eq!(neg.sheet.rules.len(), 1);
+            assert_eq!(neg.sheet.rules[0].media, Some(0));
+            assert_eq!(
+                neg.sheet.media,
+                vec![MediaQuery::Not(Box::new(MediaQuery::All(Vec::new())))]
+            );
+        }
+
+        // Invalid syntax `:checked()` in RnLite evaluates `selector(...)` to false.
+        let bad_args = compile_for(
+            &[("app.css", "@supports selector(:checked()) { .x { color: red; } }")],
+            TargetProfile::RnLite,
+        )
+        .unwrap();
+        assert_eq!(bad_args.sheet.media, vec![MediaQuery::Any(Vec::new())]);
+        assert_eq!(bad_args.sheet.rules[0].media, Some(0));
+    }
 }

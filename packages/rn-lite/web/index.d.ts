@@ -49,6 +49,7 @@ import type {
 } from '../types/src/document.d.ts'
 import type {
   ColorSchemeName,
+  ColorSchemePreference,
   EnvironmentHost,
   SafeAreaInsets,
 } from '../types/src/environment.d.ts'
@@ -89,6 +90,7 @@ export type {
   DocumentElement,
   DocumentStyle,
   ColorSchemeName,
+  ColorSchemePreference,
   EnvironmentHost,
   SafeAreaInsets,
   CSSScopeProps,
@@ -157,6 +159,8 @@ export declare function flushPendingCssTargets(runtimeOverride?: NucRnRuntime): 
 
 export declare function connectEnvironment(host?: EnvironmentHost): boolean
 export declare function disconnectEnvironment(): void
+export declare function setColorScheme(preference: ColorSchemePreference): void
+export declare function getColorSchemePreference(): ColorSchemePreference
 export declare function setSafeAreaInsets(insets: SafeAreaInsets): void
 
 export declare function withCss<C extends ComponentType<any>>(

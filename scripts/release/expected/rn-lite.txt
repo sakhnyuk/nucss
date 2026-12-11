@@ -66,6 +66,8 @@ metro/index.js
 metro/metroWorker.d.ts
 metro/metroWorker.js
 metro/nuc_css.wasm
+metro/serializer.d.ts
+metro/serializer.js
 metro/tailwindWorker.d.ts
 metro/tailwindWorker.js
 metro/transformer.d.ts

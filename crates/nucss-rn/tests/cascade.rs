@@ -884,3 +884,50 @@ fn resolution_media_follows_the_device_pixel_ratio() {
         assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY != 0, low, "at {scale}x");
     }
 }
+
+#[test]
+fn checked_and_invalid_states_compile_and_cascade_in_rn_lite() {
+    let css = r#"
+        .toggle { background-color: #cccccc; }
+        .toggle:checked { background-color: #22c55e; }
+        .toggle:not(:checked) { opacity: 0.6; }
+        .row:has(:checked) { padding-left: 16px; }
+        .field { border-style: solid; border-width: 1px; border-color: #999999; }
+        .field:invalid { border-color: #ef4444; }
+    "#;
+    let compiled = css_compiler::compile_for(&[("test.css", css)], css_compiler::TargetProfile::RnLite)
+        .unwrap_or_else(|errs| panic!("CSS compile failed: {errs:?}"));
+    assert!(compiled.warnings.is_empty(), "unexpected warnings: {:?}", compiled.warnings);
+    let bytes = postcard::to_allocvec(&compiled.sheet).expect("postcard encode failed");
+
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&bytes).unwrap();
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "row", &[], &[]);
+    engine.upsert_node(1, 2, 1, ComponentKind::Switch as u32, "toggle", &[], &[]);
+    engine.upsert_node(1, 3, 1, ComponentKind::TextInput as u32, "field", &[], &[]);
+
+    // Initial state: unchecked and valid.
+    let p0 = commit_map(&mut engine, 1);
+    assert_eq!(p0[&2].background_color, 0xFFCCCCCC);
+    assert!((p0[&2].opacity - 0.6).abs() < 1e-5);
+    assert_eq!(p0.get(&1).map_or(0, |n| n.present_layout_mask & NUC_RN_LAYOUT_PADDING_LEFT), 0);
+    assert_eq!(p0[&3].border_top_color, 0xFF999999);
+
+    // Toggle CHECKED on switch (tag 2) and INVALID on field (tag 3).
+    engine.set_state(1, 2, NUC_RN_STATE_CHECKED);
+    engine.set_state(1, 3, NUC_RN_STATE_INVALID);
+    let p1 = commit_map(&mut engine, 1);
+    assert_eq!(p1[&2].background_color, 0xFF22C55E);
+    assert_eq!(p1[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY, 0);
+    assert_eq!(p1[&1].padding_left, NucRnDim::pt(16.0));
+    assert_eq!(p1[&3].border_top_color, 0xFFEF4444);
+
+    // Clear states: styles revert cleanly.
+    engine.set_state(1, 2, 0);
+    engine.set_state(1, 3, 0);
+    let p2 = commit_map(&mut engine, 1);
+    assert_eq!(p2[&2].background_color, 0xFFCCCCCC);
+    assert!((p2[&2].opacity - 0.6).abs() < 1e-5);
+    assert_eq!(p2[&1].present_layout_mask & NUC_RN_LAYOUT_PADDING_LEFT, 0);
+    assert_eq!(p2[&3].border_top_color, 0xFF999999);
+}

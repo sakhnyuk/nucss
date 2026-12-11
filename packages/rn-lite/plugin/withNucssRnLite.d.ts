@@ -42,7 +42,7 @@ export interface ExpoConfigLike {
 export interface WithNucssRnLiteOptions {
   /** When `true`, validates during prebuild that `@nucss/tailwind` is installed in the project (does not edit Metro config). */
   tailwind?: boolean
-  /** Relative path to the single global CSS entry used in prebuild Metro setup hints (e.g. `'./src/global.css'`; does not edit `metro.config.js`). */
+  /** Optional relative CSS entry path suggested in prebuild Metro setup hints (does not edit `metro.config.js`). */
   cssInput?: string
   /** Minimum iOS deployment target checked (default `'15.1'`). */
   iosDeploymentTarget?: string

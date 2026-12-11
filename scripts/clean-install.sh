@@ -319,7 +319,7 @@ for variant in "${VARIANTS[@]}"; do
     say '```'
     say ""
     [[ "$(installed "$TAILWIND")" == "$VERSION" ]] || die "a command without a version installed $TAILWIND $(installed "$TAILWIND"), not $VERSION"
-    [[ "$(installed tailwindcss)" == "$TAILWIND_VERSION" ]] || die "the app has tailwindcss $(installed tailwindcss), not $TAILWIND_VERSION"
+    [[ "$(installed tailwindcss)" == 4.* ]] || die "the app has tailwindcss $(installed tailwindcss), expected 4.x ($TAILWIND_VERSION)"
   fi
   step "$variant: the app's own files"
   say "\`app.json\` gets the layout engine and the bundler plugin:"

@@ -79,8 +79,11 @@ export {
 export {
   connectEnvironment,
   disconnectEnvironment,
+  getColorSchemePreference,
+  setColorScheme,
   setSafeAreaInsets,
   type ColorSchemeName,
+  type ColorSchemePreference,
   type EnvironmentHost,
   type SafeAreaInsets,
 } from './environment.ts'

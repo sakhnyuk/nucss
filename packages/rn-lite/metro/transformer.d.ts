@@ -2,6 +2,9 @@ import type { Diagnostic, RnLiteCompileTarget } from './compiler.d.ts'
 
 export declare const NUC_RN_LITE_METRO_ENV: 'NUC_RN_LITE_METRO_CONFIG'
 
+/** Placeholder base64 token replaced at serialization time with the compiled stylesheet payload. */
+export declare const SHEET_PLACEHOLDER: '__NUCSS_SHEET_PLACEHOLDER__'
+
 export interface MetroCssPreprocessorInput {
   file: string
   css: string
@@ -26,14 +29,35 @@ export interface SerializedMetroConfig {
   checkTailwindVersions?: boolean
   silentWarnings?: boolean
   verboseWarnings?: boolean
+  sheetFile?: string
   cacheFile?: string
+  discoveredFile?: string
+}
+
+export type CssFileEntry = string | { file: string; css?: string }
+
+export interface CompileStylesheetsOptions {
+  files: ReadonlyArray<CssFileEntry>
+  projectRoot: string
+  tailwind?: boolean | 'auto'
+  tailwindModulePath?: string
+  checkTailwindVersions?: boolean
+  silentWarnings?: boolean
+  /** Print each warning with its source instead of grouped by message. */
+  verboseWarnings?: boolean
+  target?: RnLiteCompileTarget
+  warn?: (message: string) => void
+}
+
+export interface CompileStylesheetsAsyncOptions extends CompileStylesheetsOptions {
+  preprocess?: MetroCssPreprocessor
 }
 
 export interface CompileGlobalCssOptions {
   file: string
   css?: string
   projectRoot: string
-  /** If set, rejects direct JS imports of any other `.css` file. */
+  /** If set, rejects direct calls for any other `.css` file. */
   allowedInput?: string
   tailwind?: boolean | 'auto'
   tailwindModulePath?: string
@@ -72,7 +96,19 @@ export interface MetroTransformArgs {
   plugins?: unknown[]
 }
 
-/** Resets auto-detected single global CSS tracking (for tests). */
+/** Fast conservative check for whether a CSS file may invoke Tailwind CSS 4 features. */
+export declare function mayUseTailwindCss(css: string): boolean
+
+/** Resolves symlinks safely, falling back to `path.resolve` if the path does not yet exist. */
+export declare function safeRealpath(filePath: string): string
+
+/** Atomically writes `content` to `filePath` via a sibling temp file + rename. */
+export declare function writeFileAtomic(filePath: string, content: string): void
+
+/** Resets per-worker discovered CSS tracking (for tests). */
+export declare function resetDiscoveredCssTracking(): void
+
+/** Compatibility no-op retained for callers/tests from single-global-CSS versions. */
 export declare function resetLockedGlobalCssInput(): void
 
 /**
@@ -129,14 +165,24 @@ export declare function resolveTailwindMetroModule(projectRoot: string): string 
 /** Generates the runtime JS module that registers the compiled stylesheet and accepts Hot CSS updates. */
 export declare function generateSheetModuleCode(base64: string, order?: number): string
 
+/** Generates the runtime-safe placeholder sheet module (`registerEncodedStyles("", 0)`). */
+export declare function generatePlaceholderSheetModuleCode(): string
+
+/** Synchronously compiles an ordered list of CSS files into a single `@nucss/rn-lite` stylesheet. */
+export declare function compileStylesheets(options: CompileStylesheetsOptions): CompiledGlobalCssModule
+
+/** Asynchronously compiles an ordered list of CSS files into a single `@nucss/rn-lite` stylesheet. */
+export declare function compileStylesheetsAsync(
+  options: CompileStylesheetsAsyncOptions,
+): Promise<CompiledGlobalCssModule>
+
 /**
- * Synchronously compiles the single global CSS file for `@nucss/rn-lite` (used inside Metro's
- * synchronous `babelTransformer.transform()`).
+ * Synchronously compiles a single CSS file for `@nucss/rn-lite`.
  */
 export declare function compileGlobalCss(options: CompileGlobalCssOptions): CompiledGlobalCssModule
 
 /**
- * Async version of `compileGlobalCss` used by the Hot CSS dev watcher and custom async preprocessors.
+ * Async version of `compileGlobalCss` used by custom async preprocessors and direct callers.
  */
 export declare function compileGlobalCssAsync(
   options: CompileGlobalCssAsyncOptions,

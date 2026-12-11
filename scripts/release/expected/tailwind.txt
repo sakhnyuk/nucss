@@ -12,4 +12,5 @@ metro.js
 package.json
 react-native-web.css
 roles.css
+safe-area.css
 variants.css

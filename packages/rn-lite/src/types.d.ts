@@ -33,21 +33,40 @@ declare module 'react-native' {
   interface ViewProps extends NucRnLiteComponentProps {}
   interface TextProps extends NucRnLiteComponentProps {}
   interface ImageProps extends NucRnLiteComponentProps {}
+  interface ImageBackgroundProps extends NucRnLiteComponentProps {
+    imageClassName?: string
+  }
+  interface SafeAreaViewProps extends NucRnLiteComponentProps {}
+  interface KeyboardAvoidingViewProps extends NucRnLiteComponentProps {
+    contentContainerClassName?: string
+  }
   interface TextInputProps extends NucRnLiteComponentProps {}
   interface PressableProps extends NucRnLiteComponentProps {}
   interface ScrollViewProps extends NucRnLiteComponentProps {
     contentContainerClassName?: string
   }
+  interface VirtualizedListProps<ItemT> extends NucRnLiteComponentProps {
+    contentContainerClassName?: string
+    ListHeaderComponentClassName?: string
+    ListFooterComponentClassName?: string
+  }
   interface FlatListProps<ItemT> extends NucRnLiteComponentProps {
     contentContainerClassName?: string
     columnWrapperClassName?: string
+    ListHeaderComponentClassName?: string
+    ListFooterComponentClassName?: string
   }
   interface SectionListProps<ItemT, SectionT> extends NucRnLiteComponentProps {
     contentContainerClassName?: string
+    ListHeaderComponentClassName?: string
+    ListFooterComponentClassName?: string
   }
   interface SwitchProps extends NucRnLiteComponentProps {}
   interface ActivityIndicatorProps extends NucRnLiteComponentProps {}
   interface TouchableOpacityProps extends NucRnLiteComponentProps {}
+  interface TouchableHighlightProps extends NucRnLiteComponentProps {}
+  interface TouchableWithoutFeedbackProps extends NucRnLiteComponentProps {}
+  interface RefreshControlProps extends NucRnLiteComponentProps {}
   interface ModalProps extends NucRnLiteComponentProps {}
 
   interface ViewStyle extends NucRnLiteStyleVars {}

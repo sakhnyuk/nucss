@@ -139,12 +139,12 @@ function canResolveFrom(projectRoot, specifier) {
 
 /**
  * Validates an Expo config for `@nucss/rn-lite` without mutating `config` or rewriting
- * `metro.config.*` / `babel.config.*`.
+ * `metro.config.*`.
  *
  * - Rejects `newArchEnabled: false` (top-level, `ios`, or `android`).
  * - Warns on iOS deploymentTarget below 15.1, Android minSdkVersion below 24, missing or
- *   unwrapped `metro.config.*`, missing or unconfigured Babel config (`babel.config.*` /
- *   `.babelrc*`), and missing `@nucss/tailwind` when `tailwind: true` and `projectRoot` is present.
+ *   unwrapped `metro.config.*`, and missing `@nucss/tailwind` when `tailwind: true` and
+ *   `projectRoot` is present.
  */
 export function validateNucssRnLiteConfig(config, options) {
   if (!config || typeof config !== 'object') {
@@ -221,7 +221,9 @@ export function validateNucssRnLiteConfig(config, options) {
   }
 
   if (projectRoot !== undefined && !opts.silent) {
-    const cssInputHint = opts.cssInput ?? './src/global.css'
+    const withNucssSnippet = opts.cssInput
+      ? `withNucss(config, { input: '${opts.cssInput}' })`
+      : 'withNucss(config)'
     const metroFile = findFirstExisting(projectRoot, [
       'metro.config.js',
       'metro.config.cjs',
@@ -233,7 +235,7 @@ export function validateNucssRnLiteConfig(config, options) {
         'nucss-rn-lite-metro',
         `[@nucss/rn-lite] No metro.config.{js,cjs,mjs} found in ${projectRoot}. ` +
           `Create metro.config.js wrapping \`getDefaultConfig(__dirname)\` from \`expo/metro-config\` with ` +
-          `\`withNucss(config, { input: '${cssInputHint}' })\` or CSS imports will not be compiled.`,
+          `\`${withNucssSnippet}\` or CSS imports will not be compiled.`,
       )
     } else {
       const metroSrc = readFileSync(metroFile, 'utf8')
@@ -242,36 +244,7 @@ export function validateNucssRnLiteConfig(config, options) {
           'general',
           'nucss-rn-lite-metro',
           `[@nucss/rn-lite] ${metroFile} does not wrap Metro with \`withNucss\`. ` +
-            `Wrap your Metro config with \`const { withNucss } = require('@nucss/rn-lite/metro'); module.exports = withNucss(config, { input: '${cssInputHint}' });\`.`,
-        )
-      }
-    }
-
-    const babelFile = findFirstExisting(projectRoot, [
-      'babel.config.js',
-      'babel.config.cjs',
-      'babel.config.mjs',
-      'babel.config.json',
-      '.babelrc',
-      '.babelrc.json',
-    ])
-    if (babelFile === undefined) {
-      emitWarning(
-        'general',
-        'nucss-rn-lite-babel',
-        `[@nucss/rn-lite] No Babel config (babel.config.{js,cjs,mjs,json} or .babelrc{,.json}) found in ${projectRoot}. ` +
-          `Configure \`['babel-preset-expo', { jsxImportSource: '@nucss/rn-lite' }]\` so \`className\` and CSS props work on JSX elements.`,
-      )
-    } else {
-      const babelSrc = readFileSync(babelFile, 'utf8')
-      if (!babelSrc.includes('@nucss/rn-lite')) {
-        emitWarning(
-          'general',
-          'nucss-rn-lite-babel',
-          `[@nucss/rn-lite] ${babelFile} does not configure \`@nucss/rn-lite\` as the JSX import source. ` +
-            `In Expo set \`['babel-preset-expo', { jsxImportSource: '@nucss/rn-lite' }]\`; ` +
-            `in bare React Native 0.88+ set \`['module:@react-native/babel-preset', { useTransformReactJSXExperimental: true }]\` ` +
-            `with \`['@babel/plugin-transform-react-jsx', { runtime: 'automatic', importSource: '@nucss/rn-lite' }]\`.`,
+            `Wrap your Metro config with \`const { withNucss } = require('@nucss/rn-lite/metro'); module.exports = ${withNucssSnippet};\`.`,
         )
       }
     }
@@ -281,7 +254,7 @@ export function validateNucssRnLiteConfig(config, options) {
         'general',
         'nucss-rn-lite-tailwind',
         '[@nucss/rn-lite] Option `tailwind: true` is enabled, but `@nucss/tailwind` is not installed. ' +
-          'Install `@nucss/tailwind` and `tailwindcss@4.3.5` in this app.',
+          'Install `@nucss/tailwind` and `tailwindcss` in this app.',
       )
     }
   }

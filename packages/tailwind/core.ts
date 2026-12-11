@@ -4,6 +4,7 @@ export {
   checkVersions,
   createTailwind,
   Root,
+  type CheckVersionsOptions,
   type TailwindInput,
   type TailwindOutput,
   type TailwindProcessor,

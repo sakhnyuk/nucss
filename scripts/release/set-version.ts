@@ -39,6 +39,7 @@ interface Manifest {
   version: string
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
 }
 
 const paths = {
@@ -69,11 +70,21 @@ if (values.check) {
   if (main.dependencies?.[layout.name] !== version) problems.push(`${main.name} must depend on ${layout.name} at exactly ${version}, found ${main.dependencies?.[layout.name]}`)
   if (tailwind.peerDependencies?.[main.name] !== version) problems.push(`${tailwind.name} must have the peer ${main.name} at exactly ${version}, found ${tailwind.peerDependencies?.[main.name]}`)
   if (rnLite.peerDependencies?.[tailwind.name] !== version) problems.push(`${rnLite.name} must have the optional peer ${tailwind.name} at exactly ${version}, found ${rnLite.peerDependencies?.[tailwind.name]}`)
-  const tailwindVersion = tailwind.peerDependencies?.tailwindcss
-  for (const name of ['@tailwindcss/node', '@tailwindcss/oxide']) {
-    if (tailwind.dependencies?.[name] !== tailwindVersion) problems.push(`${tailwind.name}: ${name} ${tailwind.dependencies?.[name]} is not the peer tailwindcss ${tailwindVersion}`)
+  const tailwindPeer = tailwind.peerDependencies?.tailwindcss
+  const tailwindNodeRange = tailwind.dependencies?.['@tailwindcss/node']
+  const tailwindOxideRange = tailwind.dependencies?.['@tailwindcss/oxide']
+  if (tailwindPeer === undefined || /^\^4\.\d+\.\d+$/.test(tailwindPeer) === false) {
+    problems.push(`${tailwind.name}: the peer tailwindcss must be a ^4.x range, found ${tailwindPeer}`)
   }
-  if (tailwindVersion === undefined || /^\d+\.\d+\.\d+$/.test(tailwindVersion) === false) problems.push(`${tailwind.name}: the peer tailwindcss must be one exact version, found ${tailwindVersion}`)
+  if (tailwind.peerDependenciesMeta?.tailwindcss?.optional !== true) {
+    problems.push(`${tailwind.name}: the peer tailwindcss must be marked optional in peerDependenciesMeta`)
+  }
+  if (tailwindNodeRange === undefined || /^\^4\.\d+\.\d+$/.test(tailwindNodeRange) === false) {
+    problems.push(`${tailwind.name}: @tailwindcss/node must be a ^4.x range, found ${tailwindNodeRange}`)
+  }
+  if (tailwindOxideRange !== tailwindNodeRange) {
+    problems.push(`${tailwind.name}: @tailwindcss/oxide ${tailwindOxideRange} must match @tailwindcss/node ${tailwindNodeRange}`)
+  }
 
   // NitroUI: one release in the three ranges, the exact nitro-core, and the same release wherever else it is written.
   const ranges: [string, string | undefined][] = [
@@ -92,7 +103,7 @@ if (values.check) {
     for (const [name, found] of Object.entries({ ...showcase.dependencies, ...showcase.devDependencies })) {
       if (name.startsWith('nitro-ui-') && found !== nitro) problems.push(`showcase/package.json: ${name} is ${found}, the packages are built against NitroUI ${nitro}`)
       if ([layout.name, main.name, tailwind.name].includes(name) && found !== version) problems.push(`showcase/package.json: ${name} is ${found}, the packages are ${version}`)
-      if (name === 'tailwindcss' && found !== tailwindVersion) problems.push(`showcase/package.json: tailwindcss is ${found}, ${tailwind.name} is built for ${tailwindVersion}`)
+      if (name === 'tailwindcss' && /^\^?4\.\d+\.\d+$/.test(found) === false) problems.push(`showcase/package.json: tailwindcss is ${found}, ${tailwind.name} expects Tailwind ${tailwindPeer}`)
     }
     const packed = /NUC_NITRO_VERSION:-([^}]+)\}/.exec(readFileSync(join(root, 'scripts/clean-install/nitro-pack.sh'), 'utf8'))?.[1]
     if (packed !== nitro) problems.push(`scripts/clean-install/nitro-pack.sh packs the pin as ${packed}, the ranges name ${nitro}`)
@@ -114,7 +125,7 @@ if (values.check) {
   }
   for (const problem of problems) console.error(`FAIL ${problem}`)
   if (problems.length !== 0) process.exit(1)
-  console.log(`ok   ${layout.name}, ${main.name}, ${tailwind.name}, ${rnLite.name} at ${version}; Tailwind ${tailwindVersion}; NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
+  console.log(`ok   ${layout.name}, ${main.name}, ${tailwind.name}, ${rnLite.name} at ${version}; Tailwind ${tailwindPeer} (deps ${tailwindNodeRange}); NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
   process.exit(0)
 }
 
