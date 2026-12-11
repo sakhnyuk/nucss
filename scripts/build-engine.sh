@@ -71,4 +71,5 @@ xcodebuild -create-xcframework \
   -library "target/aarch64-apple-ios/$(dir)/shipped/$LIB" -headers "$HEADERS" \
   -library "$SIMULATOR" -headers "$HEADERS" \
   -output "$OUT" >/dev/null
+if command -v bun >/dev/null; then bun scripts/sync-native-shared.ts; fi
 echo "Built $OUT"

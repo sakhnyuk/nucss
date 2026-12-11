@@ -10,6 +10,7 @@ use css_schema::{
 };
 
 use crate::error::{Problem, did_you_mean};
+use crate::profile::TargetProfile;
 
 /// A parsed selector and where it starts in the prelude.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +50,7 @@ const PSEUDO: &[&str] = &[
     "pressed",
     "focused",
     "checked",
+    "invalid",
     "hover",
     "disabled",
     "first-child",
@@ -92,8 +94,13 @@ pub(crate) fn part_of(sel: &Selector) -> Option<css_schema::StylePart> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn selectors(text: &str) -> Result<Vec<Sel>, Problem> {
-    let mut p = Parser::new(text, 0);
+    selectors_for(text, TargetProfile::Nitro)
+}
+
+pub(crate) fn selectors_for(text: &str, profile: TargetProfile) -> Result<Vec<Sel>, Problem> {
+    let mut p = Parser::new(text, 0, profile);
     let mut out = Vec::new();
     loop {
         p.skip_ws();
@@ -132,16 +139,18 @@ struct Parser<'t> {
     text: &'t str,
     pos: usize,
     base: usize,
+    profile: TargetProfile,
     /// What selects nothing in the selector read now (see [`Sel::notes`]).
     notes: Vec<Note>,
 }
 
 impl<'t> Parser<'t> {
-    fn new(text: &'t str, base: usize) -> Self {
+    fn new(text: &'t str, base: usize, profile: TargetProfile) -> Self {
         Parser {
             text,
             pos: 0,
             base,
+            profile,
             notes: Vec::new(),
         }
     }
@@ -738,6 +747,27 @@ impl<'t> Parser<'t> {
                 1,
                 format!("`:{name}` takes no arguments"),
             )),
+            "checked" | "invalid"
+                if args && matches!(self.profile, TargetProfile::RnLite | TargetProfile::RnFull) =>
+            {
+                Err(Problem::new(
+                    self.offset(),
+                    1,
+                    format!("`:{name}` takes no arguments"),
+                ))
+            }
+            "checked"
+                if !args && matches!(self.profile, TargetProfile::RnLite | TargetProfile::RnFull) =>
+            {
+                sel.states |= State::CHECKED;
+                Ok(())
+            }
+            "invalid"
+                if !args && matches!(self.profile, TargetProfile::RnLite | TargetProfile::RnFull) =>
+            {
+                sel.states |= State::INVALID;
+                Ok(())
+            }
             "root" => {
                 sel.root = true;
                 Ok(())
@@ -1461,5 +1491,34 @@ mod tests {
         assert_eq!(classes(r".b\,c"), ["b,c"]);
         assert_eq!(classes(r".b\&c"), ["b&c"]);
         assert_eq!(classes(r".p-\[10px\]"), ["p-[10px]"]);
+    }
+
+    #[test]
+    fn checked_and_invalid_depend_on_target_profile() {
+        for profile in [TargetProfile::RnLite, TargetProfile::RnFull] {
+            let s = selectors_for(".a:checked, .b:invalid, .row:has(:checked), .c:not(:invalid)", profile)
+                .unwrap();
+            assert!(s.iter().all(|sel| sel.notes.is_empty()), "{s:?}");
+            assert_eq!(s[0].selector.subject.states, State::CHECKED);
+            assert_eq!(s[1].selector.subject.states, State::INVALID);
+            assert!(!never_matches(&s[0].selector));
+            assert!(!never_matches(&s[1].selector));
+            assert!(!never_matches(&s[2].selector));
+            assert!(!never_matches(&s[3].selector));
+
+            let err_checked = selectors_for(".a:checked()", profile).unwrap_err();
+            assert!(err_checked.message.contains("takes no arguments"), "{err_checked:?}");
+            let err_invalid = selectors_for(".a:invalid(foo)", profile).unwrap_err();
+            assert!(err_invalid.message.contains("takes no arguments"), "{err_invalid:?}");
+        }
+
+        // Nitro keeps the existing "selects nothing" behavior + attribute hint.
+        let nitro = selectors_for(".a:checked, .b:invalid", TargetProfile::Nitro).unwrap();
+        assert!(never_matches(&nitro[0].selector));
+        assert!(never_matches(&nitro[1].selector));
+        assert_eq!(nitro[0].notes.len(), 1);
+        assert_eq!(nitro[1].notes.len(), 1);
+        assert!(nitro[0].notes[0].problem.help.as_deref().is_some_and(|h| h.contains("aria-checked")));
+        assert!(nitro[1].notes[0].problem.help.as_deref().is_some_and(|h| h.contains("aria-invalid")));
     }
 }

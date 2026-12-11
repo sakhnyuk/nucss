@@ -8,6 +8,12 @@ import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.nucss.paint.ConicRepeatShader
+import com.nucss.paint.CssPaint
+import com.nucss.paint.DropShadowCache
+import com.nucss.paint.GradientCache
+import com.nucss.paint.MaskBitmapCache
+import com.nucss.paint.ShadowMaskCache
 
 /**
  * Tells the engine the window's size, its safe area (system bars and display cutout:

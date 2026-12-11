@@ -8,11 +8,15 @@ use std::ptr;
 use std::slice;
 
 use crate::engine::NucRnEngine;
+#[cfg(feature = "full")]
+use crate::patch::NUC_RN_CAP_FULL;
 use crate::patch::{
     NUC_RN_ABI_VERSION, NUC_RN_CAP_IMPORTANT_MASKS, NUC_RN_CAP_LOGICAL_RTL, NUC_RN_CAP_MOTION,
-    NUC_RN_CAP_VARS, NucRnAttr, NucRnEnvironment, NucRnImportantMasks, NucRnMetrics,
+    NUC_RN_CAP_VARS, NucRnAttr, NucRnCssViewMeta, NucRnEnvironment, NucRnFrameCallback,
+    NucRnImportantMasks, NucRnInlineLayout, NucRnIslandResult, NucRnLayoutFrame, NucRnMeasureFn,
+    NucRnMetrics,
     NucRnMotionEvent, NucRnMotionEventCallback, NucRnMotionFrameCallback, NucRnMotionSchedule,
-    NucRnPatchCallback, NucRnStylePatch, NucRnVarValue,
+    NucRnPatchCallback, NucRnSize, NucRnStylePatch, NucRnVarValue,
 };
 
 const MAX_FFI_PAIRS: usize = 65_536;
@@ -44,7 +48,14 @@ pub extern "C" fn nuc_rn_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn nuc_rn_capabilities() -> u32 {
-    NUC_RN_CAP_VARS | NUC_RN_CAP_LOGICAL_RTL | NUC_RN_CAP_MOTION | NUC_RN_CAP_IMPORTANT_MASKS
+    #[allow(unused_mut)]
+    let mut caps =
+        NUC_RN_CAP_VARS | NUC_RN_CAP_LOGICAL_RTL | NUC_RN_CAP_MOTION | NUC_RN_CAP_IMPORTANT_MASKS;
+    #[cfg(feature = "full")]
+    {
+        caps |= NUC_RN_CAP_FULL;
+    }
+    caps
 }
 
 #[unsafe(no_mangle)]
@@ -589,6 +600,334 @@ pub unsafe extern "C" fn nuc_rn_motion_rollback_txn(engine: *mut NucRnEngine, tx
     }
 }
 
+/* ---- Additive Full Profile C ABI (NUC_RN_CAP_FULL) ---- */
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nuc_rn_layout_island(
+    engine: *mut NucRnEngine,
+    surface_id: i32,
+    root_tag: i32,
+    known_w: f32,
+    known_h: f32,
+    avail_w: f32,
+    avail_h: f32,
+    avail_w_mode: u8,
+    avail_h_mode: u8,
+    point_scale: f32,
+    flags: u32,
+    measure_fn: NucRnMeasureFn,
+    measure_ctx: *mut c_void,
+    frame_cb: NucRnFrameCallback,
+    frame_ctx: *mut c_void,
+    out_result: *mut NucRnIslandResult,
+) -> i32 {
+    // Validate `out_result` alignment and `struct_size` before forming any `&`/`&mut` or writing.
+    let out_writable = if out_result.is_null() {
+        false
+    } else {
+        if !out_result.is_aligned() {
+            return -1;
+        }
+        let sz = unsafe { ptr::addr_of!((*out_result).struct_size).read() };
+        if sz != 0 && (sz as usize) < std::mem::size_of::<NucRnIslandResult>() {
+            return -1;
+        }
+        true
+    };
+
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            if out_writable {
+                unsafe { ptr::write(out_result, NucRnIslandResult::default()) };
+            }
+            return -1;
+        };
+        let Some(res) = engine.layout_island(
+            surface_id,
+            root_tag,
+            known_w,
+            known_h,
+            avail_w,
+            avail_h,
+            avail_w_mode,
+            avail_h_mode,
+            point_scale,
+            flags,
+            |tag, kw, kh, aw, ah, aw_mode, ah_mode| match measure_fn {
+                Some(cb) => cb(tag, kw, kh, aw, ah, aw_mode, ah_mode, measure_ctx),
+                None => NucRnSize {
+                    width: 0.0,
+                    height: 0.0,
+                },
+            },
+            |frame| {
+                if let Some(cb) = frame_cb {
+                    cb(frame as *const NucRnLayoutFrame, frame_ctx);
+                }
+            },
+        ) else {
+            if out_writable {
+                unsafe { ptr::write(out_result, NucRnIslandResult::default()) };
+            }
+            return -1;
+        };
+        if out_writable {
+            unsafe { ptr::write(out_result, res) };
+        }
+        0
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        if out_writable {
+            unsafe { ptr::write(out_result, NucRnIslandResult::default()) };
+        }
+        let _ = (
+            engine,
+            surface_id,
+            root_tag,
+            known_w,
+            known_h,
+            avail_w,
+            avail_h,
+            avail_w_mode,
+            avail_h_mode,
+            point_scale,
+            flags,
+            measure_fn,
+            measure_ctx,
+            frame_cb,
+            frame_ctx,
+        );
+        let _ = (NucRnSize::default(), NucRnLayoutFrame::default());
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_get_paint_bytes(
+    engine: *const NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+    out_rev: *mut u64,
+) -> i32 {
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return -1;
+        };
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || out_rev.is_null()
+            || !out_ptr.is_aligned()
+            || !out_len.is_aligned()
+            || !out_rev.is_aligned()
+        {
+            return -1;
+        }
+        match engine.get_paint_bytes(surface_id, tag) {
+            Some((bytes, rev)) => {
+                unsafe {
+                    *out_ptr = if bytes.is_empty() {
+                        ptr::null()
+                    } else {
+                        bytes.as_ptr()
+                    };
+                    *out_len = bytes.len();
+                    *out_rev = rev;
+                }
+                1
+            }
+            None => {
+                unsafe {
+                    *out_ptr = ptr::null();
+                    *out_len = 0;
+                    *out_rev = 0;
+                }
+                0
+            }
+        }
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag, out_ptr, out_len, out_rev);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_get_motion_bytes(
+    engine: *const NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+    out_rev: *mut u64,
+) -> i32 {
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return -1;
+        };
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || out_rev.is_null()
+            || !out_ptr.is_aligned()
+            || !out_len.is_aligned()
+            || !out_rev.is_aligned()
+        {
+            return -1;
+        }
+        match engine.get_motion_bytes(surface_id, tag) {
+            Some((bytes, rev)) => {
+                unsafe {
+                    *out_ptr = if bytes.is_empty() {
+                        ptr::null()
+                    } else {
+                        bytes.as_ptr()
+                    };
+                    *out_len = bytes.len();
+                    *out_rev = rev;
+                }
+                1
+            }
+            None => {
+                unsafe {
+                    *out_ptr = ptr::null();
+                    *out_len = 0;
+                    *out_rev = 0;
+                }
+                0
+            }
+        }
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag, out_ptr, out_len, out_rev);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_ack_motion(
+    engine: *mut NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+    acked_rev: u64,
+) -> i32 {
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return -1;
+        };
+        match engine.ack_motion(surface_id, tag, acked_rev) {
+            Some(true) => 1,
+            Some(false) | None => 0,
+        }
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag, acked_rev);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_get_css_view_meta(
+    engine: *const NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+    out_meta: *mut NucRnCssViewMeta,
+) -> i32 {
+    if out_meta.is_null() || !out_meta.is_aligned() {
+        return -1;
+    }
+    // Validate `struct_size` before writing `NucRnCssViewMeta`.
+    let sz = unsafe { ptr::addr_of!((*out_meta).struct_size).read() };
+    if sz != 0 && (sz as usize) < std::mem::size_of::<NucRnCssViewMeta>() {
+        return -1;
+    }
+
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_ref() }) else {
+            return -1;
+        };
+        match engine.get_css_view_meta(surface_id, tag) {
+            Some(meta) => {
+                unsafe { ptr::write(out_meta, meta) };
+                1
+            }
+            None => {
+                unsafe { ptr::write(out_meta, NucRnCssViewMeta::default()) };
+                0
+            }
+        }
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_mark_layout_dirty(
+    engine: *mut NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+) -> i32 {
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return -1;
+        };
+        i32::from(engine.mark_layout_dirty(surface_id, tag))
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag);
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nuc_rn_set_inline_layout(
+    engine: *mut NucRnEngine,
+    surface_id: i32,
+    tag: i32,
+    inline_layout: *const NucRnInlineLayout,
+) -> i32 {
+    let parsed: Option<NucRnInlineLayout> = if inline_layout.is_null() {
+        None
+    } else {
+        if !inline_layout.is_aligned() {
+            return -1;
+        }
+        let sz = unsafe { ptr::addr_of!((*inline_layout).struct_size).read() };
+        if (sz as usize) < std::mem::size_of::<NucRnInlineLayout>() {
+            return -1;
+        }
+        Some(unsafe { ptr::read(inline_layout) })
+    };
+
+    #[cfg(feature = "full")]
+    {
+        let Some(engine) = (unsafe { engine.as_mut() }) else {
+            return -1;
+        };
+        engine.set_inline_layout(surface_id, tag, parsed)
+    }
+    #[cfg(not(feature = "full"))]
+    {
+        let _ = (engine, surface_id, tag, parsed);
+        -1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +940,9 @@ mod tests {
         assert_ne!(caps & NUC_RN_CAP_LOGICAL_RTL, 0);
         assert_ne!(caps & NUC_RN_CAP_MOTION, 0);
         assert_ne!(caps & NUC_RN_CAP_IMPORTANT_MASKS, 0);
+        #[cfg(feature = "full")]
+        assert_ne!(caps & NUC_RN_CAP_FULL, 0);
+        #[cfg(not(feature = "full"))]
+        assert_eq!(caps & crate::patch::NUC_RN_CAP_FULL, 0);
     }
 }

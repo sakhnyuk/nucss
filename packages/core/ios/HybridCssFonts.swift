@@ -7,6 +7,7 @@ internal import NitroModules
 final class HybridCssFonts: HybridCssFontsSpec {
   override init() throws {
     try super.init()
+    MainActor.assumeIsolated { NitroCssHost.install() }
   }
 
   func setFaces(file: String, faces: String) throws {

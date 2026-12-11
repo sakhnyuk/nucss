@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": ".",
+    "outDir": "types",
+    "types": []
+  },
+  "include": ["jsx-runtime.ts", "jsx-dev-runtime.ts", "src/**/*.ts", "test/rn-stubs.d.ts"]
+}

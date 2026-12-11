@@ -42,4 +42,5 @@ for abi in $ABIS; do
 done
 rm -rf "$OUT/include"
 cp -R "crates/$CRATE/include" "$OUT/include"
+if command -v bun >/dev/null; then bun scripts/sync-native-shared.ts; fi
 echo "Built $OUT ($ABIS)"

@@ -8,11 +8,11 @@ import {
   type AnimationEvent,
   type NativeMotionEventRecord,
   type TransitionEvent,
-} from '../src/motionEvents.ts'
-import { NUC_RN_JSI_ABI_VERSION, type NucRnRuntime } from '../src/nativeRuntime.ts'
-import type { RnPrivateInterface } from '../src/privateInterface.ts'
-import { transformNucProps } from '../src/props.ts'
-import { installRnLiteRuntime, patchViewConfig } from '../src/runtime.ts'
+} from '@nucss/rn-shared/native/motionEvents'
+import { NUC_RN_JSI_ABI_VERSION, type NucRnRuntime } from '@nucss/rn-shared/native/nativeRuntime'
+import type { RnPrivateInterface } from '@nucss/rn-shared/native/privateInterface'
+import { transformNucProps } from '@nucss/rn-shared/native/props'
+import { installRnLiteRuntime, patchViewConfig } from '@nucss/rn-shared/native/runtime'
 
 interface MotionMaskCall {
   tag: number

@@ -11,12 +11,16 @@ Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-l
 
 ## Setup
 
-1. Install it beside `@nucss/core` and `@nucss/layout`, with Tailwind at exactly this version:
+1. Install it beside `@nucss/core` and `@nucss/layout`:
 
    ```sh
-   bun add @nucss/core @nucss/layout @nucss/tailwind tailwindcss@4.3.5
-   # npm: npm install --save-exact @nucss/core @nucss/layout @nucss/tailwind tailwindcss@4.3.5
+   bun add @nucss/core @nucss/layout @nucss/tailwind
+   # npm: npm install @nucss/core @nucss/layout @nucss/tailwind
    ```
+
+   Installing `tailwindcss` (`^4.0.0`) in the app is optional (useful for editor CSS completion); `@nucss/tailwind`
+   brings `@tailwindcss/node` and `@tailwindcss/oxide` (`^4.3.5`) and resolves Tailwind's CSS files from
+   `@tailwindcss/node`'s own context so compiler and CSS versions stay in sync.
 
 2. In `app.json`, list its plugin in place of `@nucss/core/bundler`, and restart the dev server:
 
@@ -41,7 +45,7 @@ Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-l
 
 With the dev server running, a class added in a TSX file is on screen when the file is saved, without a reload.
 
-With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` and `tailwindcss@4.3.5` beside `@nucss/rn-lite` and wrap `metro.config.js` with `withNucss` from `@nucss/rn-lite/metro` ([setup](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md)).
+With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` beside `@nucss/rn-lite` (with optional `tailwindcss` v4 for IDE tooling) and wrap `metro.config.js` with `withNucss` from `@nucss/rn-lite/metro` ([setup](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md)).
 
 ## What the import is
 
@@ -55,6 +59,7 @@ With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` an
 | | | `variants.css`: the `ios:`, `android:`, `native:` and `web:` variants |
 | | | `roles.css`: the platform's color and text style roles as theme entries |
 | | | `hairline.css`: `border-hairline` and its sides |
+| | | `safe-area.css`: `p/m/inset-*-safe`, `*-safe-offset-*`, and `*-safe-or-*` safe-area utilities |
 
 A native view has no default margins, list bullets or form chrome to reset.
 
@@ -95,6 +100,17 @@ They are `@media (min-resolution: 2dppx)` and `(min-resolution: 3dppx)` queries.
 the device pixel ratio on iOS and Android, and the browser does on the web. NitroUI's engine does not have the ratio:
 there the border is 1px, with a warning.
 
+## Safe-area utilities
+
+`safe-area.css` (included by both `@nucss/tailwind` and `@nucss/tailwind/react-native-web.css`, or imported directly as
+`@nucss/tailwind/safe-area.css`) adds safe-area inset utilities over CSS `env(safe-area-inset-*, 0px)`:
+
+- **Static:** `p-safe`, `pt-safe`, `pr-safe`, `pb-safe`, `pl-safe`, `px-safe`, `py-safe`, `ps-safe`, `pe-safe`, and the matching `m-*-safe` and `inset/inset-x/inset-y/top/right/bottom/left/start/end-safe` utilities.
+- **Offset (`calc(env(...) + ...)`):** `p-safe-offset-*`, `pt-safe-offset-*`, …, `m-*-safe-offset-*`, `inset-*-safe-offset-*`, `top/right/bottom/left/start/end-safe-offset-*`. Accepts spacing scale numbers (`pt-safe-offset-4`), custom `--spacing-*` theme tokens, arbitrary lengths (`pb-safe-offset-[12px]`), and typed CSS variables (`pt-safe-offset-(length:--gap)`).
+- **Minimum (`max(env(...), ...)`):** `p-safe-or-*`, `pt-safe-or-*`, …, `m-*-safe-or-*`, `inset-*-safe-or-*`, `top/right/bottom/left/start/end-safe-or-*`.
+
+Logical inline sides (`ps`, `pe`, `ms`, `me`, `start`, `end`) swap `safe-area-inset-left` and `safe-area-inset-right` under `&:where(:dir(rtl))` so their specificity stays at `(0, 1, 0)` and later utilities override by source order.
+
 ## Which files are scanned
 
 Tailwind's automatic source detection, from the app's folder: every file except those ignored by `.gitignore`,
@@ -123,7 +139,7 @@ dev server restarts.
 | `active:` | while the view is pressed |
 | `focus:` `focus-visible:` `focus-within:` | a focused `TextInput`, or one inside |
 | `disabled:` `enabled:` `read-only:` | a `View` or `TextInput` with `disabled`, a `TextInput` that is `readOnly` |
-| `checked:` `invalid:` | compile and never apply: no component of `@nucss/core` sets these states |
+| `checked:` `invalid:` | in `@nucss/rn-lite`, match checked and invalid control states; in `@nucss/core` (NitroUI), compile and select nothing with a warning (use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:`) |
 | `group-*:` `peer-*:` `has-[…]:` `not-*:` `in-*:` | as selectors, as written |
 | `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
 | `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
@@ -155,8 +171,10 @@ with `hidden` through `flex`: `hidden md:flex`. Flow layout is planned for a sep
 
 ## Versions
 
-Tailwind CSS 4.3.5 exactly. `@nucss/tailwind` brings `@tailwindcss/node` and `@tailwindcss/oxide` at that version,
-the app installs `tailwindcss` at it, and the plugin stops with a message when they differ. It uses the same entry as
+Tailwind CSS 4 (`^4.3.5`; tested with 4.3.5). `@nucss/tailwind` depends on `@tailwindcss/node` and `@tailwindcss/oxide` (`^4.3.5`) and
+resolves `tailwindcss` and `tailwindcss/*` CSS imports from `@tailwindcss/node`'s own context, so the compiler and CSS
+stay matched even when `tailwindcss` is not installed in the app or a lockfile resolves another `4.x` minor/patch
+(which logs a one-time warning). Major versions outside `4.x` fail with an error. It uses the same entry as
 Tailwind's Vite plugin: `compile` of `@tailwindcss/node`, `Scanner` of `@tailwindcss/oxide`.
 
 Not supported: Tailwind 3, and NativeWind's or Uniwind's own class names and APIs. Nothing rewrites `className` at

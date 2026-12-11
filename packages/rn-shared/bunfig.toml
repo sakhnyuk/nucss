@@ -1,0 +1,3 @@
+# Monorepo test configuration (excluded from published npm files).
+[test]
+preload = ["./test/preload.ts"]

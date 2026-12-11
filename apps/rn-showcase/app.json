@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "nucss Showcase",
+    "slug": "nucss-rn-showcase",
+    "scheme": "nucss-showcase",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "dev.nucss.rnshowcase"
+    },
+    "android": {
+      "package": "dev.nucss.rnshowcase"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "@nucss/rn",
+        {
+          "tailwind": true
+        }
+      ]
+    ]
+  }
+}

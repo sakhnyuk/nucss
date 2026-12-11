@@ -5,9 +5,10 @@ import android.view.View
 import android.view.ViewGroup
 import java.util.WeakHashMap
 import android.widget.TextView
-import com.margelo.nitro.css.paint.CssDirection
-import com.margelo.nitro.css.paint.CssObjectFit
-import com.margelo.nitro.css.paint.CssTextAlign
+import com.nucss.paint.CssDirection
+import com.nucss.paint.CssObjectFit
+import com.nucss.paint.CssTextAlign
+import com.nucss.paint.ViewPaint
 import com.margelo.nitro.renderer.HybridImageViewSpec
 import com.margelo.nitro.renderer.HybridLabelSpec
 import com.margelo.nitro.renderer.ResizeMode

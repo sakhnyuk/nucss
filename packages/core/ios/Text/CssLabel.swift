@@ -6,7 +6,7 @@ internal import UIKit
 
 /// The label of a text with runs (`HybridCssRichText`): NitroUI's `LabelView`, which this package can't use for a
 /// class of its own (it is internal to NitroUI).
-final class CssLabel: UILabel {
+final class CssLabel: UILabel, CssPaintView {
   /// Direct reference to this view's `ViewPaint`, avoiding associated-object lookups on the hot path.
   var viewPaint: CssPaint.ViewPaint?
 

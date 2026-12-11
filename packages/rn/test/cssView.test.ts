@@ -1,0 +1,193 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import React, { createContext, createRef, type Context } from 'react'
+import { decodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
+import { NUC_ATTRS_PROP, NUC_INLINE_FLAGS_PROP, NUC_VARS_PROP } from '@nucss/rn-shared/native/props'
+import { setScopeViewComponentForTests } from '@nucss/rn-shared/native/scope'
+import {
+  CssView,
+  getNativeCssView,
+  resetCssViewForTests,
+  setCssViewLoaderForTests,
+  setCssViewNativeComponentForTests,
+  setTextAncestorContextForTests,
+} from '../src/CssView.ts'
+import { CSSScope } from '../src/index.ts'
+
+afterEach(() => {
+  resetCssViewForTests()
+  setScopeViewComponentForTests(undefined)
+})
+
+type ForwardRefLike = {
+  displayName?: string
+  render: (
+    props: Record<string, unknown>,
+    ref: unknown,
+  ) => { type: unknown; props: Record<string, unknown> }
+}
+
+function renderWithContext<T>(
+  fn: () => T,
+  contextValues: Map<Context<unknown>, unknown> = new Map(),
+): T {
+  const internals = (
+    React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown }
+    }
+  ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const prevH = internals.H
+  const readContext = (ctx: Context<unknown>) =>
+    contextValues.has(ctx) ? contextValues.get(ctx) : (ctx as unknown as { _currentValue: unknown })._currentValue
+  internals.H = {
+    readContext,
+    useContext: readContext,
+    useRef: (init: unknown) => ({ current: init }),
+    useCallback: (cb: unknown) => cb,
+    useLayoutEffect: () => {},
+  }
+  try {
+    return fn()
+  } finally {
+    internals.H = prevH
+  }
+}
+
+describe('<CssView> & NucCssView spec', () => {
+  test('lazily resolves CssViewNativeComponent with name NucCssView and interfaceOnly: true', () => {
+    const g = globalThis as { __nucTestCodegenCalls?: Array<{ name: string; options: unknown }> }
+    const host = getNativeCssView()
+    expect(host).toBe('NucCssView')
+    expect(g.__nucTestCodegenCalls).toContainEqual({
+      name: 'NucCssView',
+      options: { interfaceOnly: true },
+    })
+  })
+
+  test('propagates real require/codegen errors instead of silently falling back to a bare string', () => {
+    setCssViewLoaderForTests(() => {
+      throw new Error('simulated codegen load failure')
+    })
+    expect(() => getNativeCssView()).toThrow(/simulated codegen load failure/)
+  })
+
+  test('forwards ref, ViewProps, className, data-*, and --* vars to NucCssView host', () => {
+    const FakeNativeHost = () => null
+    setCssViewNativeComponentForTests(FakeNativeHost)
+
+    const ref = createRef<unknown>()
+    const rendered = renderWithContext(() =>
+      (CssView as unknown as ForwardRefLike).render(
+        {
+          className: 'grid grid-cols-2 gap-4',
+          testID: 'grid-root',
+          'data-active': 'true',
+          style: { padding: 8, '--accent': '#0a84ff' },
+          children: 'hello',
+        },
+        ref,
+      ),
+    )
+
+    expect(CssView.displayName).toBe('CssView')
+    expect(rendered.type).toBe(FakeNativeHost)
+    expect(rendered.props.ref).toBe(ref)
+    expect(rendered.props.className).toBe('grid grid-cols-2 gap-4')
+    expect(rendered.props.testID).toBe('grid-root')
+    expect(rendered.props.style).toEqual({ padding: 8 })
+    expect(decodeFlatMap(rendered.props[NUC_ATTRS_PROP] as string)).toEqual({ 'data-active': 'true' })
+    expect(decodeFlatMap(rendered.props[NUC_VARS_PROP] as string)).toEqual({ '--accent': '#0a84ff' })
+    expect((rendered.props[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasInlineStyle).not.toBe(0)
+    expect(rendered.props.children).toBe('hello')
+  })
+
+  test('maps aria-*, id, and tabIndex like stock RN View.js while keeping __nucAttrs encoded', () => {
+    const FakeNativeHost = () => null
+    setCssViewNativeComponentForTests(FakeNativeHost)
+
+    const rendered = renderWithContext(() =>
+      (CssView as unknown as ForwardRefLike).render(
+        {
+          className: 'card',
+          id: 'hero',
+          tabIndex: 0,
+          'aria-label': 'Hero section',
+          'aria-labelledby': 'title, subtitle',
+          'aria-live': 'off',
+          'aria-hidden': true,
+          'aria-disabled': true,
+          'aria-checked': true,
+          'aria-valuenow': 50,
+          'aria-valuemax': 100,
+        },
+        null,
+      ),
+    )
+
+    expect(rendered.props.nativeID).toBe('hero')
+    expect(rendered.props.focusable).toBe(true)
+    expect(rendered.props.accessibilityLabel).toBe('Hero section')
+    expect(rendered.props.accessibilityLabelledBy).toEqual(['title', 'subtitle'])
+    expect(rendered.props.accessibilityLiveRegion).toBe('none')
+    expect(rendered.props.accessibilityElementsHidden).toBe(true)
+    expect(rendered.props.importantForAccessibility).toBe('no-hide-descendants')
+    expect(rendered.props.accessibilityState).toEqual({
+      busy: undefined,
+      checked: true,
+      disabled: true,
+      expanded: undefined,
+      selected: undefined,
+    })
+    expect(rendered.props.accessibilityValue).toEqual({
+      max: 100,
+      min: undefined,
+      now: 50,
+      text: undefined,
+    })
+    // Encoded CSS selector attributes remain intact for Fabric matching.
+    const attrs = decodeFlatMap(rendered.props[NUC_ATTRS_PROP] as string)
+    expect(attrs['aria-disabled']).toBe('true')
+    expect(attrs['aria-checked']).toBe('true')
+    expect(attrs.disabled).toBe('')
+  })
+
+  test('resets TextAncestorContext to false when rendered inside <Text> and skips wrapper outside <Text>', () => {
+    const FakeNativeHost = () => null
+    setCssViewNativeComponentForTests(FakeNativeHost)
+    const TextAncestorCtx = createContext(false)
+    setTextAncestorContextForTests(TextAncestorCtx)
+
+    // Inside <Text> (`TextAncestorContext === true`): wraps NucCssView in Provider value={false}.
+    const insideText = renderWithContext(
+      () =>
+        (CssView as unknown as ForwardRefLike).render(
+          { className: 'inline-badge', children: 'nested text' },
+          null,
+        ),
+      new Map([[TextAncestorCtx as Context<unknown>, true]]),
+    )
+    expect(insideText.type).toBe(TextAncestorCtx.Provider)
+    expect(insideText.props.value).toBe(false)
+    const innerHost = insideText.props.children as { type: unknown; props: Record<string, unknown> }
+    expect(innerHost.type).toBe(FakeNativeHost)
+    expect(innerHost.props.className).toBe('inline-badge')
+
+    // Outside <Text> (`TextAncestorContext === false`): returns NucCssView directly without extra Provider.
+    const outsideText = renderWithContext(
+      () => (CssView as unknown as ForwardRefLike).render({ className: 'box' }, null),
+      new Map([[TextAncestorCtx as Context<unknown>, false]]),
+    )
+    expect(outsideText.type).toBe(FakeNativeHost)
+  })
+
+  test('CSSScope in @nucss/rn renders CssView by default to preserve the Taffy island', () => {
+    const rendered = renderWithContext(() =>
+      (
+        CSSScope as unknown as {
+          render: (p: Record<string, unknown>, r: unknown) => { props: { children: { type: unknown } } }
+        }
+      ).render({ className: 'grid', children: 'inside' }, null),
+    )
+    expect(CSSScope.displayName).toBe('CSSScope')
+    expect(rendered.props.children.type).toBe(CssView)
+  })
+})

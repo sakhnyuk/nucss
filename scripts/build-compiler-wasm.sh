@@ -42,8 +42,10 @@ nuc_remap_paths "+$CHANNEL"
 cargo "+$CHANNEL" build -p nuc-css-wasm --target "$TARGET" --release
 cp "${CARGO_TARGET_DIR:-target}/$TARGET/release/nuc_css_wasm.wasm" "$OUT"
 echo "Built $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"
-if [ -d packages/rn-lite/metro ]; then
-  RN_OUT=packages/rn-lite/metro/nuc_css.wasm
-  cp "$OUT" "$RN_OUT"
-  echo "Copied $RN_OUT ($(wc -c < "$RN_OUT" | tr -d ' ') bytes)"
+if [ -d packages/rn-shared/metro ]; then
+  RN_SHARED_OUT=packages/rn-shared/metro/nuc_css.wasm
+  cp "$OUT" "$RN_SHARED_OUT"
+  echo "Copied $RN_SHARED_OUT ($(wc -c < "$RN_SHARED_OUT" | tr -d ' ') bytes)"
 fi
+# Remove any stale duplicate left behind by older checkouts.
+rm -f packages/rn-lite/metro/nuc_css.wasm

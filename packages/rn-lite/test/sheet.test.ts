@@ -4,7 +4,7 @@ import {
   NUC_RN_JSI_ABI_VERSION,
   resetMissingRuntimeWarning,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 import {
   decodeBase64,
   getLastRegisteredBase64,

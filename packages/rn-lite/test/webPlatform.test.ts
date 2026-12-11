@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { evaluatePlatformQueryList, resolvePlatformMediaForWeb } from '../metro/webPlatform.js'
+import { evaluatePlatformQueryList, resolvePlatformMediaForWeb } from '@nucss/rn-shared/metro/webPlatform'
 
 describe('the platform media feature on web', () => {
   test('a query list holds, never holds, or is left to the browser', () => {

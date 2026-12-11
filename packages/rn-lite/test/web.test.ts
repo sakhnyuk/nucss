@@ -29,6 +29,7 @@ interface MockDomElement {
     toString(): string
   }
   style: {
+    colorScheme: string
     setProperty(name: string, value: string | null): void
     removeProperty(name: string): string
     getPropertyValue(name: string): string
@@ -92,6 +93,13 @@ function createMockElement(initialComputed: Record<string, string> = {}, fontSiz
       },
     },
     style: {
+      get colorScheme() {
+        return inline.get('color-scheme') ?? ''
+      },
+      set colorScheme(val: string) {
+        if (!val) inline.delete('color-scheme')
+        else inline.set('color-scheme', val)
+      },
       setProperty(name: string, value: string | null) {
         if (value == null || value === '') {
           inline.delete(name)
@@ -565,6 +573,7 @@ let activeDom: MockDomEnv | undefined
 const tempDirs: string[] = []
 
 afterEach(() => {
+  webExports.setColorScheme?.('system')
   activeDom?.cleanup()
   activeDom = undefined
   for (const dir of tempDirs.splice(0)) {
@@ -594,11 +603,17 @@ describe('@nucss/rn-lite/web pass-through', () => {
       'jsx-runtime.js',
       'sheet.d.ts',
       'sheet.js',
-      'targets.d.ts',
-      'targets.js',
     ])
     for (const file of allFiles) {
       const content = readFileSync(join(webDir, file), 'utf8')
+      expect(content).not.toMatch(/\bbridge\b/i)
+      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
+      expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]react-native(?:-web)?['"]/m)
+    }
+    const sharedWebDir = resolve(packageRoot, '../rn-shared/web')
+    for (const file of readdirSync(sharedWebDir).sort()) {
+      const content = readFileSync(join(sharedWebDir, file), 'utf8')
       expect(content).not.toMatch(/\bbridge\b/i)
       expect(content).not.toMatch(/['"]@nucss\/core/)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
@@ -609,6 +624,14 @@ describe('@nucss/rn-lite/web pass-through', () => {
   test('stock Node.js imports @nucss/rn-lite and @nucss/rn-lite/web/jsx-runtime directly from physical node_modules/ (M1)', () => {
     const projectDir = mkdtempSync(join(tmpdir(), 'nucss-rn-lite-web-nm-'))
     tempDirs.push(projectDir)
+
+    const sharedRoot = resolve(packageRoot, '../rn-shared')
+    const sharedDir = join(projectDir, 'node_modules/@nucss/rn-shared')
+    mkdirSync(join(sharedDir, 'web'), { recursive: true })
+    cpSync(resolve(sharedRoot, 'package.json'), join(sharedDir, 'package.json'))
+    for (const f of readdirSync(resolve(sharedRoot, 'web'))) {
+      cpSync(resolve(sharedRoot, 'web', f), join(sharedDir, 'web', f))
+    }
 
     const pkgDir = join(projectDir, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(pkgDir, 'web'), { recursive: true })
@@ -747,8 +770,13 @@ describe('@nucss/rn-lite/web pass-through', () => {
       className: 'flex p-4 bg-red-500',
       contentContainerClassName: 'gap-2',
       columnWrapperClassName: 'items-center',
+      imageClassName: 'rounded-xl',
+      ListHeaderComponentClassName: 'mb-2',
+      ListFooterComponentClassName: 'mt-4',
       style: { flex: 1, opacity: 0.5 },
       contentContainerStyle: { paddingBottom: 12 },
+      imageStyle: { opacity: 0.8 },
+      ListHeaderComponentStyle: { paddingHorizontal: 8 },
       'data-state': 'open',
       'data-foo-bar': 'baz',
       dataSet: { existing: '1' },
@@ -765,6 +793,24 @@ describe('@nucss/rn-lite/web pass-through', () => {
       $$css: true,
       '$$nuc:items-center': 'items-center',
     })
+    expect(rnwEl.props.imageStyle).toEqual([
+      { $$css: true, '$$nuc:rounded-xl': 'rounded-xl' },
+      { opacity: 0.8 },
+    ])
+    expect(rnwEl.props.ListHeaderComponentStyle).toEqual([
+      { $$css: true, '$$nuc:mb-2': 'mb-2' },
+      { paddingHorizontal: 8 },
+    ])
+    expect(rnwEl.props.ListFooterComponentStyle).toEqual({
+      $$css: true,
+      '$$nuc:mt-4': 'mt-4',
+    })
+    // Processed composite *ClassName props are stripped so RNW/DOM never logs unknown-prop warnings.
+    expect('contentContainerClassName' in rnwEl.props).toBe(false)
+    expect('columnWrapperClassName' in rnwEl.props).toBe(false)
+    expect('imageClassName' in rnwEl.props).toBe(false)
+    expect('ListHeaderComponentClassName' in rnwEl.props).toBe(false)
+    expect('ListFooterComponentClassName' in rnwEl.props).toBe(false)
     expect(rnwEl.props.dataSet).toEqual({
       existing: '1',
       state: 'open',
@@ -772,6 +818,23 @@ describe('@nucss/rn-lite/web pass-through', () => {
     })
     expect('__nucAttrs' in rnwEl.props).toBe(false)
     expect('__nucVars' in rnwEl.props).toBe(false)
+
+    // Empty / undefined composite *ClassName props are also stripped without creating style arrays.
+    const emptyCompositeEl = webJsxRuntime.jsx(CustomRnwTarget, {
+      contentContainerClassName: '',
+      imageClassName: undefined,
+      ListHeaderComponentClassName: '   ',
+      ListFooterComponentClassName: undefined,
+      columnWrapperClassName: '',
+      imageStyle: { opacity: 0.9 },
+    }) as ReactElement<Record<string, unknown>>
+    expect('contentContainerClassName' in emptyCompositeEl.props).toBe(false)
+    expect('columnWrapperClassName' in emptyCompositeEl.props).toBe(false)
+    expect('imageClassName' in emptyCompositeEl.props).toBe(false)
+    expect('ListHeaderComponentClassName' in emptyCompositeEl.props).toBe(false)
+    expect('ListFooterComponentClassName' in emptyCompositeEl.props).toBe(false)
+    expect(emptyCompositeEl.props.imageStyle).toEqual({ opacity: 0.9 })
+    expect(emptyCompositeEl.props.contentContainerStyle).toBeUndefined()
 
     // Function style (e.g. Pressable) on a registered/RNW target wraps the callback so $$css precedes returned style.
     const pressableEl = webJsxDevRuntime.jsxDEV(
@@ -1298,5 +1361,248 @@ describe('@nucss/rn-lite/web pass-through', () => {
     })
     expect(styles[1]).toEqual({ opacity: 0.8 })
     expect(el.props.dataSet).toEqual({ anim: 'yes' })
+  })
+
+  test('auto-detects RNW ImageBackground, SafeAreaView, KeyboardAvoidingView, Touchable*, Lists, and RefreshControl without false positives', () => {
+    const MockImageBg = Object.assign(
+      forwardRef<unknown, Record<string, unknown>>(function ImageBackground(props, _ref) {
+        return createElement('div', { style: props.imageStyle })
+      }),
+      { displayName: 'ImageBackground' },
+    )
+    const MockSafeArea = Object.assign(
+      forwardRef<unknown, Record<string, unknown>>(function SafeAreaView(props, _ref) {
+        const styles = { root: {} }
+        return createElement('div', { style: [styles.root, props.style] })
+      }),
+      { displayName: 'SafeAreaView' },
+    )
+    class MockKeyboardAvoidingView extends React.Component<Record<string, unknown>> {
+      relativeKeyboardHeight() {
+        return 0
+      }
+      onKeyboardChange() {}
+      render() {
+        return null
+      }
+    }
+    class MockList extends React.Component<Record<string, unknown>> {
+      getScrollResponder() {
+        return null
+      }
+      scrollToEnd() {}
+      render() {
+        return null
+      }
+    }
+    const MockTouchableHighlight = Object.assign(
+      React.memo(function TouchableHighlight(props: Record<string, unknown>) {
+        const { underlayColor: _u, delayLongPress: _d } = props
+        return null
+      }),
+      { displayName: 'TouchableHighlight' },
+    )
+    const MockTouchableWithoutFeedback = Object.assign(
+      React.memo(function TouchableWithoutFeedback(props: Record<string, unknown>) {
+        const { delayPressIn: _d, rejectResponderTermination: _r } = props
+        return null
+      }),
+      { displayName: 'TouchableWithoutFeedback' },
+    )
+    // RNW 0.21.2 RefreshControl is a plain function component (not forwardRef, no displayName).
+    function MockRefreshControl(props: Record<string, unknown>) {
+      const { progressViewOffset: _o, progressBackgroundColor: _b, onRefresh: _r, ...rest } = props
+      return createElement('div', rest)
+    }
+    const FakeUserRefreshControl = Object.assign(
+      forwardRef<unknown, Record<string, unknown>>(function RefreshControl(props, _ref) {
+        const { onRefresh: _r, ...rest } = props
+        return createElement('div', rest)
+      }),
+      { displayName: 'RefreshControl' },
+    )
+
+    const bgEl = webJsxRuntime.jsx(MockImageBg, {
+      className: 'w-full',
+      imageClassName: 'rounded-lg',
+    }) as ReactElement<Record<string, unknown>>
+    expect(bgEl.props.style).toEqual({ $$css: true, '$$nuc:w-full': 'w-full' })
+    expect(bgEl.props.imageStyle).toEqual({ $$css: true, '$$nuc:rounded-lg': 'rounded-lg' })
+    expect('imageClassName' in bgEl.props).toBe(false)
+
+    const listEl = webJsxRuntime.jsx(MockList, {
+      className: 'flex-1',
+      contentContainerClassName: 'p-4',
+      ListHeaderComponentClassName: 'mb-2',
+      ListFooterComponentClassName: 'mt-2',
+    }) as ReactElement<Record<string, unknown>>
+    expect(listEl.props.contentContainerStyle).toEqual({ $$css: true, '$$nuc:p-4': 'p-4' })
+    expect(listEl.props.ListHeaderComponentStyle).toEqual({ $$css: true, '$$nuc:mb-2': 'mb-2' })
+    expect(listEl.props.ListFooterComponentStyle).toEqual({ $$css: true, '$$nuc:mt-2': 'mt-2' })
+    expect('ListHeaderComponentClassName' in listEl.props).toBe(false)
+    expect('ListFooterComponentClassName' in listEl.props).toBe(false)
+
+    const kavEl = webJsxRuntime.jsx(MockKeyboardAvoidingView, {
+      className: 'flex-1',
+      contentContainerClassName: 'p-3',
+    }) as ReactElement<Record<string, unknown>>
+    expect(kavEl.props.style).toEqual({ $$css: true, '$$nuc:flex-1': 'flex-1' })
+    expect(kavEl.props.contentContainerStyle).toEqual({ $$css: true, '$$nuc:p-3': 'p-3' })
+    expect('contentContainerClassName' in kavEl.props).toBe(false)
+
+    for (const Comp of [MockSafeArea, MockTouchableHighlight, MockTouchableWithoutFeedback, MockRefreshControl]) {
+      const el = webJsxRuntime.jsx(Comp, { className: 'p-2' }) as ReactElement<Record<string, unknown>>
+      expect(el.props.style).toEqual({ $$css: true, '$$nuc:p-2': 'p-2' })
+    }
+
+    // User component with displayName 'RefreshControl' (not RNW) is left untouched.
+    const userEl = webJsxRuntime.jsx(FakeUserRefreshControl, {
+      className: 'p-2',
+      style: { color: 'red' },
+    }) as ReactElement<Record<string, unknown>>
+    expect(userEl.props.style).toEqual({ color: 'red' })
+  })
+
+  test('setColorScheme / getColorSchemePreference syncs style.colorScheme, data-color-scheme, useColorScheme, subscribeCSSValues, light-dark(), and SSR', async () => {
+    // 1. SSR mode (no document / window).
+    expect((globalThis as { document?: unknown }).document).toBeUndefined()
+    expect(webExports.getColorSchemePreference()).toBe('system')
+    webExports.setColorScheme('dark')
+    expect(webExports.getColorSchemePreference()).toBe('dark')
+
+    let ssrScheme: webExports.ColorSchemeName | undefined
+    function SsrSchemeProbe() {
+      ssrScheme = webExports.useColorScheme()
+      return null
+    }
+    const ssrHarness = createWebHarness({ ssr: true })
+    ssrHarness.mount(createElement(SsrSchemeProbe))
+    expect(ssrScheme).toBe('dark')
+    ssrHarness.unmount()
+
+    webExports.setColorScheme('system')
+    const ssrHarnessLight = createWebHarness({ ssr: true })
+    ssrHarnessLight.mount(createElement(SsrSchemeProbe))
+    expect(ssrScheme).toBe('light')
+    ssrHarnessLight.unmount()
+
+    // 2. Client DOM mode.
+    activeDom = installMockDom({ '--fg': 'light-dark(#111111, #eeeeee)' })
+    let subCalls = 0
+    const unsub = webExports.subscribeCSSValues(() => {
+      subCalls += 1
+    })
+
+    let observed = 'light' as webExports.ColorSchemeName
+    let renders = 0
+    function SchemeProbe() {
+      renders += 1
+      observed = webExports.useColorScheme()
+      return null
+    }
+    const harness = createWebHarness()
+    harness.mount(createElement(SchemeProbe))
+    expect(observed).toBe('light')
+    expect(renders).toBe(1)
+    expect(webExports.getCSSVariable('--fg')).toBe('#111111ff')
+
+    // Override to dark.
+    webExports.setColorScheme('dark')
+    expect(webExports.getColorSchemePreference()).toBe('dark')
+    expect(activeDom.docEl.style.colorScheme).toBe('dark')
+    expect(activeDom.docEl.getAttribute('data-color-scheme')).toBe('dark')
+    expect(observed).toBe('dark')
+    expect(renders).toBe(2)
+    expect(webExports.getCSSVariable('--fg')).toBe('#eeeeeeff')
+    await Promise.resolve()
+    expect(subCalls).toBe(1)
+
+    // Repeating setColorScheme('dark') is deduplicated (no extra root notifications).
+    webExports.setColorScheme('dark')
+    await Promise.resolve()
+    expect(subCalls).toBe(1)
+
+    // System matchMedia change while override is active does not re-render useColorScheme.
+    activeDom.setDark(true)
+    expect(observed).toBe('dark')
+    expect(renders).toBe(2)
+
+    // Override to light while OS is dark.
+    webExports.setColorScheme('light')
+    expect(activeDom.docEl.style.colorScheme).toBe('light')
+    expect(activeDom.docEl.getAttribute('data-color-scheme')).toBe('light')
+    expect(observed).toBe('light')
+    expect(renders).toBe(3)
+    expect(webExports.getCSSVariable('--fg')).toBe('#111111ff')
+
+    // Reset to system: clears style.colorScheme and data-color-scheme, returns to OS dark.
+    webExports.setColorScheme('system')
+    expect(webExports.getColorSchemePreference()).toBe('system')
+    expect(activeDom.docEl.style.colorScheme).toBe('')
+    expect(activeDom.docEl.getAttribute('data-color-scheme')).toBeNull()
+    expect(observed).toBe('dark')
+    expect(renders).toBe(4)
+
+    // Pre-existing author inline color-scheme is preserved when setColorScheme('system') is called
+    // without a prior DOM override (both deduplicated no-op and SSR-set -> client-reset).
+    activeDom.docEl.style.setProperty('color-scheme', 'dark light')
+    webExports.setColorScheme('system')
+    expect(activeDom.docEl.style.getPropertyValue('color-scheme')).toBe('dark light')
+
+    activeDom.cleanup()
+    activeDom = undefined
+    webExports.setColorScheme('dark')
+    activeDom = installMockDom()
+    activeDom.docEl.style.setProperty('color-scheme', 'dark light')
+    webExports.setColorScheme('system')
+    expect(activeDom.docEl.style.getPropertyValue('color-scheme')).toBe('dark light')
+
+    // Stale pre-existing `data-color-scheme` on `<html>` is cleared even when JS preference is
+    // already `'system'` (m5), and a fresh module seeds preference from pre-set DOM attribute.
+    activeDom.docEl.setAttribute('data-color-scheme', 'dark')
+    webExports.setColorScheme('system')
+    expect(activeDom.docEl.getAttribute('data-color-scheme')).toBeNull()
+
+    const freshWebPath = resolve(import.meta.dir, '../web/index.js')
+    const seedRun = spawnSync(
+      'node',
+      [
+        '-e',
+        `const attrs = new Map([['data-color-scheme', 'dark']]);
+         const styleProps = new Map();
+         globalThis.document = {
+           documentElement: {
+             getAttribute: (k) => attrs.get(k) ?? null,
+             hasAttribute: (k) => attrs.has(k),
+             setAttribute: (k, v) => attrs.set(k, v),
+             removeAttribute: (k) => attrs.delete(k),
+             style: {
+               setProperty: (k, v) => styleProps.set(k, v),
+               removeProperty: (k) => styleProps.delete(k),
+             },
+           },
+         };
+         import(${JSON.stringify(freshWebPath)}).then((m) => {
+           const seeded = m.getColorSchemePreference();
+           m.setColorScheme('system');
+           console.log(JSON.stringify({ seeded, afterPref: m.getColorSchemePreference(), hasAttr: attrs.has('data-color-scheme') }));
+         });`,
+      ],
+      { encoding: 'utf8' },
+    )
+    expect(seedRun.status, seedRun.stderr).toBe(0)
+    expect(JSON.parse(seedRun.stdout.trim())).toEqual({
+      seeded: 'dark',
+      afterPref: 'system',
+      hasAttr: false,
+    })
+
+    // Invalid input throws TypeError.
+    expect(() => webExports.setColorScheme('auto' as never)).toThrow(TypeError)
+    expect(webExports.getColorSchemePreference()).toBe('system')
+
+    unsub()
+    harness.unmount()
+    expect(activeDom.mediaListenerCount()).toBe(0)
   })
 })

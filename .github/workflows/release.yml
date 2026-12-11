@@ -1,4 +1,4 @@
-# A tag v<version>: every binary from scratch, the four tarballs attached to a DRAFT GitHub release. Nothing is
+# A tag v<version>: every binary from scratch, the six tarballs attached to a DRAFT GitHub release. Nothing is
 # sent to npm here: that is .github/workflows/publish.yml, started by hand.
 name: Release
 

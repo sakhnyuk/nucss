@@ -6,12 +6,12 @@ import {
   NUC_RN_JSI_ABI_VERSION,
   NucInlineFlag,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 import {
   RN_PRIVATE_INTERFACE_PATHS,
   resolveRnPrivateInterface,
   type RnPrivateInterface,
-} from '../src/privateInterface.ts'
+} from '@nucss/rn-shared/native/privateInterface'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
@@ -21,14 +21,14 @@ import {
   NUC_STYLE_INLINE_KEYS_PROP,
   NUC_STYLE_VARS_PROP,
   NUC_VARS_PROP,
-} from '../src/props.ts'
+} from '@nucss/rn-shared/native/props'
 import {
   B1_INSTALLED_SYMBOL,
   INLINE_COMPONENT_PROP_KEYS,
   INLINE_STYLE_PROP_KEYS,
   installRnLiteRuntime,
   patchViewConfig,
-} from '../src/runtime.ts'
+} from '@nucss/rn-shared/native/runtime'
 
 interface MetaCall {
   tag: number

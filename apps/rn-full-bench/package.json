@@ -1,0 +1,43 @@
+{
+  "name": "RnFullBench",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android --port 8086",
+    "ios": "react-native run-ios --port 8086",
+    "start": "react-native start --port 8086",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@callstack/liquid-glass": "^0.8.2",
+    "@nucss/rn": "file:../../packages/rn",
+    "@nucss/rn-shared": "file:../../packages/rn-shared",
+    "@nucss/tailwind": "file:../../packages/tailwind",
+    "lucide-react-native": "^1.89.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-gesture-handler": "^3.5.1",
+    "react-native-safe-area-context": "^5.5.2",
+    "react-native-svg": "^15.16.2",
+    "tailwindcss": "4.3.5"
+  },
+  "overrides": {
+    "@nucss/rn-shared": "file:../../packages/rn-shared"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "20.2.0",
+    "@react-native-community/cli-platform-android": "20.2.0",
+    "@react-native-community/cli-platform-ios": "20.2.0",
+    "@react-native/babel-preset": "0.88.2",
+    "@react-native/metro-config": "0.88.2",
+    "@react-native/typescript-config": "0.88.2",
+    "@types/react": "^19.2.0",
+    "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

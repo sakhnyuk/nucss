@@ -34,6 +34,7 @@ extern "C" {
 #define NUC_RN_CAP_LOGICAL_RTL     (1u << 1)
 #define NUC_RN_CAP_MOTION          (1u << 2)
 #define NUC_RN_CAP_IMPORTANT_MASKS (1u << 3)
+#define NUC_RN_CAP_FULL            (1u << 4) /* Taffy islands, @container, CssPaint/CssMotion wire */
 
 /* Pass as surface_id to commit all surfaces or address virtual :root in get_var */
 #define NUC_RN_ALL_SURFACES (-1)
@@ -57,6 +58,7 @@ typedef enum NucRnComponentKind {
   NUC_RN_KIND_ACTIVITY_INDICATOR = 9,  /* component::PROGRESS + inherited color */
   NUC_RN_KIND_PRESSABLE          = 10, /* component::BUTTON */
   NUC_RN_KIND_TEXT_SPAN          = 11, /* component::SPAN (nested <Text>) */
+  NUC_RN_KIND_CSS_VIEW           = 12, /* component::BOX managed by Taffy + CssPaint (--features full) */
 } NucRnComponentKind;
 
 /* Interactive state bits (matches lower bits of css_schema::State) */
@@ -165,6 +167,7 @@ typedef struct NucRnTextShadow {
 #define NUC_RN_PATCH_FLAG_HAS_MOTION            (1u << 0)
 #define NUC_RN_PATCH_FLAG_NEEDS_NON_COLLAPSABLE (1u << 1)
 #define NUC_RN_PATCH_FLAG_HAS_IMPORTANT         (1u << 2)
+#define NUC_RN_PATCH_FLAG_FORMS_VIEW            (1u << 3) /* CssView needs a native view (cannot be flattened) */
 
 /* ---- Layout enum values ---- */
 #define NUC_RN_DISPLAY_FLEX     0u
@@ -702,9 +705,10 @@ typedef enum NucRnMotionEventKind {
 } NucRnMotionEventKind;
 
 /* Frame delivery classification flags passed to NucRnMotionFrameCallback */
-#define NUC_RN_MOTION_FRAME_VISUAL_ONLY (1u << 0) /* Direct UI-thread update (no Yoga) */
-#define NUC_RN_MOTION_FRAME_LAYOUT      (1u << 1) /* Needs ShadowTree::commit (layout or text) */
-#define NUC_RN_MOTION_FRAME_FINAL_SYNC  (1u << 2) /* Motion settled/ended: commit final ShadowTree state */
+#define NUC_RN_MOTION_FRAME_VISUAL_ONLY    (1u << 0) /* Direct UI-thread update (no Yoga) */
+#define NUC_RN_MOTION_FRAME_LAYOUT         (1u << 1) /* Needs ShadowTree::commit (layout or text) */
+#define NUC_RN_MOTION_FRAME_FINAL_SYNC     (1u << 2) /* Motion settled/ended: commit final ShadowTree state */
+#define NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT (1u << 3) /* Full profile: CssView discrete transition flipped paint_bytes/paint_rev; pull via nuc_rn_get_paint_bytes() */
 
 /* Flags for nuc_rn_node_reset_motion() */
 #define NUC_RN_RESET_MOTION_SUBTREE     (1u << 0)
@@ -805,6 +809,295 @@ void nuc_rn_motion_commit_txn(NucRnEngine* engine, uint64_t txn_id);
  * `HAS_MOTION` flags, and resolved targets without cancelling live animations or arming
  * `skip_next_transition`. No-op if 0. */
 void nuc_rn_motion_rollback_txn(NucRnEngine* engine, uint64_t txn_id);
+
+/* ---- Additive Full Profile ABI (NUC_RN_CAP_FULL) ---- */
+
+/* Available-space modes for NucRnMeasureFn and nuc_rn_layout_island() */
+#define NUC_RN_SPACE_DEFINITE    0u
+#define NUC_RN_SPACE_MIN_CONTENT 1u
+#define NUC_RN_SPACE_MAX_CONTENT 2u
+
+/* Flags for nuc_rn_layout_island() */
+#define NUC_RN_LAYOUT_FLAG_NONE         0u
+#define NUC_RN_LAYOUT_FLAG_MEASURE_ONLY (1u << 0) /* Speculative measure: computes root border-box size against last committed container_box without emitting frames or mutating container_box/paint/motion/resolved state */
+
+/* Per-frame flags on NucRnLayoutFrame */
+#define NUC_RN_FRAME_FLAG_CSS_VIEW    (1u << 0) /* Node is a CssView (vs direct foreign leaf) */
+#define NUC_RN_FRAME_FLAG_HIDDEN      (1u << 1) /* display: none */
+#define NUC_RN_FRAME_FLAG_CONTENTS    (1u << 2) /* display: contents pass-through */
+#define NUC_RN_FRAME_FLAG_FORMS_VIEW  (1u << 3) /* CssView requires a native view (cannot be flattened) */
+#define NUC_RN_FRAME_FLAG_OOF_HOISTED (1u << 4) /* Out-of-flow descendant hoisted to an ancestor containing block */
+
+typedef struct NucRnSize {
+  float width;
+  float height;
+} NucRnSize;
+
+/* Host measure callback invoked by Taffy ONLY for direct foreign leaves (non-CssView children)
+ * inside a Taffy island when at least one axis is not fixed by CSS.
+ *
+ * Box-model contract:
+ *   - All dimensions passed into and returned from `NucRnMeasureFn` (`known_w`/`known_h`,
+ *     `avail_w`/`avail_h`, and the returned `NucRnSize`) are **border-box** dimensions in logical
+ *     points.
+ *   - Taffy preserves the leaf's real CSS `padding` and `border` on its `LayoutStyle` so CSS
+ *     `box-sizing` (`content-box` vs `border-box`), explicit `width`/`height`, and `min-width`/
+ *     `min-height` match CSS/Chrome; inside the measure closure, Taffy converts its content-box
+ *     arguments into border-box for `NucRnMeasureFn` (adding `padding + border`) and converts the
+ *     returned border-box size back into content-box (subtracting `padding + border`, clamped >= 0),
+ *     preventing double padding/border with Fabric's `LayoutableShadowNode::measure()`.
+ *
+ * RE-ENTRANCY PROHIBITED: Must not call any `nuc_rn_*` function on the same `NucRnEngine*`.
+ *
+ * - known_w / known_h: finite border-box pt if definite, NaN if unknown.
+ * - avail_w / avail_h: finite border-box pt when corresponding avail_*_mode == NUC_RN_SPACE_DEFINITE, else NaN.
+ */
+typedef NucRnSize (*NucRnMeasureFn)(
+    int32_t tag,
+    float known_w,
+    float known_h,
+    float avail_w,
+    float avail_h,
+    uint8_t avail_w_mode,
+    uint8_t avail_h_mode,
+    void* ctx);
+
+/* Unrounded (raw f32) layout frame relative to the node's immediate parent in the island
+ * (island root has x = 0, y = 0). The Fabric host rounds to the physical pixel grid `1 / pointScaleFactor`. */
+typedef struct NucRnLayoutFrame {
+  int32_t  tag;
+  int32_t  parent_tag;
+  float    x;
+  float    y;
+  float    width;
+  float    height;
+  float    border_top;
+  float    border_right;
+  float    border_bottom;
+  float    border_left;
+  float    padding_top;
+  float    padding_right;
+  float    padding_bottom;
+  float    padding_left;
+  float    content_width;
+  float    content_height;
+  uint32_t flags;
+  int32_t  z_index;
+  uint64_t paint_rev;
+  uint64_t motion_rev;
+} NucRnLayoutFrame;
+
+/* Frame delivery callback invoked during `nuc_rn_layout_island()`.
+ *
+ * RE-ENTRANCY PROHIBITED: Must not call any `nuc_rn_*` function on the same `NucRnEngine*`. */
+typedef void (*NucRnFrameCallback)(const NucRnLayoutFrame* frame, void* ctx);
+
+/* Caller MUST set struct_size = sizeof(NucRnIslandResult) (or 0). */
+typedef struct NucRnIslandResult {
+  uint32_t struct_size;
+  uint32_t frame_count;
+  float    root_width;             /* Border-box width in logical points */
+  float    root_height;            /* Border-box height in logical points */
+  uint32_t container_passes;
+  uint32_t restyled_foreign_count; /* Direct foreign leaves whose style changed via @container */
+  uint8_t  needs_commit;           /* 1 if foreign leaves or cross-island descendants were marked dirty and require a follow-up nuc_rn_commit() */
+  uint8_t  _pad[3];
+} NucRnIslandResult;
+
+/* Caller MUST set struct_size = sizeof(NucRnCssViewMeta) (or 0). */
+typedef struct NucRnCssViewMeta {
+  uint32_t struct_size;
+  uint8_t  is_css_view;
+  uint8_t  is_taffy_island_root;
+  uint8_t  needs_view;
+  uint8_t  layout_dirty;
+  uint64_t paint_rev;
+  uint64_t motion_rev;
+  int32_t  z_index;
+  uint32_t _pad;
+} NucRnCssViewMeta;
+
+/* Runs Taffy layout (with multi-pass @container convergence and post-layout CssPaint/CssMotion
+ * finalization when NUC_RN_LAYOUT_FLAG_MEASURE_ONLY is not set) for the CssView island rooted at
+ * `(surface_id, root_tag)`.
+ *
+ * Contract:
+ *   - `root_tag` MUST be a Taffy island root (`is_taffy_island_root == 1`, i.e. a `CssView` whose
+ *     parent is not a `CssView`). Calling `nuc_rn_layout_island()` on a non-root `CssView` or a
+ *     non-`CssView` node returns -1 (and zeroes `out_result` if non-NULL and valid).
+ *   - `known_w`/`known_h`, `avail_w`/`avail_h`, and `out_result->root_width`/`root_height` are
+ *     **border-box** dimensions in logical points regardless of the root's `box-sizing`.
+ *   - If `out_result->needs_commit != 0`, the host should schedule a follow-up `nuc_rn_commit()`
+ *     so foreign leaves and cross-island descendants receive their updated `NucRnStylePatch`es.
+ *   - All non-NULL output pointers (`out_result`, `out_meta`, `out_ptr`, `out_len`, `out_rev`)
+ *     MUST be naturally aligned to their C type; unaligned pointers are rejected with -1.
+ *
+ * Returns 0 on success, or -1 if invalid / non-root / unaligned / built without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_layout_island(
+    NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t root_tag,
+    float known_w,
+    float known_h,
+    float avail_w,
+    float avail_h,
+    uint8_t avail_w_mode,
+    uint8_t avail_h_mode,
+    float point_scale,
+    uint32_t flags,
+    NucRnMeasureFn measure_fn,
+    void* measure_ctx,
+    NucRnFrameCallback frame_cb,
+    void* frame_ctx,
+    NucRnIslandResult* out_result);
+
+/* Pulls the encoded `css-paint` wire buffer and monotonic revision for a CssView node.
+ *
+ * Paint revision contract:
+ *   - Buffer encodes a self-contained snapshot of all active visual properties plus `StyleValue::Null`
+ *     resets for properties previously painted on this node and later removed.
+ *   - `paint_rev` increments ONLY when the encoded bytes actually change (no-op commits/layouts
+ *     leave `paint_rev` unchanged so Fabric avoids unnecessary ConcreteState clones).
+ *   - `*out_ptr` borrows directly from the engine and stays valid until the next mutating call on
+ *     that `NucRnEngine*` (under the host's external mutex).
+ *
+ * Returns 1 if `(surface_id, tag)` is a live CssView, 0 if not found or not a CssView,
+ * or -1 on invalid arguments / built without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_get_paint_bytes(
+    const NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag,
+    const uint8_t** out_ptr,
+    size_t* out_len,
+    uint64_t* out_rev);
+
+/* Pulls the encoded `css-motion` wire buffer and monotonic revision for a CssView node.
+ *
+ * Motion revision & accumulation contract:
+ *   - The host (C++ / native view) stores `lastAppliedMotionRev` (initialized to 0) and applies
+ *     `motion_bytes` to the native compositor ONLY when `motion_rev > lastAppliedMotionRev`.
+ *   - Records accumulate (with per-property coalescing) across `nuc_rn_commit()` and
+ *     `nuc_rn_layout_island()` until the host calls `nuc_rn_ack_motion(engine, surface_id, tag, rev)`.
+ *     This guarantees transitions generated in `commit()` are never overwritten by a subsequent
+ *     `@container` or box-dependent transition in `layout_island()` before the host reads them.
+ *   - On `nuc_rn_commit()` or `nuc_rn_layout_island()` with no new transition, cancel, or animation
+ *     list changes, `motion_rev` does NOT change so transitions are never re-triggered.
+ *   - Scope note: visual `CssMotion` transitions, `@keyframes`, `@starting-style`, `-nuc-spring()`,
+ *     and discrete `allow-discrete` holds (which flip during `nuc_rn_motion_tick()` and notify
+ *     via `NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT`) are active on `CssView`; layout-property
+ *     animations (`width`, `margin`, `interpolate-size`) on `CssView` are deferred to `rn-full-s2`
+ *     (`motion_layout`).
+ *   - `*out_ptr` borrows directly from the engine and stays valid until the next mutating call on
+ *     that `NucRnEngine*` (under the host's external mutex).
+ *
+ * Returns 1 if `(surface_id, tag)` is a live CssView, 0 if not found or not a CssView,
+ * or -1 on invalid arguments / built without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_get_motion_bytes(
+    const NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag,
+    const uint8_t** out_ptr,
+    size_t* out_len,
+    uint64_t* out_rev);
+
+/* Acknowledges that the host has consumed `CssMotion` wire records up to `acked_rev` for
+ * `(surface_id, tag)`. Prunes all pending records tagged with `rev <= acked_rev` and re-encodes
+ * `motion_bytes` from any remaining records with `rev > acked_rev` (zero replay on partial acks),
+ * while preserving `motion_rev`.
+ *
+ * Returns 1 if any records were pruned or `acked_rev >= motion_rev`, 0 if not found / not a
+ * CssView / nothing pruned with newer records pending, or -1 on invalid arguments / built without
+ * NUC_RN_CAP_FULL. */
+int32_t nuc_rn_ack_motion(
+    NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag,
+    uint64_t acked_rev);
+
+/* Reads CssView / Taffy island metadata (`is_css_view`, `is_taffy_island_root`, `needs_view`,
+ * `layout_dirty`, `paint_rev`, `motion_rev`, `z_index`).
+ * Returns 1 if found, 0 if not found, or -1 on invalid arguments / built without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_get_css_view_meta(
+    const NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag,
+    NucRnCssViewMeta* out_meta);
+
+/* Marks `(surface_id, tag)` and its CssView ancestors up to the island root layout-dirty
+ * (clearing Taffy caches so changed foreign leaves like <Text> are re-measured on next layout).
+ * Returns 1 if found, 0 if not found, or -1 on invalid arguments / built without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_mark_layout_dirty(
+    NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag);
+
+/* Inline React Native `style` overrides for Taffy islands (`CssView` and direct foreign children).
+ * Caller MUST set struct_size = sizeof(NucRnInlineLayout) before calling nuc_rn_set_inline_layout().
+ *
+ * - Fields selected by `layout_mask` override non-`!important` CSS layout declarations in Taffy.
+ * - Bits in `visual_mask` (and border-width / overflow bits in `layout_mask`) suppress
+ *   non-`!important` CSS visual properties in `CssPaint` wire snapshots so inline React Native
+ *   `style` wins over normal CSS while `!important` CSS wins over inline `style`. */
+typedef struct NucRnInlineLayout {
+  uint32_t struct_size;
+  uint32_t _pad0;
+  uint64_t layout_mask;
+  uint64_t visual_mask;
+
+  NucRnDim width;
+  NucRnDim height;
+  NucRnDim min_width;
+  NucRnDim min_height;
+  NucRnDim max_width;
+  NucRnDim max_height;
+  NucRnDim flex_basis;
+  NucRnDim row_gap;
+  NucRnDim column_gap;
+  NucRnDim padding_top;
+  NucRnDim padding_right;
+  NucRnDim padding_bottom;
+  NucRnDim padding_left;
+  NucRnDim margin_top;
+  NucRnDim margin_right;
+  NucRnDim margin_bottom;
+  NucRnDim margin_left;
+  NucRnDim top;
+  NucRnDim right;
+  NucRnDim bottom;
+  NucRnDim left;
+
+  float    flex_grow;
+  float    flex_shrink;
+  float    aspect_ratio;
+  float    border_top_width;
+  float    border_right_width;
+  float    border_bottom_width;
+  float    border_left_width;
+  int32_t  z_index;
+
+  uint8_t  display;
+  uint8_t  position;
+  uint8_t  flex_direction;
+  uint8_t  flex_wrap;
+  uint8_t  justify_content;
+  uint8_t  align_items;
+  uint8_t  align_self;
+  uint8_t  align_content;
+  uint8_t  overflow;
+  uint8_t  direction;
+  uint8_t  box_sizing;
+  uint8_t  _pad1[5];
+} NucRnInlineLayout;
+
+/* Sets or clears inline React Native layout & visual override masks for `(surface_id, tag)`.
+ * Pass NULL (or `layout_mask == 0 && visual_mask == 0`) to clear.
+ * Returns 1 if changed, 0 if unchanged or node not found, or -1 on invalid arguments / built
+ * without NUC_RN_CAP_FULL. */
+int32_t nuc_rn_set_inline_layout(
+    NucRnEngine* engine,
+    int32_t surface_id,
+    int32_t tag,
+    const NucRnInlineLayout* inline_layout);
 
 #ifdef __cplusplus
 }

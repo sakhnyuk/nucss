@@ -1,20 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import React, { createElement, type ReactElement, type ReactNode } from 'react'
-import { documentElement, resetDocumentElementForTests } from '../src/document.ts'
+import { documentElement, resetDocumentElementForTests } from '@nucss/rn-shared/native/document'
 import {
   connectEnvironment,
+  getColorSchemePreference,
   resetEnvironmentForTests,
+  setColorScheme,
   type EnvironmentHost,
-} from '../src/environment.ts'
+} from '@nucss/rn-shared/native/environment'
 import {
   NUC_RN_JSI_ABI_VERSION,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 import {
   CSSScope,
   setScopeViewComponentForTests,
   type CSSVariableTarget,
-} from '../src/scope.ts'
+} from '@nucss/rn-shared/native/scope'
 import {
   registerEncodedStyles,
   registerStyles,
@@ -28,7 +30,7 @@ import {
   useCSSVariable,
   type CSSVariableRef,
   type CSSVariableValue,
-} from '../src/values.ts'
+} from '@nucss/rn-shared/native/values'
 
 // ---------------------------------------------------------------------------
 // Minimal synchronous React 19 test harness (zero external renderer deps).
@@ -869,6 +871,31 @@ describe('useCSSVariable, <CSSScope>, and useColorScheme', () => {
     await flushMicrotasks()
     expect(observed).toBe('dark')
     expect(renders).toBe(2)
+
+    // Manual setColorScheme('light') overrides OS 'dark' -> +1 render.
+    setColorScheme('light')
+    await flushMicrotasks()
+    expect(getColorSchemePreference()).toBe('light')
+    expect(observed).toBe('light')
+    expect(renders).toBe(3)
+
+    // Repeating same override -> 0 extra renders.
+    setColorScheme('light')
+    await flushMicrotasks()
+    expect(renders).toBe(3)
+
+    // OS change while override active -> 0 extra renders.
+    schemeListener?.({ colorScheme: 'dark' })
+    await flushMicrotasks()
+    expect(observed).toBe('light')
+    expect(renders).toBe(3)
+
+    // Returning to 'system' -> restores OS 'dark' with +1 render.
+    setColorScheme('system')
+    await flushMicrotasks()
+    expect(getColorSchemePreference()).toBe('system')
+    expect(observed).toBe('dark')
+    expect(renders).toBe(4)
 
     renderer.unmount()
   })

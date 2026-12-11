@@ -267,78 +267,23 @@ fn snap(
     scale: f64,
     text: bool,
 ) -> NLFrame {
-    if scale == 0.0 {
-        return NLFrame {
-            x: left as f32,
-            y: top as f32,
-            width: width as f32,
-            height: height as f32,
-        };
-    }
-    let abs_left = parent_abs.0 + left;
-    let abs_top = parent_abs.1 + top;
-    let abs_right = abs_left + width;
-    let abs_bottom = abs_top + height;
-    let fractional = |v: f64| {
-        let s = v * scale;
-        !inexact_eq(s.round(), s)
-    };
-    let size = |extent: f64, start: f64, end: f64| {
-        if text && !fractional(extent) {
-            ((extent * scale).round() / scale) as f32
-        } else {
-            (round(end, scale, text, false) - round(start, scale, false, text)) as f32
-        }
-    };
+    let f = css_layout::pixel::snap(left, top, width, height, parent_abs, scale, text);
     NLFrame {
-        x: round(left, scale, false, text) as f32,
-        y: round(top, scale, false, text) as f32,
-        width: size(width, abs_left, abs_right),
-        height: size(height, abs_top, abs_bottom),
+        x: f.x,
+        y: f.y,
+        width: f.width,
+        height: f.height,
     }
 }
 
 /// `extent` rounded up to the pixel grid (as it is when it is on the grid already).
 fn up(extent: f64, scale: f64) -> f32 {
-    let s = extent * scale;
-    let px = if inexact_eq(s.round(), s) {
-        s.round()
-    } else {
-        s.ceil()
-    };
-    (px / scale) as f32
+    css_layout::pixel::up(extent, scale)
 }
 
-/// Yoga's `inexactEquals` for doubles.
-fn inexact_eq(a: f64, b: f64) -> bool {
-    (a - b).abs() < 0.0001
-}
-
-/// Yoga's `roundValueToPixelGridDouble`, branch for branch (two of them do the same).
-#[allow(clippy::if_same_then_else)]
+#[cfg(test)]
 fn round(value: f64, scale: f64, force_ceil: bool, force_floor: bool) -> f64 {
-    let mut scaled = value * scale;
-    let mut fractional = (scaled - scaled.trunc()).copysign(scaled);
-    if fractional < 0.0 {
-        fractional += 1.0;
-    }
-    if inexact_eq(fractional, 0.0) {
-        scaled -= fractional;
-    } else if inexact_eq(fractional, 1.0) {
-        scaled = scaled - fractional + 1.0;
-    } else if force_ceil {
-        scaled = scaled - fractional + 1.0;
-    } else if force_floor {
-        scaled -= fractional;
-    } else {
-        let up = !fractional.is_nan() && (fractional > 0.5 || inexact_eq(fractional, 0.5));
-        scaled = scaled - fractional + if up { 1.0 } else { 0.0 };
-    }
-    if scaled.is_nan() || scale.is_nan() {
-        f64::NAN
-    } else {
-        scaled / scale
-    }
+    css_layout::pixel::round(value, scale, force_ceil, force_floor)
 }
 
 #[cfg(test)]

@@ -3169,14 +3169,15 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         }
         (None, facts)
     } else {
-        let mut base = if css_box {
-            css_values::css_initial()
+        let base = if css_box {
+            css_layout::css_box_base(rtl)
         } else {
-            nitro_default()
+            let mut b = nitro_default();
+            if rtl {
+                b.direction = taffy::Direction::Rtl;
+            }
+            b
         };
-        if rtl {
-            base.direction = taffy::Direction::Rtl;
-        }
         let (mut style, facts) =
             css_values::layout_facts(base, &resolved.decls, &lens, &mut e.calcs).into_parts();
         #[cfg(debug_assertions)]
@@ -3381,15 +3382,15 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
             // What its layout style starts from, as above: a key frame's layout values are
             // computed as its own are.
             let frame_base = computed.as_ref().map(|_| {
-                let mut base = if css_box {
-                    css_values::css_initial()
+                if css_box {
+                    css_layout::css_box_base(rtl)
                 } else {
-                    nitro_default()
-                };
-                if rtl {
-                    base.direction = taffy::Direction::Rtl;
+                    let mut base = nitro_default();
+                    if rtl {
+                        base.direction = taffy::Direction::Rtl;
+                    }
+                    base
                 }
-                base
             });
             Some(Rc::new(crate::motion::Keyframes::resolve(
                 sheet.stylesheet(),
@@ -3508,14 +3509,15 @@ unsafe fn style_one(e: &mut Engine, n: *mut Node, parent: &Inherited) -> bool {
         let layout: PaintList = if layout_props.is_empty() {
             Vec::new()
         } else {
-            let mut base = if css_box {
-                css_values::css_initial()
+            let base = if css_box {
+                css_layout::css_box_base(rtl)
             } else {
-                nitro_default()
+                let mut b = nitro_default();
+                if rtl {
+                    b.direction = taffy::Direction::Rtl;
+                }
+                b
             };
-            if rtl {
-                base.direction = taffy::Direction::Rtl;
-            }
             let style = css_values::layout_style(base, &decls, &lens, &mut e.calcs);
             let values = layout_props
                 .iter()
@@ -6144,27 +6146,11 @@ pub(crate) unsafe fn containers_moved(root: *mut Node) -> bool {
         if top != root {
             continue;
         }
-        let l = node.layout;
-        let content = (
-            (l.size.width
-                - l.padding.left
-                - l.padding.right
-                - l.border.left
-                - l.border.right
-                - l.scrollbar_size.width)
-                .max(0.0),
-            (l.size.height
-                - l.padding.top
-                - l.padding.bottom
-                - l.border.top
-                - l.border.bottom
-                - l.scrollbar_size.height)
-                .max(0.0),
-        );
+        let content = css_layout::container_content_box(&node.layout);
         let same = node
             .css
             .container_box()
-            .is_some_and(|(w, h)| (w - content.0).abs() < 0.001 && (h - content.1).abs() < 0.001);
+            .is_some_and(|prev| css_layout::container_box_eq(prev, content));
         if same {
             continue;
         }

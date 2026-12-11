@@ -3,6 +3,8 @@
 # checks of the packages.
 source "$(dirname "$0")/common.sh"
 need_nitro
+step "link package dependencies"
+scripts/link-package-deps.sh
 step "the compiler's WebAssembly module"
 scripts/build-compiler-wasm.sh
 cargo build --locked -q -p nuc-css
@@ -14,8 +16,12 @@ step "@nucss/core bundler: tests"
 (cd packages/core/bundler && bun test test/)
 step "@nucss/tailwind: tests"
 (cd packages/tailwind && bun test test/)
+step "@nucss/rn-shared: tests"
+(cd packages/rn-shared && bun test test/)
 step "@nucss/rn-lite: tests"
 (cd packages/rn-lite && bun test test/)
+step "@nucss/rn: tests"
+(cd packages/rn && bun test test/)
 step "type checks"
 TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core --noEmit
@@ -23,7 +29,9 @@ TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
 "$TSC" -p packages/core/test --noEmit
 "$TSC" -p packages/core/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit
-# Generate `@nucss/rn-lite`'s declarations (`packages/rn-lite/types/`, git-ignored) before checking `packages/rn-lite`
-# so `web/*.d.ts` imports into `../types/src/*.d.ts` resolve on a clean checkout.
-bun scripts/rn-lite-types.ts
+# Generate `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations (`types/`, git-ignored)
+# before checking them so `web/*.d.ts` imports into `../types/src/*.d.ts` resolve on a clean checkout.
+bun scripts/rn-types.ts
+"$TSC" -p packages/rn-shared --noEmit
 "$TSC" -p packages/rn-lite --noEmit
+"$TSC" -p packages/rn --noEmit

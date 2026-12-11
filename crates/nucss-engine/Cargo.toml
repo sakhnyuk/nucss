@@ -15,6 +15,7 @@ css-schema.workspace = true
 css-match.workspace = true
 css-vars.workspace = true
 css-values.workspace = true
+css-layout.workspace = true
 css-paint.workspace = true
 css-motion.workspace = true
 taffy.workspace = true

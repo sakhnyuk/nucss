@@ -1,13 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createRef, forwardRef } from 'react'
-import { decodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
+import { decodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
   NUC_INLINE_KEYS_PROP,
   NUC_VARS_PROP,
-} from '../src/props.ts'
-import { withCss } from '../src/withCss.ts'
+} from '@nucss/rn-shared/native/props'
+import { withCss } from '@nucss/rn-shared/native/withCss'
 
 describe('withCss()', () => {
   test('wraps a component, preserves displayName, forwards ref, and normalizes CSS props', () => {

@@ -13,6 +13,4 @@ const baseConfig = mergeConfig(getDefaultConfig(projectRoot), {
   },
 });
 
-module.exports = withNucss(baseConfig, {
-  input: './src/global.css',
-});
+module.exports = withNucss(baseConfig);

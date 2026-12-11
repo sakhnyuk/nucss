@@ -5,13 +5,56 @@ plugins {
 kotlin {
   jvmToolchain(17)
   sourceSets.named("main") {
-    kotlin.srcDir("../src/main/java/com/margelo/nitro/css/paint")
-    // The animator's part without `android.*`: records, curves, timing, interpolation, a view's runs.
-    kotlin.srcDir("../src/main/java/com/margelo/nitro/css/motion")
-    // Small structures without `android.*` (the state observers' registry).
-    kotlin.srcDir("../src/main/java/com/margelo/nitro/css/util")
-    // Platform-independent Android accessibility mapping (`a11y/AccessibilitySpec.kt`).
-    kotlin.srcDir("../src/main/java/com/margelo/nitro/css/a11y")
+    kotlin {
+      // Platform-independent paint, motion and utility sources (without `android.*`), read from canonical native/paint/.
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/paint")
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/motion")
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/util")
+      // Platform-independent Android accessibility mapping (`a11y/AccessibilitySpec.kt`)
+      // and public compatibility alias (`paint/CompatAliases.kt`).
+      srcDir("../src/main/java/com/margelo/nitro/css/a11y")
+      srcDir("../src/main/java/com/margelo/nitro/css/paint")
+      // Platform-independent `@nucss/rn` Android inline-prop & hit-mode logic.
+      srcDir("../../../rn/android/src/main/java/com/nucss/rn")
+      // Explicit allow-list because `com/nucss/{paint,motion}` also holds Android-dependent UI files.
+      // Add any new pure-JVM file under `com/nucss/{paint,motion,util}` here so JVM tests compile it.
+      include(
+        // Pure JVM paint files (no android.*)
+        "Backgrounds.kt",
+        "BorderPieces.kt",
+        "BoxGeometry.kt",
+        "BoxPaths.kt",
+        "BoxSpec.kt",
+        "CacheStabilityGate.kt",
+        "Codes.kt",
+        "ColorMath.kt",
+        "CssHitTarget.kt",
+        "DropShadowPlan.kt",
+        "FilterDrawn.kt",
+        "FontMatch.kt",
+        "GradientCacheKey.kt",
+        "InlineCascade.kt",
+        "MaskKey.kt",
+        "MaterialRoles.kt",
+        "ShadowPaths.kt",
+        "ShadowSlices.kt",
+        "TransformMath.kt",
+        "WireValues.kt",
+        // Pure JVM motion files (no android.*)
+        "MotionCurves.kt",
+        "MotionRecords.kt",
+        "MotionSchedule.kt",
+        "MotionTiming.kt",
+        "StyleMix.kt",
+        "TransformMix.kt",
+        "ViewMotion.kt",
+        // Pure JVM util, a11y, rn inline-props, and compatibility alias
+        "WeakRegistry.kt",
+        "AccessibilitySpec.kt",
+        "CompatAliases.kt",
+        "CssInlineProps.kt",
+      )
+    }
   }
 }
 

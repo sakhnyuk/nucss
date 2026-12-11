@@ -19,6 +19,23 @@ private func nuc_set_painter(
 private func nuc_set_paint_batch(
   _ paintBatch: @convention(c) (UnsafeRawPointer?, Int) -> Void)
 
+@_silgen_name("nuc_fonts_changed")
+private func nuc_fonts_changed()
+
+/// Connects the platform-independent `CssPaint.Host` hooks to NitroUI's accessibility, interaction lock, and engine.
+@MainActor
+enum NitroCssHost {
+  private static var installed = false
+
+  static func install() {
+    if installed { return }
+    installed = true
+    CssPaint.Host.onCssHiddenChanged = { Accessibility.setCssHidden($0, $1) }
+    CssPaint.Host.onHitBlockChanged = { InteractionLock.set($0, reason: .cssHit, blocked: $1) }
+    CssPaint.Host.onFontsChanged = { nuc_fonts_changed() }
+  }
+}
+
 /// The painter's work as signpost intervals (Instruments' os_signpost instrument; nuc-bench, docs/internals/BENCH.md):
 /// one `paint` interval per delivered batch (or per view on the non-batched fallback path). A dynamic-tracing
 /// category is off until a tool records it, and each interval first checks that: ~11 ns a call when off (on a Mac),
@@ -32,6 +49,7 @@ enum PaintBridge {
   static func register() {
     if registered { return }
     registered = true
+    MainActor.assumeIsolated { NitroCssHost.install() }
     nuc_set_painter(
       { owner, bytes, length in
         guard let host = PaintBridge.host(of: owner), let bytes else { return }

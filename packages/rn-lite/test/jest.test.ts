@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import React from 'react'
 import * as nativeExports from '../src/index.ts'
 
 const require = createRequire(import.meta.url)
@@ -85,5 +86,63 @@ describe('@nucss/rn-lite/jest', () => {
     expect(target('@nucss/rn-lite/bootstrap')).toBe(resolve(packageRoot, 'jest/mock.cjs'))
     expect(target('@nucss/rn-lite/metro')).toBeUndefined()
     expect(require(nucssJest.emptyModule)).toEqual({})
+  })
+
+  test('setColorScheme and getColorSchemePreference update memory state, data-color-scheme, listeners, and useColorScheme', () => {
+    const setScheme = mock.setColorScheme as (pref: 'light' | 'dark' | 'system') => void
+    const getPref = mock.getColorSchemePreference as () => 'light' | 'dark' | 'system'
+    const useScheme = mock.useColorScheme as () => 'light' | 'dark'
+    const documentElement = mock.documentElement as {
+      getAttribute(name: string): string | null
+    }
+    const subscribe = mock.subscribeCSSValues as (listener: () => void) => () => void
+
+    const internals = (
+      React as unknown as {
+        __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown }
+      }
+    ).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+    const readHook = (): 'light' | 'dark' => {
+      const prevH = internals.H
+      internals.H = {
+        useSyncExternalStore: (_sub: unknown, getSnapshot: () => unknown) => getSnapshot(),
+      }
+      try {
+        return useScheme()
+      } finally {
+        internals.H = prevH
+      }
+    }
+
+    let calls = 0
+    const unsub = subscribe(() => calls++)
+    try {
+      expect(getPref()).toBe('system')
+      expect(readHook()).toBe('light')
+      setScheme('dark')
+      expect(getPref()).toBe('dark')
+      expect(readHook()).toBe('dark')
+      expect(documentElement.getAttribute('data-color-scheme')).toBe('dark')
+      expect(calls).toBeGreaterThan(0)
+
+      const beforeLight = calls
+      setScheme('light')
+      expect(getPref()).toBe('light')
+      expect(readHook()).toBe('light')
+      expect(documentElement.getAttribute('data-color-scheme')).toBe('light')
+      expect(calls).toBeGreaterThan(beforeLight)
+
+      const beforeSystem = calls
+      setScheme('system')
+      expect(getPref()).toBe('system')
+      expect(readHook()).toBe('light')
+      expect(documentElement.getAttribute('data-color-scheme')).toBeNull()
+      expect(calls).toBeGreaterThan(beforeSystem)
+
+      expect(() => setScheme('auto' as never)).toThrow(TypeError)
+    } finally {
+      setScheme('system')
+      unsub()
+    }
   })
 })

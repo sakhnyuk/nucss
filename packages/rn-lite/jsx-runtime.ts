@@ -4,7 +4,7 @@
 import './src/bootstrap.ts'
 import type {} from './src/types.d.ts'
 import * as ReactJSXRuntime from 'react/jsx-runtime'
-import { transformNucElementProps } from './src/props.ts'
+import { transformNucElementProps } from '@nucss/rn-shared/native/props'
 
 export { Fragment } from 'react/jsx-runtime'
 export type { JSX } from 'react/jsx-runtime'

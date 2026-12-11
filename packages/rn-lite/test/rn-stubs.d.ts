@@ -42,6 +42,25 @@ declare module 'react-native' {
     style?: StyleProp<ImageStyle>
   }
 
+  export interface ImageBackgroundProps {
+    source?: unknown
+    style?: StyleProp<ViewStyle>
+    imageStyle?: StyleProp<ImageStyle>
+    children?: unknown
+  }
+
+  export interface SafeAreaViewProps {
+    style?: StyleProp<ViewStyle>
+    children?: unknown
+  }
+
+  export interface KeyboardAvoidingViewProps {
+    style?: StyleProp<ViewStyle>
+    contentContainerStyle?: StyleProp<ViewStyle>
+    behavior?: 'height' | 'position' | 'padding'
+    children?: unknown
+  }
+
   export interface TextInputProps {
     style?: StyleProp<TextStyle>
     editable?: boolean
@@ -60,11 +79,22 @@ declare module 'react-native' {
   }
 
   /* === rn-targets-states === */
+  export interface VirtualizedListProps<ItemT> {
+    data?: unknown
+    style?: StyleProp<ViewStyle>
+    contentContainerStyle?: StyleProp<ViewStyle>
+    ListHeaderComponentStyle?: StyleProp<ViewStyle>
+    ListFooterComponentStyle?: StyleProp<ViewStyle>
+    renderItem?: (info: { item: ItemT }) => unknown
+  }
+
   export interface FlatListProps<ItemT> {
     data?: readonly ItemT[] | null
     style?: StyleProp<ViewStyle>
     contentContainerStyle?: StyleProp<ViewStyle>
     columnWrapperStyle?: StyleProp<ViewStyle>
+    ListHeaderComponentStyle?: StyleProp<ViewStyle>
+    ListFooterComponentStyle?: StyleProp<ViewStyle>
     numColumns?: number
   }
 
@@ -72,6 +102,8 @@ declare module 'react-native' {
     sections?: readonly SectionT[]
     style?: StyleProp<ViewStyle>
     contentContainerStyle?: StyleProp<ViewStyle>
+    ListHeaderComponentStyle?: StyleProp<ViewStyle>
+    ListFooterComponentStyle?: StyleProp<ViewStyle>
     renderItem?: (info: { item: ItemT }) => unknown
   }
 
@@ -95,6 +127,27 @@ declare module 'react-native' {
     children?: unknown
   }
 
+  export interface TouchableHighlightProps {
+    style?: StyleProp<ViewStyle>
+    disabled?: boolean
+    underlayColor?: string
+    children?: unknown
+  }
+
+  export interface TouchableWithoutFeedbackProps {
+    disabled?: boolean
+    children?: unknown
+  }
+
+  export interface TouchableNativeFeedbackProps extends TouchableWithoutFeedbackProps {}
+
+  export interface RefreshControlProps {
+    refreshing: boolean
+    onRefresh?: () => void
+    tintColor?: string
+    style?: StyleProp<ViewStyle>
+  }
+
   export interface ModalProps {
     visible?: boolean
     children?: unknown
@@ -104,6 +157,7 @@ declare module 'react-native' {
   export function findNodeHandle(componentOrHandle: unknown): number | null
   export const Appearance: {
     getColorScheme(): 'light' | 'dark' | null | undefined
+    setColorScheme?(scheme: 'light' | 'dark' | 'unspecified' | 'auto' | null | undefined): void
     addChangeListener(listener: (preferences: { colorScheme?: 'light' | 'dark' | null }) => void): {
       remove(): void
     }

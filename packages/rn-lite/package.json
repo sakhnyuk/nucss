@@ -117,6 +117,9 @@
     "css.d.ts",
     "THIRD-PARTY-NOTICES.md"
   ],
+  "dependencies": {
+    "@nucss/rn-shared": "0.2.0"
+  },
   "peerDependencies": {
     "@nucss/tailwind": "0.2.0",
     "react": "*",

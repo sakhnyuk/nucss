@@ -48,9 +48,15 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       esmSame: true,
     })
 
-    // Physical copy inside node_modules/@nucss/rn-lite (not symlinked) proves zero
+    // Physical copy inside node_modules/@nucss/{rn-lite,rn-shared} (not symlinked) proves zero
     // ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING under stock Node.js >=22.18.
     const projectDir = makeTempDir('nucss-rn-lite-plugin-nm-')
+    const sharedRoot = resolve(packageRoot, '../rn-shared')
+    const sharedDir = join(projectDir, 'node_modules/@nucss/rn-shared')
+    mkdirSync(join(sharedDir, 'plugin'), { recursive: true })
+    cpSync(resolve(sharedRoot, 'package.json'), join(sharedDir, 'package.json'))
+    cpSync(resolve(sharedRoot, 'plugin/createExpoPlugin.js'), join(sharedDir, 'plugin/createExpoPlugin.js'))
+
     const pkgDir = join(projectDir, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(pkgDir, 'plugin'), { recursive: true })
     cpSync(resolve(packageRoot, 'app.plugin.js'), join(pkgDir, 'app.plugin.js'))
@@ -151,8 +157,8 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
     expect(warnings).toEqual([])
   })
 
-  test('warns when metro.config.* or Babel config is missing, detects .babelrc / babel.config.json, and validates wiring', () => {
-    // Missing both metro.config.* and babel config emits explicit setup warnings.
+  test('warns when metro.config.* is missing or unwrapped, does not require Babel config, and validates Tailwind hint', () => {
+    // Missing metro.config.* warns; missing babel.config.* emits NO warning (zero-Babel via withNucss).
     const emptyProject = makeTempDir('nucss-rn-lite-plugin-empty-')
     const warnings: string[] = []
     withNucssRnLite(
@@ -160,12 +166,21 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       { cssInput: './src/app.css', warn: (m) => warnings.push(m) },
     )
     expect(warnings.some((w) => w.includes('No metro.config') && w.includes('./src/app.css'))).toBe(true)
-    expect(warnings.some((w) => w.includes('No Babel config'))).toBe(true)
+    expect(warnings.some((w) => /babel/i.test(w))).toBe(false)
 
-    // Unwrapped metro.config.js, unconfigured .babelrc.json, and missing @nucss/tailwind all warn.
+    // Without cssInput, metro hint suggests plain `withNucss(config)`.
+    warnings.length = 0
+    validateNucssRnLiteConfig(
+      { name: 'demo', _internal: { projectRoot: emptyProject } },
+      { warn: (m) => warnings.push(m) },
+    )
+    expect(warnings.some((w) => w.includes('withNucss(config)'))).toBe(true)
+
+    // Unwrapped metro.config.js and missing @nucss/tailwind warn (without pinning tailwindcss@4.3.5);
+    // stock babel.config.js without `@nucss/rn-lite` emits NO warning.
     const projectRoot = makeTempDir('nucss-rn-lite-plugin-proj-')
     writeFileSync(join(projectRoot, 'metro.config.js'), 'module.exports = {};\n')
-    writeFileSync(join(projectRoot, '.babelrc.json'), '{"presets": ["babel-preset-expo"]}\n')
+    writeFileSync(join(projectRoot, 'babel.config.js'), 'module.exports = { presets: ["babel-preset-expo"] };\n')
 
     warnings.length = 0
     withNucssRnLite(
@@ -173,37 +188,20 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       { tailwind: true, cssInput: './src/app.css', warn: (m) => warnings.push(m) },
     )
     expect(warnings.some((w) => w.includes('withNucss') && w.includes('./src/app.css'))).toBe(true)
-    expect(warnings.some((w) => w.includes('.babelrc.json') && w.includes('babel-preset-expo'))).toBe(true)
-    expect(warnings.some((w) => w.includes('@nucss/tailwind'))).toBe(true)
+    expect(warnings.some((w) => /babel/i.test(w))).toBe(false)
+    const twWarning = warnings.find((w) => w.includes('@nucss/tailwind'))
+    expect(twWarning).toBeDefined()
+    expect(twWarning).toContain('`tailwindcss`')
+    expect(twWarning).not.toContain('4.3.5')
 
-    // Properly configured metro.config.js + .babelrc.json emits zero warnings.
+    // Properly wrapped metro.config.js emits zero warnings even with stock or missing Babel config.
     writeFileSync(
       join(projectRoot, 'metro.config.js'),
-      `const { withNucss } = require('@nucss/rn-lite/metro');\nmodule.exports = withNucss({}, { input: './src/app.css' });\n`,
-    )
-    writeFileSync(
-      join(projectRoot, '.babelrc.json'),
-      `{"presets": [["babel-preset-expo", { "jsxImportSource": "@nucss/rn-lite" }]]}\n`,
+      `const { withNucss } = require('@nucss/rn-lite/metro');\nmodule.exports = withNucss({});\n`,
     )
     warnings.length = 0
     validateNucssRnLiteConfig({ name: 'demo', _internal: { projectRoot } }, { warn: (m) => warnings.push(m) })
     expect(warnings).toEqual([])
-
-    // Also recognizes babel.config.json and .babelrc.
-    for (const babelName of ['babel.config.json', '.babelrc']) {
-      const altProject = makeTempDir('nucss-rn-lite-plugin-babel-')
-      writeFileSync(
-        join(altProject, 'metro.config.mjs'),
-        `import { withNucss } from '@nucss/rn-lite/metro'; export default withNucss({});\n`,
-      )
-      writeFileSync(
-        join(altProject, babelName),
-        `{"presets": [["babel-preset-expo", { "jsxImportSource": "@nucss/rn-lite" }]]}\n`,
-      )
-      warnings.length = 0
-      validateNucssRnLiteConfig({ name: 'demo', _internal: { projectRoot: altProject } }, { warn: (m) => warnings.push(m) })
-      expect(warnings).toEqual([])
-    }
   })
 
   test('is strictly idempotent and does not mutate input config or introduce forbidden bridge tokens', () => {

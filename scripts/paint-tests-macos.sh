@@ -12,18 +12,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-PAINT="$ROOT/packages/core/ios/Paint"
+PAINT_SRC="$ROOT/native/paint/ios/Paint"
+PAINT_TESTS="$ROOT/packages/core/ios/Paint/Tests"
 PKG="$ROOT/target/paint-tests/pkg"
 
 rm -rf "$PKG/Sources" "$PKG/Tests"
 mkdir -p "$PKG/Sources/NitroCss" "$PKG/Tests/T"
-for f in Codes ColorMath WireValues FontMatch; do
-  ln -s "$PAINT/$f.swift" "$PKG/Sources/NitroCss/$f.swift"
+for f in Codes ColorMath WireValues FontMatch InlineCascade; do
+  ln -s "$PAINT_SRC/$f.swift" "$PKG/Sources/NitroCss/$f.swift"
 done
 ln -s "$ROOT/packages/core/ios/Accessibility/AccessibilitySpec.swift" "$PKG/Sources/NitroCss/AccessibilitySpec.swift"
 echo 'enum CssPaint {}' > "$PKG/Sources/NitroCss/CssPaint.swift"
-for f in TestEncoder ColorMathTests WireValuesTests FontMatchTests AccessibilityTests; do
-  ln -s "$PAINT/Tests/$f.swift" "$PKG/Tests/T/$f.swift"
+for f in TestEncoder ColorMathTests WireValuesTests FontMatchTests AccessibilityTests InlineCascadeTests; do
+  ln -s "$PAINT_TESTS/$f.swift" "$PKG/Tests/T/$f.swift"
 done
 cat > "$PKG/Package.swift" <<'EOF'
 // swift-tools-version: 6.0
@@ -42,3 +43,20 @@ let package = Package(
 EOF
 cd "$PKG"
 swift test "$@"
+
+# Verify that canonical `native/paint/ios/` compiles standalone against the iOS Simulator SDK
+# with packages/core/Package.swift's Swift flags and zero NitroUI dependencies.
+if IOS_SDK="$(xcrun --sdk iphonesimulator --show-sdk-path 2>/dev/null)" && [[ -n "$IOS_SDK" ]]; then
+  echo "Typechecking standalone native/paint/ios against $IOS_SDK..."
+  swiftc -typecheck \
+    -sdk "$IOS_SDK" \
+    -target arm64-apple-ios16.0-simulator \
+    -swift-version 5 \
+    -strict-concurrency=minimal \
+    -enable-upcoming-feature InternalImportsByDefault \
+    -enable-upcoming-feature MemberImportVisibility \
+    "$ROOT"/native/paint/ios/Paint/*.swift \
+    "$ROOT"/native/paint/ios/Motion/*.swift
+else
+  echo "warning: iphonesimulator SDK not found; skipping standalone native/paint/ios swiftc -typecheck" >&2
+fi

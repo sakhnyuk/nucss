@@ -40,10 +40,10 @@ Autolinking (`NucssRnLite.podspec` and `react-native.config.cjs`) wires iOS and 
 
 ### Adding Tailwind CSS 4 (optional)
 
-Install `@nucss/tailwind` alongside the exact matching Tailwind compiler version:
+Install `@nucss/tailwind` (optionally alongside `tailwindcss` `^4.0.0` for editor IntelliSense):
 
 ```sh
-npm install --save-exact @nucss/tailwind tailwindcss@4.3.5
+npm install @nucss/tailwind tailwindcss
 ```
 
 ### Expo Development Builds
@@ -66,46 +66,9 @@ Register the config plugin in `app.json` (or `app.config.js`) and generate nativ
 }
 ```
 
-The plugin validates prebuild configuration without rewriting `metro.config.js` or `babel.config.js`: it rejects `newArchEnabled: false`, checks iOS `deploymentTarget >= 15.1` and Android `minSdkVersion >= 24`, and uses `tailwind` and `cssInput` for prebuild setup diagnostics (missing or unwrapped Metro/Babel configs and missing `@nucss/tailwind`).
+The plugin validates prebuild configuration without rewriting `metro.config.js` or `babel.config.js`: it rejects `newArchEnabled: false`, checks iOS `deploymentTarget >= 15.1` and Android `minSdkVersion >= 24`, restricts Android `reactNativeArchitectures` to 64-bit ABIs, and uses `tailwind` and `cssInput` for prebuild setup diagnostics (missing or unwrapped Metro config and missing `@nucss/tailwind`).
 
 ## Configuration
-
-### Babel (`babel.config.js`)
-
-**Expo (`babel-preset-expo`):**
-
-```js
-module.exports = function (api) {
-  api.cache(true)
-  return {
-    presets: [['babel-preset-expo', { jsxImportSource: '@nucss/rn-lite' }]],
-  }
-}
-```
-
-**Bare React Native 0.88+ (`@react-native/babel-preset`):**
-
-```js
-module.exports = {
-  presets: [
-    [
-      'module:@react-native/babel-preset',
-      {
-        useTransformReactJSXExperimental: true,
-      },
-    ],
-  ],
-  plugins: [
-    [
-      '@babel/plugin-transform-react-jsx',
-      {
-        runtime: 'automatic',
-        importSource: '@nucss/rn-lite',
-      },
-    ],
-  ],
-}
-```
 
 ### Metro (`metro.config.js`)
 
@@ -117,9 +80,7 @@ const { withNucss } = require('@nucss/rn-lite/metro')
 
 const config = getDefaultConfig(__dirname)
 
-module.exports = withNucss(config, {
-  input: './src/global.css',
-})
+module.exports = withNucss(config)
 ```
 
 **Bare React Native (`@react-native/metro-config`):**
@@ -130,27 +91,18 @@ const { withNucss } = require('@nucss/rn-lite/metro')
 
 const config = getDefaultConfig(__dirname)
 
-module.exports = withNucss(config, {
-  input: './src/global.css',
-})
+module.exports = withNucss(config)
 ```
+
+`withNucss` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` for app files automatically (`jsxRuntime: 'auto'`), so no edits to `babel.config.js` are required on Expo or bare React Native 0.82+. Pass `{ jsxRuntime: false }` to opt out and use `withCss()` or explicit `jsxImportSource: '@nucss/rn-lite'` instead.
 
 ### TypeScript (`tsconfig.json`)
 
-```json
-{
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@nucss/rn-lite"
-  }
-}
-```
-
-Import `@nucss/rn-lite/css` in an ambient declaration file (or rely on `jsxImportSource`) for `className`, `data-*`, `--*`, `contentContainerClassName`, and `columnWrapperClassName` typings.
+Add `"@nucss/rn-lite/css"` to `compilerOptions.types` (or import `@nucss/rn-lite/css` in an ambient `.d.ts` file) and set `"jsxImportSource": "@nucss/rn-lite"` for `className`, `data-*`, `--*`, `contentContainerClassName`, `columnWrapperClassName`, `imageClassName`, `ListHeaderComponentClassName`, and `ListFooterComponentClassName` typings (and for non-Metro bundlers).
 
 ## Quick start
 
-Create a single global stylesheet entry and import it once in your root entry file:
+Import CSS from your root entry or directly from any component — Metro merges all imported app stylesheets into one stylesheet in module-graph order:
 
 ```css
 /* src/global.css */
@@ -196,10 +148,10 @@ const StyledView = withCss(View)
 
 ## API overview
 
-- **Tailwind CSS 4 and Hot CSS reload:** `@nucss/rn-lite/metro` compiles the single `global.css` entry (including `@import` chains and `@nucss/tailwind`) to binary bytecode via `nuc_css.wasm`. In development, edits that change compiled CSS hot-swap the active stylesheet without resetting React state; edits that leave the stylesheet unchanged are skipped.
-- **Root and JS values:** `documentElement` (`classList`, `className`, `dir`, `style.setProperty('--*', ...)`, `setAttribute` for `data-*` / `aria-*` / `role` / `dir`), `getCSSVariable(name, target?)`, `useCSSVariable(name, target?)`, `subscribeCSSValues(listener)`, `<CSSScope>`, `useColorScheme()`, and `setSafeAreaInsets(insets)`.
+- **Multi-file CSS, Tailwind CSS 4, and Hot CSS reload:** `@nucss/rn-lite/metro` collects all imported app `.css` files in deterministic DFS module-graph order (including `@import` chains and `@nucss/tailwind`) and compiles them into one binary stylesheet via `nuc_css.wasm`. In development, edits that change compiled CSS hot-swap the active stylesheet without resetting React state; edits that leave the stylesheet unchanged are skipped.
+- **Root, theming, and JS values:** `documentElement` (`classList`, `className`, `dir`, `style.setProperty('--*', ...)`, `setAttribute` for `data-*` / `aria-*` / `role` / `dir`), `setColorScheme('light' | 'dark' | 'system')`, `getColorSchemePreference()`, `useColorScheme()`, `getCSSVariable(name, target?)`, `useCSSVariable(name, target?)`, `subscribeCSSValues(listener)`, `<CSSScope>`, and `setSafeAreaInsets(insets)`.
 - **Third-party Fabric targets:** `registerCssTarget(componentNames, config)` maps CSS channels (`color`, `tintColor`, `backgroundColor`, `borderColor`, `opacity`, `fontSize`, `objectFit`) to native Fabric props on third-party views (such as SVG, symbol, or liquid-glass components).
-- **Composite list props:** `contentContainerClassName` (`ScrollView`, `FlatList`, `SectionList`) and `columnWrapperClassName` (`FlatList` with `numColumns > 1`) preserve inline style priority over stylesheet rules.
+- **Composite component props:** `contentContainerClassName` (`ScrollView`, `KeyboardAvoidingView`, `FlatList`, `SectionList`), `columnWrapperClassName` (`FlatList` with `numColumns > 1`), `imageClassName` (`ImageBackground`), `ListHeaderComponentClassName`, and `ListFooterComponentClassName` preserve inline style priority over stylesheet rules.
 - **CSS motion:** Native-driven `transition`, `@keyframes`, `@starting-style`, `-nuc-spring()`, and `onTransitionRun` / `onTransitionStart` / `onTransitionEnd` / `onTransitionCancel` / `onAnimationStart` / `onAnimationEnd` / `onAnimationIteration` / `onAnimationCancel` handlers.
 - **Web pass-through:** On Web and SSR (`browser` and `default` package export conditions), `@nucss/rn-lite` resolves to a zero-native pure-ESM pass-through (`@nucss/rn-lite/web`) that lets the browser evaluate CSS directly, forwards DOM JSX props untouched, adapts `className` and `data-*` for `react-native-web` components (`$$css` / `dataSet`), passes standard CSS through Metro Web (`platform: 'web'`), and implements `documentElement`, `getCSSVariable`, `useCSSVariable`, `<CSSScope>`, and `useColorScheme` over DOM APIs.
 

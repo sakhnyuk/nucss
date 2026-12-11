@@ -2,11 +2,19 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type {
   ActivityIndicatorProps,
   FlatListProps,
+  ImageBackgroundProps,
+  KeyboardAvoidingViewProps,
+  RefreshControlProps,
+  SafeAreaViewProps,
   ScrollViewProps,
   SectionListProps,
   SwitchProps,
+  TouchableHighlightProps,
+  TouchableNativeFeedbackProps,
+  TouchableWithoutFeedbackProps,
+  VirtualizedListProps,
 } from 'react-native'
-import { decodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
+import { decodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
@@ -17,8 +25,8 @@ import {
   NUC_STYLE_VARS_PROP,
   resetPropsWarnings,
   transformNucProps,
-} from '../src/props.ts'
-import { registerCssTarget, resetCssTargetsForTest } from '../src/targets.ts'
+} from '@nucss/rn-shared/native/props'
+import { registerCssTarget, resetCssTargetsForTest } from '@nucss/rn-shared/native/targets'
 
 afterEach(() => {
   delete (globalThis as { __DEV__?: boolean }).__DEV__
@@ -334,7 +342,98 @@ describe('props.ts Wave 2 (composite props, states, direct target props)', () =>
     ).not.toBe(0)
   })
 
-  test('TypeScript type augmentations accept Wave 2 props on ScrollView/FlatList/SectionList/Switch/ActivityIndicator', () => {
+  test('imageClassName, ListHeaderComponentClassName, and ListFooterComponentClassName inject carriers and preserve fast path', () => {
+    // 1. imageClassName -> imageStyle
+    const imgOut = transformNucProps({
+      imageClassName: 'rounded-xl opacity-80',
+      imageStyle: { tintColor: '#ff0000', '--img-tint': '#00ff00' },
+    }) as Record<string, unknown>
+    expect('imageClassName' in imgOut).toBe(false)
+    expect(Array.isArray(imgOut.imageStyle)).toBe(true)
+    const [imgCarrier, imgCleaned] = imgOut.imageStyle as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ]
+    expect(Object.isFrozen(imgCarrier)).toBe(true)
+    expect(imgCarrier[NUC_STYLE_CLASS_PROP]).toBe('rounded-xl opacity-80')
+    expect(decodeFlatMap(imgCarrier[NUC_STYLE_VARS_PROP] as string)).toEqual({
+      '--img-tint': '#00ff00',
+    })
+    expect(imgCarrier[NUC_STYLE_INLINE_KEYS_PROP]).toBe('tintColor')
+    expect((imgCarrier[NUC_STYLE_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasInlineStyle).not.toBe(0)
+    expect(imgCleaned).toEqual({ tintColor: '#ff0000' })
+
+    const imgClassOnly = transformNucProps({ imageClassName: 'rounded-lg' }) as Record<string, unknown>
+    expect('imageClassName' in imgClassOnly).toBe(false)
+    expect(imgClassOnly.imageStyle).toEqual({ [NUC_STYLE_CLASS_PROP]: 'rounded-lg' })
+
+    const plainImageStyle = { tintColor: '#111' }
+    const imgCleared = transformNucProps({
+      imageClassName: undefined,
+      imageStyle: plainImageStyle,
+    }) as Record<string, unknown>
+    expect('imageClassName' in imgCleared).toBe(false)
+    expect(imgCleared.imageStyle).toBe(plainImageStyle)
+
+    const imgPlainOnly = { imageStyle: plainImageStyle }
+    expect(transformNucProps(imgPlainOnly)).toBe(imgPlainOnly)
+
+    // 2. ListHeaderComponentClassName -> ListHeaderComponentStyle
+    const headerOut = transformNucProps({
+      ListHeaderComponentClassName: 'px-4 py-2',
+      ListHeaderComponentStyle: { marginBottom: 12, '--hdr': '8px' },
+    }) as Record<string, unknown>
+    expect('ListHeaderComponentClassName' in headerOut).toBe(false)
+    const [hdrCarrier, hdrCleaned] = headerOut.ListHeaderComponentStyle as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ]
+    expect(hdrCarrier[NUC_STYLE_CLASS_PROP]).toBe('px-4 py-2')
+    expect(decodeFlatMap(hdrCarrier[NUC_STYLE_VARS_PROP] as string)).toEqual({ '--hdr': '8px' })
+    expect(hdrCarrier[NUC_STYLE_INLINE_KEYS_PROP]).toBe('marginBottom')
+    expect(hdrCleaned).toEqual({ marginBottom: 12 })
+
+    const plainHeaderStyle = { marginBottom: 4 }
+    const headerPlainOnly = { ListHeaderComponentStyle: plainHeaderStyle }
+    expect(transformNucProps(headerPlainOnly)).toBe(headerPlainOnly)
+
+    // 3. ListFooterComponentClassName -> ListFooterComponentStyle
+    const footerOut = transformNucProps({
+      ListFooterComponentClassName: 'pt-6 pb-8',
+      ListFooterComponentStyle: { marginTop: 16 },
+    }) as Record<string, unknown>
+    expect('ListFooterComponentClassName' in footerOut).toBe(false)
+    const [ftrCarrier, ftrCleaned] = footerOut.ListFooterComponentStyle as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ]
+    expect(ftrCarrier[NUC_STYLE_CLASS_PROP]).toBe('pt-6 pb-8')
+    expect(ftrCarrier[NUC_STYLE_INLINE_KEYS_PROP]).toBe('marginTop')
+    expect(ftrCleaned).toEqual({ marginTop: 16 })
+
+    const plainFooterStyle = { marginTop: 4 }
+    const footerPlainOnly = { ListFooterComponentStyle: plainFooterStyle }
+    expect(transformNucProps(footerPlainOnly)).toBe(footerPlainOnly)
+
+    // 4. KeyboardAvoidingView contentContainerClassName regression
+    const kavOut = transformNucProps({
+      behavior: 'position',
+      className: 'flex-1',
+      contentContainerClassName: 'p-4 gap-2',
+      contentContainerStyle: { paddingBottom: 10 },
+    }) as Record<string, unknown>
+    expect(kavOut.className).toBe('flex-1')
+    expect('contentContainerClassName' in kavOut).toBe(false)
+    const [kavCarrier, kavCleaned] = kavOut.contentContainerStyle as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ]
+    expect(kavCarrier[NUC_STYLE_CLASS_PROP]).toBe('p-4 gap-2')
+    expect(kavCarrier[NUC_STYLE_INLINE_KEYS_PROP]).toBe('paddingBottom')
+    expect(kavCleaned).toEqual({ paddingBottom: 10 })
+  })
+
+  test('TypeScript type augmentations accept RN component props and composite *ClassName props', () => {
     const scrollProps: ScrollViewProps = {
       className: 'flex-1',
       contentContainerClassName: 'p-4',
@@ -345,12 +444,38 @@ describe('props.ts Wave 2 (composite props, states, direct target props)', () =>
       className: 'flex-1',
       contentContainerClassName: 'p-4',
       columnWrapperClassName: 'gap-2',
+      ListHeaderComponentClassName: 'mb-2',
+      ListFooterComponentClassName: 'mt-2',
       numColumns: 2,
     }
     const sectionProps: SectionListProps<string, { title: string }> = {
       sections: [],
       contentContainerClassName: 'p-2',
+      ListHeaderComponentClassName: 'mb-3',
+      ListFooterComponentClassName: 'mt-3',
     }
+    const virtualizedProps: VirtualizedListProps<string> = {
+      className: 'flex-1',
+      contentContainerClassName: 'p-2',
+      ListHeaderComponentClassName: 'mb-1',
+      ListFooterComponentClassName: 'mt-1',
+    }
+    const imageBgProps: ImageBackgroundProps = {
+      className: 'w-full h-40',
+      imageClassName: 'rounded-xl',
+    }
+    const safeAreaProps: SafeAreaViewProps = {
+      className: 'flex-1 bg-background',
+    }
+    const kavProps: KeyboardAvoidingViewProps = {
+      className: 'flex-1',
+      contentContainerClassName: 'p-4',
+      behavior: 'position',
+    }
+    const thProps: TouchableHighlightProps = { className: 'rounded-md' }
+    const twfProps: TouchableWithoutFeedbackProps = { className: 'p-2' }
+    const tnfProps: TouchableNativeFeedbackProps = { className: 'p-2' }
+    const refreshProps: RefreshControlProps = { refreshing: false, className: 'text-accent' }
     const switchProps: SwitchProps = {
       className: 'accent-pink-500',
       value: true,
@@ -360,7 +485,18 @@ describe('props.ts Wave 2 (composite props, states, direct target props)', () =>
     }
     expect(scrollProps.contentContainerClassName).toBe('p-4')
     expect(flatProps.columnWrapperClassName).toBe('gap-2')
+    expect(flatProps.ListHeaderComponentClassName).toBe('mb-2')
+    expect(flatProps.ListFooterComponentClassName).toBe('mt-2')
     expect(sectionProps.contentContainerClassName).toBe('p-2')
+    expect(sectionProps.ListHeaderComponentClassName).toBe('mb-3')
+    expect(virtualizedProps.ListFooterComponentClassName).toBe('mt-1')
+    expect(imageBgProps.imageClassName).toBe('rounded-xl')
+    expect(safeAreaProps.className).toBe('flex-1 bg-background')
+    expect(kavProps.contentContainerClassName).toBe('p-4')
+    expect(thProps.className).toBe('rounded-md')
+    expect(twfProps.className).toBe('p-2')
+    expect(tnfProps.className).toBe('p-2')
+    expect(refreshProps.className).toBe('text-accent')
     expect(switchProps.className).toBe('accent-pink-500')
     expect(aiProps.className).toBe('text-blue-500')
   })

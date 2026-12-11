@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-// Writes THIRD-PARTY-NOTICES.md for the two packages that carry compiled Rust: the layout package (the engine
-// archives linked into an app) and the main package (the CSS compiler as WebAssembly, a build-time tool).
+// Writes THIRD-PARTY-NOTICES.md for the packages that carry compiled Rust: the layout package (the NitroUI engine
+// archives), the main package (the bundler CSS compiler as WebAssembly), the shared React Native package (the Metro
+// CSS compiler as WebAssembly), and the React Native Fabric runtime packages (`@nucss/rn-lite` and `@nucss/rn`).
 //
 //   bun scripts/licenses/rust-notices.ts            write the notices
 //   bun scripts/licenses/rust-notices.ts --check    fail if a committed notice is stale or a licence is not allowed
@@ -20,6 +21,7 @@ const allow = JSON.parse(readFileSync(join(root, 'scripts/licenses/allow.json'),
 interface BinaryPart {
   heading: string
   crate: string
+  features?: string[]
   targets: string[]
   allowed: string[]
 }
@@ -29,6 +31,7 @@ interface Binary {
   title: string
   intro: string
   crate?: string
+  features?: string[]
   targets?: string[]
   allowed?: string[]
   parts?: BinaryPart[]
@@ -108,23 +111,31 @@ const binaries: Binary[] = [
     sections: [rustStd, nitroUI],
   },
   {
+    output: join(roles['rn-shared']!, 'THIRD-PARTY-NOTICES.md'),
+    title: 'Third-party notices: the React Native Metro CSS compiler',
+    intro: 'The CSS compiler in this package (`metro/nuc_css.wasm`) runs during Metro bundling and is not part of the app. It is compiled from this project\'s own Rust code (MIT, see LICENSE) and from the crates listed here. Crates under MPL-2.0 are used unmodified in the build-time compiler only; their source is at the links given.',
+    crate: 'nuc-css-wasm',
+    targets: ['wasm32-unknown-unknown'],
+    allowed: allow.buildTool!,
+    sections: [rustStd],
+  },
+  {
     output: join(roles['rn-lite']!, 'THIRD-PARTY-NOTICES.md'),
-    title: 'Third-party notices: the React Native Fabric runtime and CSS compiler',
-    intro: 'This package ships prebuilt native Fabric engine archives (`ios/NucssRnLite.xcframework`, `android/prebuilt/*/libnucss_rn.a`) linked into the app and a build-time CSS compiler (`metro/nuc_css.wasm`) that runs during Metro bundling and is not part of the app. Both are compiled from this project\'s own Rust code (MIT, see LICENSE) and from the crates listed here. Crates under MPL-2.0 are used unmodified in the build-time compiler only; their source is at the links given.',
-    parts: [
-      {
-        heading: 'Rust crates in the native runtime (`nucss-rn`)',
-        crate: 'nucss-rn',
-        targets: ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios', 'aarch64-linux-android', 'x86_64-linux-android'],
-        allowed: allow.linked!,
-      },
-      {
-        heading: 'Rust crates in the CSS compiler (`nuc-css-wasm`)',
-        crate: 'nuc-css-wasm',
-        targets: ['wasm32-unknown-unknown'],
-        allowed: allow.buildTool!,
-      },
-    ],
+    title: 'Third-party notices: the React Native Fabric runtime (`@nucss/rn-lite`)',
+    intro: 'This package ships prebuilt native Fabric engine archives (`ios/NucssRnLite.xcframework`, `android/prebuilt/*/libnucss_rn.a`) linked into the app. They are compiled from this project\'s own Rust code (MIT, see LICENSE) and from the crates listed here.',
+    crate: 'nucss-rn',
+    targets: ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios', 'aarch64-linux-android', 'x86_64-linux-android'],
+    allowed: allow.linked!,
+    sections: [rustStd],
+  },
+  {
+    output: join(roles.rn!, 'THIRD-PARTY-NOTICES.md'),
+    title: 'Third-party notices: the React Native Fabric full runtime (`@nucss/rn`)',
+    intro: 'This package ships prebuilt native Fabric engine archives (`ios/NucssRn.xcframework`, `android/prebuilt/*/libnucss_rn.a`) linked into the app. They are compiled from this project\'s own Rust code (MIT, see LICENSE) and from the crates listed here.',
+    crate: 'nucss-rn',
+    features: ['full'],
+    targets: ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios', 'aarch64-linux-android', 'x86_64-linux-android'],
+    allowed: allow.linked!,
     sections: [rustStd],
   },
 ]
@@ -142,8 +153,13 @@ const metadata = JSON.parse(run(['cargo', 'metadata', '--format-version', '1', '
 const members = new Set(metadata.workspace_members)
 
 /** The crates of `cargo tree` for one root and target: `name version`, and whether each is a procedural macro. */
-function tree(crate: string, target: string, edges: string): Map<string, boolean> {
-  const out = run(['cargo', 'tree', '--locked', '-p', crate, '--target', target, '-e', edges, '--prefix', 'none', '--format', '{p}'])
+function tree(crate: string, target: string, edges: string, features?: string[]): Map<string, boolean> {
+  const args = ['cargo', 'tree', '--locked', '-p', crate]
+  if (features !== undefined && features.length > 0) {
+    args.push('--features', features.join(','))
+  }
+  args.push('--target', target, '-e', edges, '--prefix', 'none', '--format', '{p}')
+  const out = run(args)
   const found = new Map<string, boolean>()
   for (const line of out.split('\n')) {
     const match = /^(\S+) v(\S+)/.exec(line)
@@ -200,8 +216,8 @@ function collectPart(part: BinaryPart): {
   const linked = new Map<string, boolean>()
   const everything = new Map<string, boolean>()
   for (const target of part.targets) {
-    for (const [key, macro] of tree(part.crate, target, 'normal,no-proc-macro')) linked.set(key, macro)
-    for (const [key, macro] of tree(part.crate, target, 'normal')) everything.set(key, macro)
+    for (const [key, macro] of tree(part.crate, target, 'normal,no-proc-macro', part.features)) linked.set(key, macro)
+    for (const [key, macro] of tree(part.crate, target, 'normal', part.features)) everything.set(key, macro)
   }
   const crateTexts = new Map<string, string>()
   const rows: string[] = []
@@ -265,12 +281,16 @@ function notice(binary: Binary): string {
   const { rows, macros, crateTexts } = collectPart({
     heading: 'Rust crates in the binary',
     crate: binary.crate!,
+    features: binary.features,
     targets: binary.targets!,
     allowed: binary.allowed!,
   })
+  const crateLabel = binary.features?.length
+    ? `\`${binary.crate!}\` (\`--features ${binary.features.join(',')}\`)`
+    : `\`${binary.crate!}\``
   const parts = [
     `# ${binary.title}`,
-    `${binary.intro}\n\nGenerated by \`scripts/licenses/rust-notices.ts\` from the dependency graph of \`${binary.crate!}\`; do not edit.`,
+    `${binary.intro}\n\nGenerated by \`scripts/licenses/rust-notices.ts\` from the dependency graph of ${crateLabel}; do not edit.`,
     `## Rust crates in the binary\n\n| Crate | Version | Licence | Used under |\n|---|---|---|---|\n${rows.join('\n')}`,
   ]
   if (macros.length !== 0) parts.push(`Procedural macros that ran when the binary was compiled (their own code is not in it):\n\n| Crate | Version | Licence | Source |\n|---|---|---|---|\n${macros.join('\n')}`)

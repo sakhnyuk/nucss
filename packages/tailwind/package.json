@@ -32,6 +32,7 @@
     "./variants.css": "./variants.css",
     "./roles.css": "./roles.css",
     "./hairline.css": "./hairline.css",
+    "./safe-area.css": "./safe-area.css",
     "./react-native-web.css": "./react-native-web.css",
     "./bundler": "./bundler.ts",
     "./metro": {
@@ -46,6 +47,7 @@
     "variants.css",
     "roles.css",
     "hairline.css",
+    "safe-area.css",
     "react-native-web.css",
     "core.mjs",
     "core.d.mts",
@@ -55,15 +57,18 @@
     "metro.d.ts"
   ],
   "dependencies": {
-    "@tailwindcss/node": "4.3.5",
-    "@tailwindcss/oxide": "4.3.5"
+    "@tailwindcss/node": "^4.3.5",
+    "@tailwindcss/oxide": "^4.3.5"
   },
   "peerDependencies": {
     "@nucss/core": "0.2.0",
-    "tailwindcss": "4.3.5"
+    "tailwindcss": "^4.0.0"
   },
   "peerDependenciesMeta": {
     "@nucss/core": {
+      "optional": true
+    },
+    "tailwindcss": {
       "optional": true
     }
   },

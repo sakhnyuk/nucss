@@ -65,8 +65,11 @@ and `ScrollView` take no `disabled`.
   `editable={false}`) keeps focus and selection, rejects edits and shows no keyboard, as the web's `readonly`.
 - **`:focus-visible`** is `:focus`. Chrome matches it on a text field focused by a tap, and a text field is the only
   focusable element.
-- **`:checked`, `:indeterminate`, `:invalid`, `:valid`, `:required`** and the other validation states select nothing
-  and give a warning. Write the state as an attribute: `[aria-checked="true"]`, `[data-state="checked"]`.
+- **`:checked` and `:invalid`** select nothing and give a warning in NitroUI (`@nucss/core`); write the state as an
+  attribute (`[aria-checked="true"]`, `[data-state="checked"]`). In `@nucss/rn-lite`, `:checked` and `:invalid` match
+  React Native control states directly ([RN-LITE](RN-LITE.md#inheritance-selectors-and-interactive-states)).
+- **`:indeterminate`, `:valid`, `:required`** and the other validation states select nothing and give a warning. Write
+  the state as an attribute: `[aria-checked="mixed"]`, `[data-state="invalid"]`.
 
 ## Differences from Chrome
 

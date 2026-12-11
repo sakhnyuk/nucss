@@ -29,6 +29,11 @@ export declare class Root {
   generate(css: string, exclude?: Iterable<string>): Promise<TailwindOutput | undefined>
 }
 
-export declare function checkVersions(appRoot: string): void
+export interface CheckVersionsOptions {
+  /** Logger for non-fatal minor/patch version mismatch warnings. Defaults to `console.warn`. */
+  warn?: (message: string) => void
+}
+
+export declare function checkVersions(appRoot: string, options?: CheckVersionsOptions): void
 
 export declare function createTailwind(appRoot: string): TailwindProcessor

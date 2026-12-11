@@ -1,0 +1,152 @@
+{
+  "name": "@nucss/rn",
+  "version": "0.2.0",
+  "description": "Full CSS and Tailwind CSS 4 for React Native Fabric (0.82+): Taffy CSS layout (Grid, Flex, Block, calc, @container), native CSS painting, cascade, inheritance, variables, and Hot CSS reload",
+  "keywords": [
+    "react-native",
+    "fabric",
+    "css",
+    "tailwind",
+    "grid",
+    "taffy",
+    "stylesheet",
+    "nucss"
+  ],
+  "author": "sakhnyuk",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sakhnyuk/nucss.git",
+    "directory": "packages/rn"
+  },
+  "homepage": "https://github.com/sakhnyuk/nucss#readme",
+  "bugs": "https://github.com/sakhnyuk/nucss/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "react-native": "src/index.ts",
+  "module": "src/index.ts",
+  "browser": {
+    "./src/index.ts": "./web/index.js",
+    "./jsx-runtime.ts": "./web/jsx-runtime.js",
+    "./jsx-dev-runtime.ts": "./web/jsx-dev-runtime.js",
+    "./src/bootstrap.ts": "./web/bootstrap.js",
+    "./src/sheet.ts": "./web/sheet.js"
+  },
+  "types": "types/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/src/index.d.ts",
+      "react-native": "./src/index.ts",
+      "browser": "./web/index.js",
+      "default": "./web/index.js"
+    },
+    "./jsx-runtime": {
+      "types": "./types/jsx-runtime.d.ts",
+      "react-native": "./jsx-runtime.ts",
+      "browser": "./web/jsx-runtime.js",
+      "default": "./web/jsx-runtime.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./types/jsx-dev-runtime.d.ts",
+      "react-native": "./jsx-dev-runtime.ts",
+      "browser": "./web/jsx-dev-runtime.js",
+      "default": "./web/jsx-dev-runtime.js"
+    },
+    "./web": {
+      "types": "./web/index.d.ts",
+      "default": "./web/index.js"
+    },
+    "./web/jsx-runtime": {
+      "types": "./web/jsx-runtime.d.ts",
+      "default": "./web/jsx-runtime.js"
+    },
+    "./web/jsx-dev-runtime": {
+      "types": "./web/jsx-dev-runtime.d.ts",
+      "default": "./web/jsx-dev-runtime.js"
+    },
+    "./bootstrap": {
+      "types": "./types/src/bootstrap.d.ts",
+      "react-native": "./src/bootstrap.ts",
+      "browser": "./web/bootstrap.js",
+      "default": "./web/bootstrap.js"
+    },
+    "./sheet": {
+      "types": "./types/src/sheet.d.ts",
+      "react-native": "./src/sheet.ts",
+      "browser": "./web/sheet.js",
+      "default": "./web/sheet.js"
+    },
+    "./metro": {
+      "types": "./metro/index.d.ts",
+      "default": "./metro/index.js"
+    },
+    "./plugin": {
+      "types": "./plugin/withNucssRn.d.ts",
+      "default": "./app.plugin.js"
+    },
+    "./app.plugin.js": {
+      "types": "./app.plugin.d.ts",
+      "default": "./app.plugin.js"
+    },
+    "./css": {
+      "types": "./css.d.ts"
+    },
+    "./jest": {
+      "types": "./jest/index.d.cts",
+      "default": "./jest/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "types",
+    "web",
+    "plugin",
+    "specs",
+    "metro",
+    "jest",
+    "cpp",
+    "!cpp/test",
+    "ios",
+    "android",
+    "app.plugin.js",
+    "app.plugin.d.ts",
+    "NucssRn.podspec",
+    "react-native.config.cjs",
+    "jsx-runtime.ts",
+    "jsx-dev-runtime.ts",
+    "css.d.ts",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "dependencies": {
+    "@nucss/rn-shared": "0.2.0"
+  },
+  "peerDependencies": {
+    "@nucss/tailwind": "0.2.0",
+    "react": "*",
+    "react-native": ">=0.82.0"
+  },
+  "peerDependenciesMeta": {
+    "@nucss/tailwind": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "codegenConfig": {
+    "name": "NucRnSpec",
+    "type": "all",
+    "jsSrcsDir": "specs",
+    "ios": {
+      "componentProvider": {
+        "NucCssView": "CssViewComponentView"
+      }
+    },
+    "android": {
+      "javaPackageName": "com.nucss.rn.specs"
+    }
+  }
+}

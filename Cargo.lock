@@ -132,6 +132,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "css-layout"
+version = "0.0.0"
+dependencies = [
+ "css-compiler",
+ "css-schema",
+ "css-values",
+ "taffy",
+]
+
+[[package]]
 name = "css-match"
 version = "0.0.0"
 dependencies = [
@@ -376,6 +386,7 @@ name = "nucss-engine"
 version = "0.0.0"
 dependencies = [
  "css-compiler",
+ "css-layout",
  "css-match",
  "css-motion",
  "css-paint",
@@ -391,6 +402,7 @@ name = "nucss-rn"
 version = "0.0.0"
 dependencies = [
  "css-compiler",
+ "css-layout",
  "css-match",
  "css-motion",
  "css-paint",
@@ -398,6 +410,7 @@ dependencies = [
  "css-values",
  "css-vars",
  "postcard",
+ "taffy",
 ]
 
 [[package]]

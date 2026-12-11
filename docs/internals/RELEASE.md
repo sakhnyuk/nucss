@@ -1,6 +1,6 @@
 # Releasing
 
-How the npm packages are built, checked and released. Four packages are published; their folders are listed in
+How the npm packages are built, checked and released. Six packages are published; their folders are listed in
 `scripts/release/packages.json`. An app author needs no Rust toolchain: every binary is inside a tarball.
 
 ## What a tarball holds
@@ -9,10 +9,12 @@ How the npm packages are built, checked and released. Four packages are publishe
 |---|---|---|
 | layout (`@nucss/layout`) | the engine: `NucssEngine.xcframework` (iOS device arm64; simulator arm64 and x86_64) and Android archives for `arm64-v8a` and `x86_64`, with the header | the provider's `Package.swift`, `CMakeLists.txt` and one C file |
 | main (`@nucss/core`) | `bundler/nuc_css.wasm`, the CSS compiler, which runs at build time | TypeScript, Swift, Kotlin, C++, the generated Nitro bindings |
-| Tailwind (`@nucss/tailwind`) | none | two CSS files and the bundler / Metro plugins |
-| rn-lite (`@nucss/rn-lite`) | `NucssRnLite.xcframework`, Android archives for `arm64-v8a` and `x86_64`, and `metro/nuc_css.wasm` | TypeScript, pure-ESM web / Metro / Expo plugin JS, C++20 Fabric commit hook, iOS/Android specs |
+| Tailwind (`@nucss/tailwind`) | none | CSS files and the bundler / Metro plugins |
+| rn-shared (`@nucss/rn-shared`) | `metro/nuc_css.wasm`, the Metro build-time CSS compiler | TypeScript, pure-ESM web / Metro / Expo plugin / Jest JS |
+| rn-lite (`@nucss/rn-lite`) | `NucssRnLite.xcframework` and Android archives for `arm64-v8a` and `x86_64` | TypeScript, pure-ESM web / Metro / Expo plugin JS, C++20 Fabric commit hook, iOS/Android specs |
+| rn (`@nucss/rn`) | `NucssRn.xcframework` and Android archives for `arm64-v8a` and `x86_64` | TypeScript, pure-ESM web / Metro / Expo plugin JS, C++20 Fabric commit hook and `CssViewShadowNode`, iOS/Android `CssPaint`/`CssMotion` and specs |
 
-- Minimum platform versions are iOS 16.0 and Android API 26 (NDK 29) for the NitroUI packages (`@nucss/layout`, `@nucss/core`), and iOS 15.1 and Android API 24 (NDK 29) for `@nucss/rn-lite`.
+- Minimum platform versions are iOS 16.0 and Android API 26 (NDK 29) for the NitroUI packages (`@nucss/layout`, `@nucss/core`), iOS 15.1 and Android API 24 (NDK 29) for `@nucss/rn-lite`, and iOS 16.0 and Android API 24 (NDK 29) for `@nucss/rn`.
 - The engine archives carry no debug information ([Size](SIZE.md)).
 - TypeScript is shipped as sources, as in NitroUI's own packages: NitroUI generates a native module's bindings from
   them when the app is prepared.
@@ -23,12 +25,12 @@ How the npm packages are built, checked and released. Four packages are publishe
 
 | Command | What it does |
 |---|---|
-| `scripts/release/pack.sh` | builds every binary from scratch on the commit, then packs the four tarballs into `dist/npm` |
+| `scripts/release/pack.sh` | builds every binary from scratch on the commit, then packs the six tarballs into `dist/npm` |
 | `bun test scripts/release/tarballs.test.ts` | checks what each tarball holds |
 | `bun scripts/release/expected-list.ts` | writes the expected file lists again, after a file was added to a package |
 | `scripts/release/resolve-matrix.sh` | installs the tarballs with npm, bun, pnpm and yarn and checks that NitroUI's CLI code finds the layout engine, the native module and the plugin |
 | `scripts/clean-install.sh --sim <UDID> --avd <AVD name>` | makes a new app by the README's commands from the tarballs and NitroUI from npm, builds and tests it |
-| `bun scripts/release/set-version.ts <version>` | sets one version for the four packages and the showcase app's manifest (`--check` verifies) |
+| `bun scripts/release/set-version.ts <version>` | sets one version for the six packages and the showcase app's manifest (`--check` verifies) |
 | `bun scripts/licenses/rust-notices.ts` | writes the third-party notices (`--check`: they are current and every licence is allowed) |
 
 - **`pack.sh`** refuses a tree with uncommitted changes (`--allow-dirty` for a trial). Beside the tarballs it writes
@@ -150,10 +152,11 @@ owner approves it on npmjs.com with two-factor authentication.
    tarballs and checks them against `SHA256SUMS`; its second job, in the environment `npm`, runs
    `scripts/ci/publish.sh`. The dry run sends nothing. It fails unless each tarball is the release's, npm does not
    have the version, and npm gave the workflow a token for each package.
-3. Start it again with "dry run" off: `npm stage publish <tarball>` for the layout package, the main one, the
-   Tailwind one, and rn-lite. npm is given each tarball's path and sends its bytes; nothing is packed or built in the
+3. Start it again with "dry run" off: `npm stage publish <tarball>` for `layout`, `core`, `tailwind`, `rn-shared`,
+   `rn-lite`, and `rn`. npm is given each tarball's path and sends its bytes; nothing is packed or built in the
    workflow.
-4. Approve the four staged versions on npmjs.com, in the same order: the main package depends on the layout one.
+4. Approve the six staged versions on npmjs.com, in the same order (`layout`, `core`, `tailwind`, `rn-shared`, `rn-lite`,
+   `rn`): `core` depends on `layout`, and `rn-lite` and `rn` depend on `rn-shared`.
 5. Publish the draft release.
 
 If a step before 4 fails, nothing is public: delete the draft and the tag, fix by a pull request, tag again. A

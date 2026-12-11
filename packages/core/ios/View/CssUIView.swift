@@ -6,7 +6,7 @@ internal import UIKit
 ///
 /// - hit-testing by `cssHitMode` ([CssHitTarget]);
 /// - a call when its size changes (`resized`), for the inline values that follow it.
-final class CssUIView: UIView, CssHitTarget {
+final class CssUIView: UIView, CssHitTarget, CssPaintView {
   /// Objective-C visible for nuc-bench's probe, which sets it in tests without linking this module.
   @objc var cssHitMode: UInt8 = 0
 

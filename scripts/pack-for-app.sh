@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Builds @nucss/rn-lite and @nucss/tailwind on the current commit, packs them as a release would, and pins an app to
-# the tarballs.
+# Builds @nucss/rn-shared, @nucss/rn-lite (or @nucss/rn), and @nucss/tailwind on the current commit, packs them as a
+# release would, and pins an app to the tarballs.
 #
-#   scripts/pack-for-app.sh <app-dir> [--no-build]
+#   scripts/pack-for-app.sh <app-dir> [--rn | --rn-lite] [--no-build]
 #
+#   --rn           pack @nucss/rn (full engine) instead of auto-detecting from <app-dir>/package.json
+#   --rn-lite      pack @nucss/rn-lite instead of auto-detecting from <app-dir>/package.json
 #   --no-build     pack the binaries that are there (they were built from this tree)
 #
-# Steps: the native libraries (scripts/build-rn-lite-ios.sh, scripts/build-rn-lite-android.sh) and the wasm compiler
-# (scripts/build-compiler-wasm.sh); rn-lite's declarations (scripts/rn-lite-types.ts); the tarballs from
-# scripts/release/stage.ts --only rn-lite,tailwind, checked against scripts/release/expected/<package>.txt; then into
-# <app-dir>/vendor/nucss/ as nucss-<package>-<version>-<commit>.tgz (the earlier nucss-*.tgz there are removed), and
-# <app-dir>/package.json points each dependency at its tarball: "file:./vendor/nucss/<tarball>". The app's lockfile is
-# not touched: run `bun install` in the app, then `pod install` (ios/) or a Gradle build when native code changed.
+# Steps: the native libraries (scripts/build-rn-lite-{ios,android}.sh or scripts/build-rn-full-{ios,android}.sh) and
+# the wasm compiler (scripts/build-compiler-wasm.sh); declarations (scripts/rn-types.ts); the tarballs from
+# scripts/release/stage.ts --only rn-shared,<rn-role>,tailwind, checked against scripts/release/expected/<package>.txt;
+# then into <app-dir>/vendor/nucss/ as nucss-<package>-<version>-<commit>.tgz (the earlier nucss-*.tgz there are
+# removed), and <app-dir>/package.json points each dependency at its tarball: "file:./vendor/nucss/<tarball>" (and
+# pins @nucss/rn-shared in overrides so transitive resolution uses the local tarball). The app's lockfile is not
+# touched: run `bun install` in the app, then `pod install` (ios/) or a Gradle build when native code changed.
 #
 # <commit> is the short commit, or <short commit>-dirty-<hash> when the tree has changes: the hash is of the diff from
 # the commit and of the untracked files, so the same changes give the same name and other changes another name.
@@ -21,19 +24,35 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-APP="" BUILD=1
+APP="" BUILD=1 RN_ROLE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-build) BUILD=0 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    --rn)
+      [[ -z "$RN_ROLE" || "$RN_ROLE" == "rn" ]] || { echo "pack-for-app: --rn and --rn-lite are mutually exclusive" >&2; exit 2; }
+      RN_ROLE="rn"
+      ;;
+    --rn-lite)
+      [[ -z "$RN_ROLE" || "$RN_ROLE" == "rn-lite" ]] || { echo "pack-for-app: --rn and --rn-lite are mutually exclusive" >&2; exit 2; }
+      RN_ROLE="rn-lite"
+      ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     -*) echo "pack-for-app: unknown option $1" >&2; exit 2 ;;
     *) [[ -z "$APP" ]] || { echo "pack-for-app: one app directory only" >&2; exit 2; }; APP="$1" ;;
   esac
   shift
 done
-[[ -n "$APP" ]] || { sed -n '2,19p' "$0" >&2; exit 2; }
+[[ -n "$APP" ]] || { sed -n '2,23p' "$0" >&2; exit 2; }
 [[ -f "$APP/package.json" ]] || { echo "pack-for-app: $APP has no package.json" >&2; exit 2; }
 APP="$(cd "$APP" && pwd -P)"
+
+if [[ -z "$RN_ROLE" ]]; then
+  if jq -e '(.dependencies["@nucss/rn"] // .devDependencies["@nucss/rn"]) != null' "$APP/package.json" >/dev/null; then
+    RN_ROLE="rn"
+  else
+    RN_ROLE="rn-lite"
+  fi
+fi
 
 COMMIT="$(git rev-parse --short=12 HEAD)"
 if [[ -n "$(git status --porcelain)" ]]; then
@@ -50,22 +69,30 @@ if ! command -v cargo >/dev/null && [[ -x "$NUC_TOOLS/cargo/bin/cargo" ]]; then
 fi
 
 if [[ $BUILD == 1 ]]; then
-  NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-lite-ios.sh
-  ABIS="arm64-v8a x86_64" scripts/build-rn-lite-android.sh
+  if [[ "$RN_ROLE" == "rn" ]]; then
+    NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-full-ios.sh
+    ABIS="arm64-v8a x86_64" scripts/build-rn-full-android.sh
+  else
+    NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-lite-ios.sh
+    ABIS="arm64-v8a x86_64" scripts/build-rn-lite-android.sh
+  fi
   scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
-# @nucss/rn-lite's declarations, from its sources (generated, not committed).
-bun scripts/rn-lite-types.ts
+# Shared native sources (native/paint/, native/rn-cpp/) copied into git-ignored package folders before staging.
+bun scripts/sync-native-shared.ts
+# `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations, from their sources (generated, not committed).
+bun scripts/rn-types.ts
 
 OUT="$ROOT/dist/app"
 rm -rf "$OUT"
-bun scripts/release/stage.ts --out "$OUT" --only rn-lite,tailwind
+bun scripts/release/stage.ts --out "$OUT" --only "rn-shared,$RN_ROLE,tailwind"
 
 mkdir -p "$APP/vendor/nucss"
 rm -f "$APP"/vendor/nucss/nucss-*.tgz
 PINS=()
-for role in rn-lite tailwind; do
+SHARED_PIN=""
+for role in rn-shared "$RN_ROLE" tailwind; do
   archive="$(jq -r --arg role "$role" '.[$role].archive' "$OUT/sizes.json")"
   name="$(jq -r --arg role "$role" '.[$role].name' "$OUT/sizes.json")"
   version="$(jq -r --arg role "$role" '.[$role].version' "$OUT/sizes.json")"
@@ -84,21 +111,35 @@ for role in rn-lite tailwind; do
   pinned="nucss-$role-$version-$COMMIT.tgz"
   cp "$OUT/$archive" "$APP/vendor/nucss/$pinned"
   PINS+=("$name" "file:./vendor/nucss/$pinned")
+  if [[ "$role" == "rn-shared" ]]; then
+    SHARED_PIN="file:./vendor/nucss/$pinned"
+  fi
   echo "pack-for-app: $name $version at $COMMIT -> vendor/nucss/$pinned"
 done
 
-# package.json: only the two dependency entries change, wherever the app declares them.
+# package.json: update the pinned dependency entries, clear any stale local tarball pin of the opposite RN
+# variant, and override @nucss/rn-shared to the local tarball.
+OPPOSITE_PKG="$([[ "$RN_ROLE" == "rn" ]] && echo "@nucss/rn-lite" || echo "@nucss/rn")"
 bun -e '
-  const [path, ...pins] = process.argv.slice(1)
+  const [path, sharedPin, oppositePkg, ...pins] = process.argv.slice(1)
   const text = require("node:fs").readFileSync(path, "utf8")
   const manifest = JSON.parse(text)
+  for (const key of ["dependencies", "devDependencies"]) {
+    const val = manifest[key]?.[oppositePkg]
+    if (typeof val === "string" && val.startsWith("file:./vendor/nucss/nucss-rn")) {
+      delete manifest[key][oppositePkg]
+    }
+  }
   for (let i = 0; i < pins.length; i += 2) {
     const sections = ["dependencies", "devDependencies"].filter((key) => manifest[key]?.[pins[i]] !== undefined)
     for (const key of sections.length > 0 ? sections : ["dependencies"]) (manifest[key] ??= {})[pins[i]] = pins[i + 1]
   }
+  if (sharedPin) {
+    ;(manifest.overrides ??= {})["@nucss/rn-shared"] = sharedPin
+  }
   const indent = /^(\s+)"/m.exec(text)?.[1] ?? "  "
   require("node:fs").writeFileSync(path, JSON.stringify(manifest, undefined, indent) + "\n")
-' "$APP/package.json" "${PINS[@]}"
-{ echo "$(git rev-parse HEAD) $COMMIT"; git status --short; } > "$APP/vendor/nucss/COMMIT"
-echo "pack-for-app: $APP pinned to nucss $COMMIT (vendor/nucss/COMMIT lists the changes)"
+' "$APP/package.json" "$SHARED_PIN" "$OPPOSITE_PKG" "${PINS[@]}"
+{ echo "$(git rev-parse HEAD) $COMMIT ($RN_ROLE)"; git status --short; } > "$APP/vendor/nucss/COMMIT"
+echo "pack-for-app: $APP pinned to nucss $COMMIT ($RN_ROLE; vendor/nucss/COMMIT lists the changes)"
 echo "next: (cd $APP && bun install), then pod install in ios/ or a Gradle build if native code changed"

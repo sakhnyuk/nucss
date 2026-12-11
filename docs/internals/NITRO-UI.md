@@ -92,7 +92,7 @@ them as it packages an app's own assets ([Fonts and images](../FONTS-AND-IMAGES.
 |---|---|---|
 | The import's value | an `ImageLoader` | the asset's name, which nucss treats as opaque |
 | Where the asset is | iOS: the asset catalog. Android: drawables | iOS: a data set of the asset catalog. Android: `res/font/<name>` |
-| How nucss reads it | `loadImage()`, then the native image (`ios/Paint/Images.swift`, `CssImages.kt`) | by the asset's name (`ios/Paint/Fonts.swift`, `CssFonts.kt`) |
+| How nucss reads it | `ios/HybridCssImages.swift` and `HybridCssImages.kt` call `loadImage()` behind the `CssImageLoader` adapter passed into `ios/Paint/Images.swift` and `com/nucss/paint/CssImages.kt` | by the asset's name (`ios/Paint/Fonts.swift`, `com/nucss/paint/CssFonts.kt` via `CssPaintHost`) |
 | Under the dev server | bitmaps arrive; an SVG needs an app build (gap 42) | the plugin's own module carries the bytes |
 
 Where a font asset is stored has no contract. Under its dev server and in `nitro-ui test`, NitroUI packages no font
@@ -136,7 +136,7 @@ read it.
 | `@nucss/core` | `@nucss/layout` | the same version, exact | the engine binary and the code that calls it are one build |
 | `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.5.0` | the provider contract |
 | `@nucss/tailwind` | `@nucss/core` (peer) | the same version, exact | NitroUI finds native modules among the app's own dependencies |
-| `@nucss/tailwind` | `tailwindcss` (peer) | exactly `4.3.5` | Tailwind's packages work only as one version ([Tailwind](../TAILWIND.md)) |
+| `@nucss/tailwind` | `tailwindcss` (optional peer) | `^4.0.0` | `@tailwindcss/node` (`^4.3.5`) provides matching Tailwind CSS; tested with `4.3.5` ([Tailwind](../TAILWIND.md)) |
 
 The range says what nucss is built against; the pin says what it is tested against. While the pin is a `main` commit
 between two releases, the ranges are those of the earlier release: NitroUI's packages keep its version number.

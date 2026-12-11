@@ -25,7 +25,7 @@
 #   --avd             an Android virtual device the script boots without a window for the Android part and shuts
 #                     down at the end (instead of --android, a device or emulator that is already running). The
 #                     simulator of --sim is shut down at the end too if the script's test booted it
-#   --tarballs        our three tarballs, packed with `scripts/release/pack.sh --publishable` (default: packed now,
+#   --tarballs        our tarballs, packed with `scripts/release/pack.sh --publishable` (default: packed now,
 #                     every binary built from scratch on this commit)
 #   --nitro-tarballs  NitroUI's tarballs from an earlier nitro-pack.sh (default: packed now from third_party/nitro-ui)
 #   --work            the folder everything happens in (default: a new one under $TMPDIR); must be outside every
@@ -319,7 +319,7 @@ for variant in "${VARIANTS[@]}"; do
     say '```'
     say ""
     [[ "$(installed "$TAILWIND")" == "$VERSION" ]] || die "a command without a version installed $TAILWIND $(installed "$TAILWIND"), not $VERSION"
-    [[ "$(installed tailwindcss)" == "$TAILWIND_VERSION" ]] || die "the app has tailwindcss $(installed tailwindcss), not $TAILWIND_VERSION"
+    [[ "$(installed tailwindcss)" == 4.* ]] || die "the app has tailwindcss $(installed tailwindcss), expected 4.x ($TAILWIND_VERSION)"
   fi
   step "$variant: the app's own files"
   say "\`app.json\` gets the layout engine and the bundler plugin:"

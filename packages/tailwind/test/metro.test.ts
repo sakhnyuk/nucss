@@ -67,10 +67,25 @@ test('tracks incremental class additions and removals', async () => {
   expect(second.css).not.toContain('.p-2 {')
 })
 
-test('checkVersions validates matching tailwindcss version and allows opting out', () => {
+test('checkVersions allows missing app tailwindcss, warns on 4.x skew, rejects non-v4 major, and allows opting out', () => {
+  // Without tailwindcss in the app: valid (CSS resolves from @tailwindcss/node).
   made = tailwindApp({}, ['@nucss/core', 'tailwindcss'])
-  expect(() => checkVersions(made!.root)).toThrow("tailwindcss (the app's) not found")
-  expect(() => createMetroTailwind(made!.root)).toThrow("tailwindcss (the app's) not found")
+  const warnings: string[] = []
+  expect(() => checkVersions(made!.root, { warn: (m) => warnings.push(m) })).not.toThrow()
+  expect(warnings).toEqual([])
+  expect(() => createMetroTailwind(made!.root, { warn: (m) => warnings.push(m) })).not.toThrow()
+  made.remove()
+
+  // Non-v4 major in app throws unless checkVersions: false.
+  made = tailwindApp(
+    {
+      'node_modules/tailwindcss/package.json': '{ "name": "tailwindcss", "version": "3.4.17", "main": "index.js" }',
+      'node_modules/tailwindcss/index.js': 'module.exports = {}\n',
+    },
+    ['@nucss/core', 'tailwindcss'],
+  )
+  expect(() => checkVersions(made!.root)).toThrow(/Tailwind CSS 4\.x is required.*3\.4\.17/)
+  expect(() => createMetroTailwind(made!.root)).toThrow(/Tailwind CSS 4\.x is required.*3\.4\.17/)
   expect(() => createMetroTailwind(made!.root, { checkVersions: false })).not.toThrow()
 })
 
@@ -88,7 +103,7 @@ test('stock Node.js loads @nucss/tailwind/metro via require() and import() from 
   try {
     const pkgDir = join(dir, 'node_modules/@nucss/tailwind')
     mkdirSync(pkgDir, { recursive: true })
-    for (const file of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
+    for (const file of ['package.json', 'index.css', 'base.css', 'variants.css', 'roles.css', 'hairline.css', 'safe-area.css', 'react-native-web.css', 'core.mjs', 'metro.js']) {
       cpSync(resolve(packageRoot, file), join(pkgDir, file))
     }
     // Link Tailwind runtime dependencies inside node_modules so stock Node resolves them cleanly.

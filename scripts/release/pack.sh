@@ -44,11 +44,15 @@ if [[ $BUILD == 1 ]]; then
   quiet; ABIS="arm64-v8a x86_64" scripts/build-engine-android.sh
   quiet; NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-lite-ios.sh
   quiet; ABIS="arm64-v8a x86_64" scripts/build-rn-lite-android.sh
+  quiet; NUC_IOS_SIM_X86_64="${NUC_IOS_SIM_X86_64:-1}" scripts/build-rn-full-ios.sh
+  quiet; ABIS="arm64-v8a x86_64" scripts/build-rn-full-android.sh
   quiet; scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
-# @nucss/rn-lite's declarations, from its sources (generated, not committed).
-bun scripts/rn-lite-types.ts
+# Shared native sources (native/paint/, native/rn-cpp/) copied into git-ignored package folders before staging.
+bun scripts/sync-native-shared.ts
+# `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations, from their sources (generated, not committed).
+bun scripts/rn-types.ts
 bun scripts/release/stage.ts --out "$OUT" ${STAGE[@]+"${STAGE[@]}"}
 # The archives as the compiler made them, with debug information, by target.
 rm -rf "$OUT/debug"
@@ -59,6 +63,11 @@ for lib in target/*/release/libnucss_engine.a target/android/*/release-android/l
   name="$(basename "$lib" .a)"
   triple="$(basename "$(dirname "$(dirname "$lib")")")"
   cp "$lib" "$OUT/debug/$name-$triple.a"
+done
+for lib in target/rn-full/*/release/libnucss_rn.a target/android-rn-full/*/release-android/libnucss_rn.a; do
+  [[ -f "$lib" ]] || continue
+  triple="$(basename "$(dirname "$(dirname "$lib")")")"
+  cp "$lib" "$OUT/debug/libnucss_rn_full-$triple.a"
 done
 echo "$(git rev-parse HEAD)$([[ -z "$(git status --porcelain)" ]] || echo -dirty)" > "$OUT/COMMIT"
 echo "pack: $(cat "$OUT/COMMIT") in $OUT"
