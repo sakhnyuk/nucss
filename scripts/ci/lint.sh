@@ -8,8 +8,8 @@ step "clean tree"
 scripts/ci/clean-tree.sh
 step "the docs' links and pages"
 bun scripts/check-docs.ts
-step "native shared sources in sync"
-bun scripts/sync-native-shared.ts --check
+step "native shared boundaries"
+bun scripts/sync-native-shared.ts --check-boundaries
 VERSION=1.7.9
 BIN="$NUC_TOOLS/actionlint/actionlint"
 if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then

@@ -6,10 +6,10 @@ kotlin {
   jvmToolchain(17)
   sourceSets.named("main") {
     kotlin {
-      // Platform-independent paint, motion and utility sources (without `android.*`).
-      srcDir("../src/main/java/com/nucss/paint")
-      srcDir("../src/main/java/com/nucss/motion")
-      srcDir("../src/main/java/com/nucss/util")
+      // Platform-independent paint, motion and utility sources (without `android.*`), read from canonical native/paint/.
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/paint")
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/motion")
+      srcDir("../../../../native/paint/android/src/main/java/com/nucss/util")
       // Platform-independent Android accessibility mapping (`a11y/AccessibilitySpec.kt`)
       // and public compatibility alias (`paint/CompatAliases.kt`).
       srcDir("../src/main/java/com/margelo/nitro/css/a11y")

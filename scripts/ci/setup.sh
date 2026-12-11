@@ -63,4 +63,8 @@ if want ccache && ! command -v ccache >/dev/null; then
     echo "setup: no ccache on PATH; install it yourself (this script installs it only on a Linux CI runner)" >&2; exit 2
   fi
 fi
+if command -v bun >/dev/null; then
+  step "sync shared native sources into package targets"
+  bun scripts/sync-native-shared.ts
+fi
 echo "setup: ready (${PARTS[*]})"

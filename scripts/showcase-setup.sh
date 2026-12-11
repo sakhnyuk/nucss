@@ -57,6 +57,7 @@ if [[ -n "$OURS" ]]; then
   echo "showcase-setup: installed from $(basename "$OURS") ($(cat "$OURS/COMMIT" 2>/dev/null || echo '?')) and NitroUI $(if [[ -n "$NITRO" ]]; then cut -c1-12 "$NITRO/NITRO-COMMIT"; else echo 'from npm'; fi)"
 else
   [[ -d "$T/packages/nitro-ui-cli" ]] || { echo "showcase-setup: no NitroUI at $T; run scripts/nitro-checkout.sh" >&2; exit 2; }
+  bun scripts/sync-native-shared.ts
   # What npm has: package.json without the packages linked below (restored after; bun.lock is not written).
   LINKED=(nitro-ui-core nitro-ui-renderer nitro-ui-navigation nitro-ui-cli nitro-ui-harness react @types/react
     @nucss/core @nucss/layout @nucss/tailwind tailwindcss)

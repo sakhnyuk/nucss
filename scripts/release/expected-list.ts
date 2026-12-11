@@ -12,6 +12,7 @@
 // every push; scripts/release/tarballs.test.ts compares the real tarballs with the same lists.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { SYNC_PAIRS } from '../sync-native-shared'
 
 const root = resolve(import.meta.dir, '../..')
 const check = process.argv.includes('--check')
@@ -95,9 +96,31 @@ function rnDeclarations(folder: string, roots: string[]): string[] {
     .map((path) => `types/${path.replace(/\.ts$/, '.d.ts')}`)
   return [...sources, 'types/src/types.d.ts']
 }
+/**
+ * Canonical native shared files that scripts/sync-native-shared.ts copies into git-ignored target folders inside a
+ * package before packing: computed from tracked canonical sources so expected-list.ts --check needs no sync step.
+ */
+function syncedNativeFiles(folder: string): string[] {
+  const prefix = `${folder}/`
+  const out: string[] = []
+  for (const pair of SYNC_PAIRS) {
+    if (!pair.target.startsWith(prefix)) continue
+    const relTarget = pair.target.slice(prefix.length)
+    const listed = Bun.spawnSync(['git', 'ls-files'], { cwd: join(root, pair.source), stdout: 'pipe' })
+    if (listed.exitCode !== 0) throw new Error(`git ls-files failed in ${pair.source}`)
+    for (const file of listed.stdout.toString().split('\n')) {
+      if (file !== '') out.push(`${relTarget}/${file}`)
+    }
+  }
+  return out
+}
+
 products['rn-shared']!.push(...rnDeclarations(roles['rn-shared']!, ['src']))
 products['rn-lite']!.push(...rnDeclarations(roles['rn-lite']!, ['jsx-runtime.ts', 'jsx-dev-runtime.ts', 'src']))
 products.rn!.push(...rnDeclarations(roles.rn!, ['jsx-runtime.ts', 'jsx-dev-runtime.ts', 'src']))
+for (const [role, folder] of Object.entries(roles)) {
+  products[role]!.push(...syncedNativeFiles(folder))
+}
 
 let stale = false
 for (const [role, folder] of Object.entries(roles)) {

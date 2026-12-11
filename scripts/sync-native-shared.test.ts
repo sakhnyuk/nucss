@@ -178,9 +178,28 @@ test('boundary check rejects NitroUI references and cross-package includes in na
 test('CLI rejects unknown flags without writing and prints canonical edit guidance on --check failure', () => {
   expect(parseCliArgs(['--chek'], '/tmp').ok).toBe(false)
   expect(parseCliArgs(['--root'], '/tmp').ok).toBe(false)
-  expect(parseCliArgs(['--check', '--root', '/tmp/x'], '/tmp')).toEqual({ ok: true, check: true, root: '/tmp/x' })
+  expect(parseCliArgs(['--check', '--root', '/tmp/x'], '/tmp')).toEqual({
+    ok: true,
+    check: true,
+    boundariesOnly: false,
+    root: '/tmp/x',
+  })
+  expect(parseCliArgs(['--check-boundaries', '--root', '/tmp/x'], '/tmp')).toEqual({
+    ok: true,
+    check: false,
+    boundariesOnly: true,
+    root: '/tmp/x',
+  })
 
   const root = makeWorkspace(baselineFiles)
+  const checkBounds = Bun.spawnSync(['bun', join(import.meta.dir, 'sync-native-shared.ts'), '--check-boundaries', '--root', root], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  expect(checkBounds.exitCode).toBe(0)
+  expect(checkBounds.stdout.toString()).toContain('boundaries ok')
+  // Must not have written target files during --check-boundaries.
+  expect(existsSync(join(root, 'packages/core/ios/Paint/CssPaint.swift'))).toBe(false)
   const badFlag = Bun.spawnSync(['bun', join(import.meta.dir, 'sync-native-shared.ts'), '--chek', '--root', root], {
     stderr: 'pipe',
   })

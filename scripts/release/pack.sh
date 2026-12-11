@@ -49,6 +49,8 @@ if [[ $BUILD == 1 ]]; then
   quiet; scripts/build-compiler-wasm.sh
 fi
 bun scripts/licenses/rust-notices.ts --check
+# Shared native sources (native/paint/, native/rn-cpp/) copied into git-ignored package folders before staging.
+bun scripts/sync-native-shared.ts
 # `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations, from their sources (generated, not committed).
 bun scripts/rn-types.ts
 bun scripts/release/stage.ts --out "$OUT" ${STAGE[@]+"${STAGE[@]}"}

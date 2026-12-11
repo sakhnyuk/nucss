@@ -23,6 +23,24 @@ DerivedData/
 /packages/rn/android/prebuilt/
 /packages/rn/android/.cxx/
 /packages/rn/android/build/
+# Synced native shared copies (canonical sources live in native/paint/ and native/rn-cpp/;
+# populated by `bun scripts/sync-native-shared.ts`).
+/packages/core/ios/Paint/*
+!/packages/core/ios/Paint/Tests/
+/packages/core/ios/Motion/
+/packages/core/android/src/main/java/com/nucss/
+/packages/rn/ios/Paint/
+/packages/rn/ios/Motion/
+/packages/rn/android/src/main/java/com/nucss/*
+!/packages/rn/android/src/main/java/com/nucss/rn/
+/packages/rn-lite/cpp/
+/packages/rn/cpp/*
+!/packages/rn/cpp/test/
+!/packages/rn/cpp/CssViewComponentDescriptor.h
+!/packages/rn/cpp/CssViewProps.h
+!/packages/rn/cpp/CssViewShadowNode.cpp
+!/packages/rn/cpp/CssViewShadowNode.h
+!/packages/rn/cpp/CssViewState.h
 /apps/rn-lite-bench/package-lock.json
 /apps/rn-lite-bench/ios/Pods/
 /apps/rn-lite-bench/ios/Podfile.lock

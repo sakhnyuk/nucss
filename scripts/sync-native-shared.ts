@@ -3,9 +3,10 @@
 // Canonical sources live under `native/paint/` and `native/rn-cpp/`; each consuming package receives
 // byte-identical copies so standalone builds, SwiftPM, Gradle, and npm tarballs stay self-contained.
 //
-//   bun scripts/sync-native-shared.ts                  copy canonical sources into targets and prune stale files
-//   bun scripts/sync-native-shared.ts --check          verify byte-for-byte sync and NitroUI-free boundary (exit 1 on drift)
-//   bun scripts/sync-native-shared.ts --root <dir>     operate on an alternate repository root (used by tests)
+//   bun scripts/sync-native-shared.ts                    copy canonical sources into git-ignored targets and prune stale files
+//   bun scripts/sync-native-shared.ts --check            verify byte-for-byte sync and NitroUI-free boundary (exit 1 on drift)
+//   bun scripts/sync-native-shared.ts --check-boundaries verify canonical sources and NitroUI-free boundaries without requiring targets
+//   bun scripts/sync-native-shared.ts --root <dir>       operate on an alternate repository root (used by tests)
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
@@ -344,6 +345,7 @@ function pruneEmptyDirs(dir: string, preserveDirs: readonly string[] = []): void
 export interface RunOptions {
   root: string
   check: boolean
+  boundariesOnly?: boolean
   pairs?: readonly SyncPair[]
   boundaries?: readonly BoundaryRule[]
 }
@@ -425,6 +427,13 @@ export function runSync(options: RunOptions): RunResult {
     collected.push({ pair, srcDir, dstDir, srcFiles: src.files, dstFiles: dst.files })
   }
 
+  if (options.boundariesOnly) {
+    for (const { srcFiles } of collected) {
+      checkedFiles += srcFiles.length
+    }
+    return { ok: errors.length === 0, copied, removed, checkedFiles, errors }
+  }
+
   if (errors.length > 0 && !options.check) {
     return { ok: false, copied, removed, checkedFiles, errors }
   }
@@ -486,13 +495,16 @@ export function runSync(options: RunOptions): RunResult {
 export function parseCliArgs(
   args: readonly string[],
   defaultRoot: string,
-): { ok: true; check: boolean; root: string } | { ok: false; error: string } {
+): { ok: true; check: boolean; boundariesOnly: boolean; root: string } | { ok: false; error: string } {
   let check = false
+  let boundariesOnly = false
   let root = defaultRoot
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     if (arg === '--check') {
       check = true
+    } else if (arg === '--check-boundaries') {
+      boundariesOnly = true
     } else if (arg === '--root') {
       const value = args[i + 1]
       if (!value || value.startsWith('-')) {
@@ -504,18 +516,18 @@ export function parseCliArgs(
       return { ok: false, error: `unknown argument: ${arg}` }
     }
   }
-  return { ok: true, check, root }
+  return { ok: true, check, boundariesOnly, root }
 }
 
 if (import.meta.main) {
   const parsed = parseCliArgs(process.argv.slice(2), resolve(import.meta.dir, '..'))
   if (!parsed.ok) {
     console.error(`FAIL ${parsed.error}`)
-    console.error('Usage: bun scripts/sync-native-shared.ts [--check] [--root <dir>]')
+    console.error('Usage: bun scripts/sync-native-shared.ts [--check | --check-boundaries] [--root <dir>]')
     process.exit(1)
   }
 
-  const result = runSync({ root: parsed.root, check: parsed.check })
+  const result = runSync({ root: parsed.root, check: parsed.check, boundariesOnly: parsed.boundariesOnly })
   if (!result.ok) {
     for (const err of result.errors) console.error(`FAIL ${err}`)
     if (parsed.check) {
@@ -525,7 +537,9 @@ if (import.meta.main) {
     }
     process.exit(1)
   }
-  if (parsed.check) {
+  if (parsed.boundariesOnly) {
+    console.log(`sync-native-shared: boundaries ok (${SYNC_PAIRS.length} pairs, ${result.checkedFiles} files)`)
+  } else if (parsed.check) {
     console.log(`sync-native-shared: ok (${SYNC_PAIRS.length} pairs, ${result.checkedFiles} files)`)
   } else {
     console.log(

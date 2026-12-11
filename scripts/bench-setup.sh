@@ -34,6 +34,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -d "$T/packages/nitro-ui-cli" ]] || { echo "bench-setup: no NitroUI at $T; run scripts/nitro-checkout.sh" >&2; exit 2; }
 source scripts/tools-dir.sh
+bun scripts/sync-native-shared.ts
 
 # app.json: the flavor's entries over `base`.
 bun -e '

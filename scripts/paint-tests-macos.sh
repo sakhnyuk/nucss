@@ -12,18 +12,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
-PAINT="$ROOT/packages/core/ios/Paint"
+PAINT_SRC="$ROOT/native/paint/ios/Paint"
+PAINT_TESTS="$ROOT/packages/core/ios/Paint/Tests"
 PKG="$ROOT/target/paint-tests/pkg"
 
 rm -rf "$PKG/Sources" "$PKG/Tests"
 mkdir -p "$PKG/Sources/NitroCss" "$PKG/Tests/T"
 for f in Codes ColorMath WireValues FontMatch InlineCascade; do
-  ln -s "$PAINT/$f.swift" "$PKG/Sources/NitroCss/$f.swift"
+  ln -s "$PAINT_SRC/$f.swift" "$PKG/Sources/NitroCss/$f.swift"
 done
 ln -s "$ROOT/packages/core/ios/Accessibility/AccessibilitySpec.swift" "$PKG/Sources/NitroCss/AccessibilitySpec.swift"
 echo 'enum CssPaint {}' > "$PKG/Sources/NitroCss/CssPaint.swift"
 for f in TestEncoder ColorMathTests WireValuesTests FontMatchTests AccessibilityTests InlineCascadeTests; do
-  ln -s "$PAINT/Tests/$f.swift" "$PKG/Tests/T/$f.swift"
+  ln -s "$PAINT_TESTS/$f.swift" "$PKG/Tests/T/$f.swift"
 done
 cat > "$PKG/Package.swift" <<'EOF'
 // swift-tools-version: 6.0
