@@ -13,6 +13,7 @@ if cargo tree --locked -p nucss-rn | grep -iq taffy; then
 fi
 cargo test --locked -p css-values --no-default-features
 cargo test --locked -p css-paint --no-default-features
+cargo test --locked -p nucss-rn --no-default-features
 step "cargo test --workspace --all-features"
 if [[ "$(uname -s)" == Linux ]]; then
   echo "rust: on Linux without css-motion's vectors test (see this script's header)"
@@ -20,3 +21,5 @@ if [[ "$(uname -s)" == Linux ]]; then
 else
   cargo test --locked --workspace --all-features
 fi
+step "C++20 Fabric unit tests"
+scripts/rn-cpp-tests.sh

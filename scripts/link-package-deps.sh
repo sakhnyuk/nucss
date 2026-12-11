@@ -38,11 +38,27 @@ ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$W/nod
 C=packages/bench/node_modules
 mkdir -p "$C/@types"
 for name in nitro-core nitrogen nitro-ui-renderer react @types/react; do ln -sfn "$(cd "$P/$name" && pwd -P)" "$C/$name"; done
-# packages/rn-lite: react and types for monorepo tests and type checks (no NitroUI dependencies).
+# packages/rn-shared: pure-JS shared layer (react and types for monorepo tests and type checks).
+S=packages/rn-shared/node_modules
+mkdir -p "$S/@types"
+ln -sfn "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$S/react"
+ln -sfn "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$S/@types/react"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/bun" && pwd -P)" "$S/@types/bun"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$S/@types/node"
+# packages/rn-lite: react, types, and @nucss/rn-shared for monorepo tests and type checks (no NitroUI dependencies).
 R=packages/rn-lite/node_modules
-mkdir -p "$R/@types"
+mkdir -p "$R/@types" "$R/@nucss"
 ln -sfn "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$R/react"
 ln -sfn "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$R/@types/react"
 ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/bun" && pwd -P)" "$R/@types/bun"
 ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$R/@types/node"
-echo "linked into $P, $B, $C, $R and $W/node_modules"
+ln -sfn ../../../rn-shared "$R/@nucss/rn-shared"
+# packages/rn: react, types, and @nucss/rn-shared for monorepo tests and type checks (no NitroUI dependencies).
+F=packages/rn/node_modules
+mkdir -p "$F/@types" "$F/@nucss"
+ln -sfn "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$F/react"
+ln -sfn "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$F/@types/react"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/bun" && pwd -P)" "$F/@types/bun"
+ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$F/@types/node"
+ln -sfn ../../../rn-shared "$F/@nucss/rn-shared"
+echo "linked into $P, $B, $C, $S, $R, $F and $W/node_modules"

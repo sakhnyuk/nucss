@@ -11,6 +11,10 @@ repository.workspace = true
 [lib]
 crate-type = ["staticlib", "rlib", "cdylib"]
 
+[features]
+default = []
+full = ["dep:taffy", "dep:css-layout", "css-values/taffy"]
+
 [dependencies]
 css-schema.workspace = true
 css-match.workspace = true
@@ -18,6 +22,8 @@ css-vars.workspace = true
 css-values = { workspace = true, default-features = false }
 css-paint.workspace = true
 css-motion.workspace = true
+taffy = { workspace = true, optional = true }
+css-layout = { workspace = true, optional = true }
 
 [dev-dependencies]
 css-compiler = { workspace = true, features = ["compiler"] }

@@ -242,6 +242,25 @@ pub struct ResolvedMotionData {
     pub rtl: bool,
 }
 
+/// Extra resolution output produced under `--features full` for `CssView` nodes and direct
+/// foreign children of a `CssView` (Taffy island participants).
+#[cfg(feature = "full")]
+pub struct FullResolution {
+    pub decls: Box<[Decl]>,
+    pub visual_props: Vec<(StyleProp, StyleValue)>,
+    pub box_needs: css_paint::BoxNeeds,
+    pub node_lens: Lens,
+    pub rtl: bool,
+    pub used_dark: bool,
+    pub container_type: schema::ContainerType,
+    pub container_names: Vec<String>,
+    pub reads_container_units: bool,
+    pub declared_motion: Option<Arc<Declared>>,
+    pub has_starting: bool,
+    pub important_layout_mask: u64,
+    pub important_visual_mask: u64,
+}
+
 /// Output of resolving one node through the full CSS cascade.
 pub struct NodeResolution {
     pub vars: Vars,
@@ -250,6 +269,8 @@ pub struct NodeResolution {
     pub env_deps: u16,
     pub resolved: ResolvedStyle,
     pub motion: Option<ResolvedMotionData>,
+    #[cfg(feature = "full")]
+    pub full: Option<FullResolution>,
 }
 
 /// Inputs for resolving one node.
@@ -274,6 +295,12 @@ pub struct ResolveCtx<'a> {
     pub sheet_has_motion: bool,
     pub include_starting: bool,
     pub track_motion_channels: bool,
+    #[cfg(feature = "full")]
+    pub container_units: (Option<f32>, Option<f32>),
+    #[cfg(feature = "full")]
+    pub parent_container: (schema::ContainerType, &'a [String]),
+    #[cfg(feature = "full")]
+    pub want_full: bool,
 }
 
 fn rule_part(rule: &schema::StyleRule) -> Option<StylePart> {
@@ -391,10 +418,15 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
         raw_custom_groups.push(inline_group);
     }
 
-    let parent_lens = Lens {
+    #[allow(unused_mut)]
+    let mut parent_lens = Lens {
         em: ctx.parent_em,
         ..*ctx.base_lens
     };
+    #[cfg(feature = "full")]
+    {
+        parent_lens.viewport.container = ctx.container_units;
+    }
 
     // 2. Determine used color scheme for `light-dark()` in vars & declarations.
     let initial_used_dark = css_paint::used_dark(&raw_decls, ctx.parent_inherited, ctx.prefers_dark);
@@ -453,10 +485,15 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
     // 6. Compute node's own `em` (`font-size`) and `Lens`.
     let role_size = |ts: TextStyle| Some(text_style_size(ts, ctx.font_scale));
     let own_em = font_size(decls, &parent_lens, &role_size).unwrap_or(ctx.parent_em);
-    let node_lens = Lens {
+    #[allow(unused_mut)]
+    let mut node_lens = Lens {
         em: own_em,
         ..*ctx.base_lens
     };
+    #[cfg(feature = "full")]
+    {
+        node_lens.viewport.container = ctx.container_units;
+    }
 
     // 7. Track environment dependencies (`env()`, viewport, `em`, `light-dark()` / roles).
     let mut env_deps = env_mask(decls) & DEP_ENV_MASK;
@@ -496,6 +533,8 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             env_deps,
             resolved: ResolvedStyle::default(),
             motion: None,
+            #[cfg(feature = "full")]
+            full: None,
         };
     }
 
@@ -623,10 +662,12 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
     }
 
     // 9e. Additive `!important` property masks (0 work when no `!important` rules match).
+    #[cfg(feature = "full")]
+    let (mut raw_imp_l, mut raw_imp_v) = (0u64, 0u64);
     if (!important_rules.is_empty() || !placeholder_important.is_empty())
         && let Some(sheet) = ctx.sheet
     {
-        let (imp_l, imp_v, imp_t) = compute_important_masks(
+        let (imp_l, imp_v, imp_t, _full_imp_l, _full_imp_v) = compute_important_masks(
             sheet,
             &important_rules,
             &placeholder_important,
@@ -636,6 +677,11 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             rtl,
             &patch,
         );
+        #[cfg(feature = "full")]
+        {
+            raw_imp_l = _full_imp_l;
+            raw_imp_v = _full_imp_v;
+        }
         if (imp_l | imp_v | imp_t) != 0 {
             extras.important_layout_mask = imp_l;
             extras.important_visual_mask = imp_v;
@@ -652,6 +698,47 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             | extras.important_visual_mask
             | extras.important_text_mask)
             != 0;
+
+    #[cfg(feature = "full")]
+    let full = if ctx.want_full {
+        let (container_type, container_names) =
+            extract_container_props(decls, ctx.parent_container.0, ctx.parent_container.1);
+        // Pure declaration inspection over var()-substituted `decls` (zero thread-local state).
+        let reads_container_units = css_values::uses_container(decls);
+        if reads_container_units {
+            env_deps |= crate::node::DEP_CONTAINER;
+        }
+        let box_needs = if ctx.kind == ComponentKind::CssView {
+            css_paint::box_needs(decls)
+        } else {
+            css_paint::BoxNeeds::Nothing
+        };
+        let keep_visual_props = if ctx.kind == ComponentKind::CssView {
+            visual_props
+        } else {
+            Vec::new()
+        };
+        Some(FullResolution {
+            decls: decls.to_vec().into_boxed_slice(),
+            visual_props: keep_visual_props,
+            box_needs,
+            node_lens,
+            rtl,
+            used_dark,
+            container_type,
+            container_names,
+            reads_container_units,
+            declared_motion: declared.clone(),
+            has_starting,
+            important_layout_mask: raw_imp_l,
+            important_visual_mask: raw_imp_v,
+        })
+    } else {
+        if css_values::uses_container(decls) {
+            env_deps |= crate::node::DEP_CONTAINER;
+        }
+        None
+    };
 
     let motion = if ctx.sheet_has_motion
         && (declared.is_some() || has_starting || ctx.track_motion_channels || ctx.include_starting)
@@ -689,6 +776,8 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             },
         },
         motion,
+        #[cfg(feature = "full")]
+        full,
     }
 }
 
@@ -786,6 +875,7 @@ pub fn resolve_keyframe_decls(
 fn to_paint_kind(kind: ComponentKind) -> NodeKind {
     match kind {
         ComponentKind::View
+        | ComponentKind::CssView
         | ComponentKind::LiquidGlass
         | ComponentKind::Switch
         | ComponentKind::Pressable
@@ -798,6 +888,35 @@ fn to_paint_kind(kind: ComponentKind) -> NodeKind {
         ComponentKind::Image => NodeKind::Image,
         ComponentKind::TextSpan => NodeKind::Run,
     }
+}
+
+#[cfg(feature = "full")]
+fn extract_container_props(
+    decls: &[Decl],
+    parent_type: schema::ContainerType,
+    parent_names: &[String],
+) -> (schema::ContainerType, Vec<String>) {
+    let mut kind = schema::ContainerType::Normal;
+    let mut names: Vec<String> = Vec::new();
+    for d in decls {
+        match d {
+            Decl::ContainerType(t) => kind = *t,
+            Decl::ContainerName(v) => names.clone_from(v),
+            Decl::Wide(StyleProp::ContainerType, CssWide::Inherit) => kind = parent_type,
+            Decl::Wide(StyleProp::ContainerType, CssWide::Initial | CssWide::Unset) => {
+                kind = schema::ContainerType::Normal;
+            }
+            Decl::Wide(StyleProp::ContainerName, CssWide::Inherit) => {
+                names.clear();
+                names.extend_from_slice(parent_names);
+            }
+            Decl::Wide(StyleProp::ContainerName, CssWide::Initial | CssWide::Unset) => {
+                names.clear();
+            }
+            _ => {}
+        }
+    }
+    (kind, names)
 }
 
 fn compute_direction_rtl(
@@ -2568,7 +2687,7 @@ fn compute_important_masks(
     used_dark: bool,
     rtl: bool,
     patch: &NucRnStylePatch,
-) -> (u64, u64, u64) {
+) -> (u64, u64, u64, u64, u64) {
     let rules = &sheet.stylesheet().rules;
     let mut imp_l = 0u64;
     let mut imp_v = 0u64;
@@ -2655,6 +2774,8 @@ fn compute_important_masks(
         imp_l & patch.present_layout_mask,
         imp_v & patch.present_visual_mask,
         imp_t & patch.present_text_mask,
+        imp_l,
+        imp_v,
     )
 }
 

@@ -1,0 +1,185 @@
+{
+  "name": "@nucss/rn-shared",
+  "version": "0.2.0",
+  "description": "Shared pure-JS runtime, Metro bundler integration, Web pass-through, Jest mocks, and Expo Config Plugin core for @nucss/rn-lite and @nucss/rn",
+  "keywords": [
+    "react-native",
+    "fabric",
+    "css",
+    "tailwind",
+    "metro",
+    "nucss"
+  ],
+  "author": "sakhnyuk",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sakhnyuk/nucss.git",
+    "directory": "packages/rn-shared"
+  },
+  "homepage": "https://github.com/sakhnyuk/nucss#readme",
+  "bugs": "https://github.com/sakhnyuk/nucss/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "react-native": "src/index.ts",
+  "module": "src/index.ts",
+  "browser": {
+    "./src/index.ts": "./web/index.js",
+    "./src/bootstrap.ts": "./web/bootstrap.js",
+    "./src/sheet.ts": "./web/sheet.js"
+  },
+  "types": "types/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/src/index.d.ts",
+      "react-native": "./src/index.ts",
+      "browser": "./web/index.js",
+      "default": "./web/index.js"
+    },
+    "./native": {
+      "types": "./types/src/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./native/bootstrap": {
+      "types": "./types/src/bootstrap.d.ts",
+      "default": "./src/bootstrap.ts"
+    },
+    "./native/sheet": {
+      "types": "./types/src/sheet.d.ts",
+      "default": "./src/sheet.ts"
+    },
+    "./native/document": {
+      "types": "./types/src/document.d.ts",
+      "default": "./src/document.ts"
+    },
+    "./native/environment": {
+      "types": "./types/src/environment.d.ts",
+      "default": "./src/environment.ts"
+    },
+    "./native/motionEvents": {
+      "types": "./types/src/motionEvents.d.ts",
+      "default": "./src/motionEvents.ts"
+    },
+    "./native/nativeRuntime": {
+      "types": "./types/src/nativeRuntime.d.ts",
+      "default": "./src/nativeRuntime.ts"
+    },
+    "./native/privateInterface": {
+      "types": "./types/src/privateInterface.d.ts",
+      "default": "./src/privateInterface.ts"
+    },
+    "./native/props": {
+      "types": "./types/src/props.d.ts",
+      "default": "./src/props.ts"
+    },
+    "./native/runtime": {
+      "types": "./types/src/runtime.d.ts",
+      "default": "./src/runtime.ts"
+    },
+    "./native/scope": {
+      "types": "./types/src/scope.d.ts",
+      "default": "./src/scope.ts"
+    },
+    "./native/targets": {
+      "types": "./types/src/targets.d.ts",
+      "default": "./src/targets.ts"
+    },
+    "./native/values": {
+      "types": "./types/src/values.d.ts",
+      "default": "./src/values.ts"
+    },
+    "./native/withCss": {
+      "types": "./types/src/withCss.d.ts",
+      "default": "./src/withCss.ts"
+    },
+    "./native/types": {
+      "types": "./types/src/types.d.ts"
+    },
+    "./web": {
+      "types": "./web/index.d.ts",
+      "default": "./web/index.js"
+    },
+    "./web/jsx-runtime": {
+      "types": "./web/jsx-runtime.d.ts",
+      "default": "./web/jsx-runtime.js"
+    },
+    "./web/jsx-dev-runtime": {
+      "types": "./web/jsx-dev-runtime.d.ts",
+      "default": "./web/jsx-dev-runtime.js"
+    },
+    "./web/bootstrap": {
+      "types": "./web/bootstrap.d.ts",
+      "default": "./web/bootstrap.js"
+    },
+    "./web/sheet": {
+      "types": "./web/sheet.d.ts",
+      "default": "./web/sheet.js"
+    },
+    "./web/targets": {
+      "types": "./web/targets.d.ts",
+      "default": "./web/targets.js"
+    },
+    "./metro": {
+      "types": "./metro/index.d.ts",
+      "default": "./metro/index.js"
+    },
+    "./metro/compiler": {
+      "types": "./metro/compiler.d.ts",
+      "default": "./metro/compiler.js"
+    },
+    "./metro/serializer": {
+      "types": "./metro/serializer.d.ts",
+      "default": "./metro/serializer.js"
+    },
+    "./metro/transformer": {
+      "types": "./metro/transformer.d.ts",
+      "default": "./metro/transformer.js"
+    },
+    "./metro/metroWorker": {
+      "types": "./metro/metroWorker.d.ts",
+      "default": "./metro/metroWorker.js"
+    },
+    "./metro/tailwindWorker": {
+      "types": "./metro/tailwindWorker.d.ts",
+      "default": "./metro/tailwindWorker.js"
+    },
+    "./metro/webPlatform": {
+      "types": "./metro/webPlatform.d.ts",
+      "default": "./metro/webPlatform.js"
+    },
+    "./plugin": {
+      "types": "./plugin/createExpoPlugin.d.ts",
+      "default": "./plugin/createExpoPlugin.js"
+    },
+    "./jest": {
+      "types": "./jest/index.d.cts",
+      "default": "./jest/index.cjs"
+    },
+    "./jest/mock": "./jest/createMock.cjs",
+    "./jest/empty": "./jest/empty.cjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "types",
+    "web",
+    "metro",
+    "jest",
+    "plugin",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "peerDependencies": {
+    "react": "*",
+    "react-native": ">=0.82.0"
+  },
+  "peerDependenciesMeta": {
+    "react-native": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

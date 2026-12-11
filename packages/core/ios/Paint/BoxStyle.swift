@@ -741,6 +741,26 @@ extension CssPaint {
             paintedSize = .zero
         }
 
+        /// Re-asserts this box's authoritative `backgroundColor` and `clipsToBounds` on the host
+        /// `view` after a framework update (such as React Native's `[super updateProps:]`) without
+        /// creating/removing layers or triggering animations.
+        func reconcileHostLayer(_ view: UIView) {
+            if let painter {
+                showBackground(painter.masked ? (background ?? platform?.background) : nil, on: view)
+                if view.clipsToBounds { view.clipsToBounds = false }
+            } else if !isEmpty || inMotion {
+                showBackground(background ?? platform?.background, on: view)
+                let maxR = largestRadius
+                let roundsOwn = view is UILabel && background != nil && maxR > 0 && !shadows.contains { !$0.inset }
+                let targetClips = clips || roundsOwn
+                if view.clipsToBounds != targetClips { view.clipsToBounds = targetClips }
+            } else {
+                showBackground(platform?.background, on: view)
+                let targetClips = platform?.clips ?? false
+                if view.clipsToBounds != targetClips { view.clipsToBounds = targetClips }
+            }
+        }
+
         /// The box's background on the view. A label keeps a background of its own, never `nil`:
         /// a `UILabel` without one is filled with black on iOS 27 (seen on NitroUI's label, whose
         /// own is clear), and a color put on its layer behind its back is lost at its next

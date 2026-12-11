@@ -71,8 +71,22 @@ NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPOR
 (cd conformance/css && bun tailwind.ts --out ../../docs/TAILWIND-PARITY.md)
 ```
 
-`@nucss/rn-lite`'s declarations (`packages/rn-lite/types/`) are generated, not checked in: `scripts/release/pack.sh` and
-`scripts/pack-for-app.sh` write them before packing, and `bun scripts/rn-lite-types.ts` writes them by hand.
+## Shared native sources
+
+Platform-independent native sources shared across `@nucss/core`, `@nucss/rn-lite`, and `@nucss/rn` live in two canonical directories:
+
+- `native/paint/` — NitroUI-free iOS (`Swift`) and Android (`Kotlin`, `com.nucss.paint` / `com.nucss.motion`) painters and motion players, synced into `packages/core` and `packages/rn`.
+- `native/rn-cpp/` — shared C++20 React Native Fabric layer, synced into `packages/rn-lite/cpp` and `packages/rn/cpp`.
+
+Edit the canonical files under `native/` and synchronize the package copies:
+
+```sh
+bun scripts/sync-native-shared.ts          # copy canonical sources into packages and prune stale files
+bun scripts/sync-native-shared.ts --check  # verify byte-for-byte sync and NitroUI-free boundary (run by scripts/ci/lint.sh)
+```
+
+`@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations (`types/`) are generated, not checked in: `scripts/release/pack.sh` and
+`scripts/pack-for-app.sh` write them before packing, and `bun scripts/rn-types.ts` writes them by hand.
 
 More: [architecture](docs/internals/ARCHITECTURE.md), [conformance](conformance/README.md),
 [Chrome harness](conformance/css/README.md), [benchmarks](docs/internals/BENCH.md).

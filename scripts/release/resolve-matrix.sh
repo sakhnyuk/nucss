@@ -49,9 +49,9 @@ BIN="$TOOLS/js-tools/node_modules/.bin"
 # The two sets of names: the packages' own (@nucss/core, @nucss/layout, @nucss/tailwind), and the same under another
 # scope (@nuc-probe/*): nothing may depend on the scope's name.
 name_of() { bun -e "const r = await Bun.file('scripts/release/packages.json').json(); console.log((await Bun.file(r[process.argv[1]] + '/package.json').json())[process.argv[2]] ?? (await Bun.file(r[process.argv[1]] + '/package.json').json()).peerDependencies?.[process.argv[2].split('.')[1]])" "$1" "$2"; }
-LAYOUT="$(name_of layout name)" MAIN="$(name_of main name)" TAILWIND="$(name_of tailwind name)" RN_LITE="$(name_of rn-lite name)" VERSION="$(name_of main version)"
+LAYOUT="$(name_of layout name)" MAIN="$(name_of main name)" TAILWIND="$(name_of tailwind name)" RN_SHARED="$(name_of rn-shared name)" RN_LITE="$(name_of rn-lite name)" RN="$(name_of rn name)" VERSION="$(name_of main version)"
 TAILWIND_VERSION="$(name_of tailwind peerDependencies.tailwindcss)"
-printf '{"%s": "@nuc-probe/layout", "%s": "@nuc-probe/core", "%s": "@nuc-probe/tailwind", "%s": "@nuc-probe/rn-lite"}\n' "$LAYOUT" "$MAIN" "$TAILWIND" "$RN_LITE" > "$WORK/scoped.json"
+printf '{"%s": "@nuc-probe/layout", "%s": "@nuc-probe/core", "%s": "@nuc-probe/tailwind", "%s": "@nuc-probe/rn-shared", "%s": "@nuc-probe/rn-lite", "%s": "@nuc-probe/rn"}\n' "$LAYOUT" "$MAIN" "$TAILWIND" "$RN_SHARED" "$RN_LITE" "$RN" > "$WORK/scoped.json"
 bun scripts/release/stage.ts --publishable --out "$WORK/plain" > "$WORK/pack.log"
 bun scripts/release/stage.ts --publishable --out "$WORK/scoped" --name-map "$WORK/scoped.json" >> "$WORK/pack.log"
 registry_start "$WORK/registry" "$WORK"/plain/*.tgz "$WORK"/scoped/*.tgz || { echo "resolve-matrix: the local registry failed" >&2; exit 1; }

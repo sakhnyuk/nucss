@@ -26,6 +26,10 @@
 #include "NucRnRegistry.h"
 #include "NucRnRuntime.h"
 #include "NucRnTargetRegistry.h"
+#ifdef NUC_RN_FULL
+#include "CssViewShadowNode.h"
+#include "NucRnCssViewLogic.h"
+#endif
 
 namespace nucss::rnlite {
 
@@ -33,9 +37,11 @@ namespace {
 
 using namespace facebook::react;
 
-constexpr uint64_t kBorderWidthLayoutMask =
-    NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
-    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+#ifdef NUC_RN_FULL
+inline bool isFullEngineEnabled() noexcept {
+  return (nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u;
+}
+#endif
 
 inline double nowUs() {
   return std::chrono::duration<double, std::micro>(
@@ -1439,7 +1445,7 @@ folly::dynamic buildAndroidPreallocVisualDelta(
       rule,
       visualMask,
       textMask,
-      layoutMask & kBorderWidthLayoutMask,
+      layoutMask & kBorderWidthSidesMask,
       visualMask,
       textMask,
       /*resetLayout=*/0,
@@ -1475,6 +1481,9 @@ struct DiffContext {
   std::unordered_set<Tag> exactPristineNewTags;
   std::unordered_set<Tag> preallocatableNewTags;
   std::vector<std::shared_ptr<const ShadowNode>> removedRoots;
+#ifdef NUC_RN_FULL
+  std::unordered_set<Tag> dirtyIslandRootTags;
+#endif
 };
 
 const CommittedNodeState* findNodeState(
@@ -1508,6 +1517,522 @@ CommittedNodeState& ensureStagedNode(
   auto [inserted, _] = pending.stagedNodes.emplace(tag, CommittedNodeState{});
   return inserted->second;
 }
+
+#ifdef NUC_RN_FULL
+Tag findEnclosingIslandRootTag(
+    const SurfaceState& surface,
+    const PendingCommitState& pending,
+    Tag startTag) {
+  Tag cur = startTag;
+  Tag islandRoot = 0;
+  int guard = 0;
+  while (cur > 0 && guard < 256) {
+    const auto* st = findNodeState(surface, pending, cur);
+    if (st == nullptr || st->componentKind != NUC_RN_KIND_CSS_VIEW) {
+      break;
+    }
+    islandRoot = cur;
+    cur = st->parent;
+    guard++;
+  }
+  return islandRoot;
+}
+
+// M3: Compares a direct foreign leaf's props, state revision, and descendant props/state (including
+// `<RawText>`) so `CssViewShadowNode::layout()` clones without content changes never spuriously
+// invalidate Taffy caches on the next commit.
+bool foreignLeafContentChanged(
+    const ShadowNode& oldNode,
+    const ShadowNode& newNode,
+    int depth = 0) noexcept {
+  if (&oldNode == &newNode) {
+    return false;
+  }
+  if (oldNode.getProps().get() != newNode.getProps().get()) {
+    return true;
+  }
+  const auto& oldState = oldNode.getState();
+  const auto& newState = newNode.getState();
+  const size_t oldRev = oldState ? oldState->getRevision() : 0u;
+  const size_t newRev = newState ? newState->getRevision() : 0u;
+  if (oldRev != newRev) {
+    return true;
+  }
+  if (depth >= 8) {
+    // Conservative fallback at max recursion depth: treat as changed so deep Text/View mutations
+    // are never missed by Taffy cache invalidation.
+    return true;
+  }
+  const auto& oldKids = oldNode.getChildren();
+  const auto& newKids = newNode.getChildren();
+  if (oldKids.size() != newKids.size()) {
+    return true;
+  }
+  for (size_t i = 0; i < oldKids.size(); ++i) {
+    const auto& oc = oldKids[i];
+    const auto& nc = newKids[i];
+    if (oc.get() == nc.get()) {
+      continue;
+    }
+    if (!oc || !nc) {
+      return true;
+    }
+    if (&oc->getFamily() != &nc->getFamily()) {
+      return true;
+    }
+    if (foreignLeafContentChanged(*oc, *nc, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+inline NucRnDim yogaStyleLenToNucDim(const facebook::yoga::StyleLength& v) noexcept {
+  NucRnDim out{};
+  if (v.isPoints()) {
+    out.unit = NUC_RN_DIM_PT;
+    out.value = v.value().unwrap();
+  } else if (v.isPercent()) {
+    out.unit = NUC_RN_DIM_PERCENT;
+    out.value = v.value().unwrap();
+  } else if (v.isAuto()) {
+    out.unit = NUC_RN_DIM_AUTO;
+  } else {
+    out.unit = NUC_RN_DIM_UNDEFINED;
+  }
+  return out;
+}
+
+inline NucRnDim yogaStyleSizeToNucDim(const facebook::yoga::StyleSizeLength& v) noexcept {
+  NucRnDim out{};
+  if (v.isPoints()) {
+    out.unit = NUC_RN_DIM_PT;
+    out.value = v.value().unwrap();
+  } else if (v.isPercent()) {
+    out.unit = NUC_RN_DIM_PERCENT;
+    out.value = v.value().unwrap();
+  } else if (v.isAuto()) {
+    out.unit = NUC_RN_DIM_AUTO;
+  } else {
+    out.unit = NUC_RN_DIM_UNDEFINED;
+  }
+  return out;
+}
+
+inline uint32_t floatBits(float v) noexcept {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &v, sizeof(bits));
+  return bits;
+}
+
+bool inlineLayoutEquals(const NucRnInlineLayout& a, const NucRnInlineLayout& b) noexcept {
+  if (a.layout_mask != b.layout_mask || a.visual_mask != b.visual_mask) {
+    return false;
+  }
+  const uint64_t m = a.layout_mask;
+  if (m == 0u) {
+    return true;
+  }
+  auto dimEq = [&](uint64_t bit, NucRnDim x, NucRnDim y) -> bool {
+    return (m & bit) == 0u || (x.unit == y.unit && floatBits(x.value) == floatBits(y.value));
+  };
+  auto fEq = [&](uint64_t bit, float x, float y) -> bool {
+    return (m & bit) == 0u || floatBits(x) == floatBits(y);
+  };
+  auto u8Eq = [&](uint64_t bit, uint8_t x, uint8_t y) -> bool {
+    return (m & bit) == 0u || x == y;
+  };
+  return dimEq(NUC_RN_LAYOUT_WIDTH, a.width, b.width) &&
+      dimEq(NUC_RN_LAYOUT_HEIGHT, a.height, b.height) &&
+      dimEq(NUC_RN_LAYOUT_MIN_WIDTH, a.min_width, b.min_width) &&
+      dimEq(NUC_RN_LAYOUT_MIN_HEIGHT, a.min_height, b.min_height) &&
+      dimEq(NUC_RN_LAYOUT_MAX_WIDTH, a.max_width, b.max_width) &&
+      dimEq(NUC_RN_LAYOUT_MAX_HEIGHT, a.max_height, b.max_height) &&
+      dimEq(NUC_RN_LAYOUT_FLEX_BASIS, a.flex_basis, b.flex_basis) &&
+      dimEq(NUC_RN_LAYOUT_ROW_GAP, a.row_gap, b.row_gap) &&
+      dimEq(NUC_RN_LAYOUT_COLUMN_GAP, a.column_gap, b.column_gap) &&
+      dimEq(NUC_RN_LAYOUT_PADDING_TOP, a.padding_top, b.padding_top) &&
+      dimEq(NUC_RN_LAYOUT_PADDING_RIGHT, a.padding_right, b.padding_right) &&
+      dimEq(NUC_RN_LAYOUT_PADDING_BOTTOM, a.padding_bottom, b.padding_bottom) &&
+      dimEq(NUC_RN_LAYOUT_PADDING_LEFT, a.padding_left, b.padding_left) &&
+      dimEq(NUC_RN_LAYOUT_MARGIN_TOP, a.margin_top, b.margin_top) &&
+      dimEq(NUC_RN_LAYOUT_MARGIN_RIGHT, a.margin_right, b.margin_right) &&
+      dimEq(NUC_RN_LAYOUT_MARGIN_BOTTOM, a.margin_bottom, b.margin_bottom) &&
+      dimEq(NUC_RN_LAYOUT_MARGIN_LEFT, a.margin_left, b.margin_left) &&
+      dimEq(NUC_RN_LAYOUT_TOP, a.top, b.top) &&
+      dimEq(NUC_RN_LAYOUT_RIGHT, a.right, b.right) &&
+      dimEq(NUC_RN_LAYOUT_BOTTOM, a.bottom, b.bottom) &&
+      dimEq(NUC_RN_LAYOUT_LEFT, a.left, b.left) &&
+      fEq(NUC_RN_LAYOUT_FLEX_GROW, a.flex_grow, b.flex_grow) &&
+      fEq(NUC_RN_LAYOUT_FLEX_SHRINK, a.flex_shrink, b.flex_shrink) &&
+      fEq(NUC_RN_LAYOUT_ASPECT_RATIO, a.aspect_ratio, b.aspect_ratio) &&
+      fEq(NUC_RN_LAYOUT_BORDER_TOP_WIDTH, a.border_top_width, b.border_top_width) &&
+      fEq(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, a.border_right_width, b.border_right_width) &&
+      fEq(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, a.border_bottom_width, b.border_bottom_width) &&
+      fEq(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, a.border_left_width, b.border_left_width) &&
+      (((m & NUC_RN_LAYOUT_Z_INDEX) == 0u) || a.z_index == b.z_index) &&
+      u8Eq(NUC_RN_LAYOUT_DISPLAY, a.display, b.display) &&
+      u8Eq(NUC_RN_LAYOUT_POSITION, a.position, b.position) &&
+      u8Eq(NUC_RN_LAYOUT_FLEX_DIRECTION, a.flex_direction, b.flex_direction) &&
+      u8Eq(NUC_RN_LAYOUT_FLEX_WRAP, a.flex_wrap, b.flex_wrap) &&
+      u8Eq(NUC_RN_LAYOUT_JUSTIFY_CONTENT, a.justify_content, b.justify_content) &&
+      u8Eq(NUC_RN_LAYOUT_ALIGN_ITEMS, a.align_items, b.align_items) &&
+      u8Eq(NUC_RN_LAYOUT_ALIGN_SELF, a.align_self, b.align_self) &&
+      u8Eq(NUC_RN_LAYOUT_ALIGN_CONTENT, a.align_content, b.align_content) &&
+      u8Eq(NUC_RN_LAYOUT_OVERFLOW, a.overflow, b.overflow) &&
+      u8Eq(NUC_RN_LAYOUT_DIRECTION, a.direction, b.direction) &&
+      u8Eq(NUC_RN_LAYOUT_BOX_SIZING, a.box_sizing, b.box_sizing);
+}
+
+// B4: Extracts React Native inline layout & visual override masks from a node's baseline
+// `ViewProps` (combining explicit `__nucInlineKeys` masks with any non-default fields on
+// `ViewProps::yogaStyle` / visual props so plain `<CssView style={{ ... }}>` works even without
+// `__nucInlineKeys`).
+NucRnInlineLayout extractInlineLayoutFromViewProps(
+    const ViewProps* vp,
+    const InlineStyleMasks& inlineMasks) noexcept {
+  NucRnInlineLayout out{};
+  out.struct_size = sizeof(NucRnInlineLayout);
+  out.visual_mask = inlineMasks.visualMask;
+  if (vp == nullptr) {
+    return out;
+  }
+
+  namespace yg = facebook::yoga;
+  static const yg::Style kDefaultYoga{};
+  const auto& ys = vp->yogaStyle;
+  const uint64_t hintL = inlineMasks.layoutMask;
+  const bool rtl = (ys.direction() == yg::Direction::RTL);
+
+  // Yoga edge precedence: logical (`Start`/`End`) > physical (`Left`/`Right`) > axis > `All`.
+  auto resolveEdgeLen = [](auto getter, yg::Edge physical, yg::Edge logical, yg::Edge axis) -> yg::StyleLength {
+    const auto logVal = getter(logical);
+    if (logVal.isDefined()) return logVal;
+    const auto physVal = getter(physical);
+    if (physVal.isDefined()) return physVal;
+    const auto axisVal = getter(axis);
+    if (axisVal.isDefined()) return axisVal;
+    return getter(yg::Edge::All);
+  };
+
+  auto pad = [&](yg::Edge e) { return ys.padding(e); };
+  auto mar = [&](yg::Edge e) { return ys.margin(e); };
+  auto pos = [&](yg::Edge e) { return ys.position(e); };
+  auto bdr = [&](yg::Edge e) { return ys.border(e); };
+
+  if ((hintL & NUC_RN_LAYOUT_DISPLAY) != 0u || ys.display() != kDefaultYoga.display()) {
+    out.layout_mask |= NUC_RN_LAYOUT_DISPLAY;
+    if (ys.display() == yg::Display::None) out.display = NUC_RN_DISPLAY_NONE;
+    else if (ys.display() == yg::Display::Contents) out.display = NUC_RN_DISPLAY_CONTENTS;
+    else out.display = NUC_RN_DISPLAY_FLEX;
+  }
+  if ((hintL & NUC_RN_LAYOUT_POSITION) != 0u || ys.positionType() != kDefaultYoga.positionType()) {
+    out.layout_mask |= NUC_RN_LAYOUT_POSITION;
+    if (ys.positionType() == yg::PositionType::Static) out.position = NUC_RN_POSITION_STATIC;
+    else if (ys.positionType() == yg::PositionType::Absolute) out.position = NUC_RN_POSITION_ABSOLUTE;
+    else out.position = NUC_RN_POSITION_RELATIVE;
+  }
+  if ((hintL & NUC_RN_LAYOUT_FLEX_DIRECTION) != 0u || ys.flexDirection() != kDefaultYoga.flexDirection()) {
+    out.layout_mask |= NUC_RN_LAYOUT_FLEX_DIRECTION;
+    switch (ys.flexDirection()) {
+      case yg::FlexDirection::Row: out.flex_direction = NUC_RN_FLEX_DIR_ROW; break;
+      case yg::FlexDirection::RowReverse: out.flex_direction = NUC_RN_FLEX_DIR_ROW_REVERSE; break;
+      case yg::FlexDirection::ColumnReverse: out.flex_direction = NUC_RN_FLEX_DIR_COLUMN_REVERSE; break;
+      default: out.flex_direction = NUC_RN_FLEX_DIR_COLUMN; break;
+    }
+  }
+  if ((hintL & NUC_RN_LAYOUT_FLEX_WRAP) != 0u || ys.flexWrap() != kDefaultYoga.flexWrap()) {
+    out.layout_mask |= NUC_RN_LAYOUT_FLEX_WRAP;
+    if (ys.flexWrap() == yg::Wrap::Wrap) out.flex_wrap = NUC_RN_FLEX_WRAP_WRAP;
+    else if (ys.flexWrap() == yg::Wrap::WrapReverse) out.flex_wrap = NUC_RN_FLEX_WRAP_WRAP_REVERSE;
+    else out.flex_wrap = NUC_RN_FLEX_WRAP_NOWRAP;
+  }
+  if ((hintL & NUC_RN_LAYOUT_JUSTIFY_CONTENT) != 0u || ys.justifyContent() != kDefaultYoga.justifyContent()) {
+    out.layout_mask |= NUC_RN_LAYOUT_JUSTIFY_CONTENT;
+    switch (ys.justifyContent()) {
+      case yg::Justify::FlexEnd: out.justify_content = NUC_RN_JUSTIFY_FLEX_END; break;
+      case yg::Justify::Center: out.justify_content = NUC_RN_JUSTIFY_CENTER; break;
+      case yg::Justify::SpaceBetween: out.justify_content = NUC_RN_JUSTIFY_SPACE_BETWEEN; break;
+      case yg::Justify::SpaceAround: out.justify_content = NUC_RN_JUSTIFY_SPACE_AROUND; break;
+      case yg::Justify::SpaceEvenly: out.justify_content = NUC_RN_JUSTIFY_SPACE_EVENLY; break;
+      default: out.justify_content = NUC_RN_JUSTIFY_FLEX_START; break;
+    }
+  }
+  if ((hintL & NUC_RN_LAYOUT_ALIGN_ITEMS) != 0u || ys.alignItems() != kDefaultYoga.alignItems()) {
+    out.layout_mask |= NUC_RN_LAYOUT_ALIGN_ITEMS;
+    switch (ys.alignItems()) {
+      case yg::Align::FlexStart: out.align_items = NUC_RN_ALIGN_ITEMS_FLEX_START; break;
+      case yg::Align::FlexEnd: out.align_items = NUC_RN_ALIGN_ITEMS_FLEX_END; break;
+      case yg::Align::Center: out.align_items = NUC_RN_ALIGN_ITEMS_CENTER; break;
+      case yg::Align::Baseline: out.align_items = NUC_RN_ALIGN_ITEMS_BASELINE; break;
+      default: out.align_items = NUC_RN_ALIGN_ITEMS_STRETCH; break;
+    }
+  }
+  if ((hintL & NUC_RN_LAYOUT_ALIGN_SELF) != 0u || ys.alignSelf() != kDefaultYoga.alignSelf()) {
+    out.layout_mask |= NUC_RN_LAYOUT_ALIGN_SELF;
+    switch (ys.alignSelf()) {
+      case yg::Align::FlexStart: out.align_self = NUC_RN_ALIGN_SELF_FLEX_START; break;
+      case yg::Align::FlexEnd: out.align_self = NUC_RN_ALIGN_SELF_FLEX_END; break;
+      case yg::Align::Center: out.align_self = NUC_RN_ALIGN_SELF_CENTER; break;
+      case yg::Align::Stretch: out.align_self = NUC_RN_ALIGN_SELF_STRETCH; break;
+      case yg::Align::Baseline: out.align_self = NUC_RN_ALIGN_SELF_BASELINE; break;
+      default: out.align_self = NUC_RN_ALIGN_SELF_AUTO; break;
+    }
+  }
+  if ((hintL & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0u || ys.alignContent() != kDefaultYoga.alignContent()) {
+    out.layout_mask |= NUC_RN_LAYOUT_ALIGN_CONTENT;
+    switch (ys.alignContent()) {
+      case yg::Align::FlexEnd: out.align_content = NUC_RN_ALIGN_CONTENT_FLEX_END; break;
+      case yg::Align::Center: out.align_content = NUC_RN_ALIGN_CONTENT_CENTER; break;
+      case yg::Align::Stretch: out.align_content = NUC_RN_ALIGN_CONTENT_STRETCH; break;
+      case yg::Align::SpaceBetween: out.align_content = NUC_RN_ALIGN_CONTENT_SPACE_BETWEEN; break;
+      case yg::Align::SpaceAround: out.align_content = NUC_RN_ALIGN_CONTENT_SPACE_AROUND; break;
+      case yg::Align::SpaceEvenly: out.align_content = NUC_RN_ALIGN_CONTENT_SPACE_EVENLY; break;
+      default: out.align_content = NUC_RN_ALIGN_CONTENT_FLEX_START; break;
+    }
+  }
+  const bool hasExplicitGrow = ys.flexGrow().isDefined();
+  const bool hasExplicitShrink = ys.flexShrink().isDefined();
+  // Yoga 3.x initializes `flexBasis_` and `dimensions_` (`width`/`height`) to `ofAuto()`, where
+  // `isDefined()` is `true` even when no inline prop was passed. Compare against `kDefaultYoga` so
+  // unset Yoga defaults never masquerade as inline `auto` overrides wiping out CSS declarations,
+  // and ignore the `flex` shorthand's `NUC_RN_LAYOUT_FLEX_BASIS` hint when `ys.flex()` is set so
+  // `style={{ flex: 1 }}` expands to `1 0 0pt` (not `1 0 auto`).
+  const bool hasExplicitBasis = hasExplicitInlineFlexBasis(
+      ys.flexBasis() != kDefaultYoga.flexBasis(),
+      hintL,
+      ys.flex().isDefined());
+  if (hasExplicitGrow) {
+    out.layout_mask |= NUC_RN_LAYOUT_FLEX_GROW;
+    out.flex_grow = ys.flexGrow().unwrap();
+  }
+  if (hasExplicitShrink) {
+    out.layout_mask |= NUC_RN_LAYOUT_FLEX_SHRINK;
+    out.flex_shrink = ys.flexShrink().unwrap();
+  }
+  if (hasExplicitBasis) {
+    const auto d = yogaStyleSizeToNucDim(ys.flexBasis());
+    if (d.unit != NUC_RN_DIM_UNDEFINED) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_BASIS;
+      out.flex_basis = d;
+    }
+  }
+  // Maj-3: Full React Native / Yoga `flex` shorthand expansion (`flex > 0`, `flex == 0`, `flex < 0`).
+  if (ys.flex().isDefined()) {
+    applyYogaFlexShorthand(
+        ys.flex().unwrap(), hasExplicitGrow, hasExplicitShrink, hasExplicitBasis, out);
+  }
+  {
+    const auto rg = ys.gap(yg::Gutter::Row).isDefined()
+        ? ys.gap(yg::Gutter::Row)
+        : ys.gap(yg::Gutter::All);
+    if ((hintL & NUC_RN_LAYOUT_ROW_GAP) != 0u || rg.isDefined()) {
+      const auto d = yogaStyleLenToNucDim(rg);
+      if (d.unit != NUC_RN_DIM_UNDEFINED) {
+        out.layout_mask |= NUC_RN_LAYOUT_ROW_GAP;
+        out.row_gap = d;
+      }
+    }
+    const auto cg = ys.gap(yg::Gutter::Column).isDefined()
+        ? ys.gap(yg::Gutter::Column)
+        : ys.gap(yg::Gutter::All);
+    if ((hintL & NUC_RN_LAYOUT_COLUMN_GAP) != 0u || cg.isDefined()) {
+      const auto d = yogaStyleLenToNucDim(cg);
+      if (d.unit != NUC_RN_DIM_UNDEFINED) {
+        out.layout_mask |= NUC_RN_LAYOUT_COLUMN_GAP;
+        out.column_gap = d;
+      }
+    }
+  }
+  auto copySize = [&](uint64_t bit,
+                      const yg::StyleSizeLength& sl,
+                      const yg::StyleSizeLength& defSl,
+                      NucRnDim& dst) {
+    if ((hintL & bit) != 0u || sl != defSl) {
+      const auto d = yogaStyleSizeToNucDim(sl);
+      if (d.unit != NUC_RN_DIM_UNDEFINED) {
+        out.layout_mask |= bit;
+        dst = d;
+      }
+    }
+  };
+  copySize(
+      NUC_RN_LAYOUT_WIDTH,
+      ys.dimension(yg::Dimension::Width),
+      kDefaultYoga.dimension(yg::Dimension::Width),
+      out.width);
+  copySize(
+      NUC_RN_LAYOUT_HEIGHT,
+      ys.dimension(yg::Dimension::Height),
+      kDefaultYoga.dimension(yg::Dimension::Height),
+      out.height);
+  copySize(
+      NUC_RN_LAYOUT_MIN_WIDTH,
+      ys.minDimension(yg::Dimension::Width),
+      kDefaultYoga.minDimension(yg::Dimension::Width),
+      out.min_width);
+  copySize(
+      NUC_RN_LAYOUT_MIN_HEIGHT,
+      ys.minDimension(yg::Dimension::Height),
+      kDefaultYoga.minDimension(yg::Dimension::Height),
+      out.min_height);
+  copySize(
+      NUC_RN_LAYOUT_MAX_WIDTH,
+      ys.maxDimension(yg::Dimension::Width),
+      kDefaultYoga.maxDimension(yg::Dimension::Width),
+      out.max_width);
+  copySize(
+      NUC_RN_LAYOUT_MAX_HEIGHT,
+      ys.maxDimension(yg::Dimension::Height),
+      kDefaultYoga.maxDimension(yg::Dimension::Height),
+      out.max_height);
+
+  if ((hintL & NUC_RN_LAYOUT_ASPECT_RATIO) != 0u || ys.aspectRatio().isDefined()) {
+    if (ys.aspectRatio().isDefined()) {
+      out.layout_mask |= NUC_RN_LAYOUT_ASPECT_RATIO;
+      out.aspect_ratio = ys.aspectRatio().unwrap();
+    }
+  }
+
+  auto copyLen = [&](uint64_t bit, const yg::StyleLength& sl, NucRnDim& dst) {
+    if ((hintL & bit) != 0u || sl.isDefined()) {
+      const auto d = yogaStyleLenToNucDim(sl);
+      if (d.unit != NUC_RN_DIM_UNDEFINED) {
+        out.layout_mask |= bit;
+        dst = d;
+      }
+    }
+  };
+  const yg::Edge leftLogical = rtl ? yg::Edge::End : yg::Edge::Start;
+  const yg::Edge rightLogical = rtl ? yg::Edge::Start : yg::Edge::End;
+  copyLen(NUC_RN_LAYOUT_PADDING_TOP, resolveEdgeLen(pad, yg::Edge::Top, yg::Edge::Top, yg::Edge::Vertical), out.padding_top);
+  copyLen(NUC_RN_LAYOUT_PADDING_RIGHT, resolveEdgeLen(pad, yg::Edge::Right, rightLogical, yg::Edge::Horizontal), out.padding_right);
+  copyLen(NUC_RN_LAYOUT_PADDING_BOTTOM, resolveEdgeLen(pad, yg::Edge::Bottom, yg::Edge::Bottom, yg::Edge::Vertical), out.padding_bottom);
+  copyLen(NUC_RN_LAYOUT_PADDING_LEFT, resolveEdgeLen(pad, yg::Edge::Left, leftLogical, yg::Edge::Horizontal), out.padding_left);
+
+  copyLen(NUC_RN_LAYOUT_MARGIN_TOP, resolveEdgeLen(mar, yg::Edge::Top, yg::Edge::Top, yg::Edge::Vertical), out.margin_top);
+  copyLen(NUC_RN_LAYOUT_MARGIN_RIGHT, resolveEdgeLen(mar, yg::Edge::Right, rightLogical, yg::Edge::Horizontal), out.margin_right);
+  copyLen(NUC_RN_LAYOUT_MARGIN_BOTTOM, resolveEdgeLen(mar, yg::Edge::Bottom, yg::Edge::Bottom, yg::Edge::Vertical), out.margin_bottom);
+  copyLen(NUC_RN_LAYOUT_MARGIN_LEFT, resolveEdgeLen(mar, yg::Edge::Left, leftLogical, yg::Edge::Horizontal), out.margin_left);
+
+  copyLen(NUC_RN_LAYOUT_TOP, resolveEdgeLen(pos, yg::Edge::Top, yg::Edge::Top, yg::Edge::Vertical), out.top);
+  copyLen(NUC_RN_LAYOUT_RIGHT, resolveEdgeLen(pos, yg::Edge::Right, rightLogical, yg::Edge::Horizontal), out.right);
+  copyLen(NUC_RN_LAYOUT_BOTTOM, resolveEdgeLen(pos, yg::Edge::Bottom, yg::Edge::Bottom, yg::Edge::Vertical), out.bottom);
+  copyLen(NUC_RN_LAYOUT_LEFT, resolveEdgeLen(pos, yg::Edge::Left, leftLogical, yg::Edge::Horizontal), out.left);
+
+  auto copyBorderW = [&](uint64_t bit, const yg::StyleLength& sl, float& dst) {
+    if ((hintL & bit) != 0u || sl.isDefined()) {
+      if (sl.isPoints()) {
+        out.layout_mask |= bit;
+        dst = sl.value().unwrap();
+      }
+    }
+  };
+  copyBorderW(NUC_RN_LAYOUT_BORDER_TOP_WIDTH, resolveEdgeLen(bdr, yg::Edge::Top, yg::Edge::Top, yg::Edge::Vertical), out.border_top_width);
+  copyBorderW(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, resolveEdgeLen(bdr, yg::Edge::Right, rightLogical, yg::Edge::Horizontal), out.border_right_width);
+  copyBorderW(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, resolveEdgeLen(bdr, yg::Edge::Bottom, yg::Edge::Bottom, yg::Edge::Vertical), out.border_bottom_width);
+  copyBorderW(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, resolveEdgeLen(bdr, yg::Edge::Left, leftLogical, yg::Edge::Horizontal), out.border_left_width);
+
+  if ((hintL & NUC_RN_LAYOUT_OVERFLOW) != 0u || ys.overflow() != kDefaultYoga.overflow()) {
+    out.layout_mask |= NUC_RN_LAYOUT_OVERFLOW;
+    if (ys.overflow() == yg::Overflow::Hidden) out.overflow = NUC_RN_OVERFLOW_HIDDEN;
+    else if (ys.overflow() == yg::Overflow::Scroll) out.overflow = NUC_RN_OVERFLOW_SCROLL;
+    else out.overflow = NUC_RN_OVERFLOW_VISIBLE;
+  }
+  if ((hintL & NUC_RN_LAYOUT_DIRECTION) != 0u || ys.direction() != kDefaultYoga.direction()) {
+    out.layout_mask |= NUC_RN_LAYOUT_DIRECTION;
+    if (ys.direction() == yg::Direction::LTR) out.direction = NUC_RN_DIRECTION_LTR;
+    else if (ys.direction() == yg::Direction::RTL) out.direction = NUC_RN_DIRECTION_RTL;
+    else out.direction = NUC_RN_DIRECTION_INHERIT;
+  }
+  if ((hintL & NUC_RN_LAYOUT_Z_INDEX) != 0u || vp->zIndex.has_value()) {
+    if (vp->zIndex.has_value()) {
+      out.layout_mask |= NUC_RN_LAYOUT_Z_INDEX;
+      out.z_index = *vp->zIndex;
+    }
+  }
+  if ((hintL & NUC_RN_LAYOUT_BOX_SIZING) != 0u || ys.boxSizing() != kDefaultYoga.boxSizing()) {
+    out.layout_mask |= NUC_RN_LAYOUT_BOX_SIZING;
+    out.box_sizing = (ys.boxSizing() == yg::BoxSizing::ContentBox)
+        ? NUC_RN_BOX_SIZING_CONTENT_BOX
+        : NUC_RN_BOX_SIZING_BORDER_BOX;
+  }
+
+  // Unified inline visual detection matching `CssViewComponentView.mm::encodeInlineVisualsFromViewProps`
+  // so Rust CSS paint filtering and iOS single-painter `ViewPaint.setInline` never drift.
+  // m2: Check `static_cast<bool>` so explicit `'transparent'` (`rgba(0,0,0,0)`) overrides CSS color.
+  if (static_cast<bool>(vp->backgroundColor)) {
+    out.visual_mask |= NUC_RN_VISUAL_BACKGROUND_COLOR;
+  }
+  if (vp->opacity != 1.0f) {
+    out.visual_mask |= NUC_RN_VISUAL_OPACITY;
+  }
+  // BL-a: Check `operations` in addition to `matrix` (RN 0.88 leaves `matrix` identity for operations).
+  if (!vp->transform.operations.empty() || vp->transform != Transform{}) {
+    out.visual_mask |= NUC_RN_VISUAL_TRANSFORM;
+  }
+  if (!vp->boxShadow.empty() ||
+      (isColorMeaningful(vp->shadowColor) && vp->shadowOpacity > 0.0f)) {
+    out.visual_mask |= NUC_RN_VISUAL_BOX_SHADOW;
+  }
+  // Minor-1: Mark `NUC_RN_VISUAL_FILTER` for any non-empty inline `filter` so inline `filter`
+  // suppresses normal CSS `filter` and `CssViewComponentView` forwards all ops to `CssPaint.report`.
+  if (!vp->filter.empty()) {
+    out.visual_mask |= NUC_RN_VISUAL_FILTER;
+  }
+  if (vp->pointerEvents != PointerEventsMode::Auto) {
+    out.visual_mask |= NUC_RN_VISUAL_POINTER_EVENTS;
+  }
+  // m4: `backfaceVisibility` is managed directly on `self.layer.doubleSided` (not drawn by CssPaint).
+  if (vp->outlineWidth > 0.0f) {
+    out.visual_mask |= NUC_RN_VISUAL_OUTLINE_WIDTH | NUC_RN_VISUAL_OUTLINE_STYLE;
+  }
+  if (isColorMeaningful(vp->outlineColor)) {
+    out.visual_mask |= NUC_RN_VISUAL_OUTLINE_COLOR;
+  }
+  if (vp->outlineOffset != 0.0f) {
+    out.visual_mask |= NUC_RN_VISUAL_OUTLINE_OFFSET;
+  }
+  if (vp->mixBlendMode != BlendMode::Normal) {
+    out.visual_mask |= NUC_RN_VISUAL_MIX_BLEND_MODE;
+  }
+  if (vp->borderColors.all.has_value() && static_cast<bool>(*vp->borderColors.all)) {
+    out.visual_mask |= NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+        NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  } else {
+    if (vp->borderColors.top.has_value() && static_cast<bool>(*vp->borderColors.top)) {
+      out.visual_mask |= NUC_RN_VISUAL_BORDER_TOP_COLOR;
+    }
+    if (vp->borderColors.right.has_value() && static_cast<bool>(*vp->borderColors.right)) {
+      out.visual_mask |= NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+    }
+    if (vp->borderColors.bottom.has_value() && static_cast<bool>(*vp->borderColors.bottom)) {
+      out.visual_mask |= NUC_RN_VISUAL_BORDER_BOTTOM_COLOR;
+    }
+    if (vp->borderColors.left.has_value() && static_cast<bool>(*vp->borderColors.left)) {
+      out.visual_mask |= NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+    }
+  }
+  if (vp->borderStyles.all.has_value() || vp->borderStyles.top.has_value() ||
+      vp->borderStyles.right.has_value() || vp->borderStyles.bottom.has_value() ||
+      vp->borderStyles.left.has_value()) {
+    out.visual_mask |= NUC_RN_VISUAL_BORDER_STYLE;
+  }
+  if (vp->borderRadii.all.has_value()) {
+    out.visual_mask |= NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS |
+        NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
+        NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS |
+        NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
+  } else {
+    if (vp->borderRadii.topLeft.has_value()) out.visual_mask |= NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS;
+    if (vp->borderRadii.topRight.has_value()) out.visual_mask |= NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS;
+    if (vp->borderRadii.bottomRight.has_value()) out.visual_mask |= NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS;
+    if (vp->borderRadii.bottomLeft.has_value()) out.visual_mask |= NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
+  }
+
+  return out;
+}
+#endif
 
 void diffWalk(
     NucRnRegistry& reg,
@@ -1652,6 +2177,28 @@ void diffWalk(
     staged.shadowNativeId = incomingProps->nativeId;
     staged.meta = effectiveMeta;
 
+#ifdef NUC_RN_FULL
+    bool inlineLayoutChanged = false;
+    bool nextHasInlineLayout = false;
+    NucRnInlineLayout nextInlineLayout{};
+    if (isFullEngineEnabled()) {
+      bool parentIsCssView = false;
+      if (parentTag > 0) {
+        const auto* pSt = findNodeState(surface, *ctx.pending, parentTag);
+        parentIsCssView = (pSt != nullptr && pSt->componentKind == NUC_RN_KIND_CSS_VIEW);
+      }
+      if (kind == NUC_RN_KIND_CSS_VIEW || parentIsCssView || staged.hasInlineLayout) {
+        const auto* baseVp = dynamic_cast<const ViewProps*>(staged.baselineProps.get());
+        nextInlineLayout = extractInlineLayoutFromViewProps(baseVp, effectiveMeta->inlineMasks);
+        nextHasInlineLayout =
+            (nextInlineLayout.layout_mask != 0u || nextInlineLayout.visual_mask != 0u);
+        inlineLayoutChanged =
+            (staged.hasInlineLayout != nextHasInlineLayout) ||
+            (nextHasInlineLayout && !inlineLayoutEquals(staged.inlineLayout, nextInlineLayout));
+      }
+    }
+#endif
+
     if (needsUpsert) {
       EngineUndoOp undo{};
       undo.tag = tag;
@@ -1664,6 +2211,12 @@ void diffWalk(
       ctx.pending->undoOps.push_back(std::move(undo));
       ctx.pending->upsertedTags.insert(tag);
 
+#ifdef NUC_RN_FULL
+      if (inlineLayoutChanged) {
+        staged.hasInlineLayout = nextHasInlineLayout;
+        staged.inlineLayout = nextInlineLayout;
+      }
+#endif
       staged.syncedMetaVersion = effectiveMeta->version;
       reg.upsertNodeInEngineLocked(ctx.surfaceId, tag, staged);
       ctx.treeOrMetaChanged = true;
@@ -1698,6 +2251,26 @@ void diffWalk(
         reg.setNodeStateLocked(ctx.surfaceId, tag, nextBits, /*bumpEngineEpoch=*/false);
       }
     }
+#ifdef NUC_RN_FULL
+    else if (inlineLayoutChanged && isFullEngineEnabled()) {
+      if (!isNew && committedIt != surface.committedNodes.end()) {
+        EngineUndoOp ilUndo{};
+        ilUndo.kind = EngineUndoKind::RestoreInlineLayout;
+        ilUndo.tag = tag;
+        ilUndo.prevState = committedIt->second;
+        ctx.pending->undoOps.push_back(std::move(ilUndo));
+      }
+      staged.hasInlineLayout = nextHasInlineLayout;
+      staged.inlineLayout = nextInlineLayout;
+      ctx.pending->inlineLayoutChangedTags.insert(tag);
+      nuc_rn_set_inline_layout(
+          reg.engineLocked(),
+          ctx.surfaceId,
+          tag,
+          nextHasInlineLayout ? &nextInlineLayout : nullptr);
+      ctx.treeOrMetaChanged = true;
+    }
+#endif
   }
 
   // Diff children against oldNode.
@@ -1815,6 +2388,33 @@ void diffWalk(
         staged.children->size());
     ctx.treeOrMetaChanged = true;
   }
+
+#ifdef NUC_RN_FULL
+  if (isFullEngineEnabled()) {
+    if (kind == NUC_RN_KIND_CSS_VIEW) {
+      if (isNew || needsUpsert || childrenChanged || reactUpdatedProps) {
+        const Tag rootTag = findEnclosingIslandRootTag(surface, *ctx.pending, tag);
+        if (rootTag > 0) {
+          ctx.dirtyIslandRootTags.insert(rootTag);
+        }
+      }
+    } else if (!isNew && oldNode != nullptr && parentTag > 0 &&
+               foreignLeafContentChanged(*oldNode, *newNode)) {
+      // M3: A direct foreign leaf inside a Taffy island had real props, state revision, or child
+      // content changes (e.g. <Paragraph> RawText/props/state): invalidate Taffy caches up to the
+      // island root so it re-measures on next layout. Layout-only clones keep identical props/state
+      // and do not spuriously clear Taffy caches.
+      const auto* parentSt = findNodeState(surface, *ctx.pending, parentTag);
+      if (parentSt != nullptr && parentSt->componentKind == NUC_RN_KIND_CSS_VIEW) {
+        nuc_rn_mark_layout_dirty(reg.engineLocked(), ctx.surfaceId, tag);
+        const Tag rootTag = findEnclosingIslandRootTag(surface, *ctx.pending, parentTag);
+        if (rootTag > 0) {
+          ctx.dirtyIslandRootTags.insert(rootTag);
+        }
+      }
+    }
+  }
+#endif
 }
 
 void removeSubtreeStaged(
@@ -1919,6 +2519,9 @@ std::shared_ptr<const ShadowNode> applyClones(
     const std::unordered_set<Tag>& newNodeTags,
     const std::unordered_set<Tag>& exactPristineNewTags,
     const std::unordered_set<Tag>& preallocatableNewTags,
+#ifdef NUC_RN_FULL
+    const std::unordered_set<Tag>& dirtyIslandRootTags,
+#endif
     CloneStats& stats) {
   if (!node) {
     return node;
@@ -1950,6 +2553,9 @@ std::shared_ptr<const ShadowNode> applyClones(
         newNodeTags,
         exactPristineNewTags,
         preallocatableNewTags,
+#ifdef NUC_RN_FULL
+        dirtyIslandRootTags,
+#endif
         stats);
     if (clonedChild != child) {
       if (!newChildren) {
@@ -1960,6 +2566,7 @@ std::shared_ptr<const ShadowNode> applyClones(
   }
 
   Props::Shared newProps;
+  State::Shared newState;
   auto changedIt = changedPatches.find(tag);
   const bool isChanged = (changedIt != changedPatches.end());
   const bool isReapply = (reapplyTags.find(tag) != reapplyTags.end());
@@ -1997,6 +2604,94 @@ std::shared_ptr<const ShadowNode> applyClones(
       }
     }
 
+#ifdef NUC_RN_FULL
+    bool cssViewIsIslandRoot = false;
+    if (isFullEngineEnabled()) {
+      const uint32_t nodeKind = (existingNode != nullptr)
+          ? existingNode->componentKind
+          : NucRnTargetRegistry::classify(targetTable, node->getComponentName());
+      if (nodeKind == NUC_RN_KIND_CSS_VIEW) {
+        if (const auto* cssNode = dynamic_cast<const CssViewShadowNode*>(node.get())) {
+          NucRnEngine* eng = reg.engineLocked();
+          NucRnCssViewMeta meta{};
+          meta.struct_size = sizeof(NucRnCssViewMeta);
+          if (nuc_rn_get_css_view_meta(eng, surfaceId, tag, &meta) == 1) {
+            cssViewIsIslandRoot = (meta.is_taffy_island_root != 0u);
+            const CssViewState& curSt = cssNode->getStateData();
+            const bool wantNeedsView = (meta.needs_view != 0u);
+            const bool wantHidden = havePatch
+                ? (((patchPtr->present_layout_mask & NUC_RN_LAYOUT_DISPLAY) != 0u) &&
+                   (patchPtr->display == NUC_RN_DISPLAY_NONE))
+                : curSt.hidden;
+            // Never set `isContents` (`ForceFlattenView`) on a Taffy island root.
+            const bool wantContents = !cssViewIsIslandRoot &&
+                (havePatch
+                     ? (((patchPtr->present_layout_mask & NUC_RN_LAYOUT_DISPLAY) != 0u) &&
+                        (patchPtr->display == NUC_RN_DISPLAY_CONTENTS))
+                     : curSt.isContents);
+            const bool islandDirty =
+                (meta.layout_dirty != 0u) ||
+                (dirtyIslandRootTags.find(tag) != dirtyIslandRootTags.end()) ||
+                (cssViewIsIslandRoot && havePatch &&
+                 ((patchPtr->changed_layout_mask | patchPtr->reset_layout_mask) != 0u));
+
+            const bool needPaint = (meta.paint_rev > curSt.paintRev);
+            const bool needMotion = (meta.motion_rev > curSt.motionRev);
+            const bool metaChanged =
+                (curSt.needsView != wantNeedsView) ||
+                (curSt.isIslandRoot != cssViewIsIslandRoot) ||
+                (curSt.hidden != wantHidden) ||
+                (curSt.isContents != wantContents) ||
+                (curSt.zIndex != meta.z_index) ||
+                (cssViewIsIslandRoot && !curSt.measureCache);
+
+            if (needPaint || needMotion || metaChanged || islandDirty) {
+              CssViewState nextSt = curSt;
+              if (needPaint) {
+                const uint8_t* ptr = nullptr;
+                size_t len = 0;
+                uint64_t rev = 0;
+                if (nuc_rn_get_paint_bytes(eng, surfaceId, tag, &ptr, &len, &rev) == 1 &&
+                    rev > curSt.paintRev) {
+                  nextSt.paintRev = rev;
+                  nextSt.paintBytes = (ptr != nullptr && len > 0)
+                      ? std::make_shared<const std::vector<uint8_t>>(ptr, ptr + len)
+                      : SharedByteBuffer{};
+                }
+              }
+              if (needMotion) {
+                const uint8_t* ptr = nullptr;
+                size_t len = 0;
+                uint64_t rev = 0;
+                if (nuc_rn_get_motion_bytes(eng, surfaceId, tag, &ptr, &len, &rev) == 1 &&
+                    rev > curSt.motionRev) {
+                  nextSt.motionRev = rev;
+                  nextSt.motionBytes = (ptr != nullptr && len > 0)
+                      ? std::make_shared<const std::vector<uint8_t>>(ptr, ptr + len)
+                      : SharedByteBuffer{};
+                  // Stage ack for finalizePendingCommitLocked so speculative rollbacks never drop motion.
+                  pending.stagedMotionAcks.emplace_back(tag, rev);
+                }
+              }
+              nextSt.needsView = wantNeedsView;
+              nextSt.isIslandRoot = cssViewIsIslandRoot;
+              nextSt.hidden = wantHidden;
+              nextSt.isContents = wantContents;
+              nextSt.zIndex = meta.z_index;
+              if (islandDirty) {
+                nextSt.layoutVersion = curSt.layoutVersion + 1;
+              }
+              if (cssViewIsIslandRoot && !nextSt.measureCache) {
+                nextSt.measureCache = std::make_shared<CssViewMeasureCache>();
+              }
+              newState = cssNode->makeNextState(std::move(nextSt));
+            }
+          }
+        }
+      }
+    }
+#endif
+
     if (havePatch) {
       auto& staged = ensureStagedNode(surface, pending, tag);
       if (!staged.baselineProps) {
@@ -2033,7 +2728,6 @@ std::shared_ptr<const ShadowNode> applyClones(
         }
       }
 
-      const auto& patch = *patchPtr;
       const NodeMeta& stagedMeta = staged.meta ? *staged.meta : *emptyNodeMeta();
       InlineStyleMasks inlineMasks = stagedMeta.inlineMasks;
       const uint32_t kind = staged.componentKind;
@@ -2063,7 +2757,7 @@ std::shared_ptr<const ShadowNode> applyClones(
       uint64_t impLayout = 0;
       uint64_t impVisual = 0;
       uint64_t impText = 0;
-      if ((patch.flags & NUC_RN_PATCH_FLAG_HAS_IMPORTANT) != 0) {
+      if ((patchPtr->flags & NUC_RN_PATCH_FLAG_HAS_IMPORTANT) != 0) {
         NucRnImportantMasks impMasks{};
         impMasks.struct_size = sizeof(NucRnImportantMasks);
         if (nuc_rn_get_important_masks(reg.engineLocked(), surfaceId, tag, &impMasks) == 1) {
@@ -2079,26 +2773,75 @@ std::shared_ptr<const ShadowNode> applyClones(
           .textMask = inlineMasks.textMask & ~impText,
       };
 
-      const uint64_t effPresentLayout = patch.present_layout_mask & ~effInlineMasks.layoutMask;
-      const uint64_t effChangedLayout = patch.changed_layout_mask & ~effInlineMasks.layoutMask;
-      const uint64_t effResetLayout = patch.reset_layout_mask & ~effInlineMasks.layoutMask;
+      uint64_t effPresentLayout = patchPtr->present_layout_mask & ~effInlineMasks.layoutMask;
+      uint64_t effChangedLayout = patchPtr->changed_layout_mask & ~effInlineMasks.layoutMask;
+      uint64_t effResetLayout = patchPtr->reset_layout_mask & ~effInlineMasks.layoutMask;
 
-      const uint64_t effPresentVisual = patch.present_visual_mask & ~effInlineMasks.visualMask;
-      const uint64_t effChangedVisual = patch.changed_visual_mask & ~effInlineMasks.visualMask;
-      const uint64_t effResetVisual = patch.reset_visual_mask & ~effInlineMasks.visualMask;
+      uint64_t effPresentVisual = patchPtr->present_visual_mask & ~effInlineMasks.visualMask;
+      uint64_t effChangedVisual = patchPtr->changed_visual_mask & ~effInlineMasks.visualMask;
+      uint64_t effResetVisual = patchPtr->reset_visual_mask & ~effInlineMasks.visualMask;
 
-      const uint64_t effPresentText = patch.present_text_mask & ~effInlineMasks.textMask;
-      const uint64_t effChangedText = patch.changed_text_mask & ~effInlineMasks.textMask;
-      const uint64_t effResetText = patch.reset_text_mask & ~effInlineMasks.textMask;
+      uint64_t effPresentText = patchPtr->present_text_mask & ~effInlineMasks.textMask;
+      uint64_t effChangedText = patchPtr->changed_text_mask & ~effInlineMasks.textMask;
+      uint64_t effResetText = patchPtr->reset_text_mask & ~effInlineMasks.textMask;
 
       // Properties previously applied via `!important` that are now blocked again by inline style
       // must be restored from `staged.baselineProps`.
-      const uint64_t restoredToInlineLayout =
+      uint64_t restoredToInlineLayout =
           staged.applied.appliedLayoutMask & effInlineMasks.layoutMask;
-      const uint64_t restoredToInlineVisual =
+      uint64_t restoredToInlineVisual =
           staged.applied.appliedVisualMask & effInlineMasks.visualMask;
-      const uint64_t restoredToInlineText =
+      uint64_t restoredToInlineText =
           staged.applied.appliedTextMask & effInlineMasks.textMask;
+
+#ifdef NUC_RN_FULL
+      if (kind == NUC_RN_KIND_CSS_VIEW && isFullEngineEnabled()) {
+        // CssPaint owns all CSS visual properties on CssView, and Taffy owns internal layout
+        // (including padding and border widths). Only an island root receives outer-box Yoga
+        // layout properties so its Yoga parent positions and sizes the island cleanly.
+        effPresentVisual = 0;
+        effChangedVisual = 0;
+        effResetVisual = 0;
+        effPresentText = 0;
+        effChangedText = 0;
+        effResetText = 0;
+        restoredToInlineVisual = 0;
+        restoredToInlineText = 0;
+        if (cssViewIsIslandRoot) {
+          uint64_t rootMask = kCssViewRootYogaLayoutMask;
+          uint64_t extraChangedLayout = 0;
+          uint64_t forceYogaLayoutMask = 0;
+          // B3 + Maj-2: Unify `box-sizing` between island root and inner CssView.
+          if (patchPtr != &localOwnedPatch.patch) {
+            localOwnedPatch = OwnedStylePatch(*patchPtr);
+            patchPtr = &localOwnedPatch.patch;
+          }
+          adjustCssViewRootContentBox(
+              localOwnedPatch.patch,
+              rootMask,
+              extraChangedLayout,
+              forceYogaLayoutMask,
+              effInlineMasks.layoutMask,
+              staged.hasInlineLayout ? &staged.inlineLayout : nullptr);
+          effPresentLayout = (effPresentLayout & rootMask) | forceYogaLayoutMask;
+          effChangedLayout =
+              ((effChangedLayout | (extraChangedLayout & ~effInlineMasks.layoutMask)) & rootMask) |
+              forceYogaLayoutMask;
+          // Never mask out `effResetLayout` or `restoredToInlineLayout`: any Yoga layout prop that
+          // was previously applied (e.g. before switching to content-box `%` or reparenting) must
+          // still be cleanly reset to baseline.
+          effResetLayout =
+              (effResetLayout | (staged.applied.appliedLayoutMask & ~effPresentLayout)) &
+              ~(effInlineMasks.layoutMask & ~forceYogaLayoutMask);
+          restoredToInlineLayout &= ~forceYogaLayoutMask;
+        } else {
+          effPresentLayout = 0;
+          effChangedLayout = 0;
+          effResetLayout = staged.applied.appliedLayoutMask & ~effInlineMasks.layoutMask;
+        }
+      }
+#endif
+      const auto& patch = *patchPtr;
       const bool anyRestoredToInline =
           (restoredToInlineLayout | restoredToInlineVisual | restoredToInlineText) != 0;
 
@@ -2330,7 +3073,7 @@ std::shared_ptr<const ShadowNode> applyClones(
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) restoreKey("borderRightWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) restoreKey("borderBottomWidth");
               if ((syncLayout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) restoreKey("borderLeftWidth");
-              if ((syncLayout & kBorderWidthLayoutMask) != 0) restoreKey("borderWidth");
+              if ((syncLayout & kBorderWidthSidesMask) != 0) restoreKey("borderWidth");
             }
             if (syncVisual != 0 && kind != NUC_RN_KIND_TEXT_SPAN) {
               if ((syncVisual & NUC_RN_VISUAL_POINTER_EVENTS) != 0) restoreKey("pointerEvents");
@@ -2559,7 +3302,7 @@ std::shared_ptr<const ShadowNode> applyClones(
           // prealloc rawProps sync, avoiding redundant folly::dynamic + JNI calls on plain <Text>.
           if (stats.needsPreallocPatch &&
               preallocatableNewTags.find(tag) != preallocatableNewTags.end()) {
-            const uint64_t preallocLayout = nextAppliedLayout & kBorderWidthLayoutMask;
+            const uint64_t preallocLayout = nextAppliedLayout & kBorderWidthSidesMask;
             constexpr uint64_t kAndroidPreallocParagraphTextMask =
                 NUC_RN_TEXT_LINE_CLAMP | NUC_RN_TEXT_TEXT_WRAP_MODE |
                 NUC_RN_TEXT_TEXT_OVERFLOW | NUC_RN_TEXT_TEXT_ALIGN | NUC_RN_TEXT_USER_SELECT;
@@ -2650,7 +3393,7 @@ std::shared_ptr<const ShadowNode> applyClones(
     }
   }
 
-  if (!newProps && !newChildren) {
+  if (!newProps && !newChildren && !newState) {
     return node;
   }
 
@@ -2659,6 +3402,7 @@ std::shared_ptr<const ShadowNode> applyClones(
       .children = newChildren
                       ? std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>>(newChildren)
                       : ShadowNodeFragment::childrenPlaceholder(),
+      .state = newState ? newState : ShadowNodeFragment::statePlaceholder(),
   });
 }
 
@@ -2889,6 +3633,49 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         diffCtx.reapplyTags.insert(abortedTag);
       }
     }
+
+#ifdef NUC_RN_FULL
+    if (isFullEngineEnabled()) {
+      NucRnEngine* eng = reg.engineLocked();
+      for (const auto& [ptag, owned] : changedPatches) {
+        if (pending->removedTags.find(ptag) != pending->removedTags.end()) {
+          continue;
+        }
+        const auto* st = findNodeState(surface, *pending, ptag);
+        if (st == nullptr) {
+          continue;
+        }
+        const uint64_t layoutDelta =
+            owned.patch.changed_layout_mask | owned.patch.reset_layout_mask;
+        if (st->componentKind == NUC_RN_KIND_CSS_VIEW) {
+          if (layoutDelta != 0u) {
+            const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, ptag);
+            if (rootTag > 0) {
+              diffCtx.dirtyIslandRootTags.insert(rootTag);
+            }
+          }
+        } else if (st->parent > 0) {
+          const uint64_t textDelta =
+              owned.patch.changed_text_mask | owned.patch.reset_text_mask;
+          if ((layoutDelta | textDelta) != 0u) {
+            const auto* parentSt = findNodeState(surface, *pending, st->parent);
+            if (parentSt != nullptr && parentSt->componentKind == NUC_RN_KIND_CSS_VIEW) {
+              nuc_rn_mark_layout_dirty(eng, surfaceId, ptag);
+              const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, st->parent);
+              if (rootTag > 0) {
+                diffCtx.dirtyIslandRootTags.insert(rootTag);
+              }
+            }
+          }
+        }
+      }
+      for (Tag rootTag : diffCtx.dirtyIslandRootTags) {
+        if (pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+          diffCtx.reapplyTags.insert(rootTag);
+        }
+      }
+    }
+#endif
     const double t2 = nowUs();
 
     pending->newNodeTags = diffCtx.newNodeTags;
@@ -2991,6 +3778,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           diffCtx.newNodeTags,
           diffCtx.exactPristineNewTags,
           diffCtx.preallocatableNewTags,
+#ifdef NUC_RN_FULL
+          diffCtx.dirtyIslandRootTags,
+#endif
           cloneStats);
 
       const double t3 = nowUs();

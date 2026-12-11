@@ -25,7 +25,7 @@
 #   --avd             an Android virtual device the script boots without a window for the Android part and shuts
 #                     down at the end (instead of --android, a device or emulator that is already running). The
 #                     simulator of --sim is shut down at the end too if the script's test booted it
-#   --tarballs        our three tarballs, packed with `scripts/release/pack.sh --publishable` (default: packed now,
+#   --tarballs        our tarballs, packed with `scripts/release/pack.sh --publishable` (default: packed now,
 #                     every binary built from scratch on this commit)
 #   --nitro-tarballs  NitroUI's tarballs from an earlier nitro-pack.sh (default: packed now from third_party/nitro-ui)
 #   --work            the folder everything happens in (default: a new one under $TMPDIR); must be outside every

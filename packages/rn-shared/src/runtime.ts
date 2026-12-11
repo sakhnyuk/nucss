@@ -1,0 +1,863 @@
+// B1 runtime installer for `@nucss/rn-lite` on React Native Fabric (0.82–0.89+).
+//
+// Installs before `ReactFabric` caches `fabricUIManager` methods:
+// 1. Extends `ReactNativeViewConfigRegistry.{get, register}` to whitelist `className` and
+//    internal `@nucss/rn-lite` metadata props without touching `nativeID`.
+// 2. Wraps `rpi.fabricUIManager.{createNode, cloneNodeWithNewProps, cloneNodeWithNewChildrenAndProps}`
+//    (without mutating `global.nativeFabricUIManager`), calling the original Fabric method FIRST
+//    and then binding B1 metadata to the returned `ShadowNodeWrapper` via `global.__nucRn.setNodeMeta`.
+// 3. Guards against Fast Refresh double-wrapping via `Symbol.for('nucss.rnLite.b1Installed')`.
+import {
+  bindNodeMotionEvents,
+  MOTION_EVENT_PROP_KEYS,
+  type MotionHandlerPatch,
+} from './motionEvents.ts'
+import {
+  NUC_ENTRY_SEP,
+  NUC_INLINE_KEYS_DELTA_PREFIX,
+  NucInlineFlag,
+  tryGetNativeRuntime,
+  type NucRnRuntime,
+} from './nativeRuntime.ts'
+import * as privateInterfaceTarget from './privateInterfaceTarget.ts'
+import {
+  resolveRnPrivateInterface,
+  type ModuleLoader,
+  type RnFabricUIManager,
+  type RnPrivateInterface,
+  type RnViewConfig,
+} from './privateInterface.ts'
+import {
+  NUC_ATTRS_PROP,
+  NUC_INLINE_FLAGS_PROP,
+  NUC_INLINE_KEYS_PROP,
+  NUC_STYLE_CLASS_PROP,
+  NUC_STYLE_INLINE_FLAGS_PROP,
+  NUC_STYLE_INLINE_KEYS_PROP,
+  NUC_STYLE_VARS_PROP,
+  NUC_VARS_PROP,
+} from './props.ts'
+
+/** Idempotency marker stored on patched Fabric / registry objects across Fast Refresh reloads. */
+export const B1_INSTALLED_SYMBOL = Symbol.for('nucss.rnLite.b1Installed')
+
+const B1_PATCHED_OBJECTS_SYMBOL = Symbol.for('nucss.rnLite.b1PatchedObjects')
+
+function getPatchedObjects(): WeakSet<object> {
+  const g = globalThis as Record<symbol, WeakSet<object> | undefined>
+  let set = g[B1_PATCHED_OBJECTS_SYMBOL]
+  if (set === undefined) {
+    set = new WeakSet<object>()
+    g[B1_PATCHED_OBJECTS_SYMBOL] = set
+  }
+  return set
+}
+
+function isPatchedObject(obj: object): boolean {
+  if ((obj as Record<symbol, unknown>)[B1_INSTALLED_SYMBOL] === true) {
+    return true
+  }
+  return getPatchedObjects().has(obj)
+}
+
+function markPatchedObject(obj: object): void {
+  getPatchedObjects().add(obj)
+  if (Object.isExtensible(obj)) {
+    try {
+      Object.defineProperty(obj, B1_INSTALLED_SYMBOL, {
+        value: true,
+        configurable: true,
+        enumerable: false,
+        writable: false,
+      })
+    } catch {
+      // WeakSet already tracks non-extensible / exotic / proxy objects.
+    }
+  }
+}
+
+function replaceMethod(obj: object, key: string, value: unknown): void {
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (desc && !desc.configurable) {
+    if (desc.writable) {
+      ;(obj as Record<string, unknown>)[key] = value
+    }
+    return
+  }
+  Object.defineProperty(obj, key, {
+    configurable: true,
+    writable: true,
+    value,
+  })
+}
+
+const VALID_NUC_ATTRIBUTES = [
+  'className',
+  NUC_ATTRS_PROP,
+  NUC_VARS_PROP,
+  NUC_INLINE_FLAGS_PROP,
+  NUC_INLINE_KEYS_PROP,
+] as const
+
+// CustomAttributeConfiguration for CSS motion event props: preserves function identity during
+// `ReactNativeAttributePayload.{create,diff}` instead of coercing callbacks to `true`, while
+// `stripMotionPayload()` removes them before `origCreateNode` / `origClone*` so zero JS functions
+// ever reach Fabric `RawProps`.
+const MOTION_EVENT_ATTR_CONFIG = Object.freeze({
+  diff: (prev: unknown, next: unknown): boolean => prev !== next,
+  process: (val: unknown): unknown => val,
+})
+
+const MOTION_EVENT_PROP_SET: ReadonlySet<string> = new Set<string>(MOTION_EVENT_PROP_KEYS)
+
+const VALID_NUC_STYLE_ATTRIBUTES = [
+  NUC_STYLE_CLASS_PROP,
+  NUC_STYLE_VARS_PROP,
+  NUC_STYLE_INLINE_FLAGS_PROP,
+  NUC_STYLE_INLINE_KEYS_PROP,
+] as const
+
+export interface InstallRuntimeOptions {
+  /** Inject a mock private interface directly (for unit tests). */
+  privateInterface?: RnPrivateInterface
+  /** Custom module loader used when resolving React Native's private interface (for unit tests). */
+  loader?: ModuleLoader
+  /** Inject a runtime sink instead of reading `global.__nucRn` dynamically (for unit tests). */
+  runtime?: NucRnRuntime
+}
+
+let jsRevisionCounter = 0
+let cachedMetaRuntime: NucRnRuntime | undefined
+let cachedSetNodeMetaFn: NucRnRuntime['setNodeMeta'] | undefined
+
+function getCachedSetNodeMeta(runtime: NucRnRuntime): NucRnRuntime['setNodeMeta'] {
+  if (runtime !== cachedMetaRuntime) {
+    cachedMetaRuntime = runtime
+    cachedSetNodeMetaFn = runtime.setNodeMeta
+  }
+  return cachedSetNodeMetaFn!
+}
+
+function patchStyleAttributes(styleAttr: unknown): {
+  value: unknown
+  changed: boolean
+} {
+  if (!styleAttr || typeof styleAttr !== 'object') {
+    return { value: styleAttr, changed: false }
+  }
+  const styleMap = styleAttr as Record<string, unknown>
+  let allPresent = true
+  for (const attr of VALID_NUC_STYLE_ATTRIBUTES) {
+    if (styleMap[attr] !== true) {
+      allPresent = false
+      break
+    }
+  }
+  if (allPresent) return { value: styleAttr, changed: false }
+
+  if (Object.isExtensible(styleMap)) {
+    for (const attr of VALID_NUC_STYLE_ATTRIBUTES) {
+      styleMap[attr] = true
+    }
+    return { value: styleMap, changed: false }
+  }
+  const nextStyleMap: Record<string, unknown> = { ...styleMap }
+  for (const attr of VALID_NUC_STYLE_ATTRIBUTES) {
+    nextStyleMap[attr] = true
+  }
+  return { value: nextStyleMap, changed: true }
+}
+
+/** Patches a single React Native viewConfig to whitelist `@nucss/rn-lite` attributes without touching `nativeID`. */
+export function patchViewConfig(viewConfig: RnViewConfig | undefined): RnViewConfig | undefined {
+  if (!viewConfig || typeof viewConfig !== 'object') {
+    return viewConfig
+  }
+  const va = viewConfig.validAttributes
+  if (va && typeof va === 'object') {
+    const stylePatched = patchStyleAttributes(va.style)
+
+    let allPresent = true
+    for (const attr of VALID_NUC_ATTRIBUTES) {
+      if (va[attr] !== true) {
+        allPresent = false
+        break
+      }
+    }
+    if (allPresent) {
+      for (const attr of MOTION_EVENT_PROP_KEYS) {
+        if (va[attr] !== MOTION_EVENT_ATTR_CONFIG) {
+          allPresent = false
+          break
+        }
+      }
+    }
+    if (allPresent && !stylePatched.changed) return viewConfig
+
+    if (Object.isExtensible(va)) {
+      for (const attr of VALID_NUC_ATTRIBUTES) {
+        va[attr] = true
+      }
+      for (const attr of MOTION_EVENT_PROP_KEYS) {
+        va[attr] = MOTION_EVENT_ATTR_CONFIG
+      }
+      if (stylePatched.changed) {
+        va.style = stylePatched.value
+      }
+      return viewConfig
+    }
+    const nextVa: Record<string, unknown> = { ...va }
+    for (const attr of VALID_NUC_ATTRIBUTES) {
+      nextVa[attr] = true
+    }
+    for (const attr of MOTION_EVENT_PROP_KEYS) {
+      nextVa[attr] = MOTION_EVENT_ATTR_CONFIG
+    }
+    if (stylePatched.changed) {
+      nextVa.style = stylePatched.value
+    }
+    return { ...viewConfig, validAttributes: nextVa }
+  }
+
+  const nextVa: Record<string, unknown> = {}
+  for (const attr of VALID_NUC_ATTRIBUTES) {
+    nextVa[attr] = true
+  }
+  for (const attr of MOTION_EVENT_PROP_KEYS) {
+    nextVa[attr] = MOTION_EVENT_ATTR_CONFIG
+  }
+  return { ...viewConfig, validAttributes: nextVa }
+}
+
+function hasAnyMetaKey(payload: Record<string, unknown> | null | undefined): boolean {
+  if (!payload || typeof payload !== 'object') return false
+  return (
+    'className' in payload ||
+    NUC_ATTRS_PROP in payload ||
+    NUC_VARS_PROP in payload ||
+    NUC_INLINE_FLAGS_PROP in payload ||
+    NUC_INLINE_KEYS_PROP in payload ||
+    NUC_STYLE_CLASS_PROP in payload ||
+    NUC_STYLE_VARS_PROP in payload ||
+    NUC_STYLE_INLINE_FLAGS_PROP in payload ||
+    NUC_STYLE_INLINE_KEYS_PROP in payload
+  )
+}
+
+/**
+ * The `style` properties that native maps to the CSS properties they set (`mapInlineKeyToMask` in
+ * `cpp/NucRnRegistry.cpp`, which also maps component props; `test/runtime.test.ts` keeps the lists in step).
+ * Component props such as `numberOfLines` or `resizeMode` are left out: React Native's components set them by
+ * default, so they say nothing about the author's style.
+ */
+export const INLINE_STYLE_PROP_KEYS: ReadonlySet<string> = new Set([
+  'display', 'position', 'flexDirection', 'flexWrap', 'justifyContent', 'alignItems', 'alignSelf',
+  'alignContent', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'gap', 'rowGap', 'columnGap', 'width',
+  'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'aspectRatio', 'padding', 'paddingHorizontal',
+  'paddingVertical', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'paddingStart', 'paddingEnd',
+  'margin', 'marginHorizontal', 'marginVertical', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
+  'marginStart', 'marginEnd', 'inset', 'insetHorizontal', 'insetVertical', 'top', 'right', 'bottom', 'left',
+  'start', 'end', 'overflow', 'direction', 'zIndex', 'boxSizing', 'borderWidth', 'borderTopWidth',
+  'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStartWidth', 'borderEndWidth',
+  'backgroundColor', 'borderColor', 'borderTopColor', 'borderRightColor', 'borderBottomColor',
+  'borderLeftColor', 'borderStartColor', 'borderEndColor', 'borderStyle', 'borderRadius', 'borderTopLeftRadius',
+  'borderTopStartRadius', 'borderTopRightRadius', 'borderTopEndRadius', 'borderBottomRightRadius',
+  'borderBottomEndRadius', 'borderBottomLeftRadius', 'borderBottomStartRadius', 'opacity', 'transform',
+  'transformOrigin', 'boxShadow', 'filter', 'pointerEvents', 'backfaceVisibility', 'outlineColor',
+  'outlineWidth', 'outlineStyle', 'outlineOffset', 'tintColor', 'objectFit', 'visibility', 'mixBlendMode', 'color', 'fontFamily', 'fontSize', 'fontWeight',
+  'fontStyle', 'lineHeight', 'letterSpacing', 'textAlign', 'textTransform', 'textDecorationLine',
+  'textDecorationColor', 'textDecorationStyle', 'textShadowColor', 'textShadowOffset', 'textShadowRadius',
+  'userSelect', 'fontVariant',
+])
+
+/** Keys `mapInlineKeyToMask` maps that are component props, not `style` properties. */
+export const INLINE_COMPONENT_PROP_KEYS: ReadonlySet<string> = new Set([
+  'onTintColor', 'trackColorForTrue', 'resizeMode', 'selectable', 'numberOfLines', 'placeholderTextColor',
+  'ellipsizeMode',
+])
+
+/**
+ * Tracks derived inline style keys per Fabric ShadowNodeWrapper (GC'd automatically when the
+ * wrapper is released) so repeated value updates to already-tracked style keys skip redundant
+ * JSI calls + native mutex acquisitions.
+ */
+const derivedKeysByWrapper = new WeakMap<object, Set<string>>()
+
+function isSvgRootPayload(payload: Record<string, unknown>): boolean {
+  return 'bbWidth' in payload || 'bbHeight' in payload
+}
+
+function hasExplicitInlineMeta(payload: Record<string, unknown>): boolean {
+  return (
+    NUC_INLINE_KEYS_PROP in payload ||
+    NUC_INLINE_FLAGS_PROP in payload ||
+    NUC_STYLE_INLINE_KEYS_PROP in payload ||
+    NUC_STYLE_INLINE_FLAGS_PROP in payload
+  )
+}
+
+/**
+ * Inline style keys of a node that `@nucss/rn-lite`'s JSX runtime did not scan for `style` (an
+ * element created by code compiled with another JSX runtime, including one receiving a forwarded
+ * `className`), read from its Fabric props: React flattens `style` into them. As in a browser, the
+ * element's own style wins over the stylesheet, so preflight's `border-width: 0` or `padding: 0`
+ * must not replace a library's inline `borderWidth` or `padding`.
+ *
+ * Skips `react-native-svg`'s root view (`bbWidth` / `bbHeight`), whose `width`, `height`,
+ * `opacity`, `backgroundColor` and `borderWidth` are presentational hints that CSS overrides.
+ *
+ * On create the keys are the props set; on update they are a change, `~+key,-key`, which native
+ * applies to nodes without JSX-authored inline keys. When `prevWrapper` is tracked in
+ * `derivedKeysByWrapper`, only actual key additions/removals are emitted.
+ */
+function derivedInlineStyleKeys(
+  payload: Record<string, unknown>,
+  isUpdate: boolean,
+  shadowNodeWrapper: unknown,
+  prevWrapper?: unknown,
+): string | null {
+  if (isSvgRootPayload(payload)) return null
+  const prevKeys =
+    isUpdate && prevWrapper != null && typeof prevWrapper === 'object'
+      ? derivedKeysByWrapper.get(prevWrapper)
+      : undefined
+  let nextKeys: Set<string> | undefined
+  let out: string | null = null
+  for (const key in payload) {
+    if (!INLINE_STYLE_PROP_KEYS.has(key)) continue
+    const removed = payload[key] === null || payload[key] === undefined
+    if (removed && !isUpdate) continue
+    if (prevKeys !== undefined) {
+      if (removed) {
+        if (!prevKeys.has(key)) continue
+        ;(nextKeys ??= new Set(prevKeys)).delete(key)
+      } else {
+        if (prevKeys.has(key)) continue
+        ;(nextKeys ??= new Set(prevKeys)).add(key)
+      }
+    } else if (!isUpdate) {
+      ;(nextKeys ??= new Set<string>()).add(key)
+    }
+    const token = isUpdate ? `${removed ? '-' : '+'}${key}` : key
+    out = out === null ? token : `${out},${token}`
+  }
+  if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
+    if (!isUpdate) {
+      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? new Set<string>())
+    } else if (prevKeys !== undefined) {
+      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? prevKeys)
+    }
+  }
+  if (out === null) return null
+  return isUpdate ? `${NUC_INLINE_KEYS_DELTA_PREFIX}${out}` : out
+}
+
+function readStringField(
+  payload: Record<string, unknown>,
+  key: string,
+  isUpdate: boolean,
+): string | null {
+  if (!(key in payload)) return null
+  const val = payload[key]
+  if (typeof val === 'string') return val
+  // On partial updates, explicit null/undefined clears the field (`""`).
+  return isUpdate ? '' : null
+}
+
+function combineStringFields(
+  payload: Record<string, unknown>,
+  primaryKey: string,
+  styleKey: string,
+  separator: string,
+  isUpdate: boolean,
+): string | null {
+  const hasPrimary = primaryKey in payload
+  const hasStyle = styleKey in payload
+  if (!hasPrimary && !hasStyle) return null
+
+  const primary = hasPrimary ? readStringField(payload, primaryKey, isUpdate) : null
+  const styleVal = hasStyle ? readStringField(payload, styleKey, isUpdate) : null
+
+  const a = primary ?? ''
+  const b = styleVal ?? ''
+  if (a.length > 0 && b.length > 0) {
+    return `${a}${separator}${b}`
+  }
+  if (a.length > 0) return a
+  if (b.length > 0) return b
+  return isUpdate ? '' : null
+}
+
+function readFlagsField(payload: Record<string, unknown>, isUpdate: boolean): number {
+  const hasDirect = NUC_INLINE_FLAGS_PROP in payload
+  const hasStyle = NUC_STYLE_INLINE_FLAGS_PROP in payload
+  if (!hasDirect && !hasStyle) {
+    return isUpdate ? -1 : 0
+  }
+  const directVal = hasDirect ? payload[NUC_INLINE_FLAGS_PROP] : 0
+  const styleVal = hasStyle ? payload[NUC_STYLE_INLINE_FLAGS_PROP] : 0
+  return (typeof directVal === 'number' ? directVal : 0) | (typeof styleVal === 'number' ? styleVal : 0)
+}
+
+function hasMotionPayloadKeys(payload: Record<string, unknown> | null | undefined): boolean {
+  if (!payload || typeof payload !== 'object') return false
+  return (
+    'onTransitionRun' in payload ||
+    'onTransitionStart' in payload ||
+    'onTransitionEnd' in payload ||
+    'onTransitionCancel' in payload ||
+    'onAnimationStart' in payload ||
+    'onAnimationIteration' in payload ||
+    'onAnimationEnd' in payload ||
+    'onAnimationCancel' in payload
+  )
+}
+
+function classifyPristineCreatePayload(
+  payload: Record<string, unknown>,
+  inlineFlags: number,
+): number {
+  if ((inlineFlags & (NucInlineFlag.HasInlineStyle | NucInlineFlag.ExplicitColor)) !== 0) {
+    return 0
+  }
+  // 6-bit exact signature of RN Text.js default props (cross-platform & cross-RN-version safe):
+  // bit 0: accessible === true, bit 1: accessible === false, bit 2: allowFontScaling === true,
+  // bit 3: disabled === false, bit 4: ellipsizeMode === 'tail', bit 5: overflow === 'hidden'.
+  let textSig = 0
+  for (const key in payload) {
+    if (
+      key === 'className' ||
+      key === NUC_ATTRS_PROP ||
+      key === NUC_VARS_PROP ||
+      key === NUC_INLINE_FLAGS_PROP ||
+      key === NUC_INLINE_KEYS_PROP ||
+      key === NUC_STYLE_CLASS_PROP ||
+      key === NUC_STYLE_VARS_PROP ||
+      key === NUC_STYLE_INLINE_FLAGS_PROP ||
+      key === NUC_STYLE_INLINE_KEYS_PROP
+    ) {
+      continue
+    }
+    const val = payload[key]
+    if (val === undefined) {
+      continue
+    }
+    if (key === 'accessible' && val === true) {
+      textSig |= 1 << 0
+    } else if (key === 'accessible' && val === false) {
+      textSig |= 1 << 1
+    } else if (key === 'allowFontScaling' && val === true) {
+      textSig |= 1 << 2
+    } else if (key === 'disabled' && val === false) {
+      textSig |= 1 << 3
+    } else if (key === 'ellipsizeMode' && val === 'tail') {
+      textSig |= 1 << 4
+    } else if (key === 'overflow' && val === 'hidden') {
+      textSig |= 1 << 5
+    } else {
+      return 0
+    }
+  }
+  if (textSig === 0) return NucInlineFlag.PristinePureHostProps
+  return NucInlineFlag.PristineDefaultTextProps | (textSig << NucInlineFlag.PristineTextSigShift)
+}
+
+function stripMotionPayload(payload: Record<string, unknown>): {
+  cleanedPayload: Record<string, unknown>
+  cleanedKeyCount: number
+  patch: MotionHandlerPatch
+} {
+  const cleanedPayload: Record<string, unknown> = {}
+  let cleanedKeyCount = 0
+  const patch: MotionHandlerPatch = {}
+  for (const key in payload) {
+    if (MOTION_EVENT_PROP_SET.has(key)) {
+      ;(patch as Record<string, unknown>)[key] = payload[key]
+    } else {
+      cleanedPayload[key] = payload[key]
+      cleanedKeyCount += 1
+    }
+  }
+  return { cleanedPayload, cleanedKeyCount, patch }
+}
+
+function dispatchNodeMeta(
+  runtime: NucRnRuntime | undefined,
+  tag: number,
+  surfaceId: number,
+  shadowNodeWrapper: unknown,
+  payload: Record<string, unknown> | null | undefined,
+  isUpdate: boolean,
+  prevWrapper?: unknown,
+): void {
+  if (!runtime || !payload) return
+  const noExplicitInline = !hasExplicitInlineMeta(payload)
+  // Fast path for the common createNode case: `className` only (no __nuc* side-channel props).
+  if (
+    !isUpdate &&
+    'className' in payload &&
+    noExplicitInline &&
+    !(NUC_ATTRS_PROP in payload) &&
+    !(NUC_VARS_PROP in payload) &&
+    !(NUC_STYLE_CLASS_PROP in payload) &&
+    !(NUC_STYLE_VARS_PROP in payload)
+  ) {
+    const rawCls = payload.className
+    const className = typeof rawCls === 'string' && rawCls.length > 0 ? rawCls : null
+    const pristineFlags = classifyPristineCreatePayload(payload, 0)
+    const derivedKeys =
+      pristineFlags === 0 ? derivedInlineStyleKeys(payload, false, shadowNodeWrapper) : null
+    const inlineFlags =
+      derivedKeys !== null
+        ? NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
+        : pristineFlags
+    jsRevisionCounter += 1
+    getCachedSetNodeMeta(runtime).call(
+      runtime,
+      tag,
+      surfaceId,
+      jsRevisionCounter,
+      shadowNodeWrapper,
+      className,
+      null,
+      null,
+      inlineFlags,
+      derivedKeys,
+    )
+    return
+  }
+
+  if (!hasAnyMetaKey(payload)) {
+    if (!isUpdate && classifyPristineCreatePayload(payload, 0) !== 0) {
+      if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
+        derivedKeysByWrapper.set(shadowNodeWrapper, new Set<string>())
+      }
+      return
+    }
+    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
+    if (derivedKeys === null) return
+    jsRevisionCounter += 1
+    getCachedSetNodeMeta(runtime).call(
+      runtime,
+      tag,
+      surfaceId,
+      jsRevisionCounter,
+      shadowNodeWrapper,
+      null,
+      null,
+      null,
+      isUpdate ? -1 : NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      derivedKeys,
+    )
+    return
+  }
+  const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', isUpdate)
+  const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, isUpdate)
+  const inlineVarsEncoded = combineStringFields(
+    payload,
+    NUC_VARS_PROP,
+    NUC_STYLE_VARS_PROP,
+    NUC_ENTRY_SEP,
+    isUpdate,
+  )
+  let inlineFlags = readFlagsField(payload, isUpdate)
+  let inlineStyleKeys = combineStringFields(
+    payload,
+    NUC_INLINE_KEYS_PROP,
+    NUC_STYLE_INLINE_KEYS_PROP,
+    ',',
+    isUpdate,
+  )
+  if (noExplicitInline && (isUpdate || classifyPristineCreatePayload(payload, inlineFlags) === 0)) {
+    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
+    if (derivedKeys !== null) {
+      inlineStyleKeys = derivedKeys
+      if (!isUpdate) {
+        inlineFlags |= NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
+      }
+    }
+  }
+  if (!isUpdate) {
+    inlineFlags |= classifyPristineCreatePayload(payload, inlineFlags)
+  }
+
+  jsRevisionCounter += 1
+  getCachedSetNodeMeta(runtime).call(
+    runtime,
+    tag,
+    surfaceId,
+    jsRevisionCounter,
+    shadowNodeWrapper,
+    className,
+    attrsEncoded,
+    inlineVarsEncoded,
+    inlineFlags,
+    inlineStyleKeys,
+  )
+}
+
+function obtainPrivateInterface(options?: InstallRuntimeOptions): RnPrivateInterface {
+  if (options?.privateInterface !== undefined) {
+    return options.privateInterface
+  }
+  if (options?.loader === undefined) {
+    // Under Metro, `withNucss()` redirects `./privateInterfaceTarget.ts` directly to RN's private
+    // interface module, so `privateInterfaceTarget` itself (or `.default`) IS the interface.
+    const mod = privateInterfaceTarget as unknown as Record<string, unknown>
+    if ('ReactNativeViewConfigRegistry' in mod || 'fabricUIManager' in mod) {
+      return mod as RnPrivateInterface
+    }
+    const def = mod.default
+    if (
+      def != null &&
+      typeof def === 'object' &&
+      ('ReactNativeViewConfigRegistry' in (def as Record<string, unknown>) ||
+        'fabricUIManager' in (def as Record<string, unknown>))
+    ) {
+      return def as RnPrivateInterface
+    }
+  }
+  return resolveRnPrivateInterface(options?.loader)
+}
+
+/**
+ * Installs B1 hooks on React Native's private interface (`ReactNativeViewConfigRegistry` +
+ * `fabricUIManager`). Safe to call repeatedly (idempotent across Fast Refresh, including
+ * frozen ESM namespace wrappers and sealed objects).
+ */
+export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
+  const rpi = obtainPrivateInterface(options)
+  const g = globalThis as { nativeFabricUIManager?: RnFabricUIManager }
+  const rpiFabric = rpi.fabricUIManager
+  const usingGlobalFabric = !rpiFabric
+  const fabric = rpiFabric ?? g.nativeFabricUIManager
+  if (!fabric) {
+    return false
+  }
+
+  const registry = rpi.ReactNativeViewConfigRegistry
+  const fabricPatched = isPatchedObject(fabric)
+  const registryPatched = !registry || isPatchedObject(registry)
+  if (fabricPatched && registryPatched) {
+    markPatchedObject(rpi)
+    return true
+  }
+
+  const getRuntime = (): NucRnRuntime | undefined => options?.runtime ?? tryGetNativeRuntime()
+
+  // 1. Whitelist `className` and internal `@nucss/rn-lite` attributes in ViewConfigRegistry
+  // without mutating `nativeID`.
+  if (registry && !registryPatched) {
+    if (typeof registry.get === 'function') {
+      const origGet = registry.get
+      replaceMethod(registry, 'get', function wrappedGet(this: unknown, name: string) {
+        return patchViewConfig(origGet.call(this, name))
+      })
+    }
+    if (typeof registry.register === 'function') {
+      const origRegister = registry.register
+      replaceMethod(
+        registry,
+        'register',
+        function wrappedRegister(this: unknown, name: string, cb: () => RnViewConfig) {
+          return origRegister.call(this, name, () => patchViewConfig(cb()) as RnViewConfig)
+        },
+      )
+    }
+    markPatchedObject(registry)
+  }
+
+  // 2. Wrap Fabric node creation and prop cloning.
+  // - On RN 0.87+: patches `rpi.fabricUIManager` ONLY (never touches `global.nativeFabricUIManager`).
+  // - On RN 0.82–0.86 (where `ReactNativePrivateInterface` does not expose `fabricUIManager` and
+  //   `ReactFabric` destructures `global.nativeFabricUIManager` at module init): wraps the global
+  //   binding in a self-restoring Proxy that restores the untouched C++ `UIManagerBinding`
+  //   HostObject as soon as `ReactFabric` finishes module initialization (`registerEventHandler`),
+  //   preserving `UIManagerBinding::getBinding(runtime)` for all native libraries.
+  // Each hook invokes the original Fabric call FIRST so `setNodeMeta` receives the exact
+  // `ShadowNodeWrapper` created for this revision (Concurrent Rendering safety).
+  if (!fabricPatched) {
+    let restoreGlobalFabric: (() => void) | undefined
+
+    const makeWrappedCreateNode = (
+      origCreateNode: NonNullable<RnFabricUIManager['createNode']>,
+      fixedThis?: unknown,
+    ) =>
+      function wrappedCreateNode(
+        this: unknown,
+        tag: number,
+        viewName: string,
+        surfaceId: number,
+        propsPayload: Record<string, unknown> | null,
+        internalInstanceHandle: unknown,
+      ) {
+        restoreGlobalFabric?.()
+        const motion = hasMotionPayloadKeys(propsPayload)
+          ? stripMotionPayload(propsPayload!)
+          : undefined
+        const forwardPayload = motion !== undefined ? motion.cleanedPayload : propsPayload
+        const wrapper = origCreateNode.call(
+          fixedThis ?? this,
+          tag,
+          viewName,
+          surfaceId,
+          forwardPayload,
+          internalInstanceHandle,
+        )
+        const runtime = getRuntime()
+        dispatchNodeMeta(runtime, tag, surfaceId, wrapper, forwardPayload, false)
+        if (motion !== undefined) {
+          bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motion.patch, false)
+        }
+        return wrapper
+      }
+
+    const makeWrappedCloneNodeWithNewProps = (
+      origCloneProps: NonNullable<RnFabricUIManager['cloneNodeWithNewProps']>,
+      fixedThis?: unknown,
+    ) =>
+      function wrappedCloneNodeWithNewProps(
+        this: unknown,
+        shadowNodeWrapper: unknown,
+        updatePayload: Record<string, unknown> | null,
+      ) {
+        restoreGlobalFabric?.()
+        const motion = hasMotionPayloadKeys(updatePayload)
+          ? stripMotionPayload(updatePayload!)
+          : undefined
+        const runtime = getRuntime()
+        if (motion !== undefined && motion.cleanedKeyCount === 0) {
+          // Only motion event handler references changed: update JS/native bindings without
+          // allocating a redundant Fabric ShadowNode clone.
+          bindNodeMotionEvents(runtime, 0, 0, shadowNodeWrapper, motion.patch, true)
+          return shadowNodeWrapper
+        }
+        const forwardPayload = motion !== undefined ? motion.cleanedPayload : updatePayload
+        const nextWrapper = origCloneProps.call(
+          fixedThis ?? this,
+          shadowNodeWrapper,
+          forwardPayload,
+        )
+        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, shadowNodeWrapper)
+        if (motion !== undefined) {
+          bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
+        }
+        return nextWrapper
+      }
+
+    const makeWrappedCloneNodeWithNewChildrenAndProps = (
+      origCloneChildrenProps: NonNullable<RnFabricUIManager['cloneNodeWithNewChildrenAndProps']>,
+      fixedThis?: unknown,
+    ) =>
+      function wrappedCloneNodeWithNewChildrenAndProps(this: unknown, ...args: unknown[]) {
+        restoreGlobalFabric?.()
+        const payloadIndex = args.length >= 3 ? 2 : 1
+        const updatePayload = args[payloadIndex] as Record<string, unknown> | null
+        const motion = hasMotionPayloadKeys(updatePayload)
+          ? stripMotionPayload(updatePayload!)
+          : undefined
+        let nextArgs = args
+        const forwardPayload = motion !== undefined ? motion.cleanedPayload : updatePayload
+        if (motion !== undefined) {
+          nextArgs = args.slice()
+          nextArgs[payloadIndex] = forwardPayload
+        }
+        const nextWrapper = origCloneChildrenProps.apply(fixedThis ?? this, nextArgs)
+        const runtime = getRuntime()
+        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, args[0])
+        if (motion !== undefined) {
+          bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
+        }
+        return nextWrapper
+      }
+
+    if (usingGlobalFabric) {
+      const origCreateNode = typeof fabric.createNode === 'function' ? fabric.createNode : undefined
+      const origCloneProps =
+        typeof fabric.cloneNodeWithNewProps === 'function'
+          ? fabric.cloneNodeWithNewProps
+          : undefined
+      const origCloneChildrenProps =
+        typeof fabric.cloneNodeWithNewChildrenAndProps === 'function'
+          ? fabric.cloneNodeWithNewChildrenAndProps
+          : undefined
+      const origRegisterEventHandler =
+        typeof (fabric as Record<string, unknown>).registerEventHandler === 'function'
+          ? ((fabric as Record<string, unknown>).registerEventHandler as (
+              ...args: unknown[]
+            ) => unknown)
+          : undefined
+
+      const wrappedCreate = origCreateNode
+        ? makeWrappedCreateNode(origCreateNode, fabric)
+        : undefined
+      const wrappedCloneProps = origCloneProps
+        ? makeWrappedCloneNodeWithNewProps(origCloneProps, fabric)
+        : undefined
+      const wrappedCloneChildrenProps = origCloneChildrenProps
+        ? makeWrappedCloneNodeWithNewChildrenAndProps(origCloneChildrenProps, fabric)
+        : undefined
+
+      let restored = false
+      let fabricProxy: RnFabricUIManager | undefined
+      restoreGlobalFabric = () => {
+        if (!restored && fabricProxy && g.nativeFabricUIManager === fabricProxy) {
+          restored = true
+          g.nativeFabricUIManager = fabric
+        }
+      }
+
+      const wrappedRegisterEventHandler = origRegisterEventHandler
+        ? function wrappedRegisterEventHandler(...args: unknown[]) {
+            restoreGlobalFabric?.()
+            return origRegisterEventHandler.apply(fabric, args)
+          }
+        : undefined
+
+      fabricProxy = new Proxy(fabric, {
+        get(target, prop) {
+          if (prop === B1_INSTALLED_SYMBOL) return true
+          if (prop === 'createNode' && wrappedCreate) return wrappedCreate
+          if (prop === 'cloneNodeWithNewProps' && wrappedCloneProps) return wrappedCloneProps
+          if (prop === 'cloneNodeWithNewChildrenAndProps' && wrappedCloneChildrenProps) {
+            return wrappedCloneChildrenProps
+          }
+          if (prop === 'registerEventHandler' && wrappedRegisterEventHandler) {
+            return wrappedRegisterEventHandler
+          }
+          const value = Reflect.get(target, prop, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+
+      getPatchedObjects().add(fabric)
+      getPatchedObjects().add(fabricProxy)
+      g.nativeFabricUIManager = fabricProxy
+    } else {
+      if (typeof fabric.createNode === 'function') {
+        replaceMethod(fabric, 'createNode', makeWrappedCreateNode(fabric.createNode))
+      }
+      if (typeof fabric.cloneNodeWithNewProps === 'function') {
+        replaceMethod(
+          fabric,
+          'cloneNodeWithNewProps',
+          makeWrappedCloneNodeWithNewProps(fabric.cloneNodeWithNewProps),
+        )
+      }
+      if (typeof fabric.cloneNodeWithNewChildrenAndProps === 'function') {
+        replaceMethod(
+          fabric,
+          'cloneNodeWithNewChildrenAndProps',
+          makeWrappedCloneNodeWithNewChildrenAndProps(fabric.cloneNodeWithNewChildrenAndProps),
+        )
+      }
+      markPatchedObject(fabric)
+    }
+  }
+
+  markPatchedObject(rpi)
+  return true
+}
+
+/** Alias retained for `@nucss/rn-lite` compatibility. */
+export const installRnLiteRuntime = installRnRuntime

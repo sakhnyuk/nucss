@@ -14,7 +14,7 @@ import type {
   TouchableWithoutFeedbackProps,
   VirtualizedListProps,
 } from 'react-native'
-import { decodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
+import { decodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
@@ -25,8 +25,8 @@ import {
   NUC_STYLE_VARS_PROP,
   resetPropsWarnings,
   transformNucProps,
-} from '../src/props.ts'
-import { registerCssTarget, resetCssTargetsForTest } from '../src/targets.ts'
+} from '@nucss/rn-shared/native/props'
+import { registerCssTarget, resetCssTargetsForTest } from '@nucss/rn-shared/native/targets'
 
 afterEach(() => {
   delete (globalThis as { __DEV__?: boolean }).__DEV__

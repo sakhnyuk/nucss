@@ -158,16 +158,10 @@ extension CssPaint {
 
         /// The view's paint, made on first use.
         static func of(_ view: UIView) -> ViewPaint {
-            if let v = view as? CssUIView {
+            if let v = view as? any CssPaintView {
                 if let p = v.viewPaint { return p }
                 let p = ViewPaint()
                 v.viewPaint = p
-                return p
-            }
-            if let l = view as? CssLabel {
-                if let p = l.viewPaint { return p }
-                let p = ViewPaint()
-                l.viewPaint = p
                 return p
             }
             if let p = objc_getAssociatedObject(view, &key) as? ViewPaint { return p }
@@ -177,8 +171,7 @@ extension CssPaint {
         }
 
         static func existing(_ view: UIView) -> ViewPaint? {
-            if let v = view as? CssUIView { return v.viewPaint }
-            if let l = view as? CssLabel { return l.viewPaint }
+            if let v = view as? any CssPaintView { return v.viewPaint }
             return objc_getAssociatedObject(view, &key) as? ViewPaint
         }
 
@@ -204,6 +197,8 @@ extension CssPaint {
         private var concealment: Concealment?
         /// `opacity` (`nil`: the view's own alpha).
         private var opacity: CGFloat?
+        /// The view's own `isUserInteractionEnabled` before standalone `-nuc-hit` fallback blocked it.
+        private var platformUserInteractionEnabled: Bool?
         /// The view's own alpha before the first `opacity` or `filter: opacity()`.
         private var platformAlpha: CGFloat?
         /// The view's own `overrideUserInterfaceStyle` before the first `color-scheme`.
@@ -224,27 +219,26 @@ extension CssPaint {
         /// The transitions the engine announced for the paint batch that follows, by style.
         private var announced: [UInt16: TransitionSpec] = [:]
 
-        /// The inline values of a view of ours (`HybridCssView`): its `style` prop's box values (background, border,
-        /// corners, shadows, overflow), drawn by this painter as CSS values are. They beat the view's CSS: the engine
-        /// leaves these properties out of its batches (the view's paint mask), and a batch's record for one that holds
-        /// an inline value — the `null` of a CSS value going away as the inline one comes — is dropped.
-        private(set) var inline: [UInt16: StyleValue] = [:]
+        /// The inline values of a view (its React `style` prop's visual values), drawn by this
+        /// single painter alongside CSS styles. `InlineCascade` tracks active inline values and
+        /// `!important` CSS overrides so normal CSS `.null` resets never erase inline visuals while
+        /// `!important` CSS wins over inline and cleanly restores inline when removed.
+        private var inlineCascade = InlineCascade()
+        var inline: [UInt16: StyleValue] { inlineCascade.values }
 
-        /// Sets (a value) or removes (`nil`) inline values and draws them; a removed one draws as `null` until the
-        /// engine's next batch brings the CSS value back.
+        /// Sets (a value) or removes (`nil`) inline values and draws them; a removed one draws as
+        /// `null` (unless currently overridden by `!important` CSS) until the next CSS batch brings
+        /// a CSS value back.
         func setInline(_ changes: [(UInt16, StyleValue?)], view: UIView) {
-            var records: [StyleRecord] = []
-            for (id, value) in changes {
-                if let value {
-                    if inline[id] == value { continue }
-                    inline[id] = value
-                    records.append(StyleRecord(id: id, value: value))
-                } else if inline.removeValue(forKey: id) != nil {
-                    records.append(StyleRecord(id: id, value: .null))
-                }
-            }
+            let records = inlineCascade.applyInlineChanges(changes)
             guard !records.isEmpty else { return }
             UIView.performWithoutAnimation { _ = applyNow(records, to: view) }
+        }
+
+        /// Clears all inline values and `!important` override tracking without emitting draws
+        /// (called before full `.null` reset in `prepareForRecycle`).
+        func clearInline() {
+            inlineCascade.clear()
         }
 
         /// Takes the view's motion records: a transition waits for its paint, a cancel acts now.
@@ -447,7 +441,7 @@ extension CssPaint {
         /// Applies a batch: with the transitions announced for it, what is on screen is noted
         /// first and the animations are added once the model values are final.
         func apply(_ records: [StyleRecord], to view: UIView) -> Bool {
-            let records = inline.isEmpty ? records : records.filter { inline[$0.id] == nil }
+            let records = inlineCascade.isEmpty ? records : inlineCascade.filterCssBatch(records)
             // A paint batch may change a base value the animations' implicit frames show, or the
             // layers they run on: they are built again after it.
             if !animations.isEmpty {
@@ -588,7 +582,7 @@ extension CssPaint {
             if alphaChanged { applyAlpha(view) }
             if transformChanged { applyTransform(view) }
             box?.finish(view)
-            if visibilityChanged { Accessibility.setCssHidden(view, hidden) }
+            if visibilityChanged { CssPaint.Host.onCssHiddenChanged?(view, hidden) }
             if visibilityChanged || hidden { conceal(view) }
             if textChanged, let label = view as? UILabel, let t = text {
                 t.clipsInline = box?.clipsX ?? false
@@ -650,6 +644,49 @@ extension CssPaint {
             }
         }
 
+        /// Re-asserts `CssPaint`'s authoritative host-layer properties (`backgroundColor`,
+        /// `clipsToBounds`, `alpha`, `transform`) after a host framework update (such as React
+        /// Native's `[super updateProps:]` or `[super updateLayoutMetrics:]`) without marking
+        /// animations dirty, starting transitions, or recreating sublayers.
+        func reconcileHostLayer(_ view: UIView) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            defer { CATransaction.commit() }
+            UIView.performWithoutAnimation {
+                if let box {
+                    box.reconcileHostLayer(view)
+                } else {
+                    if view.backgroundColor != nil { view.backgroundColor = nil }
+                    if view.clipsToBounds { view.clipsToBounds = false }
+                }
+
+                let shown: CGFloat = hidden && Concealment.isLeaf(view) ? 0 : 1
+                let f = (effects?.filterOpacity ?? 1) * shown
+                let targetAlpha: CGFloat = (opacity == nil && f == 1)
+                    ? (platformAlpha ?? 1)
+                    : ((opacity ?? platformAlpha ?? 1) * f)
+                if abs(view.alpha - targetAlpha) > 1e-6 {
+                    view.alpha = targetAlpha
+                }
+
+                let layer = view.layer
+                let targetTransform: CATransform3D = transform.isEmpty
+                    ? (platformTransform?.own ?? CATransform3DIdentity)
+                    : drawnMatrix(transform, view: view)
+                if !CATransform3DEqualToTransform(layer.transform, targetTransform) {
+                    layer.transform = targetTransform
+                }
+
+                if let effects {
+                    effects.reconcileHostLayer(view)
+                } else {
+                    if layer.shadowOpacity != 0 { layer.shadowOpacity = 0 }
+                    if layer.shadowColor != nil { layer.shadowColor = nil }
+                    if layer.compositingFilter != nil { layer.compositingFilter = nil }
+                }
+            }
+        }
+
         // MARK: Parts
 
         /// `opacity` times `filter`'s `opacity()`; neither set: the view's own alpha.
@@ -662,7 +699,18 @@ extension CssPaint {
                 target.cssHitMode = UInt8(truncatingIfNeeded: hit)
                 return
             }
-            InteractionLock.set(view, reason: .cssHit, blocked: hit & Int32(CssHit.notSubtree) != 0)
+            let blocked = hit & Int32(CssHit.notSubtree) != 0
+            if let onHitBlock = CssPaint.Host.onHitBlockChanged {
+                onHitBlock(view, blocked)
+            } else if blocked {
+                if platformUserInteractionEnabled == nil {
+                    platformUserInteractionEnabled = view.isUserInteractionEnabled
+                }
+                view.isUserInteractionEnabled = false
+            } else if let saved = platformUserInteractionEnabled {
+                platformUserInteractionEnabled = nil
+                view.isUserInteractionEnabled = saved
+            }
         }
 
         /// A hidden container draws nothing of its own, its children what they say; it shows its own again when

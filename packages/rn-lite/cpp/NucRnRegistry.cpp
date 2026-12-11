@@ -866,6 +866,12 @@ void NucRnRegistry::upsertNodeInEngineLocked(
       nuc_rn_node_set_motion_events(eng, surfaceId, tag, evIt->second.mask);
     }
   }
+#ifdef NUC_RN_FULL
+  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+    nuc_rn_set_inline_layout(
+        eng, surfaceId, tag, node.hasInlineLayout ? &node.inlineLayout : nullptr);
+  }
+#endif
 }
 
 void NucRnRegistry::rollbackCommitEngineOpsLocked(
@@ -912,6 +918,17 @@ void NucRnRegistry::rollbackCommitEngineOpsLocked(
         setNodeStateLocked(surfaceId, op.tag, restoredBits, /*bumpEngineEpoch=*/false);
         break;
       }
+#ifdef NUC_RN_FULL
+      case EngineUndoKind::RestoreInlineLayout:
+        if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+          nuc_rn_set_inline_layout(
+              eng,
+              surfaceId,
+              op.tag,
+              op.prevState.hasInlineLayout ? &op.prevState.inlineLayout : nullptr);
+        }
+        break;
+#endif
     }
   }
   // Pass 2: restore children lists now that all removed nodes have been re-inserted.
@@ -935,6 +952,11 @@ void NucRnRegistry::rollbackCommitEngineOpsLocked(
   for (Tag t : commit.emittedPatchTags) {
     surface.pendingReapplyTags.insert(t);
   }
+#ifdef NUC_RN_FULL
+  for (const auto& [ackTag, _rev] : commit.stagedMotionAcks) {
+    surface.pendingReapplyTags.insert(ackTag);
+  }
+#endif
   commit.activeInEngine = false;
   surface.needsEngineCommit = true;
 }
@@ -953,6 +975,23 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
       upsertNodeInEngineLocked(surfaceId, upsertedTag, it->second);
     }
   }
+#ifdef NUC_RN_FULL
+  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+    for (Tag ilTag : commit.inlineLayoutChangedTags) {
+      if (commit.upsertedTags.find(ilTag) != commit.upsertedTags.end()) {
+        continue; // already synced by upsertNodeInEngineLocked
+      }
+      auto it = commit.stagedNodes.find(ilTag);
+      if (it != commit.stagedNodes.end()) {
+        nuc_rn_set_inline_layout(
+            eng,
+            surfaceId,
+            ilTag,
+            it->second.hasInlineLayout ? &it->second.inlineLayout : nullptr);
+      }
+    }
+  }
+#endif
   for (Tag parentTag : commit.childrenChangedTags) {
     auto it = commit.stagedNodes.find(parentTag);
     if (it != commit.stagedNodes.end()) {
@@ -1010,6 +1049,11 @@ void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState
         for (Tag t : entry->emittedPatchTags) {
           surface.pendingReapplyTags.insert(t);
         }
+#ifdef NUC_RN_FULL
+        for (const auto& [ackTag, _rev] : entry->stagedMotionAcks) {
+          surface.pendingReapplyTags.insert(ackTag);
+        }
+#endif
       }
       it = surface.inFlightCommits.erase(it);
     } else {
@@ -1056,6 +1100,16 @@ void NucRnRegistry::finalizePendingCommitLocked(
     nuc_rn_motion_commit_txn(engineLocked(), pending->motionTxnId);
     pending->motionTxnId = 0;
   }
+
+#ifdef NUC_RN_FULL
+  if (!pending->stagedMotionAcks.empty() &&
+      (nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+    NucRnEngine* eng = engineLocked();
+    for (const auto& [ackTag, ackRev] : pending->stagedMotionAcks) {
+      nuc_rn_ack_motion(eng, surfaceId, ackTag, ackRev);
+    }
+  }
+#endif
 
   // Build evicted prealloc set: removed tags + ALL updated non-new tags (Fabric emits
   // UpdatePropsMountItem for them, so any earlier queued prealloc patch is stale).
@@ -1107,6 +1161,9 @@ void NucRnRegistry::finalizePendingCommitLocked(
     surface.pointerBoxNonePromotedTags.erase(removedTag);
     /* === /rn-targets-states === */
     surface.pendingReapplyTags.erase(removedTag);
+#ifdef NUC_RN_FULL
+    surface.reentrantTracker.onNodeRemoved(removedTag);
+#endif
     if (surface.motionEventMasks.erase(removedTag) > 0 && outRemovedMotionTags != nullptr) {
       outRemovedMotionTags->push_back(removedTag);
     }

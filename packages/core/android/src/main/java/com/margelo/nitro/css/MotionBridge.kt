@@ -8,6 +8,9 @@ import android.provider.Settings
 import android.util.Log
 import android.view.View
 import com.margelo.nitro.renderer.AndroidHost
+import com.nucss.motion.MotionClock
+import com.nucss.motion.MotionStats
+import com.nucss.paint.CssPaint
 import java.nio.ByteBuffer
 
 /**
@@ -22,6 +25,7 @@ internal object MotionBridge {
   fun start() {
     if (started) return
     started = true
+    NitroCssPaintHost.install()
     watchReducedMotion()
     if (MotionStats.on) {
       // The three clocks are one (android/jni/NucJni.cpp `now`): said once, with the numbers.

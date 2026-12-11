@@ -7,12 +7,16 @@ use std::cell::Cell;
 use std::ffi::c_int;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use css_layout::{
+    CONTAINER_PASSES, ContainerStyle, apply_size_containment, available_space as space,
+    can_canonicalize_auto_height, can_speculate_style,
+};
 use taffy::{
     AvailableSpace, BlockContext, CacheTree, CalcHandle, CoreStyle, DetailedGridInfo,
-    DetailedLayoutInfo, Display, FlexboxContainerStyle, Layout, LayoutBlockContainer,
-    LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput,
-    LayoutPartialTree, LayoutStyle, MaybeResolve, NodeId, RunMode, Size, StyleFlags,
-    TraversePartialTree, TraverseTree,
+    DetailedLayoutInfo, Display, FlexboxContainerStyle, Layout, LayoutBlockContainer, LayoutContainingBlock,
+    LayoutFlexboxContainer, LayoutGridContainer, LayoutInput, LayoutOutput, LayoutPartialTree,
+    LayoutStyle, MaybeResolve, NodeId, RunMode, Size, StyleFlags, TraversePartialTree,
+    TraverseTree,
 };
 
 use crate::ffi::{NLMeasureAtMost, NLMeasureExactly, NLMeasureUndefined, NLSize};
@@ -136,18 +140,6 @@ pub(crate) unsafe fn solve(root: *mut Node, width: f32, height: f32) {
     }
 }
 
-/// The most layouts of one solve: the first, then one per level of containers inside
-/// containers whose queries change their boxes.
-const CONTAINER_PASSES: usize = 4;
-
-fn space(v: f32) -> AvailableSpace {
-    if v.is_finite() {
-        AvailableSpace::Definite(v)
-    } else {
-        AvailableSpace::MaxContent
-    }
-}
-
 /// A layout run. The root's style is overridden only when its viewport fills an `auto` axis.
 struct Run {
     root: NodeId,
@@ -216,24 +208,10 @@ impl Run {
             && cached_inputs.available_space.height.is_definite()
             && self.node(n).follows_css()
         {
-            let layout_children = self.node(n).layout_children();
-            if !layout_children.is_empty() {
-                let s = self.style(n);
-                let can_canonicalize = s.style_flags().contains(StyleFlags::NO_PERCENT_HEIGHT)
-                    && match s.display() {
-                        Display::Block | Display::FlowRoot => true,
-                        Display::Flex => {
-                            matches!(
-                                s.flex_direction(),
-                                taffy::FlexDirection::Column | taffy::FlexDirection::ColumnReverse
-                            ) && s.flex_wrap() == taffy::FlexWrap::NoWrap
-                                && (!self.tree_has_non_css || self.node(n).non_css_below == 0)
-                        }
-                        _ => false,
-                    };
-                if can_canonicalize {
-                    cached_inputs.available_space.height = AvailableSpace::MaxContent;
-                }
+            let has_children = !self.node(n).layout_children().is_empty();
+            let pure_css = !self.tree_has_non_css || self.node(n).non_css_below == 0;
+            if can_canonicalize_auto_height(self.style(n), has_children, pure_css) {
+                cached_inputs.available_space.height = AvailableSpace::MaxContent;
             }
         }
     }
@@ -592,44 +570,15 @@ impl Run {
     #[cold]
     #[inline(never)]
     fn size_containment_slow(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutInput {
-        use css_schema::ContainerType as C;
-        let (w, h) = match self.node(n).css.container() {
-            C::Size => (true, true),
-            C::InlineSize => (true, false),
-            _ => return inputs,
-        };
-        let open = |known: Option<f32>, contained: bool| contained && known.is_none();
-        let (open_w, open_h) = (
-            open(inputs.known_dimensions.width, w),
-            open(inputs.known_dimensions.height, h),
-        );
-        if !open_w && !open_h {
-            return inputs;
-        }
+        let ct = self.node(n).css.container();
         let saved_spec = self.allow_speculative;
         let saved_sem = self.allow_semantic_hit;
         self.allow_speculative = false;
         self.allow_semantic_hit = false;
-        let empty = taffy::compute_leaf_layout(
-            LayoutInput {
-                run_mode: RunMode::ComputeSize,
-                ..inputs
-            },
-            self.style(n),
-            crate::css::resolve_calc,
-            |_, _| Size::ZERO,
-        )
-        .size;
+        let out = apply_size_containment(self.style(n), ct, inputs, crate::css::resolve_calc);
         self.allow_speculative = saved_spec;
         self.allow_semantic_hit = saved_sem;
-        let mut inputs = inputs;
-        if open_w {
-            inputs.known_dimensions.width = Some(empty.width);
-        }
-        if open_h {
-            inputs.known_dimensions.height = Some(empty.height);
-        }
-        inputs
+        out
     }
 
     /// A leaf: its native measure function, if it has one, gives its content size.
@@ -916,117 +865,6 @@ impl TraversePartialTree for Run {
 
     fn get_child_id(&self, parent: NodeId, index: usize) -> NodeId {
         id(self.node(parent).layout_children()[index])
-    }
-}
-
-/// A node's style as a container, with the containing block claims CSS gives it beyond `position`: a `transform`, a
-/// `filter`, a `perspective` (`CssNode::contains_oof`) contains out-of-flow descendants, `fixed` ones too
-/// (CSS Position 3 §2.1). Everything else is the style's.
-#[derive(Clone, Copy)]
-pub(crate) struct ContainerStyle<'a> {
-    style: &'a LayoutStyle,
-    contains_oof: bool,
-}
-
-impl CoreStyle for ContainerStyle<'_> {
-    type CustomIdent = <LayoutStyle as CoreStyle>::CustomIdent;
-
-    fn box_generation_mode(&self) -> taffy::style::BoxGenerationMode {
-        self.style.box_generation_mode()
-    }
-    fn is_block(&self) -> bool {
-        self.style.is_block()
-    }
-    fn is_compressible_replaced(&self) -> bool {
-        self.style.is_compressible_replaced()
-    }
-    fn is_replaced(&self) -> bool {
-        self.style.is_replaced()
-    }
-    fn box_sizing(&self) -> taffy::style::BoxSizing {
-        self.style.box_sizing()
-    }
-    fn direction(&self) -> taffy::style::Direction {
-        self.style.direction()
-    }
-    fn overflow(&self) -> taffy::Point<taffy::style::Overflow> {
-        self.style.overflow()
-    }
-    fn scrollbar_width(&self) -> f32 {
-        self.style.scrollbar_width()
-    }
-    fn position(&self) -> taffy::style::Position {
-        self.style.position()
-    }
-    fn inset(&self) -> taffy::Rect<taffy::style::LengthPercentageAuto> {
-        self.style.inset()
-    }
-    fn is_containing_block(&self) -> taffy::style::ContainingBlockClaims {
-        let own = self.style.is_containing_block();
-        if self.contains_oof {
-            taffy::style::ContainingBlockClaims {
-                absolute: true,
-                fixed: true,
-            }
-        } else {
-            own
-        }
-    }
-    fn size(&self) -> Size<taffy::style::Dimension> {
-        self.style.size()
-    }
-    fn min_size(&self) -> Size<taffy::style::LengthPercentageAuto> {
-        self.style.min_size()
-    }
-    fn max_size(&self) -> Size<taffy::style::LengthPercentageAuto> {
-        self.style.max_size()
-    }
-    fn aspect_ratio(&self) -> Option<f32> {
-        self.style.aspect_ratio()
-    }
-    fn margin(&self) -> taffy::Rect<taffy::style::LengthPercentageAuto> {
-        self.style.margin()
-    }
-    fn padding(&self) -> taffy::Rect<taffy::style::LengthPercentage> {
-        self.style.padding()
-    }
-    fn border(&self) -> taffy::Rect<taffy::style::LengthPercentage> {
-        self.style.border()
-    }
-    fn contain(&self) -> taffy::style::Contain {
-        self.style.contain()
-    }
-    #[inline(always)]
-    fn has_precomputed_flags(&self) -> bool {
-        self.style.has_precomputed_flags()
-    }
-    #[inline(always)]
-    fn style_flags(&self) -> StyleFlags {
-        self.style.style_flags()
-    }
-    #[inline(always)]
-    fn resolved_padding(
-        &self,
-        parent_width: Option<f32>,
-        calc: impl Fn(CalcHandle, f32) -> f32,
-    ) -> taffy::Rect<f32> {
-        self.style.resolved_padding(parent_width, calc)
-    }
-    #[inline(always)]
-    fn resolved_border(
-        &self,
-        parent_width: Option<f32>,
-        calc: impl Fn(CalcHandle, f32) -> f32,
-    ) -> taffy::Rect<f32> {
-        self.style.resolved_border(parent_width, calc)
-    }
-    #[inline(always)]
-    fn resolved_margin(
-        &self,
-        parent_width: Option<f32>,
-        calc: impl Fn(CalcHandle, f32) -> f32,
-    ) -> taffy::Rect<f32> {
-        self.style.resolved_margin(parent_width, calc)
     }
 }
 
@@ -1439,20 +1277,7 @@ impl LayoutFlexboxContainer for Run {
         {
             return false;
         }
-        let style = self.style(child);
-        const SAFE_SPEC_FLAGS: StyleFlags =
-            StyleFlags::NO_PERCENT_HEIGHT.union(StyleFlags::NO_ASPECT_RATIO);
-        if !style.style_flags().contains(SAFE_SPEC_FLAGS) {
-            return false;
-        }
-        if !style.min_size().height.is_auto() || !style.max_size().height.is_auto() {
-            return false;
-        }
-        match style.display() {
-            Display::Flex => style.flex_wrap() == taffy::FlexWrap::NoWrap,
-            Display::Block | Display::FlowRoot => true,
-            _ => false,
-        }
+        can_speculate_style(self.style(child))
     }
 }
 

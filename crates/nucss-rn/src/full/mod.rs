@@ -1,0 +1,1783 @@
+//! Full profile (`--features full`) state for `@nucss/rn`:
+//! Taffy island layout, `@container` size/style queries, pull `CssPaint` wire bytes,
+//! pull `CssMotion` wire bytes, and smart `FormsView` flattening.
+//!
+//! Zero `unsafe` code, zero `thread_local!` state.
+
+pub mod container;
+pub mod layout;
+pub mod paint_motion;
+
+use std::sync::Arc;
+
+use css_layout::{Calcs, Facts};
+use css_match::Sheet;
+use css_motion::{Declared, Record, Transitions, animations::Animations};
+use css_paint::{BoxNeeds, Geom, StyleValue};
+use css_schema::{self as schema, ContainerType, Style as Decl, StyleProp};
+use css_values::Lens;
+use css_vars::Vars;
+
+use crate::node::{ComponentKind, NO_NODE, NodeFlags, RnNode};
+use crate::patch::*;
+use crate::tree::{ROOT_IDX, Tree};
+
+pub(crate) const FULL_TIME_EPS: f64 = 1e-6;
+pub(crate) const FULL_RESET_SKIP_WINDOW_SECS: f64 = 0.5;
+
+/// Scheduled CSS transition / animation DOM event for a `CssView` node (fired via `WAKE_ONCE`).
+#[derive(Clone, Debug)]
+pub struct FullDueEvent {
+    pub at: f64,
+    pub kind: u8,
+    pub style: Option<StyleProp>,
+    pub animation: u32,
+    pub name: String,
+    pub elapsed: f64,
+}
+
+/// Per-`CssView` native-compositor motion state (allocated only when the node has motion).
+#[derive(Clone, Debug, Default)]
+pub struct FullNodeMotion {
+    pub declared: Option<Arc<Declared>>,
+    pub transitions: Transitions,
+    pub animations: Animations,
+    pub sent_animations: Vec<css_motion::Animation>,
+    pub prev_paint_list: Vec<(StyleProp, StyleValue)>,
+    pub first_styled: bool,
+    pub starting_decls: Box<[Decl]>,
+    pub animations_due: bool,
+    pub anim_decls: Box<[Decl]>,
+    pub anim_vars: Option<Vars>,
+    pub anim_used_dark: bool,
+    pub anim_rtl: bool,
+    /// Discrete transition values held until flip timestamp (seconds):
+    /// `(prop, old_value, new_value, flip_at_s)`.
+    pub held: Vec<(StyleProp, StyleValue, StyleValue, f64)>,
+    /// Bitmask of subscribed CSS motion events (`NUC_RN_MOTION_EVENT_*`).
+    pub events_mask: u8,
+    /// Pending timed CSS transition / animation events for `WAKE_ONCE` delivery.
+    pub due: Vec<FullDueEvent>,
+    /// Snapshot of `(run_id, delay_s, active_end_s)` for currently running animations so
+    /// `AnimationCancel` excludes already-finished or not-yet-started animations and subtracts delay.
+    pub anim_meta: Vec<(u32, f64, Option<f64>)>,
+    /// Armed by `resetMotion()` so the next style update within `skip_until` snaps cleanly.
+    pub skip_next_transition: bool,
+    pub skip_until: f64,
+    pub hidden: bool,
+}
+
+impl FullNodeMotion {
+    pub fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    pub fn needs_wake(&self) -> bool {
+        !self.held.is_empty() || !self.due.is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.declared.is_none()
+            && self.transitions.is_empty()
+            && self.animations.is_empty()
+            && self.sent_animations.is_empty()
+            && self.starting_decls.is_empty()
+            && !self.animations_due
+            && self.held.is_empty()
+            && self.events_mask == 0
+            && self.due.is_empty()
+            && !self.skip_next_transition
+            && !self.hidden
+    }
+
+    pub(crate) fn transition_meta(&self, prop: StyleProp) -> Option<(f64, f64)> {
+        self.transitions
+            .running
+            .iter()
+            .find(|r| r.prop == prop)
+            .map(|r| (r.created, r.delay))
+    }
+
+    pub(crate) fn note_transition(
+        &mut self,
+        prop: StyleProp,
+        before: Option<(f64, f64)>,
+        now: f64,
+    ) {
+        if (self.events_mask & NUC_RN_MOTION_EVENTS_TRANSITIONS) == 0 {
+            return;
+        }
+        let Some(name) = prop.name() else {
+            return;
+        };
+        let running = self.transitions.running.iter().find(|r| r.prop == prop);
+        if let (Some((created, _)), Some(r)) = (before, running)
+            && r.created == created
+        {
+            return;
+        }
+        self.due
+            .retain(|d| d.style != Some(prop) || d.at <= now + FULL_TIME_EPS);
+        let mut push = |kind: u8, at: f64, elapsed: f64| {
+            if (self.events_mask & kind) != 0 {
+                self.due.push(FullDueEvent {
+                    at,
+                    kind,
+                    style: Some(prop),
+                    animation: 0,
+                    name: name.to_owned(),
+                    elapsed,
+                });
+            }
+        };
+        if let Some((created, delay)) = before {
+            push(
+                NUC_RN_MOTION_EVENT_TRANSITION_CANCEL,
+                now,
+                (now - created - delay).max(0.0),
+            );
+        }
+        if let Some(r) = running {
+            let skipped = (-r.delay).max(0.0).min(r.duration);
+            push(NUC_RN_MOTION_EVENT_TRANSITION_RUN, now, skipped);
+            push(
+                NUC_RN_MOTION_EVENT_TRANSITION_START,
+                r.created + r.delay.max(0.0),
+                skipped,
+            );
+            push(NUC_RN_MOTION_EVENT_TRANSITION_END, r.end(), r.duration);
+        }
+    }
+
+    pub(crate) fn arm_animations(&mut self, now: f64) {
+        self.due
+            .retain(|d| d.animation == 0 || d.at <= now + FULL_TIME_EPS);
+        if (self.events_mask & NUC_RN_MOTION_EVENTS_ANIMATIONS) == 0 || self.hidden {
+            return;
+        }
+        let Some(declared) = self.declared.clone() else {
+            return;
+        };
+        let mut next: Vec<FullDueEvent> = Vec::new();
+        for (item, run) in declared.animations.iter().zip(&self.animations.running) {
+            if run.paused_at.is_some() {
+                continue;
+            }
+            let delay = f64::from(item.delay) / 1000.0;
+            let duration = f64::from(item.duration) / 1000.0;
+            let iterations = f64::from(item.iterations);
+            let elapsed = run.elapsed(now);
+            let mut push = |kind: u8, after: f64, at_elapsed: f64| {
+                if (self.events_mask & kind) != 0 {
+                    next.push(FullDueEvent {
+                        at: now + after,
+                        kind,
+                        style: None,
+                        animation: run.id,
+                        name: item.name.clone(),
+                        elapsed: at_elapsed,
+                    });
+                }
+            };
+            let begin = delay.max(0.0);
+            if elapsed < begin - FULL_TIME_EPS
+                || ((elapsed - begin).abs() <= FULL_TIME_EPS
+                    && run.started + begin >= now - FULL_TIME_EPS)
+            {
+                push(
+                    NUC_RN_MOTION_EVENT_ANIMATION_START,
+                    (begin - elapsed).max(0.0),
+                    (-delay).max(0.0),
+                );
+            }
+            let end = css_motion::animations::active_end(item);
+            if duration > 0.0 {
+                let k = ((elapsed - delay) / duration).floor().max(0.0) + 1.0;
+                if iterations < 0.0 || k < iterations - FULL_TIME_EPS {
+                    let after = delay + k * duration - elapsed;
+                    if after > -FULL_TIME_EPS {
+                        push(
+                            NUC_RN_MOTION_EVENT_ANIMATION_ITERATION,
+                            after.max(0.0),
+                            k * duration,
+                        );
+                    }
+                }
+            }
+            if let Some(end) = end
+                && end > elapsed - FULL_TIME_EPS
+            {
+                let total_active = if duration > 0.0 && iterations > 0.0 {
+                    duration * iterations
+                } else {
+                    0.0
+                };
+                push(
+                    NUC_RN_MOTION_EVENT_ANIMATION_END,
+                    (end - elapsed).max(0.0),
+                    total_active,
+                );
+            }
+        }
+        for d in next {
+            if !self
+                .due
+                .iter()
+                .any(|w| w.animation == d.animation && w.kind == d.kind)
+            {
+                self.due.push(d);
+            }
+        }
+    }
+
+    /// Updates running `@keyframes` animations via `Animations::update`, queuing CSS Animations 1
+    /// §4.2 `animationcancel` events strictly for stopped animations that had started and not yet
+    /// finished (using `run.name` and subtracting `delay_s`), then re-arms future animation events.
+    pub(crate) fn update_animations(
+        &mut self,
+        anim_items: &[css_motion::AnimationItem],
+        now_s: f64,
+        next_anim_id: &mut u32,
+    ) {
+        if *next_anim_id == 0 {
+            *next_anim_id = 1;
+        }
+        let prev_anim_meta = std::mem::take(&mut self.anim_meta);
+        let changes = self.animations.update(anim_items, now_s, next_anim_id);
+        if !changes.stopped.is_empty()
+            && (self.events_mask & NUC_RN_MOTION_EVENT_ANIMATION_CANCEL) != 0
+        {
+            for (run, raw_elapsed) in &changes.stopped {
+                let (delay_s, end_s) = prev_anim_meta
+                    .iter()
+                    .find(|(id, _, _)| *id == run.id)
+                    .map_or((0.0, None), |(_, d, e)| (*d, *e));
+                if *raw_elapsed >= delay_s - FULL_TIME_EPS
+                    && end_s.is_none_or(|e| *raw_elapsed < e - FULL_TIME_EPS)
+                {
+                    self.due.push(FullDueEvent {
+                        at: now_s,
+                        kind: NUC_RN_MOTION_EVENT_ANIMATION_CANCEL,
+                        style: None,
+                        animation: run.id,
+                        name: run.name.clone(),
+                        elapsed: (*raw_elapsed - delay_s).max(0.0),
+                    });
+                }
+            }
+        }
+        self.anim_meta = anim_items
+            .iter()
+            .zip(&self.animations.running)
+            .map(|(item, run)| {
+                (
+                    run.id,
+                    f64::from(item.delay) / 1000.0,
+                    css_motion::animations::active_end(item),
+                )
+            })
+            .collect();
+        self.arm_animations(now_s);
+    }
+}
+
+/// Optional Taffy, `@container`, `CssPaint` wire, and `CssMotion` wire state stored behind
+/// `Option<Box<FullNodeData>>` on `RnNode` (allocated only for `CssView` nodes and direct
+/// foreign children inside a Taffy island).
+#[derive(Debug)]
+pub struct FullNodeData {
+    // --- Taffy layout ---
+    pub layout_style: taffy::LayoutStyle,
+    pub calcs: Vec<u32>,
+    pub cache: taffy::Cache,
+    pub layout: taffy::Layout,
+    pub detailed_info: taffy::DetailedLayoutInfo,
+    pub hoisted: Vec<u32>,
+    pub layout_children: Vec<u32>,
+    pub has_custom_layout_children: bool,
+    pub facts: Facts,
+    pub layout_dirty: bool,
+    /// True once this node has completed at least one non-`MEASURE_ONLY` `layout_island` pass.
+    pub has_mounted_layout: bool,
+    /// Set during `@container` convergence passes so paint/motion finalize once after convergence.
+    pub container_restyled: bool,
+
+    // --- @container ---
+    pub container_type: ContainerType,
+    pub container_names: Vec<String>,
+    pub container_box: Option<(f32, f32)>,
+    pub reads_containers: bool,
+
+    // --- Paint wire (CssView only) ---
+    pub paint_box_needs: BoxNeeds,
+    pub paint_decls: Box<[Decl]>,
+    pub paint_lens: Lens,
+    pub paint_list: Vec<(StyleProp, StyleValue)>,
+    pub ever_painted_props: Vec<StyleProp>,
+    pub paint_bytes: Vec<u8>,
+    pub paint_rev: u64,
+    pub paint_geom: Option<Geom>,
+    pub paint_box_due: bool,
+    pub needs_view: bool,
+
+    // --- Inline React Native style overrides & !important cascade masks ---
+    pub inline_layout: Option<Box<NucRnInlineLayout>>,
+    pub important_layout_mask: u64,
+    pub important_visual_mask: u64,
+
+    // --- Motion wire (CssView only) ---
+    pub motion: Option<Box<FullNodeMotion>>,
+    /// Unacknowledged `(motion_rev, Record)` entries accumulated across `commit()` and
+    /// `layout_island()` until `nuc_rn_ack_motion(acked_rev)` prunes entries with `rev <= acked_rev`.
+    pub pending_motion_records: Vec<(u64, Record)>,
+    pub motion_bytes: Vec<u8>,
+    pub motion_rev: u64,
+}
+
+impl Default for FullNodeData {
+    fn default() -> Self {
+        Self {
+            layout_style: taffy::LayoutStyle::from_style(css_layout::css_box_base(false)),
+            calcs: Vec::new(),
+            cache: taffy::Cache::new(),
+            layout: taffy::Layout::new(),
+            detailed_info: taffy::DetailedLayoutInfo::None,
+            hoisted: Vec::new(),
+            layout_children: Vec::new(),
+            has_custom_layout_children: false,
+            facts: Facts {
+                order: 0,
+                z_index: None,
+                contents: false,
+                hidden: false,
+                contains_oof: false,
+                sticky: false,
+                declared_overflow: taffy::Point {
+                    x: taffy::Overflow::Visible,
+                    y: taffy::Overflow::Visible,
+                },
+            },
+            layout_dirty: true,
+            has_mounted_layout: false,
+            container_restyled: false,
+            container_type: ContainerType::Normal,
+            container_names: Vec::new(),
+            container_box: None,
+            reads_containers: false,
+            paint_box_needs: BoxNeeds::Nothing,
+            paint_decls: Box::new([]),
+            paint_lens: Lens::new(css_values::ROOT_FONT_SIZE, &css_values::Env::default()),
+            paint_list: Vec::new(),
+            ever_painted_props: Vec::new(),
+            paint_bytes: Vec::new(),
+            paint_rev: 0,
+            paint_geom: None,
+            paint_box_due: false,
+            needs_view: false,
+            inline_layout: None,
+            important_layout_mask: 0,
+            important_visual_mask: 0,
+            motion: None,
+            pending_motion_records: Vec::new(),
+            motion_bytes: Vec::new(),
+            motion_rev: 0,
+        }
+    }
+}
+
+/// Engine-level state for `--features full` (stored directly inside `NucRnEngine`, zero TLS).
+pub struct FullEngineState {
+    pub calcs: Calcs,
+    pub flex_scratch: taffy::FlexScratch,
+    /// Shared fallback CSS box `LayoutStyle` (allocated once per engine, zero per-pass cost).
+    pub default_style: taffy::LayoutStyle,
+    /// Shared empty `DetailedLayoutInfo::None` for `LayoutContainingBlock`.
+    pub default_detailed: taffy::DetailedLayoutInfo,
+    /// Live node indices with `container_type != ContainerType::Normal`.
+    pub containers: Vec<u32>,
+    /// Precomputed table of which `@container` conditions in the loaded sheet contain `style()`.
+    pub style_conditions: Vec<bool>,
+    /// Monotonic animation run ID generator for `CssView` animations.
+    pub next_animation_id: u32,
+    /// Live `CssView` node indices with pending discrete transition holds.
+    pub holding_nodes: Vec<u32>,
+}
+
+impl Default for FullEngineState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FullEngineState {
+    pub fn new() -> Self {
+        Self {
+            calcs: Calcs::default(),
+            flex_scratch: taffy::FlexScratch::new(),
+            default_style: taffy::LayoutStyle::from_style(css_layout::css_box_base(false)),
+            default_detailed: taffy::DetailedLayoutInfo::None,
+            containers: Vec::new(),
+            style_conditions: Vec::new(),
+            next_animation_id: 0,
+            holding_nodes: Vec::new(),
+        }
+    }
+
+    pub fn on_stylesheet_changed(&mut self, sheet: &Sheet) {
+        self.style_conditions = sheet
+            .stylesheet()
+            .containers
+            .iter()
+            .map(|c| {
+                c.queries
+                    .iter()
+                    .any(|q| css_match::query_reads_style(&q.condition))
+            })
+            .collect();
+    }
+
+    /// Releases any `Calcs` handles and container/holding registrations held by `node` at `idx`.
+    pub fn release_node(&mut self, idx: u32, node: &mut RnNode) {
+        if let Some(mut full) = node.full.take() {
+            if !full.calcs.is_empty() {
+                self.calcs.release(std::mem::take(&mut full.calcs));
+            }
+            if full.container_type != ContainerType::Normal {
+                self.containers.retain(|&c| c != idx);
+            }
+        }
+        self.holding_nodes.retain(|&h| h != idx);
+    }
+
+    /// Registers or unregisters `idx` in `self.containers`.
+    pub fn sync_container_registration(&mut self, idx: u32, ct: ContainerType) {
+        if ct != ContainerType::Normal {
+            if !self.containers.contains(&idx) {
+                self.containers.push(idx);
+            }
+        } else {
+            self.containers.retain(|&c| c != idx);
+        }
+    }
+
+    /// Registers or unregisters `idx` in `self.holding_nodes`.
+    pub fn sync_holding_registration(&mut self, idx: u32, holds: bool) {
+        if holds {
+            if !self.holding_nodes.contains(&idx) {
+                self.holding_nodes.push(idx);
+            }
+        } else {
+            self.holding_nodes.retain(|&h| h != idx);
+        }
+    }
+}
+
+/// Whether `idx` is inside a Taffy island (either a `CssView` itself or a direct foreign child
+/// of a `CssView`).
+#[inline]
+pub fn needs_full_node_data(tree: &Tree, idx: u32) -> bool {
+    let node = tree.node(idx);
+    if node.kind == ComponentKind::CssView {
+        return true;
+    }
+    let parent = node.parent;
+    parent != NO_NODE && parent != ROOT_IDX && tree.node(parent).kind == ComponentKind::CssView
+}
+
+/// Whether `idx` is the root of a Taffy island (`CssView` whose parent is not a `CssView`).
+#[inline]
+pub fn is_taffy_island_root(tree: &Tree, idx: u32) -> bool {
+    let node = tree.node(idx);
+    if node.kind != ComponentKind::CssView {
+        return false;
+    }
+    let parent = node.parent;
+    parent == NO_NODE || parent == ROOT_IDX || tree.node(parent).kind != ComponentKind::CssView
+}
+
+/// Clears Taffy caches and sets `layout_dirty = true` on `idx` and its ancestors up through any
+/// enclosing Taffy island(s), crossing direct foreign parents that participate in an outer island
+/// (e.g. `CssView A -> LiquidGlass B -> CssView C`).
+pub fn invalidate_layout_up(tree: &mut Tree, idx: u32) {
+    let mut cur = idx;
+    let mut steps = 0usize;
+    let limit = tree.nodes.len();
+    while cur != NO_NODE && cur != ROOT_IDX && steps <= limit {
+        let node = tree.node_mut(cur);
+        if let Some(full) = node.full.as_deref_mut() {
+            full.cache.clear();
+            full.layout_dirty = true;
+        }
+        let parent = node.parent;
+        if parent == NO_NODE || parent == ROOT_IDX {
+            break;
+        }
+        let pnode = tree.node(parent);
+        if pnode.kind != ComponentKind::CssView && pnode.full.is_none() {
+            break;
+        }
+        cur = parent;
+        steps += 1;
+    }
+}
+
+/// Rebuilds the cached `layout_children` of a `CssView` node if any direct child has non-zero
+/// CSS `order` or is a `display: contents` `CssView`. When neither applies, marks
+/// `has_custom_layout_children = false` so layout reads `node.children` directly with zero copy.
+pub fn rebuild_layout_children(tree: &mut Tree, idx: u32) {
+    if tree.node(idx).kind != ComponentKind::CssView {
+        return;
+    }
+    let direct_kids = tree.node(idx).children.clone();
+    let needs_custom = direct_kids.iter().any(|&c| {
+        let cn = tree.node(c);
+        cn.full.as_deref().is_some_and(|f| {
+            f.facts.order != 0 || (cn.kind == ComponentKind::CssView && f.facts.contents)
+        })
+    });
+    if !needs_custom {
+        if let Some(full) = tree.node_mut(idx).full.as_deref_mut() {
+            full.has_custom_layout_children = false;
+            full.layout_children.clear();
+        }
+        return;
+    }
+
+    fn collect_flat(tree: &Tree, parent: u32, out: &mut Vec<u32>, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        for &c in &tree.node(parent).children {
+            let cn = tree.node(c);
+            let is_contents = cn.kind == ComponentKind::CssView
+                && cn.full.as_deref().is_some_and(|f| f.facts.contents);
+            if is_contents {
+                collect_flat(tree, c, out, depth + 1);
+            } else {
+                out.push(c);
+            }
+        }
+    }
+
+    let mut flat = Vec::with_capacity(direct_kids.len());
+    collect_flat(tree, idx, &mut flat, 0);
+    css_layout::sort_by_order(&mut flat, |c| {
+        tree.node(c).full.as_deref().map_or(0, |f| f.facts.order)
+    });
+    if let Some(full) = tree.node_mut(idx).full.as_deref_mut() {
+        full.layout_children = flat;
+        full.has_custom_layout_children = true;
+    }
+}
+
+fn inline_dim(d: NucRnDim) -> Option<schema::Dimension> {
+    match d.unit {
+        NUC_RN_DIM_AUTO => Some(schema::Dimension::Auto),
+        NUC_RN_DIM_PT if d.value.is_finite() => Some(schema::Dimension::Length(schema::Length::px(d.value))),
+        NUC_RN_DIM_PERCENT if d.value.is_finite() => Some(schema::Dimension::Percent(d.value)),
+        _ => None,
+    }
+}
+
+fn inline_lp(d: NucRnDim) -> Option<schema::LengthPercentage> {
+    match d.unit {
+        NUC_RN_DIM_PT if d.value.is_finite() => {
+            Some(schema::LengthPercentage::Length(schema::Length::px(d.value)))
+        }
+        NUC_RN_DIM_PERCENT if d.value.is_finite() => Some(schema::LengthPercentage::Percent(d.value)),
+        _ => None,
+    }
+}
+
+fn append_inline_layout_decls(
+    base_decls: &[Decl],
+    inline: &NucRnInlineLayout,
+    imp_layout_mask: u64,
+    out: &mut Vec<Decl>,
+) {
+    let eff = inline.layout_mask & !imp_layout_mask;
+    if eff == 0 {
+        return;
+    }
+
+    // In React Native `<View>` is a flex container by default. When neither CSS nor inline
+    // explicitly declared `display` (or CSS did not declare `display` with `!important`),
+    // promote to `display: flex` whenever inline flex-container properties are present so
+    // `<CssView style={{ height: 40, flexDirection: 'row' }}>` behaves like `<View>`.
+    const FLEX_CONTAINER_BITS: u64 = NUC_RN_LAYOUT_FLEX_DIRECTION
+        | NUC_RN_LAYOUT_FLEX_WRAP
+        | NUC_RN_LAYOUT_JUSTIFY_CONTENT
+        | NUC_RN_LAYOUT_ALIGN_ITEMS
+        | NUC_RN_LAYOUT_ALIGN_CONTENT;
+    if (eff & NUC_RN_LAYOUT_DISPLAY) == 0
+        && (imp_layout_mask & NUC_RN_LAYOUT_DISPLAY) == 0
+        && (eff & FLEX_CONTAINER_BITS) != 0
+        && !base_decls.iter().any(|d| matches!(d, Decl::Display(_)))
+    {
+        out.push(Decl::Display(schema::Display::Flex));
+        if (eff & NUC_RN_LAYOUT_FLEX_DIRECTION) == 0
+            && !base_decls
+                .iter()
+                .any(|d| matches!(d, Decl::FlexDirection(_)))
+        {
+            out.push(Decl::FlexDirection(schema::FlexDirection::Column));
+        }
+    }
+
+    if (eff & NUC_RN_LAYOUT_DISPLAY) != 0 {
+        let v = match inline.display {
+            NUC_RN_DISPLAY_NONE => schema::Display::None,
+            NUC_RN_DISPLAY_CONTENTS => schema::Display::Contents,
+            _ => schema::Display::Flex,
+        };
+        out.push(Decl::Display(v));
+    }
+    if (eff & NUC_RN_LAYOUT_POSITION) != 0 {
+        let v = match inline.position {
+            NUC_RN_POSITION_STATIC => schema::Position::Static,
+            NUC_RN_POSITION_ABSOLUTE => schema::Position::Absolute,
+            _ => schema::Position::Relative,
+        };
+        out.push(Decl::Position(v));
+    }
+    if (eff & NUC_RN_LAYOUT_FLEX_DIRECTION) != 0 {
+        let v = match inline.flex_direction {
+            NUC_RN_FLEX_DIR_ROW => schema::FlexDirection::Row,
+            NUC_RN_FLEX_DIR_ROW_REVERSE => schema::FlexDirection::RowReverse,
+            NUC_RN_FLEX_DIR_COLUMN_REVERSE => schema::FlexDirection::ColumnReverse,
+            _ => schema::FlexDirection::Column,
+        };
+        out.push(Decl::FlexDirection(v));
+    }
+    if (eff & NUC_RN_LAYOUT_FLEX_WRAP) != 0 {
+        let v = match inline.flex_wrap {
+            NUC_RN_FLEX_WRAP_WRAP => schema::FlexWrap::Wrap,
+            NUC_RN_FLEX_WRAP_WRAP_REVERSE => schema::FlexWrap::WrapReverse,
+            _ => schema::FlexWrap::NoWrap,
+        };
+        out.push(Decl::FlexWrap(v));
+    }
+    if (eff & NUC_RN_LAYOUT_JUSTIFY_CONTENT) != 0 {
+        let v = match inline.justify_content {
+            NUC_RN_JUSTIFY_FLEX_END => schema::AlignContent::FlexEnd,
+            NUC_RN_JUSTIFY_CENTER => schema::AlignContent::Center,
+            NUC_RN_JUSTIFY_SPACE_BETWEEN => schema::AlignContent::SpaceBetween,
+            NUC_RN_JUSTIFY_SPACE_AROUND => schema::AlignContent::SpaceAround,
+            NUC_RN_JUSTIFY_SPACE_EVENLY => schema::AlignContent::SpaceEvenly,
+            _ => schema::AlignContent::FlexStart,
+        };
+        out.push(Decl::JustifyContent(v));
+    }
+    if (eff & NUC_RN_LAYOUT_ALIGN_ITEMS) != 0 {
+        let v = match inline.align_items {
+            NUC_RN_ALIGN_ITEMS_FLEX_START => schema::AlignItems::FlexStart,
+            NUC_RN_ALIGN_ITEMS_FLEX_END => schema::AlignItems::FlexEnd,
+            NUC_RN_ALIGN_ITEMS_CENTER => schema::AlignItems::Center,
+            NUC_RN_ALIGN_ITEMS_BASELINE => schema::AlignItems::Baseline,
+            _ => schema::AlignItems::Stretch,
+        };
+        out.push(Decl::AlignItems(v));
+    }
+    if (eff & NUC_RN_LAYOUT_ALIGN_SELF) != 0 {
+        let v = match inline.align_self {
+            NUC_RN_ALIGN_SELF_FLEX_START => schema::AlignSelf::FlexStart,
+            NUC_RN_ALIGN_SELF_FLEX_END => schema::AlignSelf::FlexEnd,
+            NUC_RN_ALIGN_SELF_CENTER => schema::AlignSelf::Center,
+            NUC_RN_ALIGN_SELF_STRETCH => schema::AlignSelf::Stretch,
+            NUC_RN_ALIGN_SELF_BASELINE => schema::AlignSelf::Baseline,
+            _ => schema::AlignSelf::Auto,
+        };
+        out.push(Decl::AlignSelf(v));
+    }
+    if (eff & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0 {
+        let v = match inline.align_content {
+            NUC_RN_ALIGN_CONTENT_FLEX_END => schema::AlignContent::FlexEnd,
+            NUC_RN_ALIGN_CONTENT_CENTER => schema::AlignContent::Center,
+            NUC_RN_ALIGN_CONTENT_STRETCH => schema::AlignContent::Stretch,
+            NUC_RN_ALIGN_CONTENT_SPACE_BETWEEN => schema::AlignContent::SpaceBetween,
+            NUC_RN_ALIGN_CONTENT_SPACE_AROUND => schema::AlignContent::SpaceAround,
+            NUC_RN_ALIGN_CONTENT_SPACE_EVENLY => schema::AlignContent::SpaceEvenly,
+            _ => schema::AlignContent::FlexStart,
+        };
+        out.push(Decl::AlignContent(v));
+    }
+    if (eff & NUC_RN_LAYOUT_FLEX_GROW) != 0 && inline.flex_grow.is_finite() {
+        out.push(Decl::FlexGrow(inline.flex_grow));
+    }
+    if (eff & NUC_RN_LAYOUT_FLEX_SHRINK) != 0 && inline.flex_shrink.is_finite() {
+        out.push(Decl::FlexShrink(inline.flex_shrink));
+    }
+    if (eff & NUC_RN_LAYOUT_FLEX_BASIS) != 0
+        && let Some(d) = inline_dim(inline.flex_basis)
+    {
+        out.push(Decl::FlexBasis(d));
+    }
+    if (eff & NUC_RN_LAYOUT_ROW_GAP) != 0
+        && let Some(lp) = inline_lp(inline.row_gap)
+    {
+        out.push(Decl::RowGap(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_COLUMN_GAP) != 0
+        && let Some(lp) = inline_lp(inline.column_gap)
+    {
+        out.push(Decl::ColumnGap(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_WIDTH) != 0
+        && let Some(d) = inline_dim(inline.width)
+    {
+        out.push(Decl::Width(d));
+    }
+    if (eff & NUC_RN_LAYOUT_HEIGHT) != 0
+        && let Some(d) = inline_dim(inline.height)
+    {
+        out.push(Decl::Height(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MIN_WIDTH) != 0
+        && let Some(d) = inline_dim(inline.min_width)
+    {
+        out.push(Decl::MinWidth(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MIN_HEIGHT) != 0
+        && let Some(d) = inline_dim(inline.min_height)
+    {
+        out.push(Decl::MinHeight(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MAX_WIDTH) != 0
+        && let Some(d) = inline_dim(inline.max_width)
+    {
+        out.push(Decl::MaxWidth(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MAX_HEIGHT) != 0
+        && let Some(d) = inline_dim(inline.max_height)
+    {
+        out.push(Decl::MaxHeight(d));
+    }
+    if (eff & NUC_RN_LAYOUT_ASPECT_RATIO) != 0
+        && inline.aspect_ratio.is_finite()
+        && inline.aspect_ratio > 0.0
+    {
+        out.push(Decl::AspectRatio(inline.aspect_ratio));
+    }
+    if (eff & NUC_RN_LAYOUT_PADDING_TOP) != 0
+        && let Some(lp) = inline_lp(inline.padding_top)
+    {
+        out.push(Decl::PaddingTop(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_PADDING_RIGHT) != 0
+        && let Some(lp) = inline_lp(inline.padding_right)
+    {
+        out.push(Decl::PaddingRight(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_PADDING_BOTTOM) != 0
+        && let Some(lp) = inline_lp(inline.padding_bottom)
+    {
+        out.push(Decl::PaddingBottom(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_PADDING_LEFT) != 0
+        && let Some(lp) = inline_lp(inline.padding_left)
+    {
+        out.push(Decl::PaddingLeft(lp));
+    }
+    if (eff & NUC_RN_LAYOUT_MARGIN_TOP) != 0
+        && let Some(d) = inline_dim(inline.margin_top)
+    {
+        out.push(Decl::MarginTop(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MARGIN_RIGHT) != 0
+        && let Some(d) = inline_dim(inline.margin_right)
+    {
+        out.push(Decl::MarginRight(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MARGIN_BOTTOM) != 0
+        && let Some(d) = inline_dim(inline.margin_bottom)
+    {
+        out.push(Decl::MarginBottom(d));
+    }
+    if (eff & NUC_RN_LAYOUT_MARGIN_LEFT) != 0
+        && let Some(d) = inline_dim(inline.margin_left)
+    {
+        out.push(Decl::MarginLeft(d));
+    }
+    if (eff & NUC_RN_LAYOUT_TOP) != 0
+        && let Some(d) = inline_dim(inline.top)
+    {
+        out.push(Decl::Top(d));
+    }
+    if (eff & NUC_RN_LAYOUT_RIGHT) != 0
+        && let Some(d) = inline_dim(inline.right)
+    {
+        out.push(Decl::Right(d));
+    }
+    if (eff & NUC_RN_LAYOUT_BOTTOM) != 0
+        && let Some(d) = inline_dim(inline.bottom)
+    {
+        out.push(Decl::Bottom(d));
+    }
+    if (eff & NUC_RN_LAYOUT_LEFT) != 0
+        && let Some(d) = inline_dim(inline.left)
+    {
+        out.push(Decl::Left(d));
+    }
+    if (eff & NUC_RN_LAYOUT_OVERFLOW) != 0 {
+        let v = match inline.overflow {
+            NUC_RN_OVERFLOW_HIDDEN => schema::Overflow::Hidden,
+            NUC_RN_OVERFLOW_SCROLL => schema::Overflow::Scroll,
+            _ => schema::Overflow::Visible,
+        };
+        out.push(Decl::Overflow(v));
+        out.push(Decl::OverflowY(v));
+    }
+    if (eff & NUC_RN_LAYOUT_DIRECTION) != 0 {
+        match inline.direction {
+            NUC_RN_DIRECTION_LTR => out.push(Decl::Direction(schema::Direction::Ltr)),
+            NUC_RN_DIRECTION_RTL => out.push(Decl::Direction(schema::Direction::Rtl)),
+            _ => {}
+        }
+    }
+    if (eff & NUC_RN_LAYOUT_Z_INDEX) != 0 {
+        out.push(Decl::ZIndex(Some(inline.z_index)));
+    }
+    if (eff & NUC_RN_LAYOUT_BOX_SIZING) != 0 {
+        let v = match inline.box_sizing {
+            NUC_RN_BOX_SIZING_CONTENT_BOX => schema::BoxSizing::ContentBox,
+            _ => schema::BoxSizing::BorderBox,
+        };
+        out.push(Decl::BoxSizing(v));
+    }
+    if (eff & NUC_RN_LAYOUT_BORDER_TOP_WIDTH) != 0 && inline.border_top_width.is_finite() {
+        out.push(Decl::BorderTopStyle(schema::LineStyle::Solid));
+        out.push(Decl::BorderTopWidth(schema::Length::px(
+            inline.border_top_width.max(0.0),
+        )));
+    }
+    if (eff & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0 && inline.border_right_width.is_finite() {
+        out.push(Decl::BorderRightStyle(schema::LineStyle::Solid));
+        out.push(Decl::BorderRightWidth(schema::Length::px(
+            inline.border_right_width.max(0.0),
+        )));
+    }
+    if (eff & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0 && inline.border_bottom_width.is_finite() {
+        out.push(Decl::BorderBottomStyle(schema::LineStyle::Solid));
+        out.push(Decl::BorderBottomWidth(schema::Length::px(
+            inline.border_bottom_width.max(0.0),
+        )));
+    }
+    if (eff & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0 && inline.border_left_width.is_finite() {
+        out.push(Decl::BorderLeftStyle(schema::LineStyle::Solid));
+        out.push(Decl::BorderLeftWidth(schema::Length::px(
+            inline.border_left_width.max(0.0),
+        )));
+    }
+}
+
+#[inline]
+fn fixed_lp_pt(lp: taffy::LengthPercentage) -> Option<f32> {
+    let raw = lp.into_raw();
+    if raw.tag() == taffy::CompactLength::LENGTH_TAG {
+        Some(raw.value().max(0.0))
+    } else {
+        None
+    }
+}
+
+/// Computes `taffy::LayoutStyle` and `Facts` for a node inside a Taffy island.
+/// Preserves real `padding` and `border` for both `CssView` and direct foreign leaves so CSS
+/// `box-sizing: content-box`/`border-box`, explicit `width`/`height`, and `min-width`/`min-height`
+/// math matches CSS/Chrome; border-box ↔ content-box conversion for `NucRnMeasureFn` happens in
+/// `IslandRun::measure_leaf`.
+///
+/// M-4: Never switches the whole node's `box-sizing` to `border-box` just because an inline sizing
+/// field (e.g. `flex: 1`'s `flexBasis: 0` or `style={{ width: 120 }}`) is present. When the node
+/// stays on CSS's implicit default `content-box` (neither CSS nor inline declared `box-sizing`),
+/// converts ONLY the specific `PT` sizing declarations owned by `inline` from RN border-box to
+/// Taffy content-box so CSS sizing properties on the same node keep their CSS `content-box` meaning.
+fn compute_island_layout_style(
+    rtl: bool,
+    decls: &[Decl],
+    lens: &Lens,
+    calcs: &mut Calcs,
+    inline: Option<&NucRnInlineLayout>,
+    imp_layout_mask: u64,
+    parent_is_row: Option<bool>,
+) -> (taffy::LayoutStyle, Facts) {
+    let base = css_layout::css_box_base(rtl);
+    if let Some(il) = inline {
+        let eff = il.layout_mask & !imp_layout_mask;
+        if eff != 0 {
+            let mut combined = Vec::with_capacity(decls.len() + 8);
+            combined.extend_from_slice(decls);
+            append_inline_layout_decls(decls, il, imp_layout_mask, &mut combined);
+
+            const INLINE_SIZING_BITS: u64 = NUC_RN_LAYOUT_WIDTH
+                | NUC_RN_LAYOUT_HEIGHT
+                | NUC_RN_LAYOUT_MIN_WIDTH
+                | NUC_RN_LAYOUT_MIN_HEIGHT
+                | NUC_RN_LAYOUT_MAX_WIDTH
+                | NUC_RN_LAYOUT_MAX_HEIGHT
+                | NUC_RN_LAYOUT_FLEX_BASIS;
+            let css_explicit_box_sizing = decls.iter().any(|d| matches!(d, Decl::BoxSizing(_)));
+            if (eff & INLINE_SIZING_BITS) != 0
+                && (eff & NUC_RN_LAYOUT_BOX_SIZING) == 0
+                && !css_explicit_box_sizing
+            {
+                let mut probe_calcs = Calcs::default();
+                let probe = css_layout::layout_facts(base.clone(), &combined, lens, &mut probe_calcs)
+                    .style;
+                if taffy::CoreStyle::box_sizing(&probe) == taffy::BoxSizing::ContentBox {
+                    let pad = taffy::CoreStyle::padding(&probe);
+                    let bdr = taffy::CoreStyle::border(&probe);
+                    let horiz_inset = match (
+                        fixed_lp_pt(pad.left),
+                        fixed_lp_pt(pad.right),
+                        fixed_lp_pt(bdr.left),
+                        fixed_lp_pt(bdr.right),
+                    ) {
+                        (Some(pl), Some(pr), Some(bl), Some(br)) => Some(pl + pr + bl + br),
+                        _ => None,
+                    };
+                    let vert_inset = match (
+                        fixed_lp_pt(pad.top),
+                        fixed_lp_pt(pad.bottom),
+                        fixed_lp_pt(bdr.top),
+                        fixed_lp_pt(bdr.bottom),
+                    ) {
+                        (Some(pt), Some(pb), Some(bt), Some(bb)) => Some(pt + pb + bt + bb),
+                        _ => None,
+                    };
+                    if horiz_inset.unwrap_or(0.0) > 0.0 || vert_inset.unwrap_or(0.0) > 0.0 {
+                        let flex_basis_inset = match (horiz_inset, vert_inset) {
+                            (Some(h), Some(v)) if (h - v).abs() < 1e-4 => Some(h),
+                            (Some(h), _) if parent_is_row == Some(true) => Some(h),
+                            (_, Some(v)) if parent_is_row == Some(false) => Some(v),
+                            _ => None,
+                        };
+                        let pct_minus_inset = |prop: StyleProp, p: f32, inset: f32| -> Decl {
+                            Decl::Calc(
+                                prop,
+                                schema::Calc::sum([
+                                    schema::Calc::Percent(p),
+                                    schema::Calc::px(-inset),
+                                ]),
+                            )
+                        };
+                        for d in &mut combined[decls.len()..] {
+                            match d {
+                                Decl::Width(schema::Dimension::Length(l))
+                                | Decl::MinWidth(schema::Dimension::Length(l))
+                                | Decl::MaxWidth(schema::Dimension::Length(l)) => {
+                                    if let Some(h) = horiz_inset {
+                                        l.value = (l.value - h).max(0.0);
+                                    }
+                                }
+                                Decl::Width(schema::Dimension::Percent(p)) => {
+                                    if let Some(h) = horiz_inset
+                                        && h > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::Width, *p, h);
+                                    }
+                                }
+                                Decl::MinWidth(schema::Dimension::Percent(p)) => {
+                                    if let Some(h) = horiz_inset
+                                        && h > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::MinWidth, *p, h);
+                                    }
+                                }
+                                Decl::MaxWidth(schema::Dimension::Percent(p)) => {
+                                    if let Some(h) = horiz_inset
+                                        && h > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::MaxWidth, *p, h);
+                                    }
+                                }
+                                Decl::Height(schema::Dimension::Length(l))
+                                | Decl::MinHeight(schema::Dimension::Length(l))
+                                | Decl::MaxHeight(schema::Dimension::Length(l)) => {
+                                    if let Some(v) = vert_inset {
+                                        l.value = (l.value - v).max(0.0);
+                                    }
+                                }
+                                Decl::Height(schema::Dimension::Percent(p)) => {
+                                    if let Some(v) = vert_inset
+                                        && v > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::Height, *p, v);
+                                    }
+                                }
+                                Decl::MinHeight(schema::Dimension::Percent(p)) => {
+                                    if let Some(v) = vert_inset
+                                        && v > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::MinHeight, *p, v);
+                                    }
+                                }
+                                Decl::MaxHeight(schema::Dimension::Percent(p)) => {
+                                    if let Some(v) = vert_inset
+                                        && v > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::MaxHeight, *p, v);
+                                    }
+                                }
+                                Decl::FlexBasis(schema::Dimension::Length(l)) => {
+                                    if let Some(ins) = flex_basis_inset {
+                                        l.value = (l.value - ins).max(0.0);
+                                    }
+                                }
+                                Decl::FlexBasis(schema::Dimension::Percent(p)) => {
+                                    if let Some(ins) = flex_basis_inset
+                                        && ins > 0.0
+                                    {
+                                        *d = pct_minus_inset(StyleProp::FlexBasis, *p, ins);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+            return css_layout::layout_facts(base, &combined, lens, calcs).into_parts();
+        }
+    }
+    css_layout::layout_facts(base, decls, lens, calcs).into_parts()
+}
+
+impl crate::engine::NucRnEngine {
+    /// Sets or clears inline React Native layout & visual override masks for `(surface_id, tag)`.
+    /// Returns `1` if changed, `0` if unchanged or node not found.
+    pub fn set_inline_layout(
+        &mut self,
+        surface_id: i32,
+        tag: i32,
+        inline: Option<NucRnInlineLayout>,
+    ) -> i32 {
+        let Some(idx) = self.tree.get_idx(surface_id, tag) else {
+            return 0;
+        };
+        if !self.tree.node(idx).flags.has(NodeFlags::ALIVE) {
+            return 0;
+        }
+        let normalized = inline.filter(|il| !il.is_empty());
+        let (unchanged, layout_changed) = match (
+            self.tree
+                .node(idx)
+                .full
+                .as_deref()
+                .and_then(|f| f.inline_layout.as_deref()),
+            normalized.as_ref(),
+        ) {
+            (None, None) => (true, false),
+            (Some(a), Some(b)) => (a.eq_masked(b), !a.eq_layout_masked(b)),
+            (Some(a), None) => (false, a.layout_mask != 0),
+            (None, Some(b)) => (false, b.layout_mask != 0),
+        };
+        if unchanged {
+            return 0;
+        }
+
+        if normalized.is_none() && self.tree.node(idx).full.is_none() {
+            return 0;
+        }
+        if !needs_full_node_data(&self.tree, idx) && self.tree.node(idx).full.is_none() {
+            return 0;
+        }
+
+        let full = self
+            .tree
+            .node_mut(idx)
+            .full
+            .get_or_insert_with(|| Box::new(FullNodeData::default()));
+        full.inline_layout = normalized.map(Box::new);
+
+        self.mark_dirty_resolve(idx);
+        if layout_changed {
+            invalidate_layout_up(&mut self.tree, idx);
+        }
+        1
+    }
+
+    /// Updates Taffy layout style, `Calcs` handles, and `@container` metadata for `idx` without
+    /// running `CssPaint`/`CssMotion` wire generation (used during intermediate `@container`
+    /// convergence passes so paint and transitions execute once after convergence).
+    pub(crate) fn apply_full_layout_only(
+        &mut self,
+        idx: u32,
+        fr: crate::resolve::FullResolution,
+        reads_container_conditions: bool,
+        defer_paint_to_finalize: bool,
+    ) {
+        let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
+        let parent_idx = self.tree.node(idx).parent;
+        let inline_copy = self
+            .tree
+            .node(idx)
+            .full
+            .as_deref()
+            .and_then(|f| f.inline_layout.as_deref().copied());
+
+        let parent_is_row = if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
+            self.tree
+                .node(parent_idx)
+                .full
+                .as_deref()
+                .and_then(|pf| {
+                    if pf.layout_style.display() == taffy::Display::Flex {
+                        Some(matches!(
+                            taffy::FlexboxContainerStyle::flex_direction(&pf.layout_style),
+                            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+                        ))
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
+
+        let (next_style, next_facts) = compute_island_layout_style(
+            fr.rtl,
+            &fr.decls,
+            &fr.node_lens,
+            &mut self.full.calcs,
+            inline_copy.as_ref(),
+            fr.important_layout_mask,
+            parent_is_row,
+        );
+        let next_calcs = self.full.calcs.take_pending();
+        self.full.calcs.claim(&next_calcs, idx as usize);
+
+        let (layout_changed, order_or_contents_changed, container_changed) = {
+            let full = self
+                .tree
+                .node_mut(idx)
+                .full
+                .get_or_insert_with(|| Box::new(FullNodeData::default()));
+
+            if !full.calcs.is_empty() {
+                self.full.calcs.release(std::mem::take(&mut full.calcs));
+            }
+            full.calcs = next_calcs;
+
+            let style_changed = full.layout_style != next_style;
+            let oc_changed = full.facts.order != next_facts.order
+                || full.facts.contents != next_facts.contents;
+            let ct_changed = full.container_type != fr.container_type
+                || full.container_names != fr.container_names;
+            let hidden_changed = full.facts.hidden != next_facts.hidden;
+            let oof_changed = full.facts.contains_oof != next_facts.contains_oof;
+
+            full.layout_style = next_style;
+            full.facts = next_facts;
+            full.important_layout_mask = fr.important_layout_mask;
+            full.important_visual_mask = fr.important_visual_mask;
+            full.container_type = fr.container_type;
+            full.container_names = fr.container_names;
+            full.reads_containers = fr.reads_container_units || reads_container_conditions;
+
+            if is_css_view {
+                full.paint_box_needs = fr.box_needs;
+                full.paint_lens = fr.node_lens;
+                if defer_paint_to_finalize {
+                    // Preserve declarations & motion metadata so `finalize_island_paint_and_motion`
+                    // computes final paint and transitions once after `@container` convergence.
+                    full.paint_decls = fr.decls;
+                    full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
+                    full.container_restyled = true;
+                    if fr.declared_motion.is_some() || fr.has_starting || full.motion.is_some() {
+                        let m = full
+                            .motion
+                            .get_or_insert_with(|| Box::new(FullNodeMotion::default()));
+                        m.declared = fr.declared_motion;
+                        m.hidden = full.facts.hidden;
+                        m.anim_used_dark = fr.used_dark;
+                        m.anim_rtl = fr.rtl;
+                        if m
+                            .declared
+                            .as_ref()
+                            .is_some_and(|d| !d.animations.is_empty())
+                        {
+                            m.anim_decls = full.paint_decls.clone();
+                            m.animations_due = true;
+                        } else {
+                            m.anim_decls = Box::new([]);
+                            if !m.animations.is_empty() || !m.sent_animations.is_empty() {
+                                m.animations_due = true;
+                            }
+                        }
+                    }
+                } else if fr.box_needs != BoxNeeds::Nothing
+                    || fr.declared_motion.is_some()
+                    || fr.has_starting
+                {
+                    full.paint_decls = fr.decls;
+                    full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
+                } else {
+                    full.paint_decls = Box::new([]);
+                    full.paint_box_due = false;
+                }
+            }
+            (
+                style_changed || oc_changed || ct_changed || hidden_changed || oof_changed,
+                oc_changed,
+                ct_changed,
+            )
+        };
+
+        if container_changed {
+            let ct = self
+                .tree
+                .node(idx)
+                .full
+                .as_deref()
+                .map_or(ContainerType::Normal, |f| f.container_type);
+            self.full.sync_container_registration(idx, ct);
+            self.mark_container_descendants_dirty(idx);
+        }
+
+        if order_or_contents_changed && parent_idx != NO_NODE && parent_idx != ROOT_IDX {
+            rebuild_layout_children(&mut self.tree, parent_idx);
+        }
+        if is_css_view {
+            rebuild_layout_children(&mut self.tree, idx);
+        }
+        if layout_changed {
+            invalidate_layout_up(&mut self.tree, idx);
+        }
+    }
+
+    /// Applies full-profile resolution output (`LayoutStyle`, `Calcs` handles, `@container`
+    /// metadata, pull `CssPaint` wire, pull `CssMotion` wire, and `FormsView` flag) during `commit()`.
+    /// Returns `(needs_view, has_motion)` for `CssView` patch flags.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_full_resolution(
+        &mut self,
+        idx: u32,
+        fr: crate::resolve::FullResolution,
+        reads_container_conditions: bool,
+        watched_states: u32,
+        parent_inherited: &css_paint::Inherited,
+        parent_vars: Option<&Vars>,
+        parent_em: f32,
+        base_lens: &Lens,
+    ) -> (bool, bool) {
+        let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
+        let has_motion_decl = fr.declared_motion.is_some() || fr.has_starting;
+
+        // Snapshot paint/motion fields before moving `fr` into `apply_full_layout_only`.
+        let visual_props = if is_css_view {
+            fr.visual_props.clone()
+        } else {
+            Vec::new()
+        };
+        let box_needs = fr.box_needs;
+        let node_lens = fr.node_lens;
+        let used_dark = fr.used_dark;
+        let rtl = fr.rtl;
+        let declared_motion = fr.declared_motion.clone();
+        let has_starting = fr.has_starting;
+        let decls_for_anim = if is_css_view
+            && declared_motion
+                .as_ref()
+                .is_some_and(|d| !d.animations.is_empty())
+        {
+            fr.decls.clone()
+        } else {
+            Box::new([])
+        };
+
+        self.apply_full_layout_only(idx, fr, reads_container_conditions, false);
+
+        if is_css_view {
+            let ctx = paint_motion::CommitPaintCtx {
+                visual_props: &visual_props,
+                box_needs,
+                node_lens,
+                used_dark,
+                rtl,
+                declared_motion,
+                has_starting,
+                anim_decls: decls_for_anim,
+                watched_states,
+                parent_inherited,
+                parent_vars,
+                parent_em,
+                base_lens,
+            };
+            let needs_view = self.update_css_view_commit_paint_motion(idx, ctx);
+            let has_motion = self
+                .tree
+                .node(idx)
+                .full
+                .as_deref()
+                .is_some_and(|f| f.motion.is_some())
+                || has_motion_decl;
+            (needs_view, has_motion)
+        } else {
+            (false, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::NucRnEngine;
+
+    fn compile_rn_full(css: &str) -> Vec<u8> {
+        let out = css_compiler::compile_for(&[("test.css", css)], css_compiler::TargetProfile::RnFull)
+            .expect("compile rn-full");
+        postcard::to_allocvec(&out.sheet).expect("encode sheet")
+    }
+
+    #[test]
+    fn full_node_data_allocated_only_for_css_view_and_direct_children_and_zero_calc_leaks() {
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".box { width: calc(50% - 10px); padding: 8px; } .plain { width: calc(25% + 4px); }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+
+        engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "plain", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "plain", &[], &[]);
+        engine.upsert_node(1, 10, 1, ComponentKind::CssView as u32, "box", &[], &[]);
+        engine.upsert_node(1, 11, 10, ComponentKind::Text as u32, "plain", &[], &[]);
+        engine.upsert_node(1, 12, 11, ComponentKind::Text as u32, "plain", &[], &[]);
+        engine.commit(1, |_| {});
+
+        let idx1 = engine.tree.get_idx(1, 1).unwrap();
+        let idx2 = engine.tree.get_idx(1, 2).unwrap();
+        let idx10 = engine.tree.get_idx(1, 10).unwrap();
+        let idx11 = engine.tree.get_idx(1, 11).unwrap();
+        let idx12 = engine.tree.get_idx(1, 12).unwrap();
+
+        assert!(engine.tree.node(idx1).full.is_none());
+        assert!(engine.tree.node(idx2).full.is_none());
+        assert!(engine.tree.node(idx10).full.is_some());
+        assert!(engine.tree.node(idx11).full.is_some());
+        assert!(engine.tree.node(idx12).full.is_none());
+        assert!(is_taffy_island_root(&engine.tree, idx10));
+        assert!(!is_taffy_island_root(&engine.tree, idx11));
+        assert_eq!(engine.full.calcs.live(), 2);
+
+        engine.upsert_node(1, 10, 1, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.commit(1, |_| {});
+        assert_eq!(engine.full.calcs.live(), 1);
+
+        engine.remove_surface(1);
+        assert_eq!(engine.full.calcs.live(), 0);
+        assert!(engine.full.containers.is_empty());
+    }
+
+    #[test]
+    fn inline_layout_works_without_css_and_respects_important_cascade() {
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".p-4 { padding: 16px; } \
+             .w-50 { width: 50px; } \
+             .w-imp { width: 80px !important; } \
+             .child { width: 30px; height: 20px; }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+
+        // 1. Pure inline style: `<CssView style={{ height: 40, flexDirection: 'row' }}>`
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "child", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "child", &[], &[]);
+        let row_inline = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_HEIGHT | NUC_RN_LAYOUT_FLEX_DIRECTION,
+            height: NucRnDim::pt(40.0),
+            flex_direction: NUC_RN_FLEX_DIR_ROW,
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 1, Some(row_inline)), 1);
+        assert_eq!(engine.set_inline_layout(1, 1, Some(row_inline)), 0);
+        engine.commit(1, |_| {});
+
+        let mut frames = Vec::new();
+        let res = engine
+            .layout_island(
+                1,
+                1,
+                200.0,
+                f32::NAN,
+                200.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| frames.push(*f),
+            )
+            .expect("layout island 1");
+        assert!((res.root_height - 40.0).abs() < 0.01);
+        let f2 = frames.iter().find(|f| f.tag == 2).unwrap();
+        let f3 = frames.iter().find(|f| f.tag == 3).unwrap();
+        assert!((f2.x - 0.0).abs() < 0.01 && (f3.x - 30.0).abs() < 0.01);
+        assert!((f2.y - 0.0).abs() < 0.01 && (f3.y - 0.0).abs() < 0.01);
+
+        // 2. `<CssView className="p-4 w-50" style={{ width: 120 }}>` (real C++ payload: NO manual
+        //    `NUC_RN_LAYOUT_BOX_SIZING` bit): inline sizing defaults to border-box (120) while keeping p-4!
+        engine.upsert_node(1, 10, 0, ComponentKind::CssView as u32, "p-4 w-50", &[], &[]);
+        let w120 = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_WIDTH,
+            width: NucRnDim::pt(120.0),
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 10, Some(w120)), 1);
+        engine.commit(1, |_| {});
+        let mut frames2 = Vec::new();
+        let res2 = engine
+            .layout_island(
+                1,
+                10,
+                f32::NAN,
+                f32::NAN,
+                400.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| frames2.push(*f),
+            )
+            .expect("layout island 10");
+        assert!((res2.root_width - 120.0).abs() < 0.01);
+        let f10 = frames2.iter().find(|f| f.tag == 10).unwrap();
+        assert!((f10.padding_left - 16.0).abs() < 0.01 && (f10.padding_top - 16.0).abs() < 0.01);
+
+        // 3. `!important` CSS width beats inline width (80px + 32px padding = 112px in default
+        //    content-box when `width` is owned by `!important` CSS and no box-sizing is set; or
+        //    80px when inline sets box-sizing: border-box).
+        engine.upsert_node(
+            1,
+            10,
+            0,
+            ComponentKind::CssView as u32,
+            "p-4 w-imp",
+            &[],
+            &[],
+        );
+        engine.commit(1, |_| {});
+        let res3 = engine
+            .layout_island(
+                1,
+                10,
+                f32::NAN,
+                f32::NAN,
+                400.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |_| {},
+            )
+            .expect("layout island 10 !important");
+        assert!((res3.root_width - 112.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn box_sizing_unification_all_five_combinations_and_flex_shorthand_and_visual_only_dirty() {
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".row { display: flex; flex-direction: row; width: 200px; } \
+             .p4 { padding: 16px; } \
+             .w120 { width: 120px; } \
+             .w50 { width: 200px; } \
+             .minh10 { min-height: 40px; } \
+             .bb { box-sizing: border-box; } \
+             .bc { box-sizing: content-box; } \
+             .bc-imp { box-sizing: content-box !important; } \
+             .a { width: 10px; height: 20px; } \
+             .b { width: 90px; height: 20px; }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+
+        let measure_width = |eng: &mut NucRnEngine, root: i32, target: i32| -> f32 {
+            let mut frames = Vec::new();
+            eng.layout_island(
+                1,
+                root,
+                f32::NAN,
+                f32::NAN,
+                400.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| frames.push(*f),
+            )
+            .expect("layout island");
+            frames.iter().find(|f| f.tag == target).unwrap().width
+        };
+
+        // Container root (100) + inner CssView (101)
+        engine.upsert_node(1, 100, 0, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.upsert_node(1, 101, 100, ComponentKind::CssView as u32, "p4 w120", &[], &[]);
+        engine.commit(1, |_| {});
+
+        // 1. Pure CSS `w120 p4` (no box-sizing): content-box -> 152 on inner!
+        assert!((measure_width(&mut engine, 100, 101) - 152.0).abs() < 0.01);
+
+        // 2. Pure CSS `w120 p4 bb`: border-box -> 120!
+        engine.upsert_node(1, 101, 100, ComponentKind::CssView as u32, "p4 w120 bb", &[], &[]);
+        engine.commit(1, |_| {});
+        assert!((measure_width(&mut engine, 100, 101) - 120.0).abs() < 0.01);
+
+        // 3. Inline `width: 120` + CSS `p4` (no CSS box-sizing, no inline boxSizing): border-box -> 120!
+        engine.upsert_node(1, 101, 100, ComponentKind::CssView as u32, "p4", &[], &[]);
+        let inline_w = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_WIDTH,
+            width: NucRnDim::pt(120.0),
+            ..Default::default()
+        };
+        engine.set_inline_layout(1, 101, Some(inline_w));
+        engine.commit(1, |_| {});
+        assert!((measure_width(&mut engine, 100, 101) - 120.0).abs() < 0.01);
+
+        // 4. Inline `width: 120` + CSS `p4 bc`: explicit CSS content-box -> 152!
+        engine.upsert_node(1, 101, 100, ComponentKind::CssView as u32, "p4 bc", &[], &[]);
+        engine.commit(1, |_| {});
+        assert!((measure_width(&mut engine, 100, 101) - 152.0).abs() < 0.01);
+
+        // 5a. Inline `width: 120, boxSizing: 'border-box'` vs normal CSS `p4 bc`: inline wins -> 120!
+        let inline_w_bb = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_WIDTH | NUC_RN_LAYOUT_BOX_SIZING,
+            width: NucRnDim::pt(120.0),
+            box_sizing: NUC_RN_BOX_SIZING_BORDER_BOX,
+            ..Default::default()
+        };
+        engine.set_inline_layout(1, 101, Some(inline_w_bb));
+        engine.commit(1, |_| {});
+        assert!((measure_width(&mut engine, 100, 101) - 120.0).abs() < 0.01);
+
+        // 5b. Inline `width: 120, boxSizing: 'border-box'` vs CSS `p4 bc-imp` (`!important`): CSS wins -> 152!
+        engine.upsert_node(1, 101, 100, ComponentKind::CssView as u32, "p4 bc-imp", &[], &[]);
+        engine.commit(1, |_| {});
+        assert!((measure_width(&mut engine, 100, 101) - 152.0).abs() < 0.01);
+
+        // Visual-only inline update MUST NOT dirty layout (`layout_dirty` stays false)!
+        let meta_clean = engine.get_css_view_meta(1, 100).unwrap();
+        assert_eq!(meta_clean.layout_dirty, 0);
+        let mut vis_only = inline_w_bb;
+        vis_only.visual_mask = NUC_RN_VISUAL_BACKGROUND_COLOR;
+        assert_eq!(engine.set_inline_layout(1, 101, Some(vis_only)), 1);
+        let meta_after_vis = engine.get_css_view_meta(1, 100).unwrap();
+        assert_eq!(
+            meta_after_vis.layout_dirty, 0,
+            "visual_mask-only update must not call invalidate_layout_up"
+        );
+
+        // Maj-3 + m1: Two siblings in a 200px flex row with RN `style={{ flex: 1 }}`
+        // (`flexGrow=1, flexShrink=0, flexBasis=0pt`, matching Yoga `Node::resolveFlexShrink`)
+        // and different intrinsic widths split 100/100!
+        engine.upsert_node(1, 200, 0, ComponentKind::CssView as u32, "row", &[], &[]);
+        engine.upsert_node(1, 201, 200, ComponentKind::CssView as u32, "a", &[], &[]);
+        engine.upsert_node(1, 202, 200, ComponentKind::CssView as u32, "b", &[], &[]);
+        let flex1 = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_FLEX_GROW
+                | NUC_RN_LAYOUT_FLEX_SHRINK
+                | NUC_RN_LAYOUT_FLEX_BASIS,
+            flex_grow: 1.0,
+            flex_shrink: 0.0,
+            flex_basis: NucRnDim::pt(0.0),
+            ..Default::default()
+        };
+        engine.set_inline_layout(1, 201, Some(flex1));
+        engine.set_inline_layout(1, 202, Some(flex1));
+        engine.commit(1, |_| {});
+        let mut row_frames = Vec::new();
+        engine
+            .layout_island(
+                1,
+                200,
+                200.0,
+                f32::NAN,
+                200.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| row_frames.push(*f),
+            )
+            .expect("layout flex row");
+        let w201 = row_frames.iter().find(|f| f.tag == 201).unwrap().width;
+        let w202 = row_frames.iter().find(|f| f.tag == 202).unwrap().width;
+        assert!((w201 - 100.0).abs() < 0.01 && (w202 - 100.0).abs() < 0.01);
+
+        // M-4 Mixed Case A: `<CssView className="w50 p4" style={{ flex: 1 }}>` (non-flex block
+        // container so `width` governs). Inline `flex: 1` MUST NOT switch the node's CSS `width: 200px`
+        // to border-box — CSS `width` stays `content-box` (`200 + 32 = 232px`) on both root and inner!
+        engine.upsert_node(1, 300, 0, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.upsert_node(1, 301, 300, ComponentKind::CssView as u32, "w50 p4", &[], &[]);
+        engine.set_inline_layout(1, 301, Some(flex1));
+        engine.commit(1, |_| {});
+        assert!(
+            (measure_width(&mut engine, 300, 301) - 232.0).abs() < 0.01,
+            "M-4 Mixed A: inline flex:1 must keep CSS width content-box (232)"
+        );
+
+        // M-4 Mixed Case B: `<CssView className="minh10 p4" style={{ width: 120 }}>`:
+        // inline `width: 120` is border-box (120px) while CSS `min-height: 40px` stays content-box
+        // (`40 + 32 = 72px`) — matching root Yoga + `adjustCssViewRootContentBox`!
+        engine.upsert_node(1, 302, 300, ComponentKind::CssView as u32, "minh10 p4", &[], &[]);
+        engine.set_inline_layout(1, 302, Some(inline_w));
+        engine.commit(1, |_| {});
+        let mut mixed_frames = Vec::new();
+        engine
+            .layout_island(
+                1,
+                300,
+                f32::NAN,
+                f32::NAN,
+                400.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| mixed_frames.push(*f),
+            )
+            .expect("layout mixed B");
+        let f302 = mixed_frames.iter().find(|f| f.tag == 302).unwrap();
+        assert!(
+            (f302.width - 120.0).abs() < 0.01 && (f302.height - 72.0).abs() < 0.01,
+            "M-4 Mixed B: expected (120, 72), got ({}, {})",
+            f302.width,
+            f302.height
+        );
+
+        // M-A: Inline percent sizing (`<CssView className="p4" style={{ width: '50%' }}>`) inside
+        // a 200pt container with implicit CSS `content-box` rewrites to `calc(50% - 32px)` so
+        // final border-box width is exactly 100pt (matching Yoga root), NOT 132pt!
+        engine.upsert_node(1, 400, 0, ComponentKind::CssView as u32, "row", &[], &[]);
+        engine.upsert_node(1, 401, 400, ComponentKind::CssView as u32, "p4", &[], &[]);
+        let inline_w_pct = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_WIDTH,
+            width: NucRnDim {
+                value: 50.0,
+                unit: NUC_RN_DIM_PERCENT,
+                _pad: [0; 3],
+            },
+            ..Default::default()
+        };
+        engine.set_inline_layout(1, 401, Some(inline_w_pct));
+        engine.commit(1, |_| {});
+        let mut pct_frames = Vec::new();
+        engine
+            .layout_island(
+                1,
+                400,
+                200.0,
+                f32::NAN,
+                200.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |f| pct_frames.push(*f),
+            )
+            .expect("layout inline percent");
+        let f401 = pct_frames.iter().find(|f| f.tag == 401).unwrap();
+        assert!(
+            (f401.width - 100.0).abs() < 0.01,
+            "M-A: inline width 50% + p4 in 200pt container must be 100pt border-box, got {}",
+            f401.width
+        );
+    }
+
+    #[test]
+    fn inline_visual_filters_normal_css_paint_but_keeps_important_css() {
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".card { background-color: #0000ff; opacity: 0.5; border-radius: 12px; width: 100px; height: 60px; } \
+             .imp-bg { background-color: #00ff00 !important; opacity: 0.5; border-radius: 12px; width: 100px; height: 60px; }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+
+        // Normal CSS background-color is suppressed when inline visual backgroundColor is set,
+        // while non-overridden CSS opacity (pre-layout) and border-radius (post-layout) remain.
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "card", &[], &[]);
+        let inline_bg = NucRnInlineLayout {
+            visual_mask: NUC_RN_VISUAL_BACKGROUND_COLOR,
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 1, Some(inline_bg)), 1);
+        engine.commit(1, |_| {});
+
+        let idx1 = engine.tree.get_idx(1, 1).unwrap();
+        {
+            let f1 = engine.tree.node(idx1).full.as_deref().unwrap();
+            assert!(
+                !f1.paint_list
+                    .iter()
+                    .any(|(p, _)| *p == StyleProp::BackgroundColor),
+                "normal CSS background-color must be filtered in commit"
+            );
+            assert!(
+                f1.paint_list.iter().any(|(p, _)| *p == StyleProp::Opacity),
+                "non-overridden CSS opacity must remain in commit paint_list"
+            );
+            assert!(f1.needs_view);
+        }
+
+        // Run layout_island to verify finalize_island_paint_and_motion also filters inline visual
+        // props while preserving box-dependent border-radius!
+        engine
+            .layout_island(
+                1,
+                1,
+                f32::NAN,
+                f32::NAN,
+                400.0,
+                400.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |_| {},
+            )
+            .expect("layout island");
+        {
+            let f1_post = engine.tree.node(idx1).full.as_deref().unwrap();
+            assert!(
+                !f1_post
+                    .paint_list
+                    .iter()
+                    .any(|(p, _)| *p == StyleProp::BackgroundColor),
+                "normal CSS background-color must remain filtered after post-layout finalize"
+            );
+            assert!(
+                f1_post
+                    .paint_list
+                    .iter()
+                    .any(|(p, _)| *p == StyleProp::BorderTopLeftRadius),
+                "non-overridden CSS border-radius must remain in post-layout paint_list"
+            );
+        }
+
+        // `!important` CSS background-color wins over inline backgroundColor and stays in paint_list.
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "imp-bg", &[], &[]);
+        engine.commit(1, |_| {});
+
+        let f1_imp = engine.tree.node(idx1).full.as_deref().unwrap();
+        assert!(
+            f1_imp
+                .paint_list
+                .iter()
+                .any(|(p, _)| *p == StyleProp::BackgroundColor),
+            "!important CSS background-color must remain in paint_list over inline backgroundColor"
+        );
+    }
+}

@@ -92,7 +92,7 @@ them as it packages an app's own assets ([Fonts and images](../FONTS-AND-IMAGES.
 |---|---|---|
 | The import's value | an `ImageLoader` | the asset's name, which nucss treats as opaque |
 | Where the asset is | iOS: the asset catalog. Android: drawables | iOS: a data set of the asset catalog. Android: `res/font/<name>` |
-| How nucss reads it | `loadImage()`, then the native image (`ios/Paint/Images.swift`, `CssImages.kt`) | by the asset's name (`ios/Paint/Fonts.swift`, `CssFonts.kt`) |
+| How nucss reads it | `ios/HybridCssImages.swift` and `HybridCssImages.kt` call `loadImage()` behind the `CssImageLoader` adapter passed into `ios/Paint/Images.swift` and `com/nucss/paint/CssImages.kt` | by the asset's name (`ios/Paint/Fonts.swift`, `com/nucss/paint/CssFonts.kt` via `CssPaintHost`) |
 | Under the dev server | bitmaps arrive; an SVG needs an app build (gap 42) | the plugin's own module carries the bytes |
 
 Where a font asset is stored has no contract. Under its dev server and in `nitro-ui test`, NitroUI packages no font

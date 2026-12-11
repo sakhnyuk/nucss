@@ -30,6 +30,7 @@ pub enum ComponentKind {
     ActivityIndicator = 9,
     Pressable = 10,
     TextSpan = 11,
+    CssView = 12,
 }
 
 impl ComponentKind {
@@ -47,13 +48,14 @@ impl ComponentKind {
             9 => Self::ActivityIndicator,
             10 => Self::Pressable,
             11 => Self::TextSpan,
+            12 => Self::CssView,
             _ => Self::View,
         }
     }
 
     pub const fn to_component_id(self) -> ComponentId {
         match self {
-            Self::View | Self::LiquidGlass => component::BOX,
+            Self::View | Self::LiquidGlass | Self::CssView => component::BOX,
             Self::Text => component::TEXT,
             Self::TextInput => component::TEXT_FIELD,
             Self::Image => component::IMAGE,
@@ -63,6 +65,18 @@ impl ComponentKind {
             Self::ActivityIndicator => component::PROGRESS,
             Self::Pressable => component::BUTTON,
             Self::TextSpan => component::SPAN,
+        }
+    }
+
+    #[inline]
+    pub const fn is_css_view(self) -> bool {
+        #[cfg(feature = "full")]
+        {
+            matches!(self, Self::CssView)
+        }
+        #[cfg(not(feature = "full"))]
+        {
+            false
         }
     }
 
@@ -156,6 +170,7 @@ pub const DEP_ENV_MASK: u16 = 0x03FF; // low 10 bits = css_values::ENV_VARS
 pub const DEP_VIEWPORT: u16 = 1 << 10;
 pub const DEP_EM: u16 = 1 << 11;
 pub const DEP_SCHEME: u16 = 1 << 12;
+pub const DEP_CONTAINER: u16 = 1 << 13;
 
 /// Compact per-node state in the dense arena.
 /// Target size: <= 256 bytes (160 bytes on 64-bit).
@@ -183,6 +198,8 @@ pub struct RnNode {
     pub vars: Option<Vars>,
     pub inherited: Option<Arc<Inherited>>,
     pub resolved: Option<Box<ResolvedStyle>>,
+    #[cfg(feature = "full")]
+    pub full: Option<Box<crate::full::FullNodeData>>,
 }
 
 impl Default for RnNode {
@@ -210,6 +227,8 @@ impl Default for RnNode {
             vars: None,
             inherited: None,
             resolved: None,
+            #[cfg(feature = "full")]
+            full: None,
         }
     }
 }
@@ -357,7 +376,10 @@ mod tests {
     #[test]
     fn rn_node_fits_within_256_bytes() {
         let sz = size_of::<RnNode>();
+        #[cfg(not(feature = "full"))]
         assert_eq!(sz, 160, "unexpected RnNode size {sz}");
+        #[cfg(feature = "full")]
+        assert_eq!(sz, 168, "unexpected RnNode size {sz}");
         assert!(
             sz <= 256,
             "RnNode size {sz} exceeds hard limit of 256 bytes"

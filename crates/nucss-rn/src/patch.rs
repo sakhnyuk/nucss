@@ -12,6 +12,7 @@ pub const NUC_RN_CAP_VARS: u32 = 1 << 0;
 pub const NUC_RN_CAP_LOGICAL_RTL: u32 = 1 << 1;
 pub const NUC_RN_CAP_MOTION: u32 = 1 << 2;
 pub const NUC_RN_CAP_IMPORTANT_MASKS: u32 = 1 << 3;
+pub const NUC_RN_CAP_FULL: u32 = 1 << 4;
 
 pub const NUC_RN_ALL_SURFACES: i32 = -1;
 pub const NUC_RN_COLOR_ROLE_COUNT: usize = 26;
@@ -56,6 +57,21 @@ pub const NUC_RN_FILTER_SEPIA: u8 = 9;
 pub const NUC_RN_PATCH_FLAG_HAS_MOTION: u32 = 1 << 0;
 pub const NUC_RN_PATCH_FLAG_NEEDS_NON_COLLAPSABLE: u32 = 1 << 1;
 pub const NUC_RN_PATCH_FLAG_HAS_IMPORTANT: u32 = 1 << 2;
+pub const NUC_RN_PATCH_FLAG_FORMS_VIEW: u32 = 1 << 3;
+
+/* ---- Full profile (NUC_RN_CAP_FULL) constants ---- */
+pub const NUC_RN_SPACE_DEFINITE: u8 = 0;
+pub const NUC_RN_SPACE_MIN_CONTENT: u8 = 1;
+pub const NUC_RN_SPACE_MAX_CONTENT: u8 = 2;
+
+pub const NUC_RN_LAYOUT_FLAG_NONE: u32 = 0;
+pub const NUC_RN_LAYOUT_FLAG_MEASURE_ONLY: u32 = 1 << 0;
+
+pub const NUC_RN_FRAME_FLAG_CSS_VIEW: u32 = 1 << 0;
+pub const NUC_RN_FRAME_FLAG_HIDDEN: u32 = 1 << 1;
+pub const NUC_RN_FRAME_FLAG_CONTENTS: u32 = 1 << 2;
+pub const NUC_RN_FRAME_FLAG_FORMS_VIEW: u32 = 1 << 3;
+pub const NUC_RN_FRAME_FLAG_OOF_HOISTED: u32 = 1 << 4;
 
 /* ---- Layout enum values ---- */
 pub const NUC_RN_DISPLAY_FLEX: u8 = 0;
@@ -312,6 +328,7 @@ pub const NUC_RN_MOTION_EVENTS_ANIMATIONS: u8 = 0xF0;
 pub const NUC_RN_MOTION_FRAME_VISUAL_ONLY: u32 = 1 << 0;
 pub const NUC_RN_MOTION_FRAME_LAYOUT: u32 = 1 << 1;
 pub const NUC_RN_MOTION_FRAME_FINAL_SYNC: u32 = 1 << 2;
+pub const NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT: u32 = 1 << 3;
 
 /* ---- Reset motion flags ---- */
 pub const NUC_RN_RESET_MOTION_SUBTREE: u32 = 1 << 0;
@@ -920,6 +937,321 @@ pub type NucRnMotionFrameCallback =
 pub type NucRnMotionEventCallback =
     Option<extern "C" fn(event: *const NucRnMotionEvent, ctx: *mut c_void)>;
 
+/* ---- Additive Full Profile ABI Types (NUC_RN_CAP_FULL) ---- */
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NucRnSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+pub type NucRnMeasureFn = Option<
+    extern "C" fn(
+        tag: i32,
+        known_w: f32,
+        known_h: f32,
+        avail_w: f32,
+        avail_h: f32,
+        avail_w_mode: u8,
+        avail_h_mode: u8,
+        ctx: *mut c_void,
+    ) -> NucRnSize,
+>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NucRnLayoutFrame {
+    pub tag: i32,
+    pub parent_tag: i32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub border_top: f32,
+    pub border_right: f32,
+    pub border_bottom: f32,
+    pub border_left: f32,
+    pub padding_top: f32,
+    pub padding_right: f32,
+    pub padding_bottom: f32,
+    pub padding_left: f32,
+    pub content_width: f32,
+    pub content_height: f32,
+    pub flags: u32,
+    pub z_index: i32,
+    pub paint_rev: u64,
+    pub motion_rev: u64,
+}
+
+pub type NucRnFrameCallback = Option<extern "C" fn(frame: *const NucRnLayoutFrame, ctx: *mut c_void)>;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NucRnIslandResult {
+    pub struct_size: u32,
+    pub frame_count: u32,
+    pub root_width: f32,
+    pub root_height: f32,
+    pub container_passes: u32,
+    pub restyled_foreign_count: u32,
+    pub needs_commit: u8,
+    pub _pad: [u8; 3],
+}
+
+impl Default for NucRnIslandResult {
+    fn default() -> Self {
+        Self {
+            struct_size: std::mem::size_of::<Self>() as u32,
+            frame_count: 0,
+            root_width: 0.0,
+            root_height: 0.0,
+            container_passes: 0,
+            restyled_foreign_count: 0,
+            needs_commit: 0,
+            _pad: [0; 3],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NucRnCssViewMeta {
+    pub struct_size: u32,
+    pub is_css_view: u8,
+    pub is_taffy_island_root: u8,
+    pub needs_view: u8,
+    pub layout_dirty: u8,
+    pub paint_rev: u64,
+    pub motion_rev: u64,
+    pub z_index: i32,
+    pub _pad: u32,
+}
+
+impl Default for NucRnCssViewMeta {
+    fn default() -> Self {
+        Self {
+            struct_size: std::mem::size_of::<Self>() as u32,
+            is_css_view: 0,
+            is_taffy_island_root: 0,
+            needs_view: 0,
+            layout_dirty: 0,
+            paint_rev: 0,
+            motion_rev: 0,
+            z_index: 0,
+            _pad: 0,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NucRnInlineLayout {
+    pub struct_size: u32,
+    pub _pad0: u32,
+    pub layout_mask: u64,
+    pub visual_mask: u64,
+
+    pub width: NucRnDim,
+    pub height: NucRnDim,
+    pub min_width: NucRnDim,
+    pub min_height: NucRnDim,
+    pub max_width: NucRnDim,
+    pub max_height: NucRnDim,
+    pub flex_basis: NucRnDim,
+    pub row_gap: NucRnDim,
+    pub column_gap: NucRnDim,
+    pub padding_top: NucRnDim,
+    pub padding_right: NucRnDim,
+    pub padding_bottom: NucRnDim,
+    pub padding_left: NucRnDim,
+    pub margin_top: NucRnDim,
+    pub margin_right: NucRnDim,
+    pub margin_bottom: NucRnDim,
+    pub margin_left: NucRnDim,
+    pub top: NucRnDim,
+    pub right: NucRnDim,
+    pub bottom: NucRnDim,
+    pub left: NucRnDim,
+
+    pub flex_grow: f32,
+    pub flex_shrink: f32,
+    pub aspect_ratio: f32,
+    pub border_top_width: f32,
+    pub border_right_width: f32,
+    pub border_bottom_width: f32,
+    pub border_left_width: f32,
+    pub z_index: i32,
+
+    pub display: u8,
+    pub position: u8,
+    pub flex_direction: u8,
+    pub flex_wrap: u8,
+    pub justify_content: u8,
+    pub align_items: u8,
+    pub align_self: u8,
+    pub align_content: u8,
+    pub overflow: u8,
+    pub direction: u8,
+    pub box_sizing: u8,
+    pub _pad1: [u8; 5],
+}
+
+impl Default for NucRnInlineLayout {
+    fn default() -> Self {
+        Self {
+            struct_size: std::mem::size_of::<Self>() as u32,
+            _pad0: 0,
+            layout_mask: 0,
+            visual_mask: 0,
+            width: NucRnDim::default(),
+            height: NucRnDim::default(),
+            min_width: NucRnDim::default(),
+            min_height: NucRnDim::default(),
+            max_width: NucRnDim::default(),
+            max_height: NucRnDim::default(),
+            flex_basis: NucRnDim::default(),
+            row_gap: NucRnDim::default(),
+            column_gap: NucRnDim::default(),
+            padding_top: NucRnDim::default(),
+            padding_right: NucRnDim::default(),
+            padding_bottom: NucRnDim::default(),
+            padding_left: NucRnDim::default(),
+            margin_top: NucRnDim::default(),
+            margin_right: NucRnDim::default(),
+            margin_bottom: NucRnDim::default(),
+            margin_left: NucRnDim::default(),
+            top: NucRnDim::default(),
+            right: NucRnDim::default(),
+            bottom: NucRnDim::default(),
+            left: NucRnDim::default(),
+            flex_grow: 0.0,
+            flex_shrink: 0.0,
+            aspect_ratio: f32::NAN,
+            border_top_width: 0.0,
+            border_right_width: 0.0,
+            border_bottom_width: 0.0,
+            border_left_width: 0.0,
+            z_index: 0,
+            display: NUC_RN_DISPLAY_FLEX,
+            position: NUC_RN_POSITION_RELATIVE,
+            flex_direction: NUC_RN_FLEX_DIR_COLUMN,
+            flex_wrap: NUC_RN_FLEX_WRAP_NOWRAP,
+            justify_content: NUC_RN_JUSTIFY_FLEX_START,
+            align_items: NUC_RN_ALIGN_ITEMS_STRETCH,
+            align_self: NUC_RN_ALIGN_SELF_AUTO,
+            align_content: NUC_RN_ALIGN_CONTENT_FLEX_START,
+            overflow: NUC_RN_OVERFLOW_VISIBLE,
+            direction: NUC_RN_DIRECTION_INHERIT,
+            box_sizing: NUC_RN_BOX_SIZING_BORDER_BOX,
+            _pad1: [0; 5],
+        }
+    }
+}
+
+impl NucRnInlineLayout {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        (self.layout_mask | self.visual_mask) == 0
+    }
+
+    /// Bitwise equality over masked layout fields only (ignores `visual_mask`).
+    pub fn eq_layout_masked(&self, other: &Self) -> bool {
+        if self.layout_mask != other.layout_mask {
+            return false;
+        }
+        let m = self.layout_mask;
+        if m == 0 {
+            return true;
+        }
+        let dim_eq = |bit: u64, a: NucRnDim, b: NucRnDim| -> bool {
+            (m & bit) == 0 || (a.unit == b.unit && a.value.to_bits() == b.value.to_bits())
+        };
+        let f32_eq = |bit: u64, a: f32, b: f32| -> bool {
+            (m & bit) == 0 || a.to_bits() == b.to_bits()
+        };
+        let u8_eq = |bit: u64, a: u8, b: u8| -> bool { (m & bit) == 0 || a == b };
+        dim_eq(NUC_RN_LAYOUT_WIDTH, self.width, other.width)
+            && dim_eq(NUC_RN_LAYOUT_HEIGHT, self.height, other.height)
+            && dim_eq(NUC_RN_LAYOUT_MIN_WIDTH, self.min_width, other.min_width)
+            && dim_eq(NUC_RN_LAYOUT_MIN_HEIGHT, self.min_height, other.min_height)
+            && dim_eq(NUC_RN_LAYOUT_MAX_WIDTH, self.max_width, other.max_width)
+            && dim_eq(NUC_RN_LAYOUT_MAX_HEIGHT, self.max_height, other.max_height)
+            && dim_eq(NUC_RN_LAYOUT_FLEX_BASIS, self.flex_basis, other.flex_basis)
+            && dim_eq(NUC_RN_LAYOUT_ROW_GAP, self.row_gap, other.row_gap)
+            && dim_eq(NUC_RN_LAYOUT_COLUMN_GAP, self.column_gap, other.column_gap)
+            && dim_eq(NUC_RN_LAYOUT_PADDING_TOP, self.padding_top, other.padding_top)
+            && dim_eq(NUC_RN_LAYOUT_PADDING_RIGHT, self.padding_right, other.padding_right)
+            && dim_eq(NUC_RN_LAYOUT_PADDING_BOTTOM, self.padding_bottom, other.padding_bottom)
+            && dim_eq(NUC_RN_LAYOUT_PADDING_LEFT, self.padding_left, other.padding_left)
+            && dim_eq(NUC_RN_LAYOUT_MARGIN_TOP, self.margin_top, other.margin_top)
+            && dim_eq(NUC_RN_LAYOUT_MARGIN_RIGHT, self.margin_right, other.margin_right)
+            && dim_eq(NUC_RN_LAYOUT_MARGIN_BOTTOM, self.margin_bottom, other.margin_bottom)
+            && dim_eq(NUC_RN_LAYOUT_MARGIN_LEFT, self.margin_left, other.margin_left)
+            && dim_eq(NUC_RN_LAYOUT_TOP, self.top, other.top)
+            && dim_eq(NUC_RN_LAYOUT_RIGHT, self.right, other.right)
+            && dim_eq(NUC_RN_LAYOUT_BOTTOM, self.bottom, other.bottom)
+            && dim_eq(NUC_RN_LAYOUT_LEFT, self.left, other.left)
+            && f32_eq(NUC_RN_LAYOUT_FLEX_GROW, self.flex_grow, other.flex_grow)
+            && f32_eq(NUC_RN_LAYOUT_FLEX_SHRINK, self.flex_shrink, other.flex_shrink)
+            && f32_eq(NUC_RN_LAYOUT_ASPECT_RATIO, self.aspect_ratio, other.aspect_ratio)
+            && f32_eq(
+                NUC_RN_LAYOUT_BORDER_TOP_WIDTH,
+                self.border_top_width,
+                other.border_top_width,
+            )
+            && f32_eq(
+                NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH,
+                self.border_right_width,
+                other.border_right_width,
+            )
+            && f32_eq(
+                NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH,
+                self.border_bottom_width,
+                other.border_bottom_width,
+            )
+            && f32_eq(
+                NUC_RN_LAYOUT_BORDER_LEFT_WIDTH,
+                self.border_left_width,
+                other.border_left_width,
+            )
+            && ((m & NUC_RN_LAYOUT_Z_INDEX) == 0 || self.z_index == other.z_index)
+            && u8_eq(NUC_RN_LAYOUT_DISPLAY, self.display, other.display)
+            && u8_eq(NUC_RN_LAYOUT_POSITION, self.position, other.position)
+            && u8_eq(
+                NUC_RN_LAYOUT_FLEX_DIRECTION,
+                self.flex_direction,
+                other.flex_direction,
+            )
+            && u8_eq(NUC_RN_LAYOUT_FLEX_WRAP, self.flex_wrap, other.flex_wrap)
+            && u8_eq(
+                NUC_RN_LAYOUT_JUSTIFY_CONTENT,
+                self.justify_content,
+                other.justify_content,
+            )
+            && u8_eq(NUC_RN_LAYOUT_ALIGN_ITEMS, self.align_items, other.align_items)
+            && u8_eq(NUC_RN_LAYOUT_ALIGN_SELF, self.align_self, other.align_self)
+            && u8_eq(
+                NUC_RN_LAYOUT_ALIGN_CONTENT,
+                self.align_content,
+                other.align_content,
+            )
+            && u8_eq(NUC_RN_LAYOUT_OVERFLOW, self.overflow, other.overflow)
+            && u8_eq(NUC_RN_LAYOUT_DIRECTION, self.direction, other.direction)
+            && u8_eq(NUC_RN_LAYOUT_BOX_SIZING, self.box_sizing, other.box_sizing)
+    }
+
+    /// Bitwise equality over masked layout + visual fields (safe for NaN, ignores inactive slots).
+    pub fn eq_masked(&self, other: &Self) -> bool {
+        self.visual_mask == other.visual_mask && self.eq_layout_masked(other)
+    }
+}
+
+// Compile-time ABI layout check matching `include/nucss_rn.h` (`struct NucRnInlineLayout`):
+// 8 (header) + 16 (masks) + 21*8 (dims) + 8*4 (floats + z_index) + 16 (11 u8 + 5 pad) = 240 bytes.
+const _: () = assert!(std::mem::size_of::<NucRnInlineLayout>() == 240);
+const _: () = assert!(std::mem::align_of::<NucRnInlineLayout>() == 8);
+
 /// Owned variable-length arrays backing the slice pointers in `NucRnStylePatch`
 /// plus optional `!important` property masks (0 bytes on nodes without `!important`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1378,6 +1710,16 @@ mod tests {
         assert_eq!(size_of::<NucRnMetrics>(), 64);
         assert_eq!(size_of::<NucRnMotionSchedule>(), 24);
         assert_eq!(align_of::<NucRnMotionSchedule>(), 8);
+        assert_eq!(size_of::<NucRnSize>(), 8);
+        assert_eq!(align_of::<NucRnSize>(), 4);
+        assert_eq!(size_of::<NucRnLayoutFrame>(), 88);
+        assert_eq!(align_of::<NucRnLayoutFrame>(), 8);
+        assert_eq!(offset_of!(NucRnLayoutFrame, paint_rev), 72);
+        assert_eq!(offset_of!(NucRnLayoutFrame, motion_rev), 80);
+        assert_eq!(size_of::<NucRnIslandResult>(), 28);
+        assert_eq!(align_of::<NucRnIslandResult>(), 4);
+        assert_eq!(size_of::<NucRnCssViewMeta>(), 32);
+        assert_eq!(align_of::<NucRnCssViewMeta>(), 8);
         assert_eq!(align_of::<NucRnStylePatch>(), 8);
         #[cfg(target_pointer_width = "64")]
         {

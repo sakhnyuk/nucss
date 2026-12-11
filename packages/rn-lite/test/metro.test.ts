@@ -34,8 +34,8 @@ import {
   shutdownTailwindWorker,
   withNucss,
 } from '../metro/index.js'
-import { appFiles, appName } from '../metro/compiler.js'
-import { runTailwindSync } from '../metro/tailwindWorker.js'
+import { appFiles, appName } from '@nucss/rn-shared/metro/compiler'
+import { runTailwindSync } from '@nucss/rn-shared/metro/tailwindWorker'
 import {
   classOfRuleAt,
   getCacheKey,
@@ -483,10 +483,11 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       realpathSync(resolve(packageRoot, 'src/bootstrap.ts')),
     ])
 
-    // resolveRequest redirects privateInterfaceTarget.ts from src/runtime.ts...
+    // resolveRequest redirects privateInterfaceTarget.ts from @nucss/rn-shared/src/runtime.ts...
+    const sharedRuntimePath = resolve(packageRoot, '../rn-shared/src/runtime.ts')
     const redirected88 = cfg88.resolver!.resolveRequest!(
       {
-        originModulePath: resolve(packageRoot, 'src/runtime.ts'),
+        originModulePath: sharedRuntimePath,
         resolveRequest: () => ({ type: 'empty' }),
       },
       './privateInterfaceTarget.ts',
@@ -498,7 +499,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     const fallbackSentinel = { type: 'sourceFile' as const, filePath: '/kept-public-privateInterface.ts' }
     const keptPublic = cfg88.resolver!.resolveRequest!(
       {
-        originModulePath: resolve(packageRoot, 'src/index.ts'),
+        originModulePath: resolve(packageRoot, '../rn-shared/src/index.ts'),
         resolveRequest: () => fallbackSentinel,
       },
       './privateInterface.ts',
@@ -516,7 +517,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     const cfg82 = withNucss({ projectRoot: dir82 }, { watch: false })
     const redirected82 = cfg82.resolver!.resolveRequest!(
       {
-        originModulePath: resolve(packageRoot, 'src/runtime.ts'),
+        originModulePath: sharedRuntimePath,
         resolveRequest: () => ({ type: 'empty' }),
       },
       './privateInterfaceTarget',
@@ -695,16 +696,25 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       'src/App.tsx': `export const App = () => <View className="flex p-4 gap-2 dark:bg-zinc-900" />\n`,
       'mockUpstream.cjs': `module.exports = { transform: (args) => ({ ok: true, src: args.src }), getCacheKey: () => 'nm-u1' };\n`,
     })
+    const sharedRoot = resolve(packageRoot, '../rn-shared')
+    const sharedPkgDir = join(nmProject, 'node_modules/@nucss/rn-shared')
+    mkdirSync(join(sharedPkgDir, 'metro'), { recursive: true })
+    mkdirSync(join(sharedPkgDir, 'src'), { recursive: true })
+    cpSync(resolve(sharedRoot, 'package.json'), join(sharedPkgDir, 'package.json'))
+    for (const f of ['index.js', 'compiler.js', 'serializer.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'webPlatform.js', 'nuc_css.wasm']) {
+      cpSync(resolve(sharedRoot, 'metro', f), join(sharedPkgDir, 'metro', f))
+    }
+    cpSync(resolve(sharedRoot, 'src/privateInterfaceTarget.ts'), join(sharedPkgDir, 'src/privateInterfaceTarget.ts'))
+
     const rnPkgDir = join(nmProject, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(rnPkgDir, 'metro'), { recursive: true })
     mkdirSync(join(rnPkgDir, 'src'), { recursive: true })
     mkdirSync(join(rnPkgDir, 'web'), { recursive: true })
     cpSync(resolve(packageRoot, 'package.json'), join(rnPkgDir, 'package.json'))
-    for (const f of ['index.js', 'compiler.js', 'serializer.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'webPlatform.js', 'nuc_css.wasm']) {
+    for (const f of ['index.js', 'transformer.js', 'metroWorker.js']) {
       cpSync(resolve(packageRoot, 'metro', f), join(rnPkgDir, 'metro', f))
     }
     cpSync(resolve(packageRoot, 'src/bootstrap.ts'), join(rnPkgDir, 'src/bootstrap.ts'))
-    cpSync(resolve(packageRoot, 'src/privateInterfaceTarget.ts'), join(rnPkgDir, 'src/privateInterfaceTarget.ts'))
     cpSync(resolve(packageRoot, 'jsx-runtime.ts'), join(rnPkgDir, 'jsx-runtime.ts'))
     cpSync(resolve(packageRoot, 'jsx-dev-runtime.ts'), join(rnPkgDir, 'jsx-dev-runtime.ts'))
     cpSync(resolve(packageRoot, 'web/jsx-runtime.js'), join(rnPkgDir, 'web/jsx-runtime.js'))

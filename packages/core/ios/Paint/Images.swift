@@ -1,18 +1,16 @@
 // The images of the stylesheet's table (`url()` in `background-image` and `mask-image`), for the painter: the
-// loaders the app's bundle registered (`HybridCssImages`), each loaded once, and its tiles drawn at the sizes the
+// loaders registered by the host (`CssImageLoader`), each loaded once, and its tiles drawn at the sizes the
 // layers ask for. A layer whose image isn't there yet draws nothing and is drawn again when it arrives.
 //
-// An image is NitroUI's (`ImageLoader.loadImage`, a `NativeImage`): from the app's asset catalog, where an SVG keeps
-// its vector data, so a tile drawn larger than the file's own size stays sharp.
+// When a host loader preserves vector data (such as an asset catalog SVG), a tile drawn larger than the file's
+// own size stays sharp.
 
-internal import NitroModules
-internal import NitroUIRenderer
 internal import UIKit
 
 extension CssPaint {
     @MainActor
     enum Images {
-        private static var loaders: [Int: any HybridImageLoaderSpec] = [:]
+        private static var loaders: [Int: any CssImageLoader] = [:]
         private static var loaded: [Int: UIImage] = [:]
         /// Bumped when an index gets another loader: a load that ends after it is dropped.
         private static var generation: [Int: Int] = [:]
@@ -22,8 +20,8 @@ extension CssPaint {
         private static let tiles = NSCache<NSString, CGImage>()
 
         /// Gives the table's image at `index` its loader (`nil`: none) and starts loading it.
-        static func set(_ index: Int, _ loader: (any HybridImageLoaderSpec)?) {
-            if let old = loaders[index], let loader, old === loader { return }
+        static func set(_ index: Int, _ loader: (any CssImageLoader)?) {
+            if let old = loaders[index], let loader, old.isSameLoader(as: loader) { return }
             loaders[index] = loader
             loaded[index] = nil
             generation[index, default: 0] += 1
@@ -55,17 +53,7 @@ extension CssPaint {
                     }
                 }
             }
-            do {
-                let promise = try loader.loadImage()
-                promise.addOnResolvedListener { image in
-                    done((image as? any NativeImage)?.uiImage, nil)
-                }
-                promise.addOnRejectedListener { error in
-                    done(nil, "can't be loaded (\(error)); a new SVG shows after the app is built again")
-                }
-            } catch {
-                done(nil, "can't be loaded (\(error))")
-            }
+            loader.loadImage(done)
         }
 
         /// The views waiting for `index`: their layers drawn again.

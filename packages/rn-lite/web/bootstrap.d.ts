@@ -1,1 +1,1 @@
-export declare function bootstrapRnLite(): boolean
+export { bootstrapRnLite } from '@nucss/rn-shared/web/bootstrap'

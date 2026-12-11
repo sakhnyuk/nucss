@@ -71,7 +71,10 @@ fn read_filters(p: &NucRnStylePatch) -> Vec<NucRnFilterOp> {
 fn abi_and_struct_invariants() {
     assert_eq!(nucss_rn::ffi::nuc_rn_abi_version(), 1);
     assert_ne!(nucss_rn::ffi::nuc_rn_capabilities() & NUC_RN_CAP_MOTION, 0);
+    #[cfg(not(feature = "full"))]
     assert_eq!(size_of::<RnNode>(), 160);
+    #[cfg(feature = "full")]
+    assert_eq!(size_of::<RnNode>(), 168);
     assert!(size_of::<RnNode>() <= 256);
     assert_eq!(size_of::<NucRnMotionSchedule>(), 24);
     #[cfg(target_pointer_width = "64")]

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { bootstrapRnLite, rendererLoadedBeforeBootstrap } from '../src/bootstrap.ts'
-import type { EnvironmentHost } from '../src/environment.ts'
-import type { RnPrivateInterface } from '../src/privateInterface.ts'
+import type { EnvironmentHost } from '@nucss/rn-shared/native/environment'
+import type { RnPrivateInterface } from '@nucss/rn-shared/native/privateInterface'
 
 const g = globalThis as Record<string | symbol, unknown>
 

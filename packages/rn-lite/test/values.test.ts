@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import React, { createElement, type ReactElement, type ReactNode } from 'react'
-import { documentElement, resetDocumentElementForTests } from '../src/document.ts'
+import { documentElement, resetDocumentElementForTests } from '@nucss/rn-shared/native/document'
 import {
   connectEnvironment,
   getColorSchemePreference,
   resetEnvironmentForTests,
   setColorScheme,
   type EnvironmentHost,
-} from '../src/environment.ts'
+} from '@nucss/rn-shared/native/environment'
 import {
   NUC_RN_JSI_ABI_VERSION,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 import {
   CSSScope,
   setScopeViewComponentForTests,
   type CSSVariableTarget,
-} from '../src/scope.ts'
+} from '@nucss/rn-shared/native/scope'
 import {
   registerEncodedStyles,
   registerStyles,
@@ -30,7 +30,7 @@ import {
   useCSSVariable,
   type CSSVariableRef,
   type CSSVariableValue,
-} from '../src/values.ts'
+} from '@nucss/rn-shared/native/values'
 
 // ---------------------------------------------------------------------------
 // Minimal synchronous React 19 test harness (zero external renderer deps).

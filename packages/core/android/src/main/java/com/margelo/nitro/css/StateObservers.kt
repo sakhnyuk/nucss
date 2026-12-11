@@ -5,8 +5,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.Window
-import com.margelo.nitro.css.util.WeakRegistry
 import com.margelo.nitro.renderer.AndroidHost
+import com.nucss.paint.HitTarget
+import com.nucss.util.WeakRegistry
 import java.lang.ref.WeakReference
 
 private const val PRESSED = 1

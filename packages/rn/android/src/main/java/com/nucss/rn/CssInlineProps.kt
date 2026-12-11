@@ -1,0 +1,511 @@
+package com.nucss.rn
+
+import com.nucss.paint.CssBlendMode
+import com.nucss.paint.CssFilterOp
+import com.nucss.paint.CssHitTarget
+import com.nucss.paint.CssLineStyle
+import com.nucss.paint.CssOverflow
+import com.nucss.paint.CssTransform3Op
+import com.nucss.paint.Filter
+import com.nucss.paint.SID
+import com.nucss.paint.Shadow
+import com.nucss.paint.StyleValue
+import com.nucss.paint.Transform3Function
+import kotlin.math.max
+import kotlin.math.min
+
+/** Platform-independent mirror of React Native's `PointerEvents` for JVM-testable hit-mode resolution. */
+enum class InlineHitMode {
+  AUTO,
+  NONE,
+  BOX_NONE,
+  BOX_ONLY,
+}
+
+/**
+ * Combines React Native's `pointerEvents` prop with CSS `-nuc-hit` bitmask (`CssHitTarget.NOT_SELF` = 1,
+ * `CssHitTarget.NOT_SUBTREE` = 2) so both Android touch dispatch and RN `TouchTargetHelper` honor CSS
+ * `pointer-events` / `visibility: hidden` / `display: contents` without losing the author's RN prop.
+ */
+fun resolveEffectiveHitMode(rnMode: InlineHitMode, cssHitMode: Int): InlineHitMode {
+  if ((cssHitMode and CssHitTarget.NOT_SUBTREE) != 0) {
+    return InlineHitMode.NONE
+  }
+  if ((cssHitMode and CssHitTarget.NOT_SELF) != 0) {
+    return when (rnMode) {
+      InlineHitMode.NONE, InlineHitMode.BOX_ONLY -> InlineHitMode.NONE
+      InlineHitMode.AUTO, InlineHitMode.BOX_NONE -> InlineHitMode.BOX_NONE
+    }
+  }
+  return rnMode
+}
+
+/**
+ * Active native ripple/feedback slot for `nativeBackgroundAndroid` and `nativeForegroundAndroid`
+ * across `CssPaint` ownership transitions (`NO -> YES -> update -> YES -> NO -> recycle`).
+ *
+ * While `hasCssPaint == true`, `nativeBackgroundAndroid` MUST NOT delegate to
+ * `ReactViewManager.setNativeBackground` / `BackgroundStyleApplicator.setFeedbackUnderlay`, because
+ * RN wraps `view.background` (`BoxDrawable`) inside `CompositeBackgroundDrawable`, and `CssPaint`'s
+ * `BoxStyle.rewrap` then re-wraps `CompositeBackgroundDrawable` inside `BoxDrawable`, creating a
+ * `DrawableWrapper` cycle that throws `StackOverflowError` on draw/invalidate. Instead, the ripple
+ * is placed in the inner `view.foreground` slot unless `nativeForegroundAndroid` occupies it.
+ */
+enum class NativeFeedbackSlot {
+  NONE,
+  RN_NATIVE_BACKGROUND,
+  RN_NATIVE_FOREGROUND,
+  CSS_PAINT_FOREGROUND_RIPPLE,
+  CSS_PAINT_FOREGROUND_NATIVE,
+}
+
+/** Pure-Kotlin state tracker for `nativeBackgroundAndroid` / `nativeForegroundAndroid` ownership. */
+class NativeFeedbackState {
+  var hasNativeBackground: Boolean = false
+  var hasNativeForeground: Boolean = false
+
+  fun activeSlot(hasCssPaint: Boolean): NativeFeedbackSlot =
+    if (hasCssPaint) {
+      when {
+        hasNativeForeground -> NativeFeedbackSlot.CSS_PAINT_FOREGROUND_NATIVE
+        hasNativeBackground -> NativeFeedbackSlot.CSS_PAINT_FOREGROUND_RIPPLE
+        else -> NativeFeedbackSlot.NONE
+      }
+    } else {
+      when {
+        hasNativeForeground -> NativeFeedbackSlot.RN_NATIVE_FOREGROUND
+        hasNativeBackground -> NativeFeedbackSlot.RN_NATIVE_BACKGROUND
+        else -> NativeFeedbackSlot.NONE
+      }
+    }
+
+  fun shouldDelegateNativeBackgroundToSuper(hasCssPaint: Boolean): Boolean = !hasCssPaint
+
+  fun shouldDelegateNativeForegroundToSuper(hasCssPaint: Boolean): Boolean = !hasCssPaint
+
+  fun reset() {
+    hasNativeBackground = false
+    hasNativeForeground = false
+  }
+}
+
+data class InlineLength(val value: Float, val isPercent: Boolean)
+
+data class InlineBoxShadow(
+  val offsetX: Float,
+  val offsetY: Float,
+  val blurRadius: Float,
+  val spreadDistance: Float,
+  val inset: Boolean,
+  val argbColor: Int?,
+)
+
+sealed class InlineFilter {
+  data class Amount(val op: CssFilterOp, val value: Float) : InlineFilter()
+  data class DropShadow(
+    val offsetX: Float,
+    val offsetY: Float,
+    val standardDeviation: Float,
+    val argbColor: Int?,
+  ) : InlineFilter()
+}
+
+/**
+ * Pure-Kotlin tracker for active React Native inline visual properties on a `CssViewGroup`.
+ *
+ * Converts active RN inline visual props into `com.nucss.paint` `(SID, StyleValue)` snapshots for
+ * `CssPaint.setInlineSnapshot` (matching iOS `CssViewComponentView.mm::encodeInlineVisualsFromViewProps`
+ * and C++ `NucRnCommitHook.cpp::extractInlineLayoutFromViewProps`), while preserving raw values for
+ * clean `YES -> NO` handoff back to `ReactViewManager`.
+ */
+class CssInlinePropsState {
+  companion object {
+    // Border width / color edge slots.
+    const val EDGE_ALL = 0
+    const val EDGE_LEFT = 1
+    const val EDGE_RIGHT = 2
+    const val EDGE_TOP = 3
+    const val EDGE_BOTTOM = 4
+    const val EDGE_START = 5
+    const val EDGE_END = 6
+    const val EDGE_HORIZONTAL = 7
+    const val EDGE_VERTICAL = 8
+    const val EDGE_BLOCK = 9
+    const val EDGE_BLOCK_START = 10
+    const val EDGE_BLOCK_END = 11
+    const val EDGE_COUNT = 12
+
+    // Border radius corner slots matching `ReactViewManager.setBorderRadius` @ReactPropGroup order.
+    const val RADIUS_ALL = 0
+    const val RADIUS_TOP_LEFT = 1
+    const val RADIUS_TOP_RIGHT = 2
+    const val RADIUS_BOTTOM_RIGHT = 3
+    const val RADIUS_BOTTOM_LEFT = 4
+    const val RADIUS_TOP_START = 5
+    const val RADIUS_TOP_END = 6
+    const val RADIUS_BOTTOM_START = 7
+    const val RADIUS_BOTTOM_END = 8
+    const val RADIUS_END_END = 9
+    const val RADIUS_END_START = 10
+    const val RADIUS_START_END = 11
+    const val RADIUS_START_START = 12
+    const val RADIUS_COUNT = 13
+
+    fun argbToRgba(argb: Int): StyleValue.Rgba =
+      StyleValue.Rgba(
+        (argb ushr 16) and 0xFF,
+        (argb ushr 8) and 0xFF,
+        argb and 0xFF,
+        (argb ushr 24) and 0xFF,
+      )
+
+    fun parseBorderStyleCode(style: String?): Int? =
+      when (style?.lowercase()) {
+        null -> null
+        "solid" -> CssLineStyle.SOLID.code
+        "dashed" -> CssLineStyle.DASHED.code
+        "dotted" -> CssLineStyle.DOTTED.code
+        else -> CssLineStyle.SOLID.code
+      }
+
+    fun parseOutlineStyleCode(style: String?): Int? =
+      when (style?.lowercase()) {
+        null -> null
+        "solid" -> CssLineStyle.SOLID.code
+        "dashed" -> CssLineStyle.DASHED.code
+        "dotted" -> CssLineStyle.DOTTED.code
+        else -> CssLineStyle.SOLID.code
+      }
+
+    fun parseOverflowCode(overflow: String?): Int? =
+      when (overflow?.lowercase()) {
+        null -> null
+        "visible" -> CssOverflow.VISIBLE.code
+        "hidden" -> CssOverflow.HIDDEN.code
+        "scroll" -> CssOverflow.SCROLL.code
+        "clip" -> CssOverflow.CLIP.code
+        else -> CssOverflow.VISIBLE.code
+      }
+
+    fun parseMixBlendModeCode(mode: String?): Int? =
+      when (mode?.lowercase()) {
+        null, "normal" -> null
+        "multiply" -> CssBlendMode.MULTIPLY.code
+        "screen" -> CssBlendMode.SCREEN.code
+        "overlay" -> CssBlendMode.OVERLAY.code
+        "darken" -> CssBlendMode.DARKEN.code
+        "lighten" -> CssBlendMode.LIGHTEN.code
+        "color-dodge" -> CssBlendMode.COLOR_DODGE.code
+        "color-burn" -> CssBlendMode.COLOR_BURN.code
+        "hard-light" -> CssBlendMode.HARD_LIGHT.code
+        "soft-light" -> CssBlendMode.SOFT_LIGHT.code
+        "difference" -> CssBlendMode.DIFFERENCE.code
+        "exclusion" -> CssBlendMode.EXCLUSION.code
+        "hue" -> CssBlendMode.HUE.code
+        "saturation" -> CssBlendMode.SATURATION.code
+        "color" -> CssBlendMode.COLOR.code
+        "luminosity" -> CssBlendMode.LUMINOSITY.code
+        "plus-lighter" -> CssBlendMode.PLUS_LIGHTER.code
+        else -> null
+      }
+
+    fun parseFilterOp(name: String): CssFilterOp? =
+      when (name) {
+        "blur" -> CssFilterOp.BLUR
+        "brightness" -> CssFilterOp.BRIGHTNESS
+        "contrast" -> CssFilterOp.CONTRAST
+        "grayscale" -> CssFilterOp.GRAYSCALE
+        "hueRotate" -> CssFilterOp.HUE_ROTATE
+        "invert" -> CssFilterOp.INVERT
+        "opacity" -> CssFilterOp.OPACITY
+        "saturate" -> CssFilterOp.SATURATE
+        "sepia" -> CssFilterOp.SEPIA
+        else -> null
+      }
+  }
+
+  data class Snapshot(
+    val records: Map<Int, StyleValue>,
+    val hasBoundsDependentInline: Boolean,
+  )
+
+  var backgroundColorSet: Boolean = false
+  var backgroundColorArgb: Int = 0
+
+  var opacitySet: Boolean = false
+  var opacity: Float = 1f
+
+  val borderWidths: Array<Float?> = arrayOfNulls(EDGE_COUNT)
+  val borderColors: Array<Int?> = arrayOfNulls(EDGE_COUNT)
+  var borderStyleCode: Int? = null
+  val borderRadii: Array<InlineLength?> = arrayOfNulls(RADIUS_COUNT)
+
+  var overflowCode: Int? = null
+  var boxShadows: List<InlineBoxShadow>? = null
+
+  var outlineWidth: Float? = null
+  var outlineStyleCode: Int? = null
+  var outlineColorArgb: Int? = null
+  var outlineOffset: Float? = null
+
+  var filters: List<InlineFilter>? = null
+  var mixBlendModeCode: Int? = null
+  var hasTransform: Boolean = false
+
+  var backfaceVisible: Boolean = true
+  var elevation: Float? = null
+  var shadowColorArgb: Int? = null
+
+  val clipsContent: Boolean
+    get() =
+      overflowCode == CssOverflow.HIDDEN.code ||
+        overflowCode == CssOverflow.SCROLL.code ||
+        overflowCode == CssOverflow.CLIP.code
+
+  fun reset() {
+    backgroundColorSet = false
+    backgroundColorArgb = 0
+    opacitySet = false
+    opacity = 1f
+    borderWidths.fill(null)
+    borderColors.fill(null)
+    borderStyleCode = null
+    borderRadii.fill(null)
+    overflowCode = null
+    boxShadows = null
+    outlineWidth = null
+    outlineStyleCode = null
+    outlineColorArgb = null
+    outlineOffset = null
+    filters = null
+    mixBlendModeCode = null
+    hasTransform = false
+    backfaceVisible = true
+    elevation = null
+    shadowColorArgb = null
+  }
+
+  private fun <T> resolveEdge(
+    arr: Array<T?>,
+    logical: Int,
+    physical: Int,
+    axis: Int,
+    blockAxis: Int = -1,
+  ): T? =
+    arr[logical]
+      ?: arr[physical]
+      ?: arr[axis]
+      ?: (if (blockAxis >= 0) arr[blockAxis] else null)
+      ?: arr[EDGE_ALL]
+
+  private fun resolveCorner(
+    physical: Int,
+    logical1: Int,
+    logical2: Int,
+  ): InlineLength? =
+    borderRadii[logical1]
+      ?: borderRadii[logical2]
+      ?: borderRadii[physical]
+      ?: borderRadii[RADIUS_ALL]
+
+  /**
+   * Builds the complete active inline visual snapshot for `CssPaint.setInlineSnapshot` resolved
+   * against the current view dimensions (`widthDp`, `heightDp`) and writing direction (`isRtl`).
+   */
+  fun buildSnapshot(
+    widthDp: Float,
+    heightDp: Float,
+    isRtl: Boolean,
+    resolvedTransformMatrix3d: List<Float>? = null,
+  ): Snapshot {
+    val out = HashMap<Int, StyleValue>()
+    var boundsDependent = false
+
+    // Background color (explicit `'transparent'` -> `Rgba(0,0,0,0)` overrides CSS background-color).
+    if (backgroundColorSet) {
+      out[SID.BACKGROUND_COLOR] = argbToRgba(backgroundColorArgb)
+    }
+
+    // Opacity (only when explicitly set to a non-default value, matching iOS `vp.opacity != 1.0f`).
+    if (opacitySet && opacity.isFinite() && opacity != 1f) {
+      out[SID.OPACITY] = StyleValue.Number(opacity.coerceIn(0f, 1f))
+    }
+
+    // Border widths per physical side (top=0, right=1, bottom=2, left=3).
+    val bwTop = resolveEdge(borderWidths, EDGE_BLOCK_START, EDGE_TOP, EDGE_VERTICAL, EDGE_BLOCK)
+    val bwRight = resolveEdge(
+      borderWidths,
+      if (isRtl) EDGE_START else EDGE_END,
+      EDGE_RIGHT,
+      EDGE_HORIZONTAL,
+    )
+    val bwBottom = resolveEdge(borderWidths, EDGE_BLOCK_END, EDGE_BOTTOM, EDGE_VERTICAL, EDGE_BLOCK)
+    val bwLeft = resolveEdge(
+      borderWidths,
+      if (isRtl) EDGE_END else EDGE_START,
+      EDGE_LEFT,
+      EDGE_HORIZONTAL,
+    )
+    val bwSides = arrayOf(bwTop, bwRight, bwBottom, bwLeft)
+    val hasBorderW = BooleanArray(4)
+    for (i in 0 until 4) {
+      val w = bwSides[i]
+      if (w != null && w.isFinite() && w >= 0f) {
+        out[SID.BORDER_WIDTH.first + i] = StyleValue.Number(w)
+        hasBorderW[i] = true
+      }
+    }
+
+    // Border colors per physical side (explicit `0` / transparent overrides CSS border color).
+    val bcTop = resolveEdge(borderColors, EDGE_BLOCK_START, EDGE_TOP, EDGE_VERTICAL, EDGE_BLOCK)
+    val bcRight = resolveEdge(
+      borderColors,
+      if (isRtl) EDGE_START else EDGE_END,
+      EDGE_RIGHT,
+      EDGE_HORIZONTAL,
+    )
+    val bcBottom = resolveEdge(borderColors, EDGE_BLOCK_END, EDGE_BOTTOM, EDGE_VERTICAL, EDGE_BLOCK)
+    val bcLeft = resolveEdge(
+      borderColors,
+      if (isRtl) EDGE_END else EDGE_START,
+      EDGE_LEFT,
+      EDGE_HORIZONTAL,
+    )
+    val bcSides = arrayOf(bcTop, bcRight, bcBottom, bcLeft)
+    for (i in 0 until 4) {
+      val c = bcSides[i]
+      if (c != null) {
+        out[SID.BORDER_COLOR.first + i] = argbToRgba(c)
+      }
+    }
+
+    // Border styles (RN draws solid borders implicitly when borderWidth is set).
+    val bsCode = borderStyleCode
+    for (i in 0 until 4) {
+      if (bsCode != null) {
+        out[SID.BORDER_STYLE.first + i] = StyleValue.Keyword(bsCode)
+      } else if (hasBorderW[i]) {
+        out[SID.BORDER_STYLE.first + i] = StyleValue.Keyword(CssLineStyle.SOLID.code)
+      }
+    }
+
+    // Border radii per physical corner (topLeft=0, topRight=1, bottomRight=2, bottomLeft=3).
+    val brTopLeft = resolveCorner(
+      RADIUS_TOP_LEFT,
+      if (isRtl) RADIUS_TOP_END else RADIUS_TOP_START,
+      if (isRtl) RADIUS_START_END else RADIUS_START_START,
+    )
+    val brTopRight = resolveCorner(
+      RADIUS_TOP_RIGHT,
+      if (isRtl) RADIUS_TOP_START else RADIUS_TOP_END,
+      if (isRtl) RADIUS_START_START else RADIUS_START_END,
+    )
+    val brBottomRight = resolveCorner(
+      RADIUS_BOTTOM_RIGHT,
+      if (isRtl) RADIUS_BOTTOM_START else RADIUS_BOTTOM_END,
+      if (isRtl) RADIUS_END_START else RADIUS_END_END,
+    )
+    val brBottomLeft = resolveCorner(
+      RADIUS_BOTTOM_LEFT,
+      if (isRtl) RADIUS_BOTTOM_END else RADIUS_BOTTOM_START,
+      if (isRtl) RADIUS_END_END else RADIUS_END_START,
+    )
+    val brCorners = arrayOf(brTopLeft, brTopRight, brBottomRight, brBottomLeft)
+    val minDim = max(0f, min(if (widthDp.isFinite()) widthDp else 0f, if (heightDp.isFinite()) heightDp else 0f))
+    for (i in 0 until 4) {
+      val r = brCorners[i] ?: continue
+      if (!r.value.isFinite()) continue
+      val pt = if (r.isPercent) {
+        boundsDependent = true
+        max(0f, (r.value / 100f) * minDim)
+      } else {
+        max(0f, r.value)
+      }
+      out[SID.BORDER_RADIUS.first + i] = StyleValue.Number(pt)
+    }
+
+    // Overflow (non-visible clips content).
+    val ov = overflowCode
+    if (ov != null && ov != CssOverflow.VISIBLE.code) {
+      out[SID.OVERFLOW] = StyleValue.Keyword(ov)
+      out[SID.OVERFLOW_Y] = StyleValue.Keyword(ov)
+    }
+
+    // Box shadows.
+    val shadows = boxShadows
+    if (!shadows.isNullOrEmpty()) {
+      val list = ArrayList<Shadow>(shadows.size)
+      for (s in shadows) {
+        val colorVal = s.argbColor?.let(::argbToRgba) ?: StyleValue.Rgba(0, 0, 0, 255)
+        list.add(
+          Shadow(
+            x = if (s.offsetX.isFinite()) s.offsetX else 0f,
+            y = if (s.offsetY.isFinite()) s.offsetY else 0f,
+            blur = if (s.blurRadius.isFinite()) max(0f, s.blurRadius) else 0f,
+            spread = if (s.spreadDistance.isFinite()) s.spreadDistance else 0f,
+            inset = s.inset,
+            color = colorVal,
+          ),
+        )
+      }
+      out[SID.BOX_SHADOW] = StyleValue.Shadows(list)
+    }
+
+    // Outline.
+    val ow = outlineWidth
+    if (ow != null && ow.isFinite() && ow > 0f) {
+      out[SID.OUTLINE_WIDTH] = StyleValue.Number(ow)
+      out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode ?: CssLineStyle.SOLID.code)
+    }
+    val oc = outlineColorArgb
+    if (oc != null) {
+      out[SID.OUTLINE_COLOR] = argbToRgba(oc)
+    }
+    val oo = outlineOffset
+    if (oo != null && oo.isFinite()) {
+      out[SID.OUTLINE_OFFSET] = StyleValue.Number(oo)
+    }
+
+    // Transform (`matrix3d` resolved against current view bounds and `transformOrigin`).
+    if (hasTransform) {
+      boundsDependent = true
+      if (resolvedTransformMatrix3d != null && resolvedTransformMatrix3d.size == 16) {
+        out[SID.TRANSFORM] = StyleValue.Transform3(
+          listOf(Transform3Function(CssTransform3Op.MATRIX3D, resolvedTransformMatrix3d)),
+        )
+      }
+    }
+
+    // Filter (forward all ops so unsupported ops emit a single `CssPaint.report` warning and
+    // inline `filter` always suppresses normal CSS `filter`).
+    val fl = filters
+    if (!fl.isNullOrEmpty()) {
+      val list = ArrayList<Filter>(fl.size)
+      for (f in fl) {
+        when (f) {
+          is InlineFilter.Amount -> list.add(Filter.Amount(f.op, f.value))
+          is InlineFilter.DropShadow -> {
+            val colorVal = f.argbColor?.let(::argbToRgba) ?: StyleValue.Rgba(0, 0, 0, 255)
+            list.add(
+              Filter.DropShadow(
+                x = if (f.offsetX.isFinite()) f.offsetX else 0f,
+                y = if (f.offsetY.isFinite()) f.offsetY else 0f,
+                blur = max(0f, (if (f.standardDeviation.isFinite()) f.standardDeviation else 0f) * 2f),
+                color = colorVal,
+              ),
+            )
+          }
+        }
+      }
+      out[SID.FILTER] = StyleValue.Filters(list)
+    }
+
+    // Mix blend mode.
+    val bm = mixBlendModeCode
+    if (bm != null && bm != CssBlendMode.NORMAL.code) {
+      out[SID.MIX_BLEND_MODE] = StyleValue.Keyword(bm)
+    }
+
+    return Snapshot(out, boundsDependent)
+  }
+}

@@ -2,6 +2,11 @@ package com.margelo.nitro.css
 
 import androidx.annotation.Keep
 import com.facebook.proguard.annotations.DoNotStrip
+import com.nucss.motion.MotionClock
+import com.nucss.paint.ByteCursor
+import com.nucss.paint.Colors
+import com.nucss.paint.CssPaint
+import com.nucss.paint.StyleValueReader
 
 /**
  * The engine's C functions Kotlin calls, and the Kotlin functions the engine calls back
@@ -19,6 +24,7 @@ internal object NucNative {
   fun install() {
     if (installed) return
     installed = true
+    NitroCssPaintHost.install()
     installNative()
     MotionBridge.start()
   }
@@ -126,7 +132,7 @@ internal object NucNative {
   fun paintBatch(batch: java.nio.ByteBuffer, byteLength: Int, itemCount: Int): IntArray? {
     if (itemCount <= 0 || byteLength <= 0) return null
     batch.order(java.nio.ByteOrder.LITTLE_ENDIAN)
-    val cursor = com.margelo.nitro.css.paint.ByteCursor(batch, 0, 0)
+    val cursor = ByteCursor(batch, 0, 0)
     var missed: IntArray? = null
     var missedCount = 0
     NodeViews.beginBatch()
@@ -239,7 +245,7 @@ internal object NucNative {
     // Before any view was painted, NitroUI's application context (the colors are the application's either way).
     val context = Colors.appContext ?: com.margelo.nitro.renderer.AndroidHost.context.applicationContext
     value.order(java.nio.ByteOrder.LITTLE_ENDIAN)
-    val v = com.margelo.nitro.css.paint.StyleValueReader.styleValue(com.margelo.nitro.css.paint.ByteCursor(value))
+    val v = StyleValueReader.styleValue(ByteCursor(value))
     val argb = Colors.color(v, Colors.traits(context, dark)) ?: return 0
     return (argb shl 8) or (argb ushr 24)
   }

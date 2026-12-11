@@ -23,6 +23,9 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#ifdef NUC_RN_FULL
+#include "NucRnCssViewLogic.h"
+#endif
 /* === rn-js-api === */
 #include "NucRnValues.h"
 /* === /rn-js-api === */
@@ -144,6 +147,10 @@ struct CommittedNodeState {
   bool baselineCollapsable{true};
   std::weak_ptr<const facebook::react::Props> lastAppliedProps;
   AppliedStyleState applied;
+#ifdef NUC_RN_FULL
+  bool hasInlineLayout{false};
+  NucRnInlineLayout inlineLayout{};
+#endif
 };
 
 struct PendingPreallocPatch {
@@ -160,6 +167,9 @@ enum class EngineUndoKind : uint8_t {
   RestoreChildren,
   RestoreRemovedNode,
   RestoreStateBits,
+#ifdef NUC_RN_FULL
+  RestoreInlineLayout,
+#endif
 };
 
 struct EngineUndoOp {
@@ -198,6 +208,13 @@ struct PendingCommitState {
   std::vector<EngineUndoOp> undoOps;
   std::unordered_set<facebook::react::Tag> emittedPatchTags;
   uint64_t motionTxnId{0};
+#ifdef NUC_RN_FULL
+  // CssView motion revisions copied into CssViewState during shadowTreeWillCommit or layout();
+  // acknowledged in finalizePendingCommitLocked once the speculative commit wins Fabric
+  // (zero loss on rollback).
+  std::vector<std::pair<facebook::react::Tag, uint64_t>> stagedMotionAcks;
+  std::unordered_set<facebook::react::Tag> inlineLayoutChangedTags;
+#endif
 };
 
 struct MotionEventMaskEntry {
@@ -228,6 +245,11 @@ struct SurfaceState {
   std::unordered_map<facebook::react::Tag, MotionEventMaskEntry> motionEventMasks;
   uint64_t engineEpoch{0};
   bool needsEngineCommit{false};
+#ifdef NUC_RN_FULL
+  // Maj-1: Bounded per-island re-entrant convergence tracker (resets on input change / convergence
+  // and cleans up on node removal).
+  CssViewReentrantTracker reentrantTracker;
+#endif
 };
 
 struct CommitMetricsSample {

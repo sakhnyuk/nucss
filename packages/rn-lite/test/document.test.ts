@@ -5,12 +5,12 @@ import {
   flushDocumentElementToNative,
   hasExplicitDocumentDir,
   resetDocumentElementForTests,
-} from '../src/document.ts'
+} from '@nucss/rn-shared/native/document'
 import {
   NUC_RN_JSI_ABI_VERSION,
   setJsRootValuesNotifier,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 
 interface RecordedCalls {
   classes: string[]

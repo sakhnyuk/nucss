@@ -4,8 +4,8 @@ import {
   NUC_RECORD_SEP,
   NUC_RN_JSI_ABI_VERSION,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
-import { NUC_INLINE_KEYS_PROP, transformNucProps } from '../src/props.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
+import { NUC_INLINE_KEYS_PROP, transformNucProps } from '@nucss/rn-shared/native/props'
 import {
   flushPendingCssTargets,
   registerCssTarget,
@@ -15,7 +15,7 @@ import {
   TARGET_FLAG_SKIP_LAYOUT,
   TARGET_FLAG_SKIP_OPACITY,
   TARGET_FLAG_SKIP_STANDARD_VISUALS,
-} from '../src/targets.ts'
+} from '@nucss/rn-shared/native/targets'
 
 interface TargetCall {
   componentName: string

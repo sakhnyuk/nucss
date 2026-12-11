@@ -108,7 +108,8 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
 
 For stock React Native Fabric (`>= 0.82.0`) and Web pass-through without NitroUI, see
-[`@nucss/rn-lite`](docs/RN-LITE.md).
+[`@nucss/rn`](docs/RN-FULL.md) (full Taffy layout and native `CssPaint`) and
+[`@nucss/rn-lite`](docs/RN-LITE.md) (lightweight Yoga-based Fabric runtime).
 [Architecture](docs/internals/ARCHITECTURE.md).
 
 ## A whole component

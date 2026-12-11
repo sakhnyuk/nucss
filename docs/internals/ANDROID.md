@@ -74,7 +74,9 @@ Two reasons behind the table:
 
 ## The painter
 
-The Kotlin painter follows the iOS one (`packages/core/ios/Paint`) part by part, with the same three rules:
+The Kotlin painter lives canonically under `native/paint/android/src/main/java/com/nucss/paint/` (synced into
+`packages/core/android/src/main/java/com/nucss/paint/`) and follows the iOS one (`native/paint/ios/Paint`) part by
+part, with the same three rules:
 
 - A view that no CSS styles is never touched.
 - Each part remembers what the view had before CSS changed it and puts it back when the style goes.
@@ -94,14 +96,14 @@ Details that are easy to get wrong:
 - **Drawing order of the box**, bottom to top: outer shadows, the view's own background drawable (NitroUI keeps
   changing it from its props), the CSS background color and layers, the border, inset shadows. NitroUI's
   containers set `clipChildren = false`, so an outer shadow is not cut by the parent.
-- **An outer `box-shadow` is a nine-slice mask** (`ShadowMasks.kt`, `paint/ShadowSlices.kt`): the shape's corners
+- **An outer `box-shadow` is a nine-slice mask** (`com/nucss/paint/ShadowMasks.kt`, `com/nucss/paint/ShadowSlices.kt`): the shape's corners
   and the first pixels of its straight edges, stretched between them, blurred once into an ALPHA_8 bitmap and kept
   in a 2 MB LRU keyed by the corners, the blur and the sub-pixel position. A box that moves or changes size draws
   the same bitmap in its color, so a moving shadow is not blurred again. An inset shadow, a
   `corner-shape: squircle` corner and a mask over the budget keep the path: a `RenderNode` with a blur
   `RenderEffect` on API 31 and later, a `BlurMaskFilter` before.
-- **A `repeating-conic-gradient` is drawn in one pass** (`ConicRepeatShader.kt`, `GradientCache.kt`,
-  `paint/GradientCacheKey.kt`): on Android 13 (API 33) and later a cached AGSL `RuntimeShader` evaluates a single
+- **A `repeating-conic-gradient` is drawn in one pass** (`com/nucss/paint/ConicRepeatShader.kt`, `com/nucss/paint/GradientCache.kt`,
+  `com/nucss/paint/GradientCacheKey.kt`): on Android 13 (API 33) and later a cached AGSL `RuntimeShader` evaluates a single
   period with 4-sample angular anti-aliasing; before API 33 or above 32 stops per period its wedges are rasterized
   once across the full integer `ceil(w) × ceil(h)` tile into an `ARGB_8888` cache and remembered on the layer draw.
   Flat spans of equal stops are not densified in Oklab/OKLCH, and a box with `background-blend-mode` or multi-layer
@@ -109,13 +111,13 @@ Details that are easy to get wrong:
   cap `budget / 4`, cleared on `TRIM_MEMORY_RUNNING_LOW`, `TRIM_MEMORY_RUNNING_CRITICAL`, and
   `>= TRIM_MEMORY_UI_HIDDEN`). Baking waits for `CacheStabilityGate` (≥ 2 draws or ≥ 120 ms unchanged) and is skipped
   while the view is scaled above 1× so animated keys do not thrash the LRU and hard stripes stay sharp under zoom.
-- **A `mask-image` is cached in an `ALPHA_8` bitmap** (`MaskMasks.kt`, `paint/MaskKey.kt`, `MaskDrawable.kt`): all
+- **A `mask-image` is cached in an `ALPHA_8` bitmap** (`com/nucss/paint/MaskMasks.kt`, `com/nucss/paint/MaskKey.kt`, `com/nucss/paint/MaskDrawable.kt`): all
   mask layers (`mask-composite`, `mask-mode: alpha | luminance`, loaded images) are rasterized once after
   `CacheStabilityGate` settles into a shared 4 MB `ALPHA_8` LRU and composited into the view's hardware layer in one
   `DST_IN` draw, without per-frame nested `saveLayer` passes. Masks backed by `Bitmap.Config.HARDWARE` drawables,
   pending async images, animating keys, or software canvases fall back to direct `saveLayer`.
-- **A `drop-shadow()` avoids re-blurring invariant subtrees** (`DropShadowDrawer.kt`, `paint/DropShadowPlan.kt`,
-  `Effects.kt`): on a `CssViewGroup` with `alpha == 1` and `!clipToOutline`, when the visible subtree is made of
+- **A `drop-shadow()` avoids re-blurring invariant subtrees** (`com/nucss/paint/DropShadowDrawer.kt`, `native/paint/android/src/main/java/com/nucss/paint/DropShadowPlan.kt`,
+  `com/nucss/paint/Effects.kt`): on a `CssViewGroup` with `alpha == 1` and `!clipToOutline`, when the visible subtree is made of
   opaque clipping barriers (itself, or its direct visible children when the host paints no CSS background/border/shadow
   and only carries NitroUI's empty `GradientDrawable`, including masked children reusing `MaskBitmapCache`), once
   `CacheStabilityGate` settles the silhouette is rasterized analytically at downscale `k` (`1` for `σ < 4`, `2` for
@@ -137,7 +139,7 @@ Details that are easy to get wrong:
 - **A style the painter does not draw is reported once** in logcat (tag `nucss`): `clip-path`,
   `background-clip: text` and others.
 
-The parts without `android.*` (the wire reader, color math, box geometry, under `…/css/paint`) are tested on the
+The parts without `android.*` (the wire reader, color math, box geometry, under `native/paint/android/src/main/java/com/nucss/paint/`) are tested on the
 JVM (`packages/core/android/jvm-tests`). The wire reader and the color math are checked against vectors that Rust
 tests write (`crates/css-paint/tests/vectors`, `crates/css-compiler/tests/vectors`). The Swift tests read the same
 files.

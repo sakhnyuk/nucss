@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import { Fragment, jsx, jsxs } from '../jsx-runtime.ts'
 import { jsxDEV } from '../jsx-dev-runtime.ts'
-import { withCss } from '../src/withCss.ts'
-import { decodeFlatMap, encodeFlatMap, NucInlineFlag } from '../src/nativeRuntime.ts'
+import { withCss } from '@nucss/rn-shared/native/withCss'
+import { decodeFlatMap, encodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
 import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
@@ -13,7 +13,7 @@ import {
   NUC_VARS_PROP,
   resetPropsWarnings,
   transformNucProps,
-} from '../src/props.ts'
+} from '@nucss/rn-shared/native/props'
 
 afterEach(() => {
   delete (globalThis as { __DEV__?: boolean }).__DEV__

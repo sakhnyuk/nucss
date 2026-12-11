@@ -1,0 +1,137 @@
+/* The training summary (Training.tsx). Its own palette, light and dark: ember for effort, sage for rest, iris for
+   move. */
+
+.tr-screen, .tr {
+  --tr-page: light-dark(oklch(0.975 0.004 85), oklch(0.15 0.008 265));
+  --tr-surface: light-dark(oklch(1 0 0), oklch(0.205 0.01 265));
+  --tr-ink: light-dark(oklch(0.21 0.015 265), oklch(0.96 0.004 265));
+  --tr-muted: light-dark(oklch(0.54 0.015 265), oklch(0.7 0.012 265));
+  --tr-track: light-dark(oklch(0.93 0.006 85), oklch(0.27 0.01 265));
+  --tr-effort-a: oklch(0.8 0.15 65);
+  --tr-effort: oklch(0.66 0.2 35);
+  --tr-rest-a: oklch(0.86 0.1 165);
+  --tr-rest: oklch(0.68 0.13 155);
+  --tr-move-a: oklch(0.78 0.11 255);
+  --tr-move: oklch(0.6 0.17 285);
+}
+.tr-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; background-color: var(--tr-page); }
+.tr-scroll { flex: 1; min-height: 0; }
+.tr-source { padding: 0 16px 112px; }
+.tr { display: flex; flex-direction: column; gap: 24px; padding: 16px 16px 28px; color: var(--tr-ink); }
+@media (min-width: 680px) {
+  .tr, .tr-source { max-width: 540px; width: 100%; margin-inline: auto; }
+}
+
+.tr-hue-effort { --tr-hue: var(--tr-effort); }
+.tr-hue-rest { --tr-hue: var(--tr-rest); }
+.tr-hue-move { --tr-hue: var(--tr-move); }
+
+/* The gauge: three rings in one 260px box, each a 270° arc opening downward. */
+.tr-gauge-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 20px 16px 18px; border-radius: 28px; background-color: var(--tr-surface); }
+.tr-gauge { position: relative; width: 260px; height: 250px; }
+.tr-ring {
+  position: absolute;
+  transition: rotate 1100ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 700ms ease-out;
+}
+@starting-style {
+  .tr-ring { rotate: -50deg; opacity: 0; }
+}
+.tr-ring-effort { top: 0; left: 0; width: 260px; height: 260px; }
+.tr-ring-rest { top: 26px; left: 26px; width: 208px; height: 208px; transition-delay: 80ms; }
+.tr-ring-move { top: 52px; left: 52px; width: 156px; height: 156px; transition-delay: 160ms; }
+.tr-track, .tr-arc { position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 999px; }
+.tr-track { background-image: conic-gradient(from 225deg, var(--tr-track) 0 270deg, transparent 270deg); }
+/* Each ring's arc: today's share of 270° (0.72, 0.58, 0.86: the values in Training.tsx), from the lighter to the
+   deeper shade of its hue. */
+.tr-ring-effort .tr-arc { background-image: conic-gradient(from 225deg in oklch, var(--tr-effort-a), var(--tr-effort) 194.4deg, transparent 194.4deg); }
+.tr-ring-rest .tr-arc { background-image: conic-gradient(from 225deg in oklch, var(--tr-rest-a), var(--tr-rest) 156.6deg, transparent 156.6deg); }
+.tr-ring-move .tr-arc { background-image: conic-gradient(from 225deg in oklch, var(--tr-move-a), var(--tr-move) 232.2deg, transparent 232.2deg); }
+/* The ring masks: everything inside the ring's inner edge cut away (a ring is 20px wide). */
+.tr-ring-effort .tr-track, .tr-ring-effort .tr-arc { mask-image: radial-gradient(circle closest-side, transparent 110px, #000 110.5px, #000); }
+.tr-ring-rest .tr-track, .tr-ring-rest .tr-arc { mask-image: radial-gradient(circle closest-side, transparent 84px, #000 84.5px, #000); }
+.tr-ring-move .tr-track, .tr-ring-move .tr-arc { mask-image: radial-gradient(circle closest-side, transparent 58px, #000 58.5px, #000); }
+/* Round caps: discs at both ends of the arc, in the arc's end colors. */
+.tr-cap { position: absolute; width: 20px; height: 20px; border-radius: 10px; }
+.tr-cap-track { background-color: var(--tr-track); }
+.tr-ring-effort .tr-cap-start { background-color: var(--tr-effort-a); }
+.tr-ring-effort .tr-cap-end { background-color: var(--tr-effort); box-shadow: 0 0 0 2px var(--tr-surface); }
+.tr-ring-rest .tr-cap-start { background-color: var(--tr-rest-a); }
+.tr-ring-rest .tr-cap-end { background-color: var(--tr-rest); box-shadow: 0 0 0 2px var(--tr-surface); }
+.tr-ring-move .tr-cap-start { background-color: var(--tr-move-a); }
+.tr-ring-move .tr-cap-end { background-color: var(--tr-move); box-shadow: 0 0 0 2px var(--tr-surface); }
+
+.tr-center { position: absolute; top: 82px; left: 70px; right: 70px; display: flex; flex-direction: column; align-items: center; }
+.tr-score { font-family: ui-rounded, system-ui; font-size: 56px; line-height: 60px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.tr-score-label { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tr-muted); }
+.tr-score-status { margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--tr-rest); }
+
+.tr-legend { display: flex; flex-direction: row; justify-content: space-between; align-self: stretch; padding: 0 4px; }
+.tr-legend-item { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1; }
+.tr-legend-dot { width: 8px; height: 8px; border-radius: 4px; background-color: var(--tr-hue); }
+.tr-legend-label { font-size: 12px; font-weight: 600; color: var(--tr-muted); }
+.tr-legend-value { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.tr-section { display: flex; flex-direction: column; gap: 10px; }
+.tr-section-title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.tr-card { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: 20px; background-color: var(--tr-surface); }
+
+/* A week of effort: bars from their values, today's in full color, the rest softer. */
+.tr-bars { display: flex; flex-direction: row; gap: 10px; height: 140px; }
+.tr-bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.tr-bar-slot { flex: 1; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-end; border-radius: 8px; background-color: var(--tr-track); }
+.tr-bar {
+  border-radius: 8px;
+  background-image: linear-gradient(to top in oklch, var(--tr-effort), var(--tr-effort-a));
+  opacity: 0.45;
+}
+.tr-bar-col[data-today] .tr-bar { opacity: 1; }
+.tr-bar-day { font-size: 12px; font-weight: 600; color: var(--tr-muted); }
+.tr-bar-col[data-today] .tr-bar-day { color: var(--tr-effort); }
+
+/* Heart-rate zones: one bar of shares, cool to hot. */
+.tr-zones { display: flex; flex-direction: row; gap: 3px; height: 14px; }
+.tr-zone { height: 14px; border-radius: 4px; }
+.tr-zone:first-child { border-top-left-radius: 7px; border-bottom-left-radius: 7px; }
+.tr-zone:last-child { border-top-right-radius: 7px; border-bottom-right-radius: 7px; }
+.tr-z1 { background-color: oklch(0.8 0.08 230); }
+.tr-z2 { background-color: oklch(0.75 0.12 170); }
+.tr-z3 { background-color: oklch(0.82 0.15 95); }
+.tr-z4 { background-color: oklch(0.72 0.17 55); }
+.tr-z5 { background-color: oklch(0.62 0.21 25); }
+.tr-zone-legend { display: flex; flex-direction: row; justify-content: space-between; }
+.tr-zone-item { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.tr-zone-dot { width: 8px; height: 8px; border-radius: 4px; }
+.tr-zone-label { font-size: 11px; color: var(--tr-muted); }
+.tr-zone-minutes { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Stats: a 2 x 2 grid; the status word's color says how the value compares with the usual. */
+.tr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tr-stat { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 20px; background-color: var(--tr-surface); }
+.tr-stat-head { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--tr-muted); }
+.tr-stat-label { font-size: 13px; font-weight: 600; color: var(--tr-muted); }
+.tr-stat-value { font-family: ui-rounded, system-ui; font-size: 30px; line-height: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tr-stat-unit { font-size: 14px; font-weight: 600; color: var(--tr-muted); }
+.tr-stat-status { font-size: 13px; font-weight: 600; }
+.tr-stat-status[data-tone="good"] { color: var(--tr-rest); }
+.tr-stat-status[data-tone="ok"] { color: var(--tr-muted); }
+.tr-stat-status[data-tone="low"] { color: var(--tr-effort); }
+
+/* Sessions: the hue's tint behind an icon, a small bar sparkline. */
+.tr-sessions { gap: 0; padding-top: 6px; padding-bottom: 6px; }
+.tr-session { display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 10px 0; }
+.tr-session + .tr-session { border-top: 1px solid var(--tr-track); }
+.tr-session-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 21px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in oklab, var(--tr-hue) 16%, var(--tr-surface));
+  color: var(--tr-hue);
+}
+.tr-session-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.tr-session-name { font-size: 15px; font-weight: 600; }
+.tr-session-detail { font-size: 12px; color: var(--tr-muted); font-variant-numeric: tabular-nums; }
+.tr-spark { display: flex; flex-direction: row; align-items: flex-end; gap: 3px; width: 54px; height: 26px; }
+.tr-spark-bar { flex: 1; border-radius: 2px; background-color: var(--tr-hue); opacity: 0.8; }

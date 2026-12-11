@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // One version for the published packages (scripts/release/packages.json) and the exact dependencies between them.
 //
-//   bun scripts/release/set-version.ts <version>     write it (the four manifests and showcase/package.json)
+//   bun scripts/release/set-version.ts <version>     write it (the six manifests and showcase/package.json)
 //   bun scripts/release/set-version.ts --check       fail unless the manifests agree, with each other and with every
 //       other place that writes one of these versions (the showcase app's manifest, the packed version of the pin)
 //   bun scripts/release/set-version.ts --check --release-tag
@@ -32,7 +32,7 @@ const { values, positionals } = parseArgs({
     'nitro-core': { type: 'string' },
   },
 })
-const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind' | 'rn-lite', string>
+const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind' | 'rn-shared' | 'rn-lite' | 'rn', string>
 
 interface Manifest {
   name: string
@@ -46,30 +46,46 @@ const paths = {
   layout: join(root, roles.layout, 'package.json'),
   main: join(root, roles.main, 'package.json'),
   tailwind: join(root, roles.tailwind, 'package.json'),
+  rnShared: join(root, roles['rn-shared'], 'package.json'),
   rnLite: join(root, roles['rn-lite'], 'package.json'),
+  rn: join(root, roles.rn, 'package.json'),
 }
 const read = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Manifest
 const layout = read(paths.layout)
 const main = read(paths.main)
 const tailwind = read(paths.tailwind)
+const rnShared = read(paths.rnShared)
 const rnLite = read(paths.rnLite)
+const rn = read(paths.rn)
 
 if (values.check) {
   const problems: string[] = []
   const version = main.version
   if (/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) === false) problems.push(`${main.name}: "${version}" is not a version`)
-  for (const manifest of [layout, tailwind, rnLite]) {
+  for (const manifest of [layout, tailwind, rnShared, rnLite, rn]) {
     if (manifest.version !== version) problems.push(`${manifest.name} is ${manifest.version}, ${main.name} is ${version}`)
   }
-  const rnLiteForbidden = [layout.name, main.name, 'nitro-core']
-  for (const dep of Object.keys({ ...rnLite.dependencies, ...rnLite.peerDependencies })) {
-    if (rnLiteForbidden.includes(dep) || dep.startsWith('nitro-ui-')) {
-      problems.push(`${rnLite.name} must stay independent of ${dep}`)
+  const rnForbidden = [layout.name, main.name, 'nitro-core']
+  for (const manifest of [rnShared, rnLite, rn]) {
+    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
+      if (rnForbidden.includes(dep) || dep.startsWith('nitro-ui-')) {
+        problems.push(`${manifest.name} must stay independent of ${dep}`)
+      }
     }
+  }
+  if (Object.keys(rnShared.dependencies ?? {}).length !== 0) {
+    problems.push(`${rnShared.name} must have no runtime dependencies, found ${Object.keys(rnShared.dependencies ?? {}).join(', ')}`)
   }
   if (main.dependencies?.[layout.name] !== version) problems.push(`${main.name} must depend on ${layout.name} at exactly ${version}, found ${main.dependencies?.[layout.name]}`)
   if (tailwind.peerDependencies?.[main.name] !== version) problems.push(`${tailwind.name} must have the peer ${main.name} at exactly ${version}, found ${tailwind.peerDependencies?.[main.name]}`)
-  if (rnLite.peerDependencies?.[tailwind.name] !== version) problems.push(`${rnLite.name} must have the optional peer ${tailwind.name} at exactly ${version}, found ${rnLite.peerDependencies?.[tailwind.name]}`)
+  for (const manifest of [rnLite, rn]) {
+    if (manifest.dependencies?.[rnShared.name] !== version) {
+      problems.push(`${manifest.name} must depend on ${rnShared.name} at exactly ${version}, found ${manifest.dependencies?.[rnShared.name]}`)
+    }
+    if (manifest.peerDependencies?.[tailwind.name] !== version) {
+      problems.push(`${manifest.name} must have the optional peer ${tailwind.name} at exactly ${version}, found ${manifest.peerDependencies?.[tailwind.name]}`)
+    }
+  }
   const tailwindPeer = tailwind.peerDependencies?.tailwindcss
   const tailwindNodeRange = tailwind.dependencies?.['@tailwindcss/node']
   const tailwindOxideRange = tailwind.dependencies?.['@tailwindcss/oxide']
@@ -125,17 +141,20 @@ if (values.check) {
   }
   for (const problem of problems) console.error(`FAIL ${problem}`)
   if (problems.length !== 0) process.exit(1)
-  console.log(`ok   ${layout.name}, ${main.name}, ${tailwind.name}, ${rnLite.name} at ${version}; Tailwind ${tailwindPeer} (deps ${tailwindNodeRange}); NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
+  console.log(`ok   ${layout.name}, ${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name} at ${version}; Tailwind ${tailwindPeer} (deps ${tailwindNodeRange}); NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
   process.exit(0)
 }
 
 const [version] = positionals
 if (version !== undefined) {
   if (/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) === false) throw new Error(`"${version}" is not a version`)
-  for (const manifest of [layout, main, tailwind, rnLite]) manifest.version = version
+  for (const manifest of [layout, main, tailwind, rnShared, rnLite, rn]) manifest.version = version
   main.dependencies = { ...main.dependencies, [layout.name]: version }
   tailwind.peerDependencies = { ...tailwind.peerDependencies, [main.name]: version }
+  rnLite.dependencies = { ...rnLite.dependencies, [rnShared.name]: version }
   rnLite.peerDependencies = { ...rnLite.peerDependencies, [tailwind.name]: version }
+  rn.dependencies = { ...rn.dependencies, [rnShared.name]: version }
+  rn.peerDependencies = { ...rn.peerDependencies, [tailwind.name]: version }
 }
 if (values.nitro !== undefined) {
   const range = `~${values.nitro}`
@@ -162,5 +181,7 @@ if (values.nitro !== undefined) {
 writeFileSync(paths.layout, `${JSON.stringify(layout, undefined, 2)}\n`)
 writeFileSync(paths.main, `${JSON.stringify(main, undefined, 2)}\n`)
 writeFileSync(paths.tailwind, `${JSON.stringify(tailwind, undefined, 2)}\n`)
+writeFileSync(paths.rnShared, `${JSON.stringify(rnShared, undefined, 2)}\n`)
 writeFileSync(paths.rnLite, `${JSON.stringify(rnLite, undefined, 2)}\n`)
-console.log(`${layout.name}, ${main.name}, ${tailwind.name}, ${rnLite.name}: ${main.version}`)
+writeFileSync(paths.rn, `${JSON.stringify(rn, undefined, 2)}\n`)
+console.log(`${layout.name}, ${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name}: ${main.version}`)

@@ -2,6 +2,7 @@ package com.margelo.nitro.css
 
 import android.os.Trace
 import android.view.View
+import com.nucss.paint.CssPaint
 import java.nio.ByteBuffer
 
 /**

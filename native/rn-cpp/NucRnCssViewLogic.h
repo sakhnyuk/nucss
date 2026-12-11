@@ -1,0 +1,548 @@
+#pragma once
+
+// Pure C++20 production logic shared by `NucRnCommitHook.cpp`, `NucRnRegistry.h`,
+// `CssViewShadowNode.cpp`, and `packages/rn/cpp/test/CssViewUnitTest.cpp`.
+// Zero React Native / Fabric header dependencies so standalone host unit tests exercise the exact
+// production implementations without duplicating code.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "nucss_rn.h"
+
+namespace nucss::rnlite {
+
+// Compile-time ABI check matching `crates/nucss-rn/src/patch.rs` (`NucRnInlineLayout`).
+static_assert(
+    sizeof(NucRnInlineLayout) == 240 && alignof(NucRnInlineLayout) == 8,
+    "NucRnInlineLayout C ABI layout drifted from crates/nucss-rn/src/patch.rs");
+
+inline constexpr uint64_t kCssViewRootYogaLayoutMask =
+    NUC_RN_LAYOUT_DISPLAY | NUC_RN_LAYOUT_POSITION | NUC_RN_LAYOUT_ALIGN_SELF |
+    NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_SHRINK | NUC_RN_LAYOUT_FLEX_BASIS |
+    NUC_RN_LAYOUT_WIDTH | NUC_RN_LAYOUT_HEIGHT | NUC_RN_LAYOUT_MIN_WIDTH |
+    NUC_RN_LAYOUT_MIN_HEIGHT | NUC_RN_LAYOUT_MAX_WIDTH | NUC_RN_LAYOUT_MAX_HEIGHT |
+    NUC_RN_LAYOUT_ASPECT_RATIO | NUC_RN_LAYOUT_MARGIN_TOP | NUC_RN_LAYOUT_MARGIN_RIGHT |
+    NUC_RN_LAYOUT_MARGIN_BOTTOM | NUC_RN_LAYOUT_MARGIN_LEFT | NUC_RN_LAYOUT_TOP |
+    NUC_RN_LAYOUT_RIGHT | NUC_RN_LAYOUT_BOTTOM | NUC_RN_LAYOUT_LEFT | NUC_RN_LAYOUT_DIRECTION |
+    NUC_RN_LAYOUT_Z_INDEX | NUC_RN_LAYOUT_BOX_SIZING;
+
+inline constexpr uint64_t kCssViewPaddingOrBorderMask =
+    NUC_RN_LAYOUT_PADDING_TOP | NUC_RN_LAYOUT_PADDING_RIGHT | NUC_RN_LAYOUT_PADDING_BOTTOM |
+    NUC_RN_LAYOUT_PADDING_LEFT | NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
+    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+
+inline uint32_t cssViewFloatBits(float v) noexcept {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &v, sizeof(bits));
+  return bits;
+}
+
+inline float cssViewSanitizeNonNeg(float v) noexcept {
+  return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
+}
+
+inline float cssViewRoundToPixel(float v, float scale) noexcept {
+  if (!(scale > 0.0f) || !std::isfinite(scale)) {
+    return std::round(v);
+  }
+  return std::round(v * scale) / scale;
+}
+
+struct SnappedCssViewFrame {
+  float absX{0.0f};
+  float absY{0.0f};
+  float snappedLeft{0.0f};
+  float snappedTop{0.0f};
+  float snappedRight{0.0f};
+  float snappedBottom{0.0f};
+  float relX{0.0f};
+  float relY{0.0f};
+  float snappedW{0.0f};
+  float snappedH{0.0f};
+};
+
+// Edge-based physical pixel snapping (`1 / pointScaleFactor`) relative to the parent's snapped
+// absolute origin so adjacent siblings share exact pixel boundaries with zero 1-pixel gaps.
+inline SnappedCssViewFrame snapCssViewFrame(
+    float parentAbsX,
+    float parentAbsY,
+    float parentSnappedAbsX,
+    float parentSnappedAbsY,
+    float localX,
+    float localY,
+    float localW,
+    float localH,
+    float scale) noexcept {
+  SnappedCssViewFrame out{};
+  out.absX = parentAbsX + localX;
+  out.absY = parentAbsY + localY;
+  out.snappedLeft = cssViewRoundToPixel(out.absX, scale);
+  out.snappedTop = cssViewRoundToPixel(out.absY, scale);
+  out.snappedRight = cssViewRoundToPixel(out.absX + cssViewSanitizeNonNeg(localW), scale);
+  out.snappedBottom = cssViewRoundToPixel(out.absY + cssViewSanitizeNonNeg(localH), scale);
+  out.relX = out.snappedLeft - parentSnappedAbsX;
+  out.relY = out.snappedTop - parentSnappedAbsY;
+  out.snappedW = std::max(0.0f, out.snappedRight - out.snappedLeft);
+  out.snappedH = std::max(0.0f, out.snappedBottom - out.snappedTop);
+  return out;
+}
+
+// B1: Measurement invalidation predicate evaluated inside `CssViewShadowNode`'s clone constructor
+// where the true `sourceShadowNode` is available (RN 0.88.1's `completeClone` passes `*this` into
+// `shouldNewRevisionDirtyMeasurement`).
+inline bool shouldInvalidateCssViewMeasurement(
+    bool hasNewChildren,
+    bool yogaStyleChanged,
+    bool hasNewState,
+    uint64_t srcLayoutVersion,
+    uint64_t dstLayoutVersion,
+    bool srcIsIslandRoot,
+    bool dstIsIslandRoot,
+    bool srcHidden,
+    bool dstHidden,
+    bool srcIsContents,
+    bool dstIsContents) noexcept {
+  if (hasNewChildren || yogaStyleChanged) {
+    return true;
+  }
+  if (hasNewState) {
+    return (srcLayoutVersion != dstLayoutVersion) ||
+        (srcIsIslandRoot != dstIsIslandRoot) ||
+        (srcHidden != dstHidden) ||
+        (srcIsContents != dstIsContents);
+  }
+  return false;
+}
+
+// Maj-3 + m1: Full React Native / Yoga `flex` shorthand expansion without web defaults
+// (matching Yoga `Node::resolveFlexShrink`: `flexShrink = -flex` only when `flex < 0`, else `0`):
+// - `flex > 0`: `flexGrow = flex`, `flexShrink = 0` (if not explicit), `flexBasis = 0pt` (if not explicit)
+// - `flex == 0`: `flexGrow = 0`, `flexShrink = 0` (if not explicit), `flexBasis = auto` (if not explicit)
+// - `flex < 0`: `flexGrow = 0`, `flexShrink = -flex` (if not explicit), `flexBasis = auto` (if not explicit)
+inline void applyYogaFlexShorthand(
+    float flexVal,
+    bool hasExplicitGrow,
+    bool hasExplicitShrink,
+    bool hasExplicitBasis,
+    NucRnInlineLayout& out) noexcept {
+  if (!std::isfinite(flexVal)) {
+    return;
+  }
+  if (flexVal > 0.0f) {
+    if (!hasExplicitGrow) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_GROW;
+      out.flex_grow = flexVal;
+    }
+    if (!hasExplicitShrink) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_SHRINK;
+      out.flex_shrink = 0.0f;
+    }
+    if (!hasExplicitBasis) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_BASIS;
+      out.flex_basis = NucRnDim{.value = 0.0f, .unit = NUC_RN_DIM_PT, ._pad = {0, 0, 0}};
+    }
+  } else if (flexVal == 0.0f) {
+    if (!hasExplicitGrow) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_GROW;
+      out.flex_grow = 0.0f;
+    }
+    if (!hasExplicitShrink) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_SHRINK;
+      out.flex_shrink = 0.0f;
+    }
+    if (!hasExplicitBasis) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_BASIS;
+      out.flex_basis = NucRnDim{.value = 0.0f, .unit = NUC_RN_DIM_AUTO, ._pad = {0, 0, 0}};
+    }
+  } else {
+    if (!hasExplicitGrow) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_GROW;
+      out.flex_grow = 0.0f;
+    }
+    if (!hasExplicitShrink) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_SHRINK;
+      out.flex_shrink = -flexVal;
+    }
+    if (!hasExplicitBasis) {
+      out.layout_mask |= NUC_RN_LAYOUT_FLEX_BASIS;
+      out.flex_basis = NucRnDim{.value = 0.0f, .unit = NUC_RN_DIM_AUTO, ._pad = {0, 0, 0}};
+    }
+  }
+}
+
+// B3 + Maj-2 + Minor (`flex-basis`): Adjusts an island root `<CssView>`'s Yoga outer-box sizing
+// fields when CSS `box-sizing: content-box` applies alongside CSS `padding` / `border`:
+// - Pure CSS (no `box-sizing` declared): CSS default is `content-box` -> `PT` CSS sizing fields add
+//   CSS `padding + border`; `%` sizing or `%` padding clears the bit from `ioRootMask` so Yoga
+//   delegates to `CssViewShadowNode::measureContent()`.
+// - Inline sizing (`style={{ width: 120 }}`) with NO CSS `box-sizing`: RN inline sizing defaults to
+//   `border-box` -> Yoga keeps `120` (matching Taffy's `append_inline_layout_decls`).
+// - Inline sizing WITH explicit CSS `box-sizing: content-box` (not overridden by inline
+//   `boxSizing: 'border-box'`, or forced by `box-sizing: content-box !important`): adds CSS
+//   `padding + border` to the inline `PT` sizing field and reports it in `ioForceYogaLayoutMask` so
+//   Yoga gives the exact same `content-box` border-box size as Taffy (`152`).
+// - Asymmetric `horizInsetPt != vertInsetPt` on `flex-basis`: drops `NUC_RN_LAYOUT_FLEX_BASIS` from
+//   `ioRootMask` (never guesses parent flex direction) so `measureContent()` resolves exact axis.
+inline void adjustCssViewRootContentBox(
+    NucRnStylePatch& mutablePatch,
+    uint64_t& ioRootMask,
+    uint64_t& ioExtraChangedLayout,
+    uint64_t& ioForceYogaLayoutMask,
+    uint64_t effInlineLayoutMask = 0,
+    const NucRnInlineLayout* inlineLayout = nullptr) noexcept {
+  const uint64_t pmask = mutablePatch.present_layout_mask;
+  if ((pmask & kCssViewPaddingOrBorderMask) == 0u) {
+    return;
+  }
+
+  const bool inlineOwnsBoxSizing =
+      ((effInlineLayoutMask & NUC_RN_LAYOUT_BOX_SIZING) != 0u) && (inlineLayout != nullptr);
+  const bool cssExplicitBoxSizing = ((pmask & NUC_RN_LAYOUT_BOX_SIZING) != 0u);
+  const bool effectiveIsBorderBox = inlineOwnsBoxSizing
+      ? (inlineLayout->box_sizing == NUC_RN_BOX_SIZING_BORDER_BOX)
+      : (cssExplicitBoxSizing && mutablePatch.box_sizing == NUC_RN_BOX_SIZING_BORDER_BOX);
+  if (effectiveIsBorderBox) {
+    return;
+  }
+
+  // Explicit `content-box` (from CSS `box-content` or inline `boxSizing: 'content-box'`) applies
+  // even to inline `width`/`height`; implicit CSS default `content-box` applies only to CSS sizing
+  // (RN inline `style={{ width: 120 }}` without `box-sizing` defaults to `border-box`).
+  const bool explicitContentBox =
+      (cssExplicitBoxSizing && !inlineOwnsBoxSizing &&
+       mutablePatch.box_sizing == NUC_RN_BOX_SIZING_CONTENT_BOX) ||
+      (inlineOwnsBoxSizing && inlineLayout->box_sizing == NUC_RN_BOX_SIZING_CONTENT_BOX);
+
+  bool horizInsetPct = false;
+  float horizInsetPt = 0.0f;
+  if ((pmask & NUC_RN_LAYOUT_PADDING_LEFT) != 0u) {
+    if (mutablePatch.padding_left.unit == NUC_RN_DIM_PERCENT) horizInsetPct = true;
+    else if (mutablePatch.padding_left.unit == NUC_RN_DIM_PT) horizInsetPt += cssViewSanitizeNonNeg(mutablePatch.padding_left.value);
+  }
+  if ((pmask & NUC_RN_LAYOUT_PADDING_RIGHT) != 0u) {
+    if (mutablePatch.padding_right.unit == NUC_RN_DIM_PERCENT) horizInsetPct = true;
+    else if (mutablePatch.padding_right.unit == NUC_RN_DIM_PT) horizInsetPt += cssViewSanitizeNonNeg(mutablePatch.padding_right.value);
+  }
+  if ((pmask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0u) {
+    horizInsetPt += cssViewSanitizeNonNeg(mutablePatch.border_left_width);
+  }
+  if ((pmask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0u) {
+    horizInsetPt += cssViewSanitizeNonNeg(mutablePatch.border_right_width);
+  }
+
+  bool vertInsetPct = false;
+  float vertInsetPt = 0.0f;
+  if ((pmask & NUC_RN_LAYOUT_PADDING_TOP) != 0u) {
+    if (mutablePatch.padding_top.unit == NUC_RN_DIM_PERCENT) vertInsetPct = true;
+    else if (mutablePatch.padding_top.unit == NUC_RN_DIM_PT) vertInsetPt += cssViewSanitizeNonNeg(mutablePatch.padding_top.value);
+  }
+  if ((pmask & NUC_RN_LAYOUT_PADDING_BOTTOM) != 0u) {
+    if (mutablePatch.padding_bottom.unit == NUC_RN_DIM_PERCENT) vertInsetPct = true;
+    else if (mutablePatch.padding_bottom.unit == NUC_RN_DIM_PT) vertInsetPt += cssViewSanitizeNonNeg(mutablePatch.padding_bottom.value);
+  }
+  if ((pmask & NUC_RN_LAYOUT_BORDER_TOP_WIDTH) != 0u) {
+    vertInsetPt += cssViewSanitizeNonNeg(mutablePatch.border_top_width);
+  }
+  if ((pmask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0u) {
+    vertInsetPt += cssViewSanitizeNonNeg(mutablePatch.border_bottom_width);
+  }
+
+  const bool insetOrBoxSizingChanged =
+      ((mutablePatch.changed_layout_mask | mutablePatch.reset_layout_mask) &
+       (kCssViewPaddingOrBorderMask | NUC_RN_LAYOUT_BOX_SIZING)) != 0u;
+
+  auto adjustAxisDim = [&](
+      uint64_t bit,
+      NucRnDim& patchDim,
+      const NucRnDim* inlineDim,
+      bool insetPct,
+      float insetPt) {
+    const bool ownedByInline =
+        ((effInlineLayoutMask & bit) != 0u) && (inlineLayout != nullptr) && (inlineDim != nullptr);
+    if (ownedByInline) {
+      if (!explicitContentBox) {
+        return; // RN inline sizing without explicit `content-box` stays border-box.
+      }
+      if (!insetPct && inlineDim->unit == NUC_RN_DIM_PT && insetPt > 0.0f) {
+        patchDim = NucRnDim{
+            .value = cssViewSanitizeNonNeg(inlineDim->value) + insetPt,
+            .unit = NUC_RN_DIM_PT,
+            ._pad = {0, 0, 0},
+        };
+        ioForceYogaLayoutMask |= bit;
+        ioExtraChangedLayout |= bit;
+      }
+      return;
+    }
+    if ((pmask & bit) == 0u) {
+      return;
+    }
+    if (insetPct || patchDim.unit == NUC_RN_DIM_PERCENT) {
+      ioRootMask &= ~bit;
+    } else if (patchDim.unit == NUC_RN_DIM_PT && insetPt > 0.0f) {
+      patchDim.value = cssViewSanitizeNonNeg(patchDim.value) + insetPt;
+      if (insetOrBoxSizingChanged) {
+        ioExtraChangedLayout |= bit;
+      }
+    }
+  };
+
+  if (horizInsetPct || horizInsetPt > 0.0f) {
+    adjustAxisDim(
+        NUC_RN_LAYOUT_WIDTH,
+        mutablePatch.width,
+        inlineLayout ? &inlineLayout->width : nullptr,
+        horizInsetPct,
+        horizInsetPt);
+    adjustAxisDim(
+        NUC_RN_LAYOUT_MIN_WIDTH,
+        mutablePatch.min_width,
+        inlineLayout ? &inlineLayout->min_width : nullptr,
+        horizInsetPct,
+        horizInsetPt);
+    adjustAxisDim(
+        NUC_RN_LAYOUT_MAX_WIDTH,
+        mutablePatch.max_width,
+        inlineLayout ? &inlineLayout->max_width : nullptr,
+        horizInsetPct,
+        horizInsetPt);
+  }
+  if (vertInsetPct || vertInsetPt > 0.0f) {
+    adjustAxisDim(
+        NUC_RN_LAYOUT_HEIGHT,
+        mutablePatch.height,
+        inlineLayout ? &inlineLayout->height : nullptr,
+        vertInsetPct,
+        vertInsetPt);
+    adjustAxisDim(
+        NUC_RN_LAYOUT_MIN_HEIGHT,
+        mutablePatch.min_height,
+        inlineLayout ? &inlineLayout->min_height : nullptr,
+        vertInsetPct,
+        vertInsetPt);
+    adjustAxisDim(
+        NUC_RN_LAYOUT_MAX_HEIGHT,
+        mutablePatch.max_height,
+        inlineLayout ? &inlineLayout->max_height : nullptr,
+        vertInsetPct,
+        vertInsetPt);
+  }
+  if ((pmask & NUC_RN_LAYOUT_FLEX_BASIS) != 0u &&
+      (effInlineLayoutMask & NUC_RN_LAYOUT_FLEX_BASIS) == 0u &&
+      (horizInsetPct || vertInsetPct || horizInsetPt > 0.0f || vertInsetPt > 0.0f)) {
+    // Only adjust `flex-basis` when horizontal and vertical insets are symmetric (parent Yoga flex
+    // direction is unknown here; RN defaults to column, so asymmetric insets delegate to measure).
+    if (horizInsetPct || vertInsetPct || mutablePatch.flex_basis.unit == NUC_RN_DIM_PERCENT ||
+        std::abs(horizInsetPt - vertInsetPt) >= 1e-4f) {
+      ioRootMask &= ~NUC_RN_LAYOUT_FLEX_BASIS;
+    } else if (mutablePatch.flex_basis.unit == NUC_RN_DIM_PT) {
+      mutablePatch.flex_basis.value =
+          cssViewSanitizeNonNeg(mutablePatch.flex_basis.value) + horizInsetPt;
+      if (insetOrBoxSizingChanged) {
+        ioExtraChangedLayout |= NUC_RN_LAYOUT_FLEX_BASIS;
+      }
+    }
+  }
+  if (mutablePatch.style_hash != 0u) {
+    mutablePatch.style_hash ^=
+        (static_cast<uint64_t>(cssViewFloatBits(horizInsetPt)) << 32) ^
+        static_cast<uint64_t>(cssViewFloatBits(vertInsetPt)) ^
+        ((ioRootMask ^ ioForceYogaLayoutMask) * 0x9e3779b97f4a7c15ULL);
+  }
+}
+
+// M-3: Computes a semantic input signature for `CssViewReentrantTracker` from inputs that a
+// follow-up convergence commit does NOT mutate: root `props` pointer + direct children's
+// `(familyPtr, propsPtr)` pairs. Intentionally excludes `layoutVersion` and `children_.get()`,
+// both of which change on every follow-up commit.
+inline uint64_t mixCssViewInputHash(uint64_t h, uint64_t v) noexcept {
+  return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+}
+
+inline uint64_t computeCssViewSemanticInputSig(
+    uintptr_t rootPropsPtr,
+    const std::pair<uintptr_t, uintptr_t>* childFamilyProps,
+    size_t childCount) noexcept {
+  uint64_t h = 0x517cc1b727220a95ULL;
+  h = mixCssViewInputHash(h, static_cast<uint64_t>(rootPropsPtr));
+  h = mixCssViewInputHash(h, static_cast<uint64_t>(childCount));
+  for (size_t i = 0; i < childCount; ++i) {
+    h = mixCssViewInputHash(h, static_cast<uint64_t>(childFamilyProps[i].first));
+    h = mixCssViewInputHash(h, static_cast<uint64_t>(childFamilyProps[i].second));
+  }
+  return h;
+}
+
+// Maj-1 + M-3: Per-island bounded convergence tracker for re-entrant nested-island measurements.
+// - Caps consecutive follow-up passes at `kMaxFollowUpPasses` (3).
+// - Resets automatically when semantic island inputs change (`computeCssViewSemanticInputSig`: root
+//   `props` + direct children `(family, props)`, never `layoutVersion` / `children_.get()`) OR when
+//   the measured island size converges (matches the prior pass within `kEpsilon`), so future updates
+//   to the island are never permanently stuck at the cap.
+// - Cleans up on node removal (`onNodeRemoved`) to avoid leaking entries across unmounts.
+class CssViewReentrantTracker final {
+ public:
+  static constexpr uint8_t kMaxFollowUpPasses = 3;
+  static constexpr float kConvergenceEpsilon = 1e-3f;
+
+  // Returns `true` if a follow-up convergence pass should be scheduled.
+  bool onReentrantPass(int32_t rootTag, uint64_t inputSig, float rootW, float rootH) {
+    auto& entry = entries_[rootTag];
+    if (entry.hasRecorded && entry.lastInputSig != inputSig) {
+      // Island inputs changed since the last re-entrant pass -> fresh convergence budget!
+      entry.count = 0;
+      entry.lastRootW = -1.0f;
+      entry.lastRootH = -1.0f;
+    }
+    entry.lastInputSig = inputSig;
+    if (entry.count > 0 &&
+        std::abs(entry.lastRootW - rootW) <= kConvergenceEpsilon &&
+        std::abs(entry.lastRootH - rootH) <= kConvergenceEpsilon) {
+      // Measured size matched the previous pass within epsilon -> converged!
+      entries_.erase(rootTag);
+      return false;
+    }
+    entry.hasRecorded = true;
+    entry.lastRootW = rootW;
+    entry.lastRootH = rootH;
+    if (entry.count < kMaxFollowUpPasses) {
+      ++entry.count;
+      return true;
+    }
+    return false;
+  }
+
+  void onCleanPass(int32_t rootTag) { entries_.erase(rootTag); }
+
+  void onNodeRemoved(int32_t tag) { entries_.erase(tag); }
+
+  void clear() { entries_.clear(); }
+
+  size_t size() const noexcept { return entries_.size(); }
+
+ private:
+  struct Entry {
+    uint8_t count{0};
+    bool hasRecorded{false};
+    uint64_t lastInputSig{0};
+    float lastRootW{-1.0f};
+    float lastRootH{-1.0f};
+  };
+
+  std::unordered_map<int32_t, Entry> entries_;
+};
+
+// Resolved Taffy axis constraint for `CssViewShadowNode::measureContent`.
+struct CssViewMeasureAxisConstraint {
+  float known{std::numeric_limits<float>::quiet_NaN()};
+  float avail{std::numeric_limits<float>::quiet_NaN()};
+  uint8_t availMode{NUC_RN_SPACE_MAX_CONTENT};
+};
+
+// Maps a React Native Yoga `LayoutConstraints` axis (`minSize`, `maxSize`) + inline Yoga inset
+// into Taffy `known` / `avail` / `availMode`.
+// When Yoga collapses an auto-sized foreign container to `AtMost(0)` / `Exactly(0)` on pass 1
+// (while a nested `<CssView>` hit the re-entrancy guard and returned `0x0`), RN supplies
+// `minSize == 0 && maxSize == 0`. Leaving `known = NaN` and `availMode = MAX_CONTENT` in that
+// zero-collapsed case lets Taffy compute the nested island's true intrinsic content size for
+// `lastMeasuredBorderBox`, while `measureContent()` still clamps its returned size to `[min, max]`.
+inline CssViewMeasureAxisConstraint resolveCssViewMeasureAxis(
+    float minSize,
+    float maxSize,
+    float inlineInset) noexcept {
+  CssViewMeasureAxisConstraint out{};
+  if (!std::isfinite(maxSize)) {
+    return out;
+  }
+  const float cleanMax = (std::isfinite(maxSize) && maxSize > 0.0f) ? maxSize : 0.0f;
+  const float cleanMin = (std::isfinite(minSize) && minSize > 0.0f) ? minSize : 0.0f;
+  const bool zeroCollapsed = (cleanMax <= 1e-4f && cleanMin <= 1e-4f);
+  if (zeroCollapsed) {
+    return out;
+  }
+  const float cleanInset = (std::isfinite(inlineInset) && inlineInset > 0.0f) ? inlineInset : 0.0f;
+  const float maxBorder = cleanMax + cleanInset;
+  const float minBorder = cleanMin + cleanInset;
+  out.avail = maxBorder;
+  out.availMode = NUC_RN_SPACE_DEFINITE;
+  if (std::abs(maxBorder - minBorder) < 1e-4f) {
+    out.known = maxBorder;
+  }
+  return out;
+}
+
+// Merges a final `layout()` frame size into `lastMeasuredBorderBox` without letting a pass-1
+// zero-collapsed frame (`0`) clobber a positive intrinsic size just recorded by `measureContent()`.
+// Legitimate zero-sized islands (`height: 0` / `display: none`) already write `0` in `measureContent()`.
+inline void mergeLastMeasuredBorderBox(
+    float rootW,
+    float rootH,
+    float prevMeasuredW,
+    float prevMeasuredH,
+    float& outW,
+    float& outH) noexcept {
+  const float cleanW = (std::isfinite(rootW) && rootW > 0.0f) ? rootW : 0.0f;
+  const float cleanH = (std::isfinite(rootH) && rootH > 0.0f) ? rootH : 0.0f;
+  const float cleanPrevW = (std::isfinite(prevMeasuredW) && prevMeasuredW > 0.0f) ? prevMeasuredW : 0.0f;
+  const float cleanPrevH = (std::isfinite(prevMeasuredH) && prevMeasuredH > 0.0f) ? prevMeasuredH : 0.0f;
+  outW = (cleanW > 1e-4f) ? cleanW : cleanPrevW;
+  outH = (cleanH > 1e-4f) ? cleanH : cleanPrevH;
+}
+
+// Determines whether inline `flexBasis` was explicitly supplied, distinguishing React Native's
+// `style={{ flex: 1 }}` (whose `__nucInlineKeys` sets `NUC_RN_LAYOUT_FLEX_BASIS` while leaving
+// `yogaStyle.flexBasis()` at its default `auto`) from an explicit `style={{ flexBasis: 'auto' }}`
+// or `style={{ flex: 1, flexBasis: 50 }}`. Matches Yoga's `resolveFlexBasis`: `flex > 0` with
+// default `auto` basis resolves to `0pt`, not `auto`.
+inline bool hasExplicitInlineFlexBasis(
+    bool yogaFlexBasisDiffersFromDefault,
+    uint64_t hintLayoutMask,
+    bool yogaFlexShorthandDefined) noexcept {
+  return yogaFlexBasisDiffersFromDefault ||
+      (((hintLayoutMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0u) && !yogaFlexShorthandDefined);
+}
+
+// Collects `rootTag` and all descendant tags from a `tag -> nodeState` map (where each value has a
+// `.parent` field) into `outTags`, guarded against cycles. Used by `NucRnMotion::resetMotion` with
+// `subtree == true` so descendant `CssView` nodes are queued in `pendingReapplyTags` and deliver
+// their native `Cancel` / `Animations([])` motion wire records on the next commit.
+template <typename NodeMap, typename OutputSet>
+inline void collectSubtreeTags(
+    int32_t rootTag,
+    const NodeMap& committedNodes,
+    OutputSet& outTags) {
+  std::unordered_map<int32_t, std::vector<int32_t>> childrenByParent;
+  childrenByParent.reserve(committedNodes.size());
+  for (const auto& [tag, state] : committedNodes) {
+    if (state.parent > 0) {
+      childrenByParent[state.parent].push_back(tag);
+    }
+  }
+  std::vector<int32_t> stack;
+  std::unordered_set<int32_t> visited;
+  stack.push_back(rootTag);
+  visited.insert(rootTag);
+  while (!stack.empty()) {
+    const int32_t cur = stack.back();
+    stack.pop_back();
+    outTags.insert(cur);
+    auto it = childrenByParent.find(cur);
+    if (it == childrenByParent.end()) {
+      continue;
+    }
+    for (int32_t childTag : it->second) {
+      if (visited.insert(childTag).second) {
+        stack.push_back(childTag);
+      }
+    }
+  }
+}
+
+} // namespace nucss::rnlite

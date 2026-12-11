@@ -603,11 +603,17 @@ describe('@nucss/rn-lite/web pass-through', () => {
       'jsx-runtime.js',
       'sheet.d.ts',
       'sheet.js',
-      'targets.d.ts',
-      'targets.js',
     ])
     for (const file of allFiles) {
       const content = readFileSync(join(webDir, file), 'utf8')
+      expect(content).not.toMatch(/\bbridge\b/i)
+      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
+      expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]react-native(?:-web)?['"]/m)
+    }
+    const sharedWebDir = resolve(packageRoot, '../rn-shared/web')
+    for (const file of readdirSync(sharedWebDir).sort()) {
+      const content = readFileSync(join(sharedWebDir, file), 'utf8')
       expect(content).not.toMatch(/\bbridge\b/i)
       expect(content).not.toMatch(/['"]@nucss\/core/)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
@@ -618,6 +624,14 @@ describe('@nucss/rn-lite/web pass-through', () => {
   test('stock Node.js imports @nucss/rn-lite and @nucss/rn-lite/web/jsx-runtime directly from physical node_modules/ (M1)', () => {
     const projectDir = mkdtempSync(join(tmpdir(), 'nucss-rn-lite-web-nm-'))
     tempDirs.push(projectDir)
+
+    const sharedRoot = resolve(packageRoot, '../rn-shared')
+    const sharedDir = join(projectDir, 'node_modules/@nucss/rn-shared')
+    mkdirSync(join(sharedDir, 'web'), { recursive: true })
+    cpSync(resolve(sharedRoot, 'package.json'), join(sharedDir, 'package.json'))
+    for (const f of readdirSync(resolve(sharedRoot, 'web'))) {
+      cpSync(resolve(sharedRoot, 'web', f), join(sharedDir, 'web', f))
+    }
 
     const pkgDir = join(projectDir, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(pkgDir, 'web'), { recursive: true })

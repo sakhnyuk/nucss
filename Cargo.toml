@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/nucss-engine", "crates/css-compiler", "crates/css-schema", "crates/nuc-css", "crates/css-match", "crates/css-vars", "crates/css-values", "crates/css-paint", "crates/css-motion", "crates/nuc-css-wasm", "crates/nuc-paint-dump", "crates/nuc-bench", "crates/nucss-rn"]
+members = ["crates/nucss-engine", "crates/css-compiler", "crates/css-schema", "crates/nuc-css", "crates/css-match", "crates/css-vars", "crates/css-values", "crates/css-layout", "crates/css-paint", "crates/css-motion", "crates/nuc-css-wasm", "crates/nuc-paint-dump", "crates/nuc-bench", "crates/nucss-rn"]
 exclude = ["vendor/taffy"]
 
 [workspace.package]
@@ -18,6 +18,7 @@ css-compiler = { path = "crates/css-compiler" }
 css-match = { path = "crates/css-match" }
 css-vars = { path = "crates/css-vars" }
 css-values = { path = "crates/css-values" }
+css-layout = { path = "crates/css-layout" }
 css-paint = { path = "crates/css-paint" }
 css-motion = { path = "crates/css-motion" }
 # Our fork of Taffy 0.16.1 (vendor/taffy/FORK.md).

@@ -15,9 +15,6 @@
 internal import CoreText
 internal import UIKit
 
-@_silgen_name("nuc_fonts_changed")
-private func nuc_fonts_changed()
-
 extension CssPaint {
     enum Fonts {
         // Used on the main thread only, as the painter is.
@@ -31,12 +28,14 @@ extension CssPaint {
         static let syntheticSlant = CGAffineTransform(a: 1, b: 0, c: CGFloat(tan(14.0 * Double.pi / 180)), d: 1, tx: 0, ty: 0)
 
         /// `CssFonts.setFaces`: the faces a `.css` file declares, in place of the ones it declared before.
+        @MainActor
         static func setFaces(file: String, json: String) {
             if table.set(file: file, faces: FontFace.parse(json: json)) { changed() }
         }
 
         /// `CssFonts.registerData`: a font file's bytes under the name its faces know it by. `false` when the
         /// bytes are no font.
+        @MainActor
         static func registerData(name: String, bytes: Data) -> Bool {
             guard CTFontManagerCreateFontDescriptorFromData(bytes as CFData) != nil else { return false }
             files[name] = bytes
@@ -46,9 +45,10 @@ extension CssPaint {
         }
 
         /// Texts styled before a face was there get their fonts again; nothing when no painted text is laid out.
+        @MainActor
         private static func changed() {
             FontCache.clear()
-            nuc_fonts_changed()
+            CssPaint.Host.onFontsChanged?()
         }
 
         /// Whether `@font-face` declares the family: it then stands for the name, before an installed family.

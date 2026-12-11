@@ -1,0 +1,20 @@
+[package]
+name = "css-layout"
+description = "nucss: pure-Rust Taffy layout primitives, container helpers, and pixel-grid snapping shared by nucss-engine and nucss-rn"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+css-schema.workspace = true
+css-values = { workspace = true, features = ["taffy"] }
+taffy.workspace = true
+
+[dev-dependencies]
+css-compiler = { workspace = true, features = ["compiler"] }
+
+[lints]
+workspace = true

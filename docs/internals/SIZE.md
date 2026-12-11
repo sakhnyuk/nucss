@@ -5,7 +5,8 @@ contributors who change the build or add a dependency.
 
 In short: nucss adds about 3.2 MB to an iPhone app's stripped arm64 binary over NitroUI's default layout provider,
 and about 3.3 MB of native code and bytecode to an arm64 Android APK. The three NitroUI npm packages are 10.48 MB
-packed; `@nucss/rn-lite` (for stock React Native Fabric) is 8.54 MB packed (19.02 MB across all four packages).
+packed; six packages are published in total (`scripts/release/packages.json`), including `@nucss/rn-shared`,
+`@nucss/rn-lite`, and `@nucss/rn` for stock React Native Fabric.
 
 ## How to measure
 
@@ -13,7 +14,7 @@ packed; `@nucss/rn-lite` (for stock React Native Fabric) is 8.54 MB packed (19.0
 |---|---|
 | `scripts/app-size.sh <out> ios android wasm` | The bench app built in Release once per layout provider, sizes in `<out>/sizes.txt`. |
 | `scripts/size-breakdown.py <link map>` | Every live symbol of the iOS binary by owner: Rust by crate, nucss's Swift and C++, NitroUI, Hermes. |
-| `scripts/release/pack.sh` | The four npm packages packed, sizes in `dist/npm/sizes.json`. |
+| `scripts/release/pack.sh` | The six npm packages packed, sizes in `dist/npm/sizes.json`. |
 
 - `ios` is an unsigned device build (arm64) and a copy of its binary stripped as an archive strips it. **The
   stripped binary is the number users get**, before the App Store's encryption. A plain `xcodebuild build` does not

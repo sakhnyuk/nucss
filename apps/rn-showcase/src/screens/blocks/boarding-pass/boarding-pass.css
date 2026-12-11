@@ -1,0 +1,294 @@
+/* The boarding pass screen (BoardingPass.tsx). Its own palette, light and dark (`light-dark()`). */
+
+.bp-screen, .bp {
+  --bp-page: light-dark(oklch(0.93 0.01 250), oklch(0.15 0.01 260));
+  --bp-paper: light-dark(oklch(0.988 0.008 85), oklch(0.235 0.008 260));
+  --bp-ink: light-dark(oklch(0.22 0.02 260), oklch(0.96 0.005 85));
+  --bp-muted: light-dark(oklch(0.52 0.015 260), oklch(0.7 0.01 260));
+  --bp-line: light-dark(oklch(0.83 0.012 85), oklch(0.37 0.01 260));
+  --bp-accent: light-dark(oklch(0.62 0.19 42), oklch(0.76 0.16 55));
+}
+.bp-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; background-color: var(--bp-page); }
+.bp-scroll { flex: 1; min-height: 0; }
+.bp {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  padding: 20px 16px 112px;
+  background-color: var(--bp-page);
+  color: var(--bp-ink);
+}
+@media (min-width: 680px) {
+  .bp { max-width: 480px; width: 100%; margin-inline: auto; padding: 28px 24px 112px; }
+}
+
+.bp-head { display: flex; flex-direction: column; gap: 4px; }
+.bp-kicker, .bp-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--bp-muted);
+}
+.bp-title { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.02em; }
+
+/* The stack: every pass in the grid's one cell, the ones behind raised and made smaller so their bands peek out. */
+.bp-stack { display: grid; padding-top: 44px; }
+.bp-pass {
+  grid-area: 1 / 1;
+  transform-origin: 50% 0;
+  transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  filter: drop-shadow(0 10px 16px oklch(0.25 0.03 260 / 0.16));
+}
+.bp-pass[data-pos="0"] { z-index: 3; }
+.bp-pass[data-pos="1"] { z-index: 2; transform: translateY(-22px) scale(0.94); }
+.bp-pass[data-pos="2"] { z-index: 1; transform: translateY(-42px) scale(0.88); }
+
+/* The ticket: paper with two notches at the tear line, 152px above its bottom. */
+.bp-ticket {
+  overflow: hidden;
+  border-radius: 22px;
+  background-color: var(--bp-paper);
+  mask-image:
+    radial-gradient(circle at left 0 bottom 152px, transparent 12px, #000 12.5px, #000),
+    radial-gradient(circle at right 0 bottom 152px, transparent 12px, #000 12.5px, #000);
+  mask-composite: intersect;
+}
+
+/* The bands: a photo under a scrim, a morning sea, a night with stars and mountains. */
+.bp-band {
+  position: relative;
+  overflow: hidden;
+  height: 128px;
+  padding: 14px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: oklch(0.99 0 0);
+}
+.bp-band-scrim {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background-image: linear-gradient(to bottom, oklch(0.15 0.02 260 / 0.15), oklch(0.15 0.02 260 / 0.72));
+}
+.bp-band-content {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.bp-band-top { display: flex; flex-direction: row; justify-content: space-between; }
+.bp-band-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: oklch(0.99 0 0); }
+.bp-band-flight { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; opacity: 0.85; color: oklch(0.99 0 0); }
+.bp-band-city { font-size: 26px; line-height: 30px; font-weight: 700; letter-spacing: -0.01em; color: oklch(0.99 0 0); }
+.bp-band-country { font-size: 13px; font-weight: 500; opacity: 0.85; color: oklch(0.99 0 0); }
+
+.bp-band-photo {
+  background-color: oklch(0.24 0.03 250);
+}
+.bp-band-sea {
+  background-image:
+    repeating-linear-gradient(to bottom, oklch(1 0 0 / 0.22) 0 1px, transparent 1px 7px),
+    linear-gradient(to bottom, oklch(0.56 0.1 228), oklch(0.36 0.08 248)),
+    radial-gradient(circle at 74% 58%, oklch(0.98 0.07 95) 0 13px, oklch(0.9 0.12 70 / 0.5) 14px, transparent 64px),
+    linear-gradient(in oklch to bottom, oklch(0.74 0.08 235), oklch(0.9 0.08 62));
+  background-size: 100% 44%, 100% 44%, 100% 100%, 100% 100%;
+  background-position: 0 100%, 0 100%, 0 0, 0 0;
+  background-repeat: no-repeat;
+}
+.bp-band-night {
+  background-image:
+    linear-gradient(135deg, transparent 50%, oklch(0.14 0.03 268) 50%),
+    linear-gradient(225deg, transparent 50%, oklch(0.14 0.03 268) 50%),
+    linear-gradient(135deg, transparent 50%, oklch(0.22 0.04 268) 50%),
+    linear-gradient(225deg, transparent 50%, oklch(0.22 0.04 268) 50%),
+    radial-gradient(ellipse 70% 45% at 35% 78%, oklch(0.78 0.14 165 / 0.45), transparent 70%),
+    radial-gradient(circle at 12% 22%, oklch(1 0 0 / 0.95) 0 1.1px, transparent 1.7px),
+    radial-gradient(circle at 47% 61%, oklch(1 0 0 / 0.7) 0 0.8px, transparent 1.4px),
+    radial-gradient(circle at 78% 18%, oklch(1 0 0 / 0.85) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 31% 83%, oklch(1 0 0 / 0.5) 0 0.7px, transparent 1.3px),
+    radial-gradient(circle at 64% 37%, oklch(1 0 0 / 0.6) 0 0.7px, transparent 1.3px),
+    linear-gradient(to bottom, oklch(0.19 0.06 278), oklch(0.31 0.07 262));
+  background-size: 48px 22px, 48px 22px, 86px 40px, 86px 40px, 100% 100%,
+    131px 89px, 131px 89px, 131px 89px, 97px 71px, 97px 71px, 100% 100%;
+  background-position: 0 100%, 0 100%, 20px 100%, 20px 100%, 0 0, 0 0, 0 0, 0 0, 40px 20px, 40px 20px, 0 0;
+  background-repeat: repeat-x, repeat-x, repeat-x, repeat-x, no-repeat, repeat, repeat, repeat, repeat, repeat, no-repeat;
+}
+
+.bp-body { display: flex; flex-direction: column; gap: 18px; padding: 18px 20px 14px; }
+
+/* The route: codes and dashed flight arc with animated plane. */
+.bp-route { display: flex; flex-direction: row; align-items: flex-end; }
+.bp-end { display: flex; flex-direction: column; gap: 2px; width: 92px; }
+.bp-end-to { align-items: flex-end; }
+.bp-code {
+  font-family: ui-monospace, monospace;
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--bp-ink);
+}
+.bp-city { font-size: 13px; color: var(--bp-muted); }
+.bp-flight { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; padding-bottom: 2px; }
+.bp-arc {
+  position: relative;
+  width: 84px;
+  height: 42px;
+  border: 1.5px dashed var(--bp-line);
+  border-bottom-width: 0;
+  border-radius: 42px 42px 0 0;
+}
+.bp-arm {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: calc(50% + 0.75px);
+  height: 0;
+  transform-origin: 0 50%;
+  rotate: -90deg;
+}
+.bp-pass[data-pos="0"] .bp-arm { animation: bp-fly 6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .bp-pass[data-pos="0"] .bp-arm { animation: none; }
+}
+@keyframes bp-fly {
+  0% { rotate: -180deg; opacity: 0; }
+  8% { opacity: 1; }
+  78% { rotate: 0deg; opacity: 1; }
+  88%, 100% { rotate: 0deg; opacity: 0; }
+}
+.bp-plane {
+  position: absolute;
+  right: -11px;
+  top: -11px;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bp-paper);
+  rotate: 135deg;
+}
+.bp-duration { font-size: 12px; font-weight: 500; color: var(--bp-muted); font-variant-numeric: tabular-nums; }
+
+/* The fields: a grid of named areas. */
+.bp-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-areas:
+    "passenger passenger seat"
+    "gate boards group"
+    "date departs arrives";
+  column-gap: 12px;
+  row-gap: 14px;
+}
+.bp-field { display: flex; flex-direction: column; gap: 2px; }
+.bp-f-passenger { grid-area: passenger; }
+.bp-f-seat { grid-area: seat; align-items: flex-end; }
+.bp-f-gate { grid-area: gate; }
+.bp-f-boards { grid-area: boards; }
+.bp-f-group { grid-area: group; align-items: flex-end; }
+.bp-f-date { grid-area: date; }
+.bp-f-departs { grid-area: departs; }
+.bp-f-arrives { grid-area: arrives; align-items: flex-end; }
+.bp-label { font-size: 10px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--bp-muted); }
+.bp-value { font-size: 17px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bp-ink); }
+.bp-value-big { font-size: 28px; line-height: 30px; font-weight: 700; }
+.bp-value-accent { color: var(--bp-accent); }
+.bp-note { font-size: 11px; font-weight: 500; color: var(--bp-accent); }
+
+/* The tear line, centered on the notches. */
+.bp-tear {
+  height: 24px;
+  margin: 0 18px;
+  background-image: repeating-linear-gradient(to right, var(--bp-line) 0 7px, transparent 7px 13px);
+  background-size: 100% 2px;
+  background-position: 0 50%;
+  background-repeat: no-repeat;
+}
+
+/* The stub: barcode on white panel from three overlapping repeating gradients. */
+.bp-stub { height: 140px; padding: 4px 20px 20px; display: flex; flex-direction: column; }
+.bp-code-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-radius: 10px;
+  background-color: oklch(0.995 0 0);
+  box-shadow: inset 0 0 0 1px var(--bp-line);
+}
+.bp-barcode {
+  flex: 1;
+  background-image:
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 2px, transparent 2px 9px),
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(90deg, oklch(0.18 0 0) 0 3px, transparent 3px 13px);
+  background-position: 0 0, 2px 0, 5px 0;
+}
+.bp-ref {
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-align: center;
+  color: oklch(0.35 0 0);
+}
+
+/* Before you fly: rows with tinted icons. */
+.bp-section { display: flex; flex-direction: column; gap: 10px; }
+.bp-card {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 16px;
+  border-radius: 18px;
+  background-color: var(--bp-paper);
+}
+.bp-note-row { display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 12px 0; }
+.bp-note-row + .bp-note-row { border-top: 1px solid var(--bp-line); }
+.bp-note-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: color-mix(in oklab, var(--bp-accent) 14%, var(--bp-paper));
+}
+.bp-note-text { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.bp-note-title { font-size: 15px; font-weight: 600; color: var(--bp-ink); }
+.bp-note-detail { font-size: 13px; color: var(--bp-muted); }
+
+/* The trip: legs on a dashed rail; the front pass's leg is filled. */
+.bp-trip { display: flex; flex-direction: column; gap: 4px; }
+.bp-leg {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  transition: background-color 200ms;
+}
+.bp-leg[data-active] { background-color: var(--bp-paper); }
+.bp-leg:active { background-color: color-mix(in oklab, var(--bp-paper) 60%, var(--bp-page)); }
+.bp-rail { align-self: stretch; width: 12px; display: flex; flex-direction: column; align-items: center; padding-top: 4px; }
+.bp-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  border: 2px solid var(--bp-muted);
+  background-color: var(--bp-page);
+}
+.bp-leg[data-active] .bp-dot { border-color: var(--bp-accent); background-color: var(--bp-accent); }
+.bp-rail-line { flex: 1; width: 0; margin-top: 4px; margin-bottom: -20px; border-left: 2px dashed var(--bp-line); }
+.bp-leg:last-child .bp-rail-line { visibility: hidden; }
+.bp-leg-text { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.bp-leg-route { font-family: ui-monospace, monospace; font-size: 15px; font-weight: 600; letter-spacing: 0.02em; color: var(--bp-ink); }
+.bp-leg-when { font-size: 13px; color: var(--bp-muted); font-variant-numeric: tabular-nums; }

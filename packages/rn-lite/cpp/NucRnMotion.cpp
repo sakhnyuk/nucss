@@ -1,3 +1,4 @@
+#include "NucRnCssViewLogic.h"
 #include "NucRnMotion.h"
 
 #include <algorithm>
@@ -327,11 +328,20 @@ void NucRnMotion::onFrame(double nowMsVal) {
         const uint64_t effResetText = patch.reset_text_mask & ~blockedText;
 
         const bool isFinalSync = (frameFlags & NUC_RN_MOTION_FRAME_FINAL_SYNC) != 0;
+#ifdef NUC_RN_FULL
+        const bool isCssViewPaint =
+            ((frameFlags & NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT) != 0) &&
+            ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u);
+        const bool isCssViewNode = (nodeState.componentKind == NUC_RN_KIND_CSS_VIEW);
+#else
+        constexpr bool isCssViewPaint = false;
+        constexpr bool isCssViewNode = false;
+#endif
         const bool hasLayoutOrText =
             (effChangedLayout | effResetLayout | effChangedText | effResetText) != 0;
         const bool hasVisual = (effChangedVisual | effResetVisual) != 0;
 
-        if (!hasLayoutOrText && !hasVisual && !isFinalSync) {
+        if (!hasLayoutOrText && !hasVisual && !isFinalSync && !isCssViewPaint) {
           continue;
         }
 
@@ -345,6 +355,8 @@ void NucRnMotion::onFrame(double nowMsVal) {
         const bool visualCoveredByFastPath =
             ((effChangedVisual | effResetVisual) & ~kMotionVisualFastPathMask) == 0;
         const bool canDirectVisual =
+            !isCssViewPaint &&
+            !isCssViewNode &&
             ((frameFlags & NUC_RN_MOTION_FRAME_VISUAL_ONLY) != 0) &&
             !isCustomTarget &&
             !hasLayoutOrText &&
@@ -560,7 +572,12 @@ bool NucRnMotion::resetMotion(
       auto sIt = reg.surfaces_.find(resolvedSurface);
       if (sIt != reg.surfaces_.end()) {
         sIt->second.needsEngineCommit = true;
-        sIt->second.pendingReapplyTags.insert(tag);
+        if (subtree) {
+          collectSubtreeTags(tag, sIt->second.committedNodes, sIt->second.pendingReapplyTags);
+        } else {
+          sIt->second.pendingReapplyTags.insert(tag);
+        }
+        sIt->second.engineEpoch++;
         shouldCommit = true;
       }
       nuc_rn_motion_get_schedule(eng, nowMs(), &sched);

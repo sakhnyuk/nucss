@@ -1,0 +1,392 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  FlatList,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BlockIcon } from '../../../components/BlockIcon';
+import { CssPressable } from '../../../components/CssPressable';
+import { useAppTheme } from '../../../theme/ThemeProvider';
+import { chats, people, preview, type Chat, type Item, type Message } from './data';
+import './chat.css';
+
+const lakePhoto = require('./lake.webp');
+const pc = (n: number): `${number}%` => `${n}%`;
+
+function Avatar({ who, className }: { who: string; className?: string }) {
+  const p = people[who]!;
+  return (
+    <View
+      className={`ch-avatar ch-hue-${String(p.hue)}${className === undefined ? '' : ` ${className}`}`}
+    >
+      <Text className="ch-avatar-text">{p.initials}</Text>
+    </View>
+  );
+}
+
+function ChatRow({ chat, onPress }: { chat: Chat; onPress: () => void }) {
+  return (
+    <CssPressable className="ch-row" onPress={onPress}>
+      {chat.with.length > 1 ? (
+        <View className="ch-group-avatar">
+          <Avatar who={chat.with[0]!} className="ch-avatar-back" />
+          <Avatar who={chat.with[1]!} className="ch-avatar-front" />
+        </View>
+      ) : (
+        <Avatar who={chat.with[0]!} className="ch-avatar-row" />
+      )}
+      <View className="ch-row-text">
+        <View className="ch-row-top">
+          <Text className="ch-row-title">{chat.title}</Text>
+          <Text className="ch-row-time" data-unread={chat.unread === undefined ? undefined : ''}>
+            {chat.time}
+          </Text>
+        </View>
+        <View className="ch-row-bottom">
+          <Text className="ch-row-preview" numberOfLines={2}>
+            {preview(chat)}
+          </Text>
+          {chat.unread === undefined ? null : (
+            <View className="ch-badge" data-muted={chat.muted === true ? '' : undefined}>
+              <Text className="ch-badge-text">{String(chat.unread)}</Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </CssPressable>
+  );
+}
+
+export function ChatListScreen() {
+  const router = useRouter();
+  const { resolved } = useAppTheme();
+  const [query, setQuery] = useState('');
+  const mutedColor = resolved === 'dark' ? '#9ca3af' : '#6b7280';
+  const shown = chats.filter((c) => c.title.toLowerCase().includes(query.trim().toLowerCase()));
+
+  return (
+    <View className="ch-screen">
+      <ScrollView className="ch-scroll" contentInsetAdjustmentBehavior="automatic">
+        <View className="ch-root ch-list">
+          <View className="ch-search">
+            <BlockIcon name="search" size={16} color={mutedColor} />
+            <TextInput
+              className="ch-search-input"
+              placeholder="Search"
+              placeholderTextColor={mutedColor}
+              value={query}
+              onChangeText={setQuery}
+            />
+          </View>
+          <View className="ch-rows">
+            {shown.map((chat) => (
+              <ChatRow
+                key={chat.id}
+                chat={chat}
+                onPress={() => router.push(`/(tabs)/screens/chat/${chat.id}`)}
+              />
+            ))}
+            {shown.length === 0 ? (
+              <Text className="ch-empty">{`No chats match “${query.trim()}”.`}</Text>
+            ) : null}
+          </View>
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+export type Run = { from: string; messages: (Message & { isNew?: boolean })[] };
+
+type ThreadRow =
+  | { key: string; type: 'day'; label: string }
+  | { key: string; type: 'run'; run: Run }
+  | { key: string; type: 'typing'; who: string };
+
+interface VoteState {
+  chosen: number | undefined;
+  vote: (option: number) => void;
+}
+
+function groupRows(items: (Item & { isNew?: boolean })[]): ThreadRow[] {
+  const out: ThreadRow[] = [];
+  for (const item of items) {
+    if (item.kind === 'day') {
+      out.push({ key: item.id, type: 'day', label: item.label });
+      continue;
+    }
+    const last = out[out.length - 1];
+    if (last?.type === 'run' && last.run.from === item.from) {
+      last.run.messages.push(item);
+    } else {
+      out.push({ key: item.id, type: 'run', run: { from: item.from, messages: [item] } });
+    }
+  }
+  return out;
+}
+
+const bars = Array.from({ length: 30 }, (_, i) => 6 + ((i * 7919) % 17) + (i % 3) * 2);
+
+function Bubble({ m, votes }: { m: Message; votes: VoteState }) {
+  switch (m.kind) {
+    case 'text':
+      return (
+        <View className="ch-bubble">
+          {m.reply === undefined ? null : (
+            <View className="ch-quote">
+              <Text className="ch-quote-name">
+                {m.reply.from === 'me' ? 'You' : people[m.reply.from]!.name.split(' ')[0]}
+              </Text>
+              <Text className="ch-quote-text" numberOfLines={2}>
+                {m.reply.text}
+              </Text>
+            </View>
+          )}
+          <Text className="ch-text">{m.text}</Text>
+        </View>
+      );
+    case 'photo':
+      return (
+        <View className="ch-bubble ch-photo">
+          <Image source={lakePhoto} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          <View className="ch-photo-scrim">
+            <Text className="ch-photo-caption">{m.caption}</Text>
+          </View>
+        </View>
+      );
+    case 'voice':
+      return (
+        <View className="ch-bubble ch-voice">
+          <View className="ch-play">
+            <View className="ch-play-triangle" />
+          </View>
+          <View className="ch-wave">
+            {bars.map((h, i) => (
+              <View
+                key={String(i)}
+                className="ch-wave-bar"
+                data-played={i < 11 ? '' : undefined}
+                style={{ height: h }}
+              />
+            ))}
+          </View>
+          <Text className="ch-voice-time">{`0:${String(m.seconds).padStart(2, '0')}`}</Text>
+        </View>
+      );
+    case 'poll': {
+      const total = m.options.reduce((n, o, i) => n + o.votes + (votes.chosen === i ? 1 : 0), 0);
+      return (
+        <View className="ch-bubble ch-poll">
+          <Text className="ch-poll-question">{m.question}</Text>
+          <Text className="ch-poll-hint">Tap an answer to vote</Text>
+          {m.options.map((o, i) => {
+            const n = o.votes + (votes.chosen === i ? 1 : 0);
+            return (
+              <CssPressable
+                key={o.label}
+                className="ch-option"
+                data-chosen={votes.chosen === i ? '' : undefined}
+                onPress={() => votes.vote(i)}
+              >
+                <View
+                  className="ch-option-fill"
+                  style={{ width: pc(total === 0 ? 0 : (n / total) * 100) }}
+                />
+                <View className="ch-option-check">
+                  <View className="ch-option-check-icon">
+                    <BlockIcon name="check-check" size={11} color="#ffffff" />
+                  </View>
+                </View>
+                <Text className="ch-option-label">{o.label}</Text>
+                <Text className="ch-option-votes">{String(n)}</Text>
+              </CssPressable>
+            );
+          })}
+          <Text className="ch-poll-total">{`${String(total)} votes`}</Text>
+        </View>
+      );
+    }
+  }
+}
+
+function RunCell({
+  run,
+  group,
+  votes,
+  accentColor,
+}: {
+  run: Run;
+  group: boolean;
+  votes: VoteState;
+  accentColor: string;
+}) {
+  const me = run.from === 'me';
+  const last = run.messages[run.messages.length - 1]!;
+  return (
+    <View className={`ch-cell ch-run ${me ? 'ch-me' : 'ch-them'}`}>
+      {!me && group ? <Text className="ch-name">{people[run.from]!.name.split(' ')[0]}</Text> : null}
+      <View className="ch-run-body">
+        {me ? null : <Avatar who={run.from} className="ch-avatar-run" />}
+        <View className="ch-stack">
+          {run.messages.map((m) => (
+            <View key={m.id} className={`ch-msg${m.isNew === true ? ' ch-msg-new' : ''}`}>
+              <Bubble m={m} votes={votes} />
+              {m.kind === 'text' && m.reactions !== undefined ? (
+                <View className="ch-reactions">
+                  {m.reactions.map((r) => (
+                    <View key={r.emoji} className="ch-reaction">
+                      <Text className="ch-reaction-emoji">{r.emoji}</Text>
+                      <Text className="ch-reaction-count">{String(r.count)}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      </View>
+      <View className="ch-meta">
+        <Text className="ch-time">{last.time}</Text>
+        {me ? <BlockIcon name="check-check" size={14} color={accentColor} /> : null}
+      </View>
+    </View>
+  );
+}
+
+function TypingCell({ who }: { who: string }) {
+  return (
+    <View className="ch-cell ch-run ch-them ch-typing">
+      <View className="ch-run-body">
+        <Avatar who={who} className="ch-avatar-run" />
+        <View className="ch-bubble ch-typing-bubble">
+          <View className="ch-dot" />
+          <View className="ch-dot ch-dot-2" />
+          <View className="ch-dot ch-dot-3" />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+export function ChatThreadScreen({ chatId }: { chatId?: string }) {
+  const { resolved } = useAppTheme();
+  const headerHeight = useHeaderHeight();
+  const insets = useSafeAreaInsets();
+  const chat = chats.find((c) => c.id === chatId) ?? chats[0]!;
+  const [sent, setSent] = useState<Message[]>([]);
+  const [chosen, setChosen] = useState<number | undefined>(undefined);
+  const [draft, setDraft] = useState('');
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const listRef = useRef<FlatList<ThreadRow>>(null);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const showSub = Keyboard.addListener('keyboardWillShow', () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  const composerPaddingBottom =
+    Platform.OS === 'ios' && !keyboardOpen
+      ? Platform.isPad
+        ? Math.max(insets.bottom, 10)
+        : insets.bottom + 62
+      : 10;
+
+  const mutedColor = resolved === 'dark' ? '#9ca3af' : '#6b7280';
+  const accentColor = resolved === 'dark' ? '#a78bfa' : '#7c3aed';
+  const group = chat.with.length > 1;
+  const typing = group ? chat.with[1] : undefined;
+
+  const votes: VoteState = {
+    chosen,
+    vote: (i) => setChosen((c) => (c === i ? undefined : i)),
+  };
+
+  const data = groupRows([...chat.items, ...sent.map((m) => ({ ...m, isNew: true }))]);
+  if (typing !== undefined) {
+    data.push({ key: `typing-${String(sent.length)}`, type: 'typing', who: typing });
+  }
+
+  const send = () => {
+    const text = draft.trim();
+    if (text === '') return;
+    setSent((s) => [
+      ...s,
+      { kind: 'text', id: `sent-${String(s.length)}`, from: 'me', text, time: 'Now' },
+    ]);
+    setDraft('');
+    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 60);
+  };
+
+  return (
+    <KeyboardAvoidingView
+      className="ch-root ch-thread"
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : headerHeight}
+    >
+      <FlatList
+        ref={listRef}
+        data={data}
+        keyExtractor={(item) => item.key}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 16 }}
+        renderItem={({ item }) => {
+          if (item.type === 'day') {
+            return (
+              <View className="ch-cell ch-day">
+                <Text className="ch-day-label">{item.label}</Text>
+              </View>
+            );
+          }
+          if (item.type === 'typing') {
+            return <TypingCell who={item.who} />;
+          }
+          return <RunCell run={item.run} group={group} votes={votes} accentColor={accentColor} />;
+        }}
+      />
+      <View
+        className="ch-composer"
+        data-empty={draft.trim() === '' ? '' : undefined}
+        style={{ paddingBottom: composerPaddingBottom }}
+      >
+        <CssPressable className="ch-round ch-attach" onPress={() => setDraft('See you at the lake!')}>
+          <BlockIcon name="plus" size={20} color={mutedColor} />
+        </CssPressable>
+        <View className="ch-field">
+          <TextInput
+            className="ch-input"
+            placeholder="Message"
+            placeholderTextColor={mutedColor}
+            value={draft}
+            onChangeText={setDraft}
+            onSubmitEditing={send}
+            returnKeyType="send"
+          />
+          <BlockIcon name="smile" size={20} color={mutedColor} />
+        </View>
+        <CssPressable className="ch-round ch-send" onPress={send}>
+          <View className="ch-send-icon">
+            <BlockIcon name="send-horizontal" size={18} color="#ffffff" />
+          </View>
+          <View className="ch-mic-icon">
+            <BlockIcon name="mic" size={18} color="#ffffff" />
+          </View>
+        </CssPressable>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}

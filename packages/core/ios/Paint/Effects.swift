@@ -241,5 +241,22 @@ extension CssPaint {
                 view.layer.compositingFilter = BlendNames.name(blend)
             }
         }
+
+        /// Re-asserts authoritative host-layer `shadow*` (for `filter: drop-shadow()`) and
+        /// `compositingFilter` (for `mix-blend-mode`) after a framework update (`[super updateProps:]`).
+        func reconcileHostLayer(_ view: UIView) {
+            let l = view.layer
+            if layerShadow != nil {
+                applyLayerShadow(view)
+            } else {
+                if l.shadowOpacity != 0 { l.shadowOpacity = 0 }
+                if l.shadowColor != nil { l.shadowColor = nil }
+            }
+            if blend != 0 {
+                l.compositingFilter = BlendNames.name(blend)
+            } else if l.compositingFilter != nil {
+                l.compositingFilter = nil
+            }
+        }
     }
 }

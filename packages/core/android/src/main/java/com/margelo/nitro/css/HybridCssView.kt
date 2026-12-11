@@ -2,14 +2,15 @@ package com.margelo.nitro.css
 
 import androidx.annotation.Keep
 import com.facebook.proguard.annotations.DoNotStrip
-import com.margelo.nitro.css.paint.ColorSpaceCode
-import com.margelo.nitro.css.paint.Frame
-import com.margelo.nitro.css.paint.GradientStop
-import com.margelo.nitro.css.paint.Layer
-import com.margelo.nitro.css.paint.LayerImage
-import com.margelo.nitro.css.paint.SID
-import com.margelo.nitro.css.paint.Shadow
-import com.margelo.nitro.css.paint.StyleValue
+import com.nucss.paint.ColorSpaceCode
+import com.nucss.paint.CssPaint
+import com.nucss.paint.Frame
+import com.nucss.paint.GradientStop
+import com.nucss.paint.Layer
+import com.nucss.paint.LayerImage
+import com.nucss.paint.SID
+import com.nucss.paint.Shadow
+import com.nucss.paint.StyleValue
 import com.margelo.nitro.css.view.CssViewGroup
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
@@ -33,6 +34,7 @@ private constructor(
   private var gradient: CssLinearGradient? = null
 
   init {
+    NitroCssPaintHost.install()
     nativeState.bind(this)
     NucNative.install()
     // The painter finds the view by its node from the start, in whatever window it is shown.

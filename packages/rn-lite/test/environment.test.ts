@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { documentElement, resetDocumentElementForTests } from '../src/document.ts'
+import { documentElement, resetDocumentElementForTests } from '@nucss/rn-shared/native/document'
 import {
   connectEnvironment,
   disconnectEnvironment,
@@ -13,13 +13,13 @@ import {
   setSystemReconcileDelayForTests,
   type EnvironmentHost,
   type WindowMetricsLike,
-} from '../src/environment.ts'
+} from '@nucss/rn-shared/native/environment'
 import {
   NUC_RN_JSI_ABI_VERSION,
   setJsRootValuesNotifier,
   type NucRnEnvironment,
   type NucRnRuntime,
-} from '../src/nativeRuntime.ts'
+} from '@nucss/rn-shared/native/nativeRuntime'
 
 interface MockHostControls {
   host: EnvironmentHost

@@ -707,6 +707,12 @@ impl MotionEngine {
         }
     }
 
+    #[cfg(feature = "full")]
+    #[inline]
+    pub(crate) fn now_s(&self) -> f64 {
+        self.now_s
+    }
+
     pub fn on_stylesheet_changed(&mut self, sheet: &StyleSheet) {
         self.sheet_has_motion = sheet_declares_motion(sheet);
     }

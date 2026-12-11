@@ -5,6 +5,7 @@ import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import android.widget.TextView
+import com.nucss.paint.CssPaint
 import java.util.WeakHashMap
 
 /**

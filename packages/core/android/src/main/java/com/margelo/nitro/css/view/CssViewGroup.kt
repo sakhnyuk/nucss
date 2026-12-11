@@ -5,12 +5,14 @@ import android.graphics.Canvas
 import android.graphics.Path
 import android.view.MotionEvent
 import android.view.View
-import com.margelo.nitro.css.DropShadowDrawer
 import com.margelo.nitro.css.NodeViews
 import com.margelo.nitro.css.NucNative
-import com.margelo.nitro.css.ViewPaint
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewState
+import com.nucss.paint.CssContainerView
+import com.nucss.paint.CssHitTarget
+import com.nucss.paint.DropShadowDrawer
+import com.nucss.paint.ViewPaint
 import kotlin.math.roundToInt
 
 /**
@@ -29,7 +31,7 @@ import kotlin.math.roundToInt
  * background doesn't cover the border at the corners, whatever the radii. NitroUI's own clip (its corner radius,
  * one circular radius at the outer edge) still applies under it.
  */
-class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
+class CssViewGroup(context: Context) : NitroViewGroup(context), CssContainerView {
   override var cssHitMode: Int = 0
 
   /** When `true` (`inert`), this view and its subtree take no touches. */
@@ -47,10 +49,10 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
   }
 
   /** Direct reference to this view's [ViewPaint], avoiding `WeakHashMap` lookups on the hot path. */
-  internal var viewPaint: ViewPaint? = null
+  override var viewPaint: ViewPaint? = null
 
   /** `filter: drop-shadow()` drawer when drawn without per-frame RenderEffect blur; `null`: none. */
-  internal var dropShadowDrawer: DropShadowDrawer? = null
+  override var dropShadowDrawer: DropShadowDrawer? = null
 
   override fun draw(canvas: Canvas) {
     dropShadowDrawer?.drawBefore(canvas) { super.draw(it) }
@@ -108,7 +110,7 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssHitTarget {
   }
 
   /** The path the children are clipped to, in the view's pixels; `null`: NitroUI's clip only. */
-  var childClip: Path? = null
+  override var childClip: Path? = null
     set(value) {
       if (field == value) return
       field = value

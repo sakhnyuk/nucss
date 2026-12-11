@@ -48,9 +48,15 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       esmSame: true,
     })
 
-    // Physical copy inside node_modules/@nucss/rn-lite (not symlinked) proves zero
+    // Physical copy inside node_modules/@nucss/{rn-lite,rn-shared} (not symlinked) proves zero
     // ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING under stock Node.js >=22.18.
     const projectDir = makeTempDir('nucss-rn-lite-plugin-nm-')
+    const sharedRoot = resolve(packageRoot, '../rn-shared')
+    const sharedDir = join(projectDir, 'node_modules/@nucss/rn-shared')
+    mkdirSync(join(sharedDir, 'plugin'), { recursive: true })
+    cpSync(resolve(sharedRoot, 'package.json'), join(sharedDir, 'package.json'))
+    cpSync(resolve(sharedRoot, 'plugin/createExpoPlugin.js'), join(sharedDir, 'plugin/createExpoPlugin.js'))
+
     const pkgDir = join(projectDir, 'node_modules/@nucss/rn-lite')
     mkdirSync(join(pkgDir, 'plugin'), { recursive: true })
     cpSync(resolve(packageRoot, 'app.plugin.js'), join(pkgDir, 'app.plugin.js'))

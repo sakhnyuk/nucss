@@ -1,0 +1,118 @@
+apply plugin: "com.android.library"
+
+// AGP 9+ enables built-in Kotlin by default (when `android.builtInKotlin` is not `false`),
+// in which case applying `org.jetbrains.kotlin.android` fails with a duplicate `kotlin` extension.
+def shouldApplyKotlinAndroidPlugin() {
+    def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger()
+    if (agpMajor <= 8) {
+        return true
+    }
+    def builtIn = providers.gradleProperty("android.builtInKotlin").orNull
+    def isBuiltInEnabled = builtIn != null ? builtIn.toBoolean() : true
+    return !isBuiltInEnabled
+}
+
+def applyLegacyKotlinPlugin = shouldApplyKotlinAndroidPlugin()
+if (applyLegacyKotlinPlugin) {
+    apply plugin: "org.jetbrains.kotlin.android"
+}
+apply plugin: "com.facebook.react"
+
+def safeExtGet(prop, fallback) {
+    return rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
+def resolveReactNativeDirectory() {
+    def explicit = safeExtGet("REACT_NATIVE_NODE_MODULES_DIR", null)
+    if (explicit != null) {
+        return file(explicit)
+    }
+    def proc = ["node", "--print", "require.resolve('react-native/package.json')"].execute(null, rootDir)
+    def out = proc.text.trim()
+    proc.waitFor()
+    if (out) {
+        return file(out).parentFile
+    }
+    return file("$rootDir/../node_modules/react-native")
+}
+
+def reactNativeArchitectures() {
+    def supportedAbis = ["arm64-v8a", "x86_64"]
+    def value = project.getProperties().get("reactNativeArchitectures")
+    if (!value) {
+        return supportedAbis
+    }
+    def requested = value.split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+    def unsupported = requested.findAll { !(it in supportedAbis) }
+    def supported = requested.findAll { it in supportedAbis }
+    if (!unsupported.isEmpty()) {
+        logger.warn("[@nucss/rn] Ignoring unsupported Android ABI(s): ${unsupported.join(', ')}. Prebuilt archives ship for: ${supportedAbis.join(', ')}.")
+    }
+    if (supported.isEmpty()) {
+        throw new GradleException("[@nucss/rn] None of the requested Android ABIs (${requested.join(', ')}) are supported. Supported ABIs: ${supportedAbis.join(', ')}.")
+    }
+    return supported
+}
+
+def packageRoot = file("..").canonicalFile
+def reactNativeDir = resolveReactNativeDirectory().canonicalFile
+def codegenJniDir = layout.buildDirectory.dir("generated/source/codegen/jni").get().asFile
+
+android {
+    namespace "com.nucss.rn"
+    compileSdk safeExtGet("compileSdkVersion", 36)
+    buildToolsVersion safeExtGet("buildToolsVersion", "36.0.0")
+    ndkVersion safeExtGet("ndkVersion", "29.0.14206865")
+
+    defaultConfig {
+        minSdkVersion safeExtGet("minSdkVersion", 24)
+        consumerProguardFiles "consumer-rules.pro"
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                        "-DREACT_NATIVE_DIR=${reactNativeDir.absolutePath}",
+                        "-DPACKAGE_ROOT=${packageRoot.absolutePath}",
+                        "-DCODEGEN_JNI_DIR=${codegenJniDir.absolutePath}"
+                abiFilters(*reactNativeArchitectures())
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    buildFeatures {
+        prefab true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    if (applyLegacyKotlinPlugin) {
+        kotlinOptions {
+            jvmTarget = "17"
+        }
+    }
+}
+
+if (!applyLegacyKotlinPlugin) {
+    kotlin {
+        jvmToolchain(17)
+    }
+}
+
+// Ensure RN codegen generates `NucRnSpec/{Props,EventEmitters}.{h,cpp}` before CMake configures.
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach {
+    dependsOn(tasks.matching { t -> t.name == "generateCodegenArtifactsFromSchema" })
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+}

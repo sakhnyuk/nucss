@@ -2,5 +2,7 @@
   "layout": "packages/layout",
   "main": "packages/core",
   "tailwind": "packages/tailwind",
-  "rn-lite": "packages/rn-lite"
+  "rn-shared": "packages/rn-shared",
+  "rn-lite": "packages/rn-lite",
+  "rn": "packages/rn"
 }
