@@ -285,18 +285,23 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
   const [sent, setSent] = useState<Message[]>([]);
   const [chosen, setChosen] = useState<number | undefined>(undefined);
   const [draft, setDraft] = useState('');
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const layoutHeightRef = useRef(0);
   const contentHeightRef = useRef(0);
   const userScrolledRef = useRef(false);
   const mountTimeRef = useRef(Date.now());
-  const pendingSendScrollRef = useRef(false);
+  const animatedScrollUntilRef = useRef(0);
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return;
-    const showSub = Keyboard.addListener('keyboardWillShow', () => setKeyboardOpen(true));
-    const hideSub = Keyboard.addListener('keyboardWillHide', () => setKeyboardOpen(false));
+    const showSub = Keyboard.addListener('keyboardWillShow', (e) => {
+      animatedScrollUntilRef.current = Date.now() + 500;
+      setKeyboardHeight(e.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => {
+      setKeyboardHeight(0);
+    });
     return () => {
       showSub.remove();
       hideSub.remove();
@@ -305,11 +310,13 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
 
   const topInset = Platform.OS === 'ios' ? (headerHeight > 0 ? headerHeight : insets.top) : 0;
   const composerBottom =
-    Platform.OS === 'ios' && !keyboardOpen
-      ? Math.max(insets.bottom + 4, 10)
-      : Platform.OS === 'ios'
-        ? 6
-        : 8;
+    Platform.OS === 'ios'
+      ? keyboardHeight > 0
+        ? keyboardHeight + 8
+        : Math.max(insets.bottom + 4, 10)
+      : 8;
+  const scrollPaddingBottom =
+    Platform.OS === 'ios' && keyboardHeight > 0 ? 64 : composerBottom + 60;
 
   const mutedColor = resolved === 'dark' ? '#9ca3af' : '#6b7280';
   const accentColor = resolved === 'dark' ? '#a78bfa' : '#7c3aed';
@@ -338,7 +345,7 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
   const send = () => {
     const text = draft.trim();
     if (text === '') return;
-    pendingSendScrollRef.current = true;
+    animatedScrollUntilRef.current = Date.now() + 500;
     setSent((s) => [
       ...s,
       { kind: 'text', id: `sent-${String(s.length)}`, from: 'me', text, time: 'Now' },
@@ -355,35 +362,41 @@ export function ChatThreadScreen({ chatId }: { chatId?: string }) {
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-          contentInsetAdjustmentBehavior="never"
-          contentContainerStyle={{
-            paddingTop: topInset + 8,
-            paddingBottom: composerBottom + 60,
-          }}
-          onScrollBeginDrag={() => {
-            userScrolledRef.current = true;
-          }}
-          onLayout={(e) => {
-            const lh = e.nativeEvent.layout.height;
-            if (lh > 0) {
-              layoutHeightRef.current = lh;
-              if (!userScrolledRef.current && Date.now() - mountTimeRef.current < 800) {
-                requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
-              }
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={{
+          paddingTop: topInset + 8,
+          paddingBottom: scrollPaddingBottom,
+        }}
+        onScrollBeginDrag={() => {
+          userScrolledRef.current = true;
+          animatedScrollUntilRef.current = 0;
+        }}
+        onLayout={(e) => {
+          const lh = e.nativeEvent.layout.height;
+          if (lh > 0) {
+            layoutHeightRef.current = lh;
+            const now = Date.now();
+            if (now < animatedScrollUntilRef.current) {
+              requestAnimationFrame(() => scrollToBottomIfOverflowing(true));
+            } else if (!userScrolledRef.current && now - mountTimeRef.current < 800) {
+              requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
             }
-          }}
-          onContentSizeChange={(_w, h) => {
-            if (h > 0) {
-              contentHeightRef.current = h;
-              if (pendingSendScrollRef.current) {
-                pendingSendScrollRef.current = false;
-                requestAnimationFrame(() => scrollToBottomIfOverflowing(true));
-              } else if (!userScrolledRef.current && Date.now() - mountTimeRef.current < 800) {
-                requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
-              }
+          }
+        }}
+        onContentSizeChange={(_w, h) => {
+          if (h > 0) {
+            contentHeightRef.current = h;
+            const now = Date.now();
+            if (now < animatedScrollUntilRef.current) {
+              requestAnimationFrame(() => scrollToBottomIfOverflowing(true));
+            } else if (!userScrolledRef.current && now - mountTimeRef.current < 800) {
+              requestAnimationFrame(() => scrollToBottomIfOverflowing(false));
             }
-          }}
-        >
+          }
+        }}
+      >
           {rows.map((item) => {
             if (item.type === 'day') {
               return (
