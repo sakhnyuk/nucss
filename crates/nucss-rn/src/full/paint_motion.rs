@@ -22,6 +22,15 @@ use crate::node::{ComponentKind, NO_NODE, NodeFlags};
 use crate::patch::*;
 use crate::resolve::{self, ResolveCtx};
 
+/// Wake schedule produced by `CssView` discrete holds, motion events, and frame-stepped layout
+/// transitions under `--features full`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FullMotionWake {
+    None,
+    Once { wake_ms: f64, active_nodes: u32 },
+    Continuous { active_nodes: u32 },
+}
+
 /// Borrowed resolution inputs for [`NucRnEngine::update_css_view_commit_paint_motion`].
 pub(crate) struct CommitPaintCtx<'a> {
     pub visual_props: &'a [(StyleProp, StyleValue)],
@@ -1232,7 +1241,7 @@ impl NucRnEngine {
             return false;
         }
         let now_s = self.motion.now_s();
-        let needs_wake = {
+        let (needs_wake, snapped_layout) = {
             let full = self
                 .tree
                 .node_mut(idx)
@@ -1317,6 +1326,18 @@ impl NucRnEngine {
                 full.paint_list.sort_by_key(|(p, _)| p.code());
                 snapped_held = true;
             }
+            let mut snapped_layout = false;
+            if let Some(target) = m.layout_target.take()
+                && full.layout_style != target
+            {
+                full.layout_style = target;
+                snapped_layout = true;
+            }
+            if !m.layout_calcs.is_empty() {
+                self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+            }
+            m.layout_frames = false;
+            m.layout_wake = None;
             m.skip_next_transition = true;
             m.skip_until = now_s + FULL_RESET_SKIP_WINDOW_SECS;
             let w = m.needs_wake();
@@ -1324,16 +1345,21 @@ impl NucRnEngine {
                 encode_paint_snapshot(full, false);
             }
             push_motion_records(full, records);
-            w
+            (w, snapped_layout)
         };
+        if snapped_layout {
+            super::invalidate_layout_up(&mut self.tree, idx);
+        }
         self.full.sync_holding_registration(idx, needs_wake);
         true
     }
 
-    /// Computes earliest pending discrete-transition or motion-event wake timestamp (ms)
-    /// across `CssView` nodes.
-    pub(crate) fn full_motion_next_wake_ms(&self) -> Option<f64> {
+    /// Computes wake schedule for `CssView` discrete holds, motion events, and frame-stepped
+    /// layout transitions.
+    pub(crate) fn full_motion_schedule(&self) -> FullMotionWake {
+        let mut continuous = false;
         let mut earliest: Option<f64> = None;
+        let mut active: u32 = 0;
         for &idx in &self.full.holding_nodes {
             let Some(m) = self
                 .tree
@@ -1344,6 +1370,17 @@ impl NucRnEngine {
             else {
                 continue;
             };
+            if !m.needs_wake() {
+                continue;
+            }
+            active += 1;
+            if m.layout_frames {
+                continuous = true;
+            }
+            if let Some(at) = m.layout_wake {
+                let ms = at * 1000.0;
+                earliest = Some(earliest.map_or(ms, |e| e.min(ms)));
+            }
             for (_, _, _, at) in &m.held {
                 let ms = *at * 1000.0;
                 earliest = Some(earliest.map_or(ms, |e| e.min(ms)));
@@ -1353,13 +1390,22 @@ impl NucRnEngine {
                 earliest = Some(earliest.map_or(ms, |e| e.min(ms)));
             }
         }
-        earliest
+        if continuous {
+            FullMotionWake::Continuous { active_nodes: active }
+        } else if let Some(wake_ms) = earliest {
+            FullMotionWake::Once {
+                wake_ms,
+                active_nodes: active,
+            }
+        } else {
+            FullMotionWake::None
+        }
     }
 
-    /// Advances due discrete transitions and scheduled CSS motion events on `CssView` nodes at
-    /// `now_ms`, updating `paint_bytes`/`paint_rev` when values flip and invoking `event_cb` for
-    /// due transition/animation events. Returns the node indices whose `paint_bytes` changed so
-    /// `motion_tick` notifies the host via `NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT`.
+    /// Advances due discrete transitions, frame-stepped layout transitions, and scheduled CSS
+    /// motion events on `CssView` nodes at `now_ms`, updating `paint_bytes`/`paint_rev` or
+    /// `layout_style` + `layout_dirty` when values change and invoking `event_cb` for due
+    /// transition/animation events. Returns the node indices whose host commit is needed.
     pub(crate) fn full_motion_tick<EF>(&mut self, now_ms: f64, event_cb: &mut EF) -> Vec<u32>
     where
         EF: FnMut(&NucRnMotionEvent),
@@ -1368,6 +1414,7 @@ impl NucRnEngine {
             return Vec::new();
         }
         let now_s = now_ms / 1000.0;
+        let scale = self.env.scale;
         let nodes = self.full.holding_nodes.clone();
         let mut dirty_views = Vec::new();
         for idx in nodes {
@@ -1379,12 +1426,13 @@ impl NucRnEngine {
                 let n = self.tree.node(idx);
                 (n.surface_id, n.tag)
             };
-            let (needs_wake_after, paint_updated, fired_events) = {
+            let (needs_wake_after, paint_updated, layout_updated, fired_events) = {
                 let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() else {
                     continue;
                 };
                 let mut flipped: Vec<(StyleProp, StyleValue)> = Vec::new();
                 let mut fired: Vec<FullDueEvent> = Vec::new();
+                let mut layout_changed = false;
                 let wake_after = if let Some(m) = full.motion.as_deref_mut() {
                     m.transitions.prune(now_s);
                     if m.held.iter().any(|(_, _, _, at)| *at <= now_s) {
@@ -1394,6 +1442,50 @@ impl NucRnEngine {
                         m.held = later;
                         for (p, _old_v, new_v, _) in ready {
                             flipped.push((p, new_v));
+                        }
+                    }
+                    if m.layout_frames
+                        || m.layout_wake.is_some_and(|w| w <= now_s + FULL_TIME_EPS)
+                    {
+                        let any_layout = m
+                            .transitions
+                            .running
+                            .iter()
+                            .any(|r| css_motion::interp::is_layout(r.prop));
+                        if any_layout
+                            && let Some(target) = m.layout_target.as_ref()
+                        {
+                            let (stepped, step) = super::layout_motion::step_transitions(
+                                target,
+                                &m.transitions,
+                                now_s,
+                                scale,
+                                &mut self.full.calcs,
+                            );
+                            let next_motion_calcs = self.full.calcs.take_pending();
+                            self.full.calcs.claim(&next_motion_calcs, idx as usize);
+                            if !m.layout_calcs.is_empty() {
+                                self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                            }
+                            m.layout_calcs = next_motion_calcs;
+                            m.layout_frames = step.frames;
+                            m.layout_wake = step.wake;
+                            if full.layout_style != stepped {
+                                full.layout_style = stepped;
+                                layout_changed = true;
+                            }
+                        } else {
+                            if let Some(target) = m.layout_target.take()
+                                && full.layout_style != target
+                            {
+                                full.layout_style = target;
+                                layout_changed = true;
+                            }
+                            if !m.layout_calcs.is_empty() {
+                                self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                            }
+                            m.layout_frames = false;
+                            m.layout_wake = None;
                         }
                     }
                     if m.due.iter().any(|d| d.at <= now_s + 1e-6) {
@@ -1425,8 +1517,11 @@ impl NucRnEngine {
                     full.paint_list.sort_by_key(|(p, _)| p.code());
                     updated = encode_paint_snapshot(full, false);
                 }
-                (wake_after, updated, fired)
+                (wake_after, updated, layout_changed, fired)
             };
+            if layout_updated {
+                super::invalidate_layout_up(&mut self.tree, idx);
+            }
             self.full.sync_holding_registration(idx, needs_wake_after);
             for d in fired_events {
                 let name_bytes = d.name.as_bytes();
@@ -1441,7 +1536,7 @@ impl NucRnEngine {
                 };
                 event_cb(&ev);
             }
-            if paint_updated {
+            if paint_updated || layout_updated {
                 dirty_views.push(idx);
             }
         }

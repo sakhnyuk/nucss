@@ -205,55 +205,57 @@ export function WeatherScreen() {
   const hour = hours[selected]!;
 
   return (
-    <View className="wx-screen">
-      <ScrollView className="wx-scroll" contentInsetAdjustmentBehavior="never">
-        <View className="wx" data-sky={hour.sky}>
-          <View className="wx-sky">
-            {skies.map((s) => (
-              <View
-                key={s}
-                className={`wx-sky-layer wx-sky-${s}`}
-                data-on={s === hour.sky ? '' : undefined}
-              />
-            ))}
-            <View className="wx-stars" />
-            <View className="wx-scene" style={{ top }}>
-              <View className="wx-sun" />
-              <View className="wx-moon-glow" />
-              <View className="wx-moon" />
-              <View className="wx-clouds">
-                <View className="wx-cloud wx-cloud-1" />
-                <View className="wx-cloud wx-cloud-2" />
-                <View className="wx-cloud wx-cloud-3" />
-              </View>
-            </View>
-            <View className="wx-rain" />
+    <View className="wx-screen wx" data-sky={hour.sky}>
+      <View className="wx-sky" pointerEvents="none">
+        {skies.map((s) => (
+          <View
+            key={s}
+            className={`wx-sky-layer wx-sky-${s}`}
+            data-on={s === hour.sky ? '' : undefined}
+          />
+        ))}
+        <View className="wx-stars" />
+        <View className="wx-scene" style={{ top }}>
+          <View className="wx-sun" />
+          <View className="wx-moon-glow" />
+          <View className="wx-moon" />
+          <View className="wx-clouds">
+            <View className="wx-cloud wx-cloud-1" />
+            <View className="wx-cloud wx-cloud-2" />
+            <View className="wx-cloud wx-cloud-3" />
           </View>
-          <View className="wx-content" style={{ paddingTop: top + 20, paddingBottom: 112 }}>
-            <View className="wx-hero">
-              <Text className="wx-city">{place.city}</Text>
-              <Text className="wx-region">{place.region}</Text>
-              <Text className="wx-temp">{`${String(hour.temp)}°`}</Text>
-              <Text className="wx-cond">
-                {selected === 0
-                  ? skyText[hour.sky].label
-                  : `${skyText[hour.sky].label} at ${hour.time}:00`}
+        </View>
+        <View className="wx-rain" />
+      </View>
+      <ScrollView
+        className="wx-scroll"
+        contentInsetAdjustmentBehavior="automatic"
+        style={{ backgroundColor: 'transparent' }}
+      >
+        <View className="wx-content" style={{ paddingBottom: 112 }}>
+          <View className="wx-hero">
+            <Text className="wx-city">{place.city}</Text>
+            <Text className="wx-region">{place.region}</Text>
+            <Text className="wx-temp">{`${String(hour.temp)}°`}</Text>
+            <Text className="wx-cond">
+              {selected === 0
+                ? skyText[hour.sky].label
+                : `${skyText[hour.sky].label} at ${hour.time}:00`}
+            </Text>
+            <Text className="wx-hilo">{`H ${String(days[0]!.high)}°   L ${String(days[0]!.low)}°`}</Text>
+          </View>
+          <View className="wx-card wx-hours-card">
+            <View className="wx-card-head wx-hours-head">
+              <BlockIcon name="umbrella" size={16} color={SOFT} />
+              <Text className="wx-card-text">
+                Showers from 18:00, clearing by 21:00. Tap an hour to see its sky.
               </Text>
-              <Text className="wx-hilo">{`H ${String(days[0]!.high)}°   L ${String(days[0]!.low)}°`}</Text>
             </View>
-            <View className="wx-card wx-hours-card">
-              <View className="wx-card-head wx-hours-head">
-                <BlockIcon name="umbrella" size={16} color={SOFT} />
-                <Text className="wx-card-text">
-                  Showers from 18:00, clearing by 21:00. Tap an hour to see its sky.
-                </Text>
-              </View>
-              <Hours selected={selected} onSelect={setSelected} />
-            </View>
-            <TenDays />
-            <SunPath />
-            <Details />
+            <Hours selected={selected} onSelect={setSelected} />
           </View>
+          <TenDays />
+          <SunPath />
+          <Details />
         </View>
       </ScrollView>
     </View>

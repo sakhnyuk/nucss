@@ -2319,3 +2319,105 @@ fn css_view_starting_style_to_default_values_emits_paint_null_records() {
     // Verify `row_paint` includes the two Null records (opacity + translate) in addition to background-color.
     assert!(row_paint.len() > 7, "row_paint should contain background-color plus opacity/translate Null records");
 }
+
+#[test]
+fn css_view_layout_transition_calc_margin_top_steps_and_completes() {
+    let css = r#"
+        .stack {
+            display: flex;
+            flex-direction: column;
+            width: 300px;
+        }
+        .card {
+            height: 190px;
+            transition: margin-top 400ms linear;
+        }
+        .card + .card {
+            margin-top: calc(64px - 63.05%);
+        }
+        .card[data-open] + .card {
+            margin-top: 14px;
+        }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    engine.set_now_ms(1000.0);
+
+    engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "stack", &[], &[]);
+    engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+    engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+    engine.set_children(1, 1, &[2, 3]);
+    engine.commit(1, |_| {});
+
+    let (_, frames0) = layout_map(&mut engine, 1, 1, 300.0, f32::NAN);
+    let y0 = frames0[&3].y;
+    assert!((y0 - 64.85).abs() < 1.0, "expected collapsed card2 y ≈ 64.85, got {y0}");
+    let sched0 = engine.motion_get_schedule(1000.0);
+    assert_eq!(sched0.mode, NUC_RN_WAKE_OFF);
+
+    // Open card 1 -> card 2 transitions `margin-top: calc(64px - 63.05%)` -> `14px` over 400ms.
+    engine.set_now_ms(1000.0);
+    engine.upsert_node(
+        1,
+        2,
+        1,
+        ComponentKind::CssView as u32,
+        "card",
+        &[("data-open", "")],
+        &[],
+    );
+    engine.commit(1, |_| {});
+
+    let sched1 = engine.motion_get_schedule(1000.0);
+    assert_eq!(
+        sched1.mode, NUC_RN_WAKE_EVERY_FRAME,
+        "active CssView layout transition must request WAKE_EVERY_FRAME"
+    );
+
+    // Halfway (1200ms): tick emits frame for card 2, marks island dirty, layout interpolates to ~134.4px.
+    let mut emitted_tags = Vec::new();
+    let (_, sched_mid) = engine.motion_tick(
+        1200.0,
+        |patch, _flags| emitted_tags.push(patch.tag),
+        |_| {},
+    );
+    assert!(emitted_tags.contains(&3), "expected card 2 (tag 3) in motion_tick frames, got {emitted_tags:?}");
+    assert_eq!(sched_mid.mode, NUC_RN_WAKE_EVERY_FRAME);
+    let meta_mid = engine.get_css_view_meta(1, 3).expect("meta");
+    assert_ne!(meta_mid.layout_dirty, 0, "layout_dirty must be set after stepped layout tick");
+
+    let (_, frames_mid) = layout_map(&mut engine, 1, 1, 300.0, f32::NAN);
+    let y_mid = frames_mid[&3].y;
+    assert!(
+        y_mid > 110.0 && y_mid < 160.0,
+        "expected mid-transition card2 y around 134, got {y_mid}"
+    );
+
+    // Complete (1450ms): tick restores target (`y = 204px`) and turns schedule OFF.
+    emitted_tags.clear();
+    let (_, sched_end) = engine.motion_tick(
+        1450.0,
+        |patch, _flags| emitted_tags.push(patch.tag),
+        |_| {},
+    );
+    assert!(emitted_tags.contains(&3));
+    assert_eq!(sched_end.mode, NUC_RN_WAKE_OFF);
+    let (_, frames_end) = layout_map(&mut engine, 1, 1, 300.0, f32::NAN);
+    let y_end = frames_end[&3].y;
+    assert!((y_end - 204.0).abs() < 1.0, "expected open card2 y = 204, got {y_end}");
+
+    // Reverse and interrupt mid-flight via `reset_motion`: snaps cleanly back to collapsed target.
+    engine.set_now_ms(2000.0);
+    engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+    engine.commit(1, |_| {});
+    assert_eq!(engine.motion_get_schedule(2000.0).mode, NUC_RN_WAKE_EVERY_FRAME);
+    let (_, _) = engine.motion_tick(2150.0, |_, _| {}, |_| {});
+    assert!(engine.reset_node_motion(1, 3, 0) > 0);
+    assert_eq!(engine.motion_get_schedule(2150.0).mode, NUC_RN_WAKE_OFF);
+    let (_, frames_snapped) = layout_map(&mut engine, 1, 1, 300.0, f32::NAN);
+    let y_snapped = frames_snapped[&3].y;
+    assert!(
+        (y_snapped - 64.85).abs() < 1.0,
+        "reset_motion must snap card2 back to target y ≈ 64.85, got {y_snapped}"
+    );
+}

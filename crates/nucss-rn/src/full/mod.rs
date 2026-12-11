@@ -6,6 +6,7 @@
 
 pub mod container;
 pub mod layout;
+pub mod layout_motion;
 pub mod paint_motion;
 
 use std::sync::Arc;
@@ -65,6 +66,16 @@ pub struct FullNodeMotion {
     pub skip_next_transition: bool,
     pub skip_until: f64,
     pub hidden: bool,
+    /// Target Taffy `LayoutStyle` from CSS while layout transitions are running (its `calc()`
+    /// handles live in `FullNodeData::calcs`).
+    pub layout_target: Option<taffy::LayoutStyle>,
+    /// `Calcs` handles allocated by `layout_motion::step_transitions` for the in-flight
+    /// `FullNodeData::layout_style`.
+    pub layout_calcs: Vec<u32>,
+    /// True while at least one layout transition is actively stepping (needs `WAKE_CONTINUOUS`).
+    pub layout_frames: bool,
+    /// Earliest future start timestamp (clock seconds) among delayed layout transitions.
+    pub layout_wake: Option<f64>,
 }
 
 impl FullNodeMotion {
@@ -73,7 +84,10 @@ impl FullNodeMotion {
     }
 
     pub fn needs_wake(&self) -> bool {
-        !self.held.is_empty() || !self.due.is_empty()
+        !self.held.is_empty()
+            || !self.due.is_empty()
+            || self.layout_frames
+            || self.layout_wake.is_some()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -88,6 +102,10 @@ impl FullNodeMotion {
             && self.due.is_empty()
             && !self.skip_next_transition
             && !self.hidden
+            && self.layout_target.is_none()
+            && self.layout_calcs.is_empty()
+            && !self.layout_frames
+            && self.layout_wake.is_none()
     }
 
     pub(crate) fn transition_meta(&self, prop: StyleProp) -> Option<(f64, f64)> {
@@ -299,6 +317,9 @@ pub struct FullNodeData {
     pub layout_dirty: bool,
     /// True once this node has completed at least one non-`MEASURE_ONLY` `layout_island` pass.
     pub has_mounted_layout: bool,
+    /// True once this node has received at least one non-hidden Taffy layout style (so mount
+    /// styles do not trigger spurious layout transitions).
+    pub has_layout_styled: bool,
     /// Set during `@container` convergence passes so paint/motion finalize once after convergence.
     pub container_restyled: bool,
 
@@ -359,6 +380,7 @@ impl Default for FullNodeData {
             },
             layout_dirty: true,
             has_mounted_layout: false,
+            has_layout_styled: false,
             container_restyled: false,
             container_type: ContainerType::Normal,
             container_names: Vec::new(),
@@ -441,6 +463,11 @@ impl FullEngineState {
         if let Some(mut full) = node.full.take() {
             if !full.calcs.is_empty() {
                 self.calcs.release(std::mem::take(&mut full.calcs));
+            }
+            if let Some(m) = full.motion.as_deref_mut()
+                && !m.layout_calcs.is_empty()
+            {
+                self.calcs.release(std::mem::take(&mut m.layout_calcs));
             }
             if full.container_type != ContainerType::Normal {
                 self.containers.retain(|&c| c != idx);
@@ -1146,27 +1173,202 @@ impl crate::engine::NucRnEngine {
         let next_calcs = self.full.calcs.take_pending();
         self.full.calcs.claim(&next_calcs, idx as usize);
 
-        let (layout_changed, order_or_contents_changed, container_changed) = {
+        let now_s = self.motion.now_s();
+        let scale = self.env.scale;
+        let keywords = self
+            .tree
+            .node(idx)
+            .inherited
+            .as_deref()
+            .is_some_and(css_paint::Inherited::interpolates_keywords);
+
+        let (layout_changed, order_or_contents_changed, container_changed, needs_wake) = {
             let full = self
                 .tree
                 .node_mut(idx)
                 .full
                 .get_or_insert_with(|| Box::new(FullNodeData::default()));
 
-            if !full.calcs.is_empty() {
-                self.full.calcs.release(std::mem::take(&mut full.calcs));
-            }
-            full.calcs = next_calcs;
-
-            let style_changed = full.layout_style != next_style;
+            let prev_hidden = full.facts.hidden;
+            let next_hidden = next_facts.hidden;
             let oc_changed = full.facts.order != next_facts.order
                 || full.facts.contents != next_facts.contents;
             let ct_changed = full.container_type != fr.container_type
                 || full.container_names != fr.container_names;
-            let hidden_changed = full.facts.hidden != next_facts.hidden;
+            let hidden_changed = prev_hidden != next_hidden;
             let oof_changed = full.facts.contains_oof != next_facts.contains_oof;
 
-            full.layout_style = next_style;
+            let declared_ref = fr.declared_motion.as_deref();
+            let has_running_layout = full.motion.as_deref().is_some_and(|m| {
+                m.layout_target.is_some()
+                    || !m.layout_calcs.is_empty()
+                    || m.layout_frames
+                    || m.layout_wake.is_some()
+                    || m.transitions
+                        .running
+                        .iter()
+                        .any(|r| css_motion::interp::is_layout(r.prop))
+            });
+            let run_layout_motion = is_css_view
+                && !defer_paint_to_finalize
+                && (declared_ref.is_some_and(Declared::transitions_layout) || has_running_layout);
+
+            let effective_style = if run_layout_motion {
+                let m = full
+                    .motion
+                    .get_or_insert_with(|| Box::new(FullNodeMotion::default()));
+                let entering = !full.has_layout_styled || (prev_hidden && !next_hidden);
+                let skip_next = m.skip_next_transition && now_s <= m.skip_until;
+
+                if next_hidden {
+                    m.transitions.prune(now_s);
+                    let before_meta: Vec<(StyleProp, Option<(f64, f64)>)> = m
+                        .transitions
+                        .running
+                        .iter()
+                        .filter(|r| css_motion::interp::is_layout(r.prop))
+                        .map(|r| (r.prop, Some((r.created, r.delay))))
+                        .collect();
+                    for p in css_motion::interp::LAYOUT {
+                        m.transitions.forget(p);
+                    }
+                    for (prop, meta) in before_meta {
+                        m.note_transition(prop, meta, now_s);
+                    }
+                    m.layout_target = None;
+                    if !m.layout_calcs.is_empty() {
+                        self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                    }
+                    m.layout_frames = false;
+                    m.layout_wake = None;
+                    if !full.calcs.is_empty() {
+                        self.full.calcs.release(std::mem::take(&mut full.calcs));
+                    }
+                    full.calcs = next_calcs;
+                    next_style
+                } else {
+                    if entering || skip_next {
+                        for p in css_motion::interp::LAYOUT {
+                            m.transitions.forget(p);
+                        }
+                        m.layout_target = None;
+                        if !m.layout_calcs.is_empty() {
+                            self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                        }
+                        m.layout_frames = false;
+                        m.layout_wake = None;
+                    } else {
+                        // Compare against the previous target while BOTH old `full.calcs` and
+                        // `next_calcs` are still alive in `self.full.calcs`.
+                        m.transitions.prune(now_s);
+                        let mut changed_layout: Vec<(StyleProp, StyleValue, StyleValue)> =
+                            Vec::new();
+                        {
+                            let old_target =
+                                m.layout_target.as_ref().unwrap_or(&full.layout_style);
+                            if old_target != &next_style {
+                                for prop in css_motion::interp::LAYOUT {
+                                    if layout_motion::raw(old_target, prop)
+                                        == layout_motion::raw(&next_style, prop)
+                                    {
+                                        continue;
+                                    }
+                                    let a = layout_motion::get(
+                                        old_target,
+                                        prop,
+                                        &self.full.calcs,
+                                        keywords,
+                                    );
+                                    let b = layout_motion::get(
+                                        &next_style,
+                                        prop,
+                                        &self.full.calcs,
+                                        keywords,
+                                    );
+                                    changed_layout.push((prop, a, b));
+                                }
+                            }
+                        }
+                        for (prop, a, b) in changed_layout {
+                            let before_meta = m.transition_meta(prop);
+                            if let css_motion::Decision::Hold { .. } =
+                                m.transitions.change(declared_ref, prop, &a, &b, now_s)
+                            {
+                                m.transitions.forget(prop);
+                            }
+                            m.note_transition(prop, before_meta, now_s);
+                        }
+                        // Cancel any running layout transition whose property is no longer matched
+                        // by `transition-property` (CSS Transitions 1 §3).
+                        let drop_props: Vec<(StyleProp, Option<(f64, f64)>)> = m
+                            .transitions
+                            .running
+                            .iter()
+                            .filter(|r| {
+                                css_motion::interp::is_layout(r.prop)
+                                    && !declared_ref
+                                        .is_some_and(|d| d.transition_for(r.prop).is_some())
+                            })
+                            .map(|r| (r.prop, Some((r.created, r.delay))))
+                            .collect();
+                        for (prop, before_meta) in drop_props {
+                            m.transitions.forget(prop);
+                            m.note_transition(prop, before_meta, now_s);
+                        }
+                    }
+
+                    if !full.calcs.is_empty() {
+                        self.full.calcs.release(std::mem::take(&mut full.calcs));
+                    }
+                    full.calcs = next_calcs;
+
+                    m.transitions.prune(now_s);
+                    let any_layout_running = m
+                        .transitions
+                        .running
+                        .iter()
+                        .any(|r| css_motion::interp::is_layout(r.prop));
+                    if any_layout_running {
+                        let (stepped, step) = layout_motion::step_transitions(
+                            &next_style,
+                            &m.transitions,
+                            now_s,
+                            scale,
+                            &mut self.full.calcs,
+                        );
+                        let next_motion_calcs = self.full.calcs.take_pending();
+                        self.full.calcs.claim(&next_motion_calcs, idx as usize);
+                        if !m.layout_calcs.is_empty() {
+                            self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                        }
+                        m.layout_calcs = next_motion_calcs;
+                        m.layout_target = Some(next_style);
+                        m.layout_frames = step.frames;
+                        m.layout_wake = step.wake;
+                        stepped
+                    } else {
+                        m.layout_target = None;
+                        if !m.layout_calcs.is_empty() {
+                            self.full.calcs.release(std::mem::take(&mut m.layout_calcs));
+                        }
+                        m.layout_frames = false;
+                        m.layout_wake = None;
+                        next_style
+                    }
+                }
+            } else {
+                if !full.calcs.is_empty() {
+                    self.full.calcs.release(std::mem::take(&mut full.calcs));
+                }
+                full.calcs = next_calcs;
+                next_style
+            };
+
+            let style_changed = full.layout_style != effective_style;
+            full.layout_style = effective_style;
+            if !next_hidden {
+                full.has_layout_styled = true;
+            }
             full.facts = next_facts;
             full.important_layout_mask = fr.important_layout_mask;
             full.important_visual_mask = fr.important_visual_mask;
@@ -1216,12 +1418,21 @@ impl crate::engine::NucRnEngine {
                     full.paint_box_due = false;
                 }
             }
+            let wake_needed = full
+                .motion
+                .as_deref()
+                .is_some_and(FullNodeMotion::needs_wake);
             (
                 style_changed || oc_changed || ct_changed || hidden_changed || oof_changed,
                 oc_changed,
                 ct_changed,
+                wake_needed,
             )
         };
+
+        if is_css_view && !defer_paint_to_finalize {
+            self.full.sync_holding_registration(idx, needs_wake);
+        }
 
         if container_changed {
             let ct = self

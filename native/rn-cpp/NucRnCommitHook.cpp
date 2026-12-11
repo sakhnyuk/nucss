@@ -3691,6 +3691,23 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           }
         }
       }
+      for (Tag rtag : diffCtx.reapplyTags) {
+        if (pending->removedTags.find(rtag) != pending->removedTags.end()) {
+          continue;
+        }
+        const auto* st = findNodeState(surface, *pending, rtag);
+        if (st != nullptr && st->componentKind == NUC_RN_KIND_CSS_VIEW) {
+          NucRnCssViewMeta meta{};
+          meta.struct_size = sizeof(NucRnCssViewMeta);
+          if (nuc_rn_get_css_view_meta(eng, surfaceId, rtag, &meta) > 0 &&
+              meta.layout_dirty != 0u) {
+            const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, rtag);
+            if (rootTag > 0) {
+              diffCtx.dirtyIslandRootTags.insert(rootTag);
+            }
+          }
+        }
+      }
       for (Tag rootTag : diffCtx.dirtyIslandRootTags) {
         if (pending->removedTags.find(rootTag) == pending->removedTags.end()) {
           diffCtx.reapplyTags.insert(rootTag);

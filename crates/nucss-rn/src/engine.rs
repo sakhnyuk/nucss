@@ -1402,19 +1402,30 @@ impl NucRnEngine {
         #[allow(unused_mut)]
         let mut sched = self.motion.get_schedule(now_ms);
         #[cfg(feature = "full")]
-        if let Some(wake_ms) = self.full_motion_next_wake_ms() {
-            let delay = (wake_ms - now_ms).max(0.0);
-            match sched.mode {
-                crate::patch::NUC_RN_WAKE_OFF => {
-                    sched.mode = crate::patch::NUC_RN_WAKE_ONCE;
-                    sched.delay_ms = delay;
+        match self.full_motion_schedule() {
+            crate::full::paint_motion::FullMotionWake::None => {}
+            crate::full::paint_motion::FullMotionWake::Once {
+                wake_ms,
+                active_nodes,
+            } => {
+                let delay = (wake_ms - now_ms).max(0.0);
+                match sched.mode {
+                    crate::patch::NUC_RN_WAKE_OFF => {
+                        sched.mode = crate::patch::NUC_RN_WAKE_ONCE;
+                        sched.delay_ms = delay;
+                    }
+                    crate::patch::NUC_RN_WAKE_ONCE => {
+                        sched.delay_ms = sched.delay_ms.min(delay);
+                    }
+                    _ => {}
                 }
-                crate::patch::NUC_RN_WAKE_ONCE => {
-                    sched.delay_ms = sched.delay_ms.min(delay);
-                }
-                _ => {}
+                sched.active_nodes += active_nodes;
             }
-            sched.active_nodes += self.full.holding_nodes.len() as u32;
+            crate::full::paint_motion::FullMotionWake::Continuous { active_nodes } => {
+                sched.mode = crate::patch::NUC_RN_WAKE_EVERY_FRAME;
+                sched.delay_ms = 0.0;
+                sched.active_nodes += active_nodes;
+            }
         }
         sched
     }
@@ -1451,19 +1462,30 @@ impl NucRnEngine {
             emitted += 1;
         }
         #[cfg(feature = "full")]
-        if let Some(wake_ms) = self.full_motion_next_wake_ms() {
-            let delay = (wake_ms - now_ms).max(0.0);
-            match sched.mode {
-                crate::patch::NUC_RN_WAKE_OFF => {
-                    sched.mode = crate::patch::NUC_RN_WAKE_ONCE;
-                    sched.delay_ms = delay;
+        match self.full_motion_schedule() {
+            crate::full::paint_motion::FullMotionWake::None => {}
+            crate::full::paint_motion::FullMotionWake::Once {
+                wake_ms,
+                active_nodes,
+            } => {
+                let delay = (wake_ms - now_ms).max(0.0);
+                match sched.mode {
+                    crate::patch::NUC_RN_WAKE_OFF => {
+                        sched.mode = crate::patch::NUC_RN_WAKE_ONCE;
+                        sched.delay_ms = delay;
+                    }
+                    crate::patch::NUC_RN_WAKE_ONCE => {
+                        sched.delay_ms = sched.delay_ms.min(delay);
+                    }
+                    _ => {}
                 }
-                crate::patch::NUC_RN_WAKE_ONCE => {
-                    sched.delay_ms = sched.delay_ms.min(delay);
-                }
-                _ => {}
+                sched.active_nodes += active_nodes;
             }
-            sched.active_nodes += self.full.holding_nodes.len() as u32;
+            crate::full::paint_motion::FullMotionWake::Continuous { active_nodes } => {
+                sched.mode = crate::patch::NUC_RN_WAKE_EVERY_FRAME;
+                sched.delay_ms = 0.0;
+                sched.active_nodes += active_nodes;
+            }
         }
         (emitted, sched)
     }
