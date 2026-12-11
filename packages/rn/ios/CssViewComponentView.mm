@@ -40,6 +40,7 @@
 + (void)applyMotion:(UIView *)view bytes:(const uint8_t *)bytes length:(NSInteger)length;
 + (void)resized:(UIView *)view;
 + (void)reconcileHostLayer:(UIView *)view;
++ (void)orderDecorations:(UIView *)view;
 + (void)traitsChanged:(UIView *)view;
 + (void)reset:(UIView *)view;
 @end
@@ -742,6 +743,14 @@ void encodeInlineVisualsFromViewProps(
       [NucRnCssPaintBridge reconcileHostLayer:self];
     }
     [self _nucSyncBackfaceVisibilityFromProps];
+  }
+}
+
+- (void)didAddSubview:(UIView *)subview
+{
+  [super didAddSubview:subview];
+  if (_hasCssPaint) {
+    [NucRnCssPaintBridge orderDecorations:self];
   }
 }
 

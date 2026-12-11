@@ -183,6 +183,13 @@ public final class NucRnCssPaintBridge: NSObject {
         CssPaint.ViewPaint.existing(view)?.reconcileHostLayer(view)
     }
 
+    /// Ensures `CssPaint` decoration sublayers (outer shadows, background, gradients, borders,
+    /// inset shadows) remain below newly mounted child subviews when Fabric calls
+    /// `insertSubview:atIndex:0`.
+    @objc public static func orderDecorations(_ view: UIView) {
+        CssPaint.ViewPaint.existing(view)?.box?.orderDecorations(view)
+    }
+
     /// Re-resolves dynamic colors and shadows on iOS 16 trait changes (iOS 17+ self-observes).
     @objc public static func traitsChanged(_ view: UIView) {
         CssPaint.traitsChanged(view)

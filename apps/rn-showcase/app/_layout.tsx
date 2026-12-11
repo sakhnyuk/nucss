@@ -2,6 +2,7 @@ import '../src/global.css';
 import React, { useEffect } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider as NavThemeProvider } from 'expo-router/react-navigation';
 import { Stack } from 'expo-router';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setSafeAreaInsets } from '@nucss/rn';
 import { AppThemeProvider, useAppTheme } from '../src/theme/ThemeProvider';
@@ -34,9 +35,11 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <SafeAreaSync />
-      <AppThemeProvider>
-        <NavigationRoot />
-      </AppThemeProvider>
+      <KeyboardProvider>
+        <AppThemeProvider>
+          <NavigationRoot />
+        </AppThemeProvider>
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }
