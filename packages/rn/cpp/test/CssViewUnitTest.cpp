@@ -873,6 +873,48 @@ void testPendingLayoutDirtyQueueConcurrentGenerationSafety() {
   std::printf("[PASS] testPendingLayoutDirtyQueueConcurrentGenerationSafety\n");
 }
 
+void testHybridFastPathInvariants() {
+  using nucss::rnlite::kGeometryAffectingTextMask;
+
+  // 1. Visual-only text bits MUST NOT dirty enclosing Taffy island layout (prevents spurious 100%
+  //    TextLayoutManager::measure on theme flip).
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_COLOR) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_TEXT_DECORATION_LINE) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_TEXT_DECORATION_STYLE) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_TEXT_DECORATION_COLOR) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_TEXT_SHADOW) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_USER_SELECT) == 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_PLACEHOLDER_COLOR) == 0u);
+
+  // 2. Geometry-affecting text bits MUST dirty enclosing Taffy island layout.
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_FONT_SIZE) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_FONT_FAMILY) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_FONT_WEIGHT) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_LINE_HEIGHT) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_LETTER_SPACING) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_TEXT_TRANSFORM) != 0u);
+  assert((kGeometryAffectingTextMask & NUC_RN_TEXT_LINE_CLAMP) != 0u);
+
+  // 3. `yogaPassthrough` transition MUST invalidate measurement even if layoutVersion is unchanged.
+  assert(shouldInvalidateCssViewMeasurement(
+      false, false, true, 5, 5, false, false, false, false, false, false, false, true));
+  assert(shouldInvalidateCssViewMeasurement(
+      false, false, true, 5, 5, false, false, false, false, false, false, true, false));
+  // Steady-state `yogaPassthrough == true` with unchanged version -> NOT invalidated.
+  assert(!shouldInvalidateCssViewMeasurement(
+      false, false, true, 5, 5, false, false, false, false, false, false, true, true));
+
+  // 4. Hybrid mode flags in `NucRnCssViewMeta` are distinct non-overlapping bits.
+  static_assert(NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT == (1u << 0));
+  static_assert(NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH == (1u << 1));
+  static_assert(NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX == (1u << 2));
+  static_assert((NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) == 0u);
+  static_assert((NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT & NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX) == 0u);
+  static_assert((NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH & NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX) == 0u);
+
+  std::printf("[PASS] testHybridFastPathInvariants\n");
+}
+
 } // namespace
 
 int main() {
@@ -888,7 +930,8 @@ int main() {
   testInlineFlexShorthandWithHintAndSubtreeResetReapply();
   testForeignLeafUpdateDecision();
   testPendingLayoutDirtyQueueConcurrentGenerationSafety();
+  testHybridFastPathInvariants();
   testMotionStatsOptInAndRunSummary();
-  std::printf("ALL CssViewUnitTest PASSED (13/13)\n");
+  std::printf("ALL CssViewUnitTest PASSED (14/14)\n");
   return 0;
 }

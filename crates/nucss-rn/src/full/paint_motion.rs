@@ -9,7 +9,7 @@ use css_match::MatchTree;
 use css_motion::animations::ResolvedFrame;
 use css_motion::{Decision, Record};
 use css_paint::{BoxNeeds, Geom, Inherited, NodeKind, Paint, PaintEnv, StyleValue};
-use css_schema::{Style as Decl, StyleKind, StyleProp};
+use css_schema::{LineStyle, Style as Decl, StyleKind, StyleProp};
 use css_values::Lens;
 use css_vars::Vars;
 use taffy::CoreStyle;
@@ -33,6 +33,7 @@ pub(crate) enum FullMotionWake {
 
 /// Borrowed resolution inputs for [`NucRnEngine::update_css_view_commit_paint_motion`].
 pub(crate) struct CommitPaintCtx<'a> {
+    pub decls: &'a [Decl],
     pub visual_props: &'a [(StyleProp, StyleValue)],
     pub box_needs: BoxNeeds,
     pub node_lens: Lens,
@@ -46,6 +47,91 @@ pub(crate) struct CommitPaintCtx<'a> {
     pub parent_vars: Option<&'a Vars>,
     pub parent_em: f32,
     pub base_lens: &'a Lens,
+}
+
+/// Returns `true` iff any declaration requires `CssPaint` for corner radii (percentage/elliptical
+/// `Radius`, `RadiusCalc`, or non-round `CornerShape`). Fixed circular length radii
+/// (`Decl::Border*Radius(Length)`) are natively clamped and drawn by RN `ViewProps`.
+pub(crate) fn has_non_native_radius_decl(decls: &[Decl]) -> bool {
+    decls.iter().any(|d| {
+        matches!(
+            d,
+            Decl::Radius(_, _, _) | Decl::RadiusCalc(_, _, _) | Decl::CornerShape(_)
+        )
+    })
+}
+
+/// Classifies whether a `CssView`'s resolved visual state can be rendered natively by React
+/// Native's stock `ViewProps` (zero `paint_bytes`, zero `CssPaint` host allocation) with exact
+/// visual parity.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn can_native_paint(
+    decls: &[Decl],
+    list: &[(StyleProp, StyleValue)],
+    box_needs: BoxNeeds,
+    has_motion_decl: bool,
+    has_live_motion: bool,
+    reads_containers: bool,
+    yoga_passthrough: bool,
+    declared_overflow: taffy::Point<taffy::Overflow>,
+) -> bool {
+    if has_motion_decl || has_live_motion || reads_containers {
+        return false;
+    }
+    match box_needs {
+        BoxNeeds::Nothing => {}
+        BoxNeeds::Radii => {
+            if has_non_native_radius_decl(decls) {
+                return false;
+            }
+        }
+        BoxNeeds::All => return false,
+    }
+    for (prop, val) in list {
+        let ok = match prop {
+            StyleProp::BackgroundColor => {
+                matches!(val, StyleValue::Rgba { .. })
+            }
+            StyleProp::Opacity => matches!(val, StyleValue::Number(_)),
+            StyleProp::BorderTopLeftRadius
+            | StyleProp::BorderTopRightRadius
+            | StyleProp::BorderBottomRightRadius
+            | StyleProp::BorderBottomLeftRadius => match val {
+                StyleValue::Number(_) => true,
+                StyleValue::Pair(x, y) => (x - y).abs() < 1e-4,
+                _ => false,
+            },
+            StyleProp::BorderTopWidth
+            | StyleProp::BorderRightWidth
+            | StyleProp::BorderBottomWidth
+            | StyleProp::BorderLeftWidth => {
+                yoga_passthrough && matches!(val, StyleValue::Number(_))
+            }
+            StyleProp::BorderTopColor
+            | StyleProp::BorderRightColor
+            | StyleProp::BorderBottomColor
+            | StyleProp::BorderLeftColor => {
+                yoga_passthrough && matches!(val, StyleValue::Rgba { .. })
+            }
+            StyleProp::BorderTopStyle
+            | StyleProp::BorderRightStyle
+            | StyleProp::BorderBottomStyle
+            | StyleProp::BorderLeftStyle => {
+                yoga_passthrough && matches!(val, StyleValue::Keyword(c) if *c == LineStyle::Solid.code())
+            }
+            StyleProp::OverflowX | StyleProp::OverflowY => {
+                yoga_passthrough
+                    && declared_overflow.x == declared_overflow.y
+                    && !matches!(declared_overflow.x, taffy::Overflow::Clip)
+            }
+            StyleProp::BackfaceVisibility => matches!(val, StyleValue::Keyword(_)),
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
 }
 
 /// Computes whether a `CssView` requires a backing native view (`FormsView = true`) or can be
@@ -659,6 +745,7 @@ impl NucRnEngine {
             let had_motion = full.motion.is_some();
 
             if has_motion_decl || had_motion {
+                full.native_paint = false;
                 let m = full
                     .motion
                     .get_or_insert_with(|| Box::new(FullNodeMotion::default()));
@@ -828,18 +915,55 @@ impl NucRnEngine {
                 if m.is_empty() && !defer_motion {
                     full.motion = None;
                 }
+                register_transition_props(&mut full.ever_painted_props, &records);
+                encode_paint_snapshot(full, skip_box_nulls);
+                push_motion_records(full, records);
+
+                let nv = compute_needs_view(full, ctx.watched_states, has_motion_decl);
+                full.needs_view = nv;
+                let needs_wake = full.motion.as_deref().is_some_and(|m| m.needs_wake());
+                (nv, needs_wake)
             } else {
-                full.paint_list = new_list;
+                let is_native = can_native_paint(
+                    ctx.decls,
+                    &new_list,
+                    ctx.box_needs,
+                    has_motion_decl,
+                    false,
+                    full.reads_containers,
+                    full.yoga_passthrough,
+                    full.facts.declared_overflow,
+                );
+                if is_native {
+                    let has_visual = !new_list.is_empty() || ctx.box_needs == BoxNeeds::Radii;
+                    full.native_paint = true;
+                    full.paint_box_needs = BoxNeeds::Nothing;
+                    full.paint_box_due = false;
+                    if !full.paint_decls.is_empty() {
+                        full.paint_decls = Box::new([]);
+                    }
+                    full.paint_list.clear();
+                    full.ever_painted_props.clear();
+                    if !full.paint_bytes.is_empty() {
+                        full.paint_bytes.clear();
+                        full.paint_rev += 1;
+                    }
+                    let nv = compute_needs_view(full, ctx.watched_states, false) || has_visual;
+                    full.needs_view = nv;
+                    (nv, false)
+                } else {
+                    full.native_paint = false;
+                    full.paint_list = new_list;
+                    register_transition_props(&mut full.ever_painted_props, &records);
+                    encode_paint_snapshot(full, skip_box_nulls);
+                    push_motion_records(full, records);
+
+                    let nv = compute_needs_view(full, ctx.watched_states, has_motion_decl);
+                    full.needs_view = nv;
+                    let needs_wake = full.motion.as_deref().is_some_and(|m| m.needs_wake());
+                    (nv, needs_wake)
+                }
             }
-
-            register_transition_props(&mut full.ever_painted_props, &records);
-            encode_paint_snapshot(full, skip_box_nulls);
-            push_motion_records(full, records);
-
-            let nv = compute_needs_view(full, ctx.watched_states, has_motion_decl);
-            full.needs_view = nv;
-            let needs_wake = full.motion.as_deref().is_some_and(|m| m.needs_wake());
-            (nv, needs_wake)
         };
 
         self.full.sync_holding_registration(idx, holds_now);
@@ -1014,6 +1138,7 @@ impl NucRnEngine {
                 full.paint_geom = Some(geom);
                 full.paint_box_due = false;
                 full.container_restyled = false;
+                full.native_paint = false;
 
                 let mut records: Vec<Record> = Vec::new();
                 let mut effective_list = computed_list.clone();

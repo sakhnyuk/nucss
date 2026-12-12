@@ -1521,6 +1521,8 @@ CommittedNodeState& ensureStagedNode(
 
 #ifdef NUC_RN_FULL
 Tag findEnclosingIslandRootTag(
+    NucRnEngine* eng,
+    SurfaceId surfaceId,
     const SurfaceState& surface,
     const PendingCommitState& pending,
     Tag startTag) {
@@ -1531,6 +1533,14 @@ Tag findEnclosingIslandRootTag(
     const auto* st = findNodeState(surface, pending, cur);
     if (st == nullptr || st->componentKind != NUC_RN_KIND_CSS_VIEW) {
       break;
+    }
+    if (eng != nullptr) {
+      NucRnCssViewMeta meta{};
+      meta.struct_size = sizeof(NucRnCssViewMeta);
+      if (nuc_rn_get_css_view_meta(eng, surfaceId, cur, &meta) > 0 &&
+          (meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0u) {
+        break;
+      }
     }
     islandRoot = cur;
     cur = st->parent;
@@ -2414,9 +2424,11 @@ void diffWalk(
 
 #ifdef NUC_RN_FULL
   if (isFullEngineEnabled()) {
+    NucRnEngine* eng = reg.engineLocked();
     if (kind == NUC_RN_KIND_CSS_VIEW) {
       if (isNew || needsUpsert || childrenChanged || reactUpdatedProps) {
-        const Tag rootTag = findEnclosingIslandRootTag(surface, *ctx.pending, tag);
+        const Tag rootTag =
+            findEnclosingIslandRootTag(eng, ctx.surfaceId, surface, *ctx.pending, tag);
         if (rootTag > 0) {
           ctx.dirtyIslandRootTags.insert(rootTag);
         }
@@ -2429,9 +2441,10 @@ void diffWalk(
       // and do not spuriously clear Taffy caches.
       const auto* parentSt = findNodeState(surface, *ctx.pending, parentTag);
       if (parentSt != nullptr && parentSt->componentKind == NUC_RN_KIND_CSS_VIEW) {
-        nuc_rn_mark_layout_dirty(reg.engineLocked(), ctx.surfaceId, tag);
-        const Tag rootTag = findEnclosingIslandRootTag(surface, *ctx.pending, parentTag);
+        const Tag rootTag =
+            findEnclosingIslandRootTag(eng, ctx.surfaceId, surface, *ctx.pending, parentTag);
         if (rootTag > 0) {
+          nuc_rn_mark_layout_dirty(eng, ctx.surfaceId, tag);
           ctx.dirtyIslandRootTags.insert(rootTag);
         }
       }
@@ -2517,11 +2530,42 @@ struct PreallocDedupKeyHash {
 };
 #endif
 
+#ifdef NUC_RN_FULL
+struct ByteBufferDedupCache {
+  std::unordered_map<uint64_t, std::vector<SharedByteBuffer>> buckets;
+
+  SharedByteBuffer intern(const uint8_t* ptr, size_t len) {
+    if (ptr == nullptr || len == 0) {
+      return SharedByteBuffer{};
+    }
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+      h ^= ptr[i];
+      h *= 1099511628211ULL;
+    }
+    h ^= static_cast<uint64_t>(len);
+    auto& bucket = buckets[h];
+    for (const auto& existing : bucket) {
+      if (existing && existing->size() == len &&
+          std::memcmp(existing->data(), ptr, len) == 0) {
+        return existing;
+      }
+    }
+    auto buf = std::make_shared<const std::vector<uint8_t>>(ptr, ptr + len);
+    bucket.push_back(buf);
+    return buf;
+  }
+};
+#endif
+
 struct CloneStats {
   uint32_t propsCloned{0};
   uint32_t fastPathCloned{0};
   bool needsPreallocPatch{false};
   FastPathCommitCache fastPathCache;
+#ifdef NUC_RN_FULL
+  ByteBufferDedupCache byteBufferCache;
+#endif
 #ifdef __ANDROID__
   std::unordered_map<PreallocDedupKey, SharedDynamic, PreallocDedupKeyHash> preallocPropsCache;
 #endif
@@ -2633,6 +2677,9 @@ std::shared_ptr<const ShadowNode> applyClones(
 
 #ifdef NUC_RN_FULL
     bool cssViewIsIslandRoot = false;
+    bool cssViewNativePaint = false;
+    bool cssViewYogaPassthrough = false;
+    bool cssViewModeChanged = false;
     if (isFullEngineEnabled()) {
       const uint32_t nodeKind = (existingNode != nullptr)
           ? existingNode->componentKind
@@ -2644,14 +2691,22 @@ std::shared_ptr<const ShadowNode> applyClones(
           meta.struct_size = sizeof(NucRnCssViewMeta);
           if (nuc_rn_get_css_view_meta(eng, surfaceId, tag, &meta) == 1) {
             cssViewIsIslandRoot = (meta.is_taffy_island_root != 0u);
+            cssViewNativePaint = ((meta.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT) != 0u);
+            cssViewYogaPassthrough =
+                ((meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0u);
+            const bool wantHasZIndex = ((meta.flags & NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX) != 0u);
             const CssViewState& curSt = cssNode->getStateData();
+            cssViewModeChanged =
+                (curSt.nativePaint != cssViewNativePaint) ||
+                (curSt.yogaPassthrough != cssViewYogaPassthrough) ||
+                (curSt.isIslandRoot != cssViewIsIslandRoot);
             const bool wantNeedsView = (meta.needs_view != 0u);
             const bool wantHidden = havePatch
                 ? (((patchPtr->present_layout_mask & NUC_RN_LAYOUT_DISPLAY) != 0u) &&
                    (patchPtr->display == NUC_RN_DISPLAY_NONE))
                 : curSt.hidden;
-            // Never set `isContents` (`ForceFlattenView`) on a Taffy island root.
-            const bool wantContents = !cssViewIsIslandRoot &&
+            // Never set `isContents` (`ForceFlattenView`) on a Taffy island root or Yoga node.
+            const bool wantContents = !cssViewIsIslandRoot && !cssViewYogaPassthrough &&
                 (havePatch
                      ? (((patchPtr->present_layout_mask & NUC_RN_LAYOUT_DISPLAY) != 0u) &&
                         (patchPtr->display == NUC_RN_DISPLAY_CONTENTS))
@@ -2666,8 +2721,12 @@ std::shared_ptr<const ShadowNode> applyClones(
             const bool needPaint = (meta.paint_rev > curSt.paintRev);
             const bool needMotion = (meta.motion_rev > curSt.motionRev);
             const bool metaChanged =
+                !curSt.initialized ||
                 (curSt.needsView != wantNeedsView) ||
                 (curSt.isIslandRoot != cssViewIsIslandRoot) ||
+                (curSt.yogaPassthrough != cssViewYogaPassthrough) ||
+                (curSt.nativePaint != cssViewNativePaint) ||
+                (curSt.hasZIndex != wantHasZIndex) ||
                 (curSt.hidden != wantHidden) ||
                 (curSt.isContents != wantContents) ||
                 (curSt.zIndex != meta.z_index) ||
@@ -2675,6 +2734,7 @@ std::shared_ptr<const ShadowNode> applyClones(
 
             if (needPaint || needMotion || metaChanged || islandDirty) {
               CssViewState nextSt = curSt;
+              nextSt.initialized = true;
               if (needPaint) {
                 const uint8_t* ptr = nullptr;
                 size_t len = 0;
@@ -2682,9 +2742,7 @@ std::shared_ptr<const ShadowNode> applyClones(
                 if (nuc_rn_get_paint_bytes(eng, surfaceId, tag, &ptr, &len, &rev) == 1 &&
                     rev > curSt.paintRev) {
                   nextSt.paintRev = rev;
-                  nextSt.paintBytes = (ptr != nullptr && len > 0)
-                      ? std::make_shared<const std::vector<uint8_t>>(ptr, ptr + len)
-                      : SharedByteBuffer{};
+                  nextSt.paintBytes = stats.byteBufferCache.intern(ptr, len);
                 }
               }
               if (needMotion) {
@@ -2694,15 +2752,16 @@ std::shared_ptr<const ShadowNode> applyClones(
                 if (nuc_rn_get_motion_bytes(eng, surfaceId, tag, &ptr, &len, &rev) == 1 &&
                     rev > curSt.motionRev) {
                   nextSt.motionRev = rev;
-                  nextSt.motionBytes = (ptr != nullptr && len > 0)
-                      ? std::make_shared<const std::vector<uint8_t>>(ptr, ptr + len)
-                      : SharedByteBuffer{};
+                  nextSt.motionBytes = stats.byteBufferCache.intern(ptr, len);
                   // Stage ack for finalizePendingCommitLocked so speculative rollbacks never drop motion.
                   pending.stagedMotionAcks.emplace_back(tag, rev);
                 }
               }
               nextSt.needsView = wantNeedsView;
               nextSt.isIslandRoot = cssViewIsIslandRoot;
+              nextSt.yogaPassthrough = cssViewYogaPassthrough;
+              nextSt.nativePaint = cssViewNativePaint;
+              nextSt.hasZIndex = wantHasZIndex;
               nextSt.hidden = wantHidden;
               nextSt.isContents = wantContents;
               nextSt.zIndex = meta.z_index;
@@ -2711,6 +2770,8 @@ std::shared_ptr<const ShadowNode> applyClones(
               }
               if (cssViewIsIslandRoot && !nextSt.measureCache) {
                 nextSt.measureCache = std::make_shared<CssViewMeasureCache>();
+              } else if (!cssViewIsIslandRoot && nextSt.measureCache) {
+                nextSt.measureCache.reset();
               }
               newState = cssNode->makeNextState(std::move(nextSt));
             }
@@ -2824,18 +2885,66 @@ std::shared_ptr<const ShadowNode> applyClones(
 
 #ifdef NUC_RN_FULL
       if (kind == NUC_RN_KIND_CSS_VIEW && isFullEngineEnabled()) {
-        // CssPaint owns all CSS visual properties on CssView, and Taffy owns internal layout
-        // (including padding and border widths). Only an island root receives outer-box Yoga
-        // layout properties so its Yoga parent positions and sizes the island cleanly.
-        effPresentVisual = 0;
-        effChangedVisual = 0;
-        effResetVisual = 0;
         effPresentText = 0;
         effChangedText = 0;
         effResetText = 0;
-        restoredToInlineVisual = 0;
         restoredToInlineText = 0;
-        if (cssViewIsIslandRoot) {
+
+        if (!cssViewNativePaint) {
+          // CssPaint owns visual properties; reset any previously applied RN visual props back to
+          // baseline (pure inline styles) so `Native -> CssPaint` handoff starts clean.
+          effPresentVisual = 0;
+          effChangedVisual = 0;
+          effResetVisual = staged.applied.appliedVisualMask & ~effInlineMasks.visualMask;
+          restoredToInlineVisual = staged.applied.appliedVisualMask & effInlineMasks.visualMask;
+        } else {
+          // Native Paint fast-path: RN `NucCssViewProps` owns simple visual props directly.
+          effResetVisual =
+              (effResetVisual | (staged.applied.appliedVisualMask & ~effPresentVisual)) &
+              ~effInlineMasks.visualMask;
+        }
+
+        if (cssViewYogaPassthrough) {
+          // Yoga-passthrough fast-path: delegate flex container layout directly to Yoga while
+          // enforcing web CSS `display: flex` container defaults (`flex-direction: row`,
+          // `align-content: stretch`) whenever neither CSS nor inline `style` overrides them.
+          // Because `YogaPassthrough` nodes always have a foreign RN parent (never a passthrough
+          // parent), flex-item defaults (`flex-shrink`, `position`) are NOT injected here, keeping
+          // outer Yoga sizing 100% consistent with sibling Taffy island roots.
+          uint64_t injectedDefaults = 0;
+          if ((patchPtr->present_layout_mask & NUC_RN_LAYOUT_FLEX_DIRECTION) == 0 &&
+              (effInlineMasks.layoutMask & NUC_RN_LAYOUT_FLEX_DIRECTION) == 0) {
+            injectedDefaults |= NUC_RN_LAYOUT_FLEX_DIRECTION;
+          }
+          if ((patchPtr->present_layout_mask & NUC_RN_LAYOUT_ALIGN_CONTENT) == 0 &&
+              (effInlineMasks.layoutMask & NUC_RN_LAYOUT_ALIGN_CONTENT) == 0) {
+            injectedDefaults |= NUC_RN_LAYOUT_ALIGN_CONTENT;
+          }
+          if (injectedDefaults != 0) {
+            if (patchPtr != &localOwnedPatch.patch) {
+              localOwnedPatch = OwnedStylePatch(*patchPtr);
+              patchPtr = &localOwnedPatch.patch;
+            }
+            if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_DIRECTION) != 0) {
+              localOwnedPatch.patch.flex_direction = NUC_RN_FLEX_DIR_ROW;
+            }
+            if ((injectedDefaults & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0) {
+              localOwnedPatch.patch.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
+            }
+            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
+            if (localOwnedPatch.patch.style_hash != 0) {
+              localOwnedPatch.patch.style_hash ^=
+                  (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0x517cc1b727220a95ULL;
+            }
+            effPresentLayout |= injectedDefaults;
+            effChangedLayout |=
+                (injectedDefaults & (~staged.applied.appliedLayoutMask | patchPtr->reset_layout_mask));
+          }
+          effResetLayout =
+              ((effResetLayout & ~injectedDefaults) |
+               (staged.applied.appliedLayoutMask & ~effPresentLayout)) &
+              ~effInlineMasks.layoutMask;
+        } else if (cssViewIsIslandRoot) {
           uint64_t rootMask = kCssViewRootYogaLayoutMask;
           uint64_t extraChangedLayout = 0;
           uint64_t forceYogaLayoutMask = 0;
@@ -2867,6 +2976,63 @@ std::shared_ptr<const ShadowNode> applyClones(
           effChangedLayout = 0;
           effResetLayout = staged.applied.appliedLayoutMask & ~effInlineMasks.layoutMask;
         }
+      } else if (kind == NUC_RN_KIND_TEXT && isFullEngineEnabled()) {
+        // Direct `<Text>` child of a `YogaPassthrough` `<CssView>` flex container receives CSS
+        // flex-item defaults (`flex-shrink: 1`, `position: static`) so long text shrinks and wraps
+        // identically to Taffy instead of overflowing under RN's `flex-shrink: 0` default.
+        bool parentIsYogaPassthrough = false;
+        const Tag parentTag = staged.parent;
+        if (parentTag > 0) {
+          const auto* parentSt = findNodeState(surface, pending, parentTag);
+          if (parentSt != nullptr && parentSt->componentKind == NUC_RN_KIND_CSS_VIEW) {
+            NucRnEngine* eng = reg.engineLocked();
+            NucRnCssViewMeta pMeta{};
+            pMeta.struct_size = sizeof(NucRnCssViewMeta);
+            if (eng != nullptr && nuc_rn_get_css_view_meta(eng, surfaceId, parentTag, &pMeta) == 1) {
+              parentIsYogaPassthrough =
+                  ((pMeta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0u);
+            }
+          }
+        }
+        uint64_t injectedDefaults = 0;
+        if (parentIsYogaPassthrough) {
+          if ((patchPtr->present_layout_mask & NUC_RN_LAYOUT_FLEX_SHRINK) == 0 &&
+              (effInlineMasks.layoutMask & NUC_RN_LAYOUT_FLEX_SHRINK) == 0) {
+            injectedDefaults |= NUC_RN_LAYOUT_FLEX_SHRINK;
+          }
+          if ((patchPtr->present_layout_mask & NUC_RN_LAYOUT_POSITION) == 0 &&
+              (effInlineMasks.layoutMask & NUC_RN_LAYOUT_POSITION) == 0) {
+            injectedDefaults |= NUC_RN_LAYOUT_POSITION;
+          }
+          if (injectedDefaults != 0) {
+            if (patchPtr != &localOwnedPatch.patch) {
+              localOwnedPatch = OwnedStylePatch(*patchPtr);
+              patchPtr = &localOwnedPatch.patch;
+            }
+            if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) {
+              localOwnedPatch.patch.flex_shrink = 1.0f;
+            }
+            if ((injectedDefaults & NUC_RN_LAYOUT_POSITION) != 0) {
+              localOwnedPatch.patch.position = NUC_RN_POSITION_STATIC;
+            }
+            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
+            if (localOwnedPatch.patch.style_hash != 0) {
+              localOwnedPatch.patch.style_hash ^=
+                  (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0xa24baed4963ee407ULL;
+            }
+            effPresentLayout |= injectedDefaults;
+            effChangedLayout |=
+                (injectedDefaults & (~staged.applied.appliedLayoutMask | patchPtr->reset_layout_mask));
+          }
+        }
+        if (injectedDefaults != 0 ||
+            (staged.applied.appliedLayoutMask &
+             (NUC_RN_LAYOUT_FLEX_SHRINK | NUC_RN_LAYOUT_POSITION)) != 0) {
+          effResetLayout =
+              ((effResetLayout & ~injectedDefaults) |
+               (staged.applied.appliedLayoutMask & ~effPresentLayout)) &
+              ~effInlineMasks.layoutMask;
+        }
       }
 #endif
       const auto& patch = *patchPtr;
@@ -2894,7 +3060,11 @@ std::shared_ptr<const ShadowNode> applyClones(
            staged.applied.appliedTextMask != 0 || prevForcedNonCollapsable);
 
       const bool restoreBaselineCollapsable = (prevForcedNonCollapsable && !wantNonCollapsable);
+#ifdef NUC_RN_FULL
+      const bool needFullReapply = isNew || isReapply || cssViewModeChanged;
+#else
       const bool needFullReapply = isNew || isReapply;
+#endif
 
       const bool shouldUpdate =
           anyChanged || anyReset || restoreBaselineCollapsable ||
@@ -3419,6 +3589,14 @@ std::shared_ptr<const ShadowNode> applyClones(
         }
       }
     }
+#ifdef NUC_RN_FULL
+    // On a `yogaPassthrough` / `nativePaint` / `isIslandRoot` transition, always pass non-null
+    // `props` into `node->clone(...)` so `YogaLayoutableShadowNode` resets
+    // `yogaTreeHasBeenConfigured_` and reconfigures newly adopted Yoga children cleanly.
+    if (cssViewModeChanged && !newProps) {
+      newProps = node->getProps();
+    }
+#endif
   }
 #ifdef NUC_RN_FULL
   else if (!isRootView && isDirtyIslandRoot && isFullEngineEnabled()) {
@@ -3691,30 +3869,31 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         const uint64_t layoutDelta =
             owned.patch.changed_layout_mask | owned.patch.reset_layout_mask;
         if (st->componentKind == NUC_RN_KIND_CSS_VIEW) {
-          bool cssLayoutDirty = (layoutDelta != 0u);
-          if (!cssLayoutDirty) {
-            NucRnCssViewMeta meta{};
-            meta.struct_size = sizeof(NucRnCssViewMeta);
-            if (nuc_rn_get_css_view_meta(eng, surfaceId, ptag, &meta) > 0 &&
-                meta.layout_dirty != 0u) {
-              cssLayoutDirty = true;
-            }
+          NucRnCssViewMeta meta{};
+          meta.struct_size = sizeof(NucRnCssViewMeta);
+          const bool gotMeta = (nuc_rn_get_css_view_meta(eng, surfaceId, ptag, &meta) > 0);
+          if (gotMeta && (meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0u) {
+            continue;
           }
+          bool cssLayoutDirty = (layoutDelta != 0u) || (gotMeta && meta.layout_dirty != 0u);
           if (cssLayoutDirty) {
-            const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, ptag);
+            const Tag rootTag =
+                findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, ptag);
             if (rootTag > 0) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
             }
           }
         } else if (st->parent > 0) {
           const uint64_t textDelta =
-              owned.patch.changed_text_mask | owned.patch.reset_text_mask;
+              (owned.patch.changed_text_mask | owned.patch.reset_text_mask) &
+              kGeometryAffectingTextMask;
           if ((layoutDelta | textDelta) != 0u) {
             const auto* parentSt = findNodeState(surface, *pending, st->parent);
             if (parentSt != nullptr && parentSt->componentKind == NUC_RN_KIND_CSS_VIEW) {
-              nuc_rn_mark_layout_dirty(eng, surfaceId, ptag);
-              const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, st->parent);
+              const Tag rootTag =
+                  findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, st->parent);
               if (rootTag > 0) {
+                nuc_rn_mark_layout_dirty(eng, surfaceId, ptag);
                 diffCtx.dirtyIslandRootTags.insert(rootTag);
               }
             }
@@ -3726,7 +3905,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           continue;
         }
         pending->emittedLayoutDirtyTags.emplace_back(ltag, gen);
-        const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, ltag);
+        const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, ltag);
         if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
           diffCtx.dirtyIslandRootTags.insert(rootTag);
         }
@@ -3740,8 +3919,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           NucRnCssViewMeta meta{};
           meta.struct_size = sizeof(NucRnCssViewMeta);
           if (nuc_rn_get_css_view_meta(eng, surfaceId, rtag, &meta) > 0 &&
+              (meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) == 0u &&
               meta.layout_dirty != 0u) {
-            const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, rtag);
+            const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, rtag);
             if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
             }

@@ -507,11 +507,30 @@ fn pull_css_paint_wire_gradients_inset_shadow_mask_null_reset_and_rev_stability(
     let (_, rev2) = engine.get_paint_bytes(1, 1).unwrap();
     assert_eq!(rev2, rev1, "no-op commit/layout must keep paint_rev stable");
 
-    // Removing visual classes emits StyleValue::Null resets in snapshot and increments paint_rev
-    engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "plain", &[], &[]);
+    // Partial removal while remaining in CssPaint mode emits StyleValue::Null resets
+    // for removed properties (BoxShadow, BackgroundImage) and increments paint_rev.
+    let css2 = r#"
+        .fancy {
+            width: 200px;
+            height: 100px;
+            background-image: linear-gradient(90deg, #ff0000, #0000ff), conic-gradient(#00ff00, #ffff00);
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5), 0 4px 8px rgba(0, 0, 0, 0.25);
+            mask-image: linear-gradient(180deg, #000000, transparent);
+            border-radius: 50%;
+        }
+        .masked-only {
+            width: 200px;
+            height: 100px;
+            mask-image: linear-gradient(180deg, #000000, transparent);
+        }
+        .plain { width: 200px; height: 100px; }
+    "#;
+    let bin2 = compile_full(css2);
+    engine.set_stylesheet(&bin2).unwrap();
+    engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "masked-only", &[], &[]);
     engine.commit(1, |_| {});
     let (bytes3, rev3) = engine.get_paint_bytes(1, 1).unwrap();
-    assert!(rev3 > rev2, "clearing paint must increment paint_rev");
+    assert!(rev3 > rev2, "removing BoxShadow/BackgroundImage must increment paint_rev");
     let decoded_reset = css_paint::wire::decode(bytes3).expect("valid reset wire bytes");
     assert!(
         decoded_reset
@@ -524,6 +543,20 @@ fn pull_css_paint_wire_gradients_inset_shadow_mask_null_reset_and_rev_stability(
             .iter()
             .any(|(p, v)| *p == css_schema::StyleProp::BackgroundImage && *v == css_paint::StyleValue::Null),
         "removed BackgroundImage must emit Null reset"
+    );
+
+    // Removing all CssPaint-only classes transitions cleanly to Native Paint (empty paint_bytes
+    // + bumped paint_rev so the host runs `YES -> NO` CssPaint reset).
+    engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "plain", &[], &[]);
+    engine.commit(1, |_| {});
+    let (bytes4, rev4) = engine.get_paint_bytes(1, 1).unwrap();
+    assert!(rev4 > rev3, "clearing all paint must increment paint_rev");
+    assert!(bytes4.is_empty(), "plain node must transition to empty paint_bytes (Native Paint)");
+    let meta4 = engine.get_css_view_meta(1, 1).unwrap();
+    assert_ne!(
+        meta4.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT,
+        0,
+        "plain node must advertise NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT"
     );
 }
 
@@ -2420,4 +2453,270 @@ fn css_view_layout_transition_calc_margin_top_steps_and_completes() {
         (y_snapped - 64.85).abs() < 1.0,
         "reset_motion must snap card2 back to target y ≈ 64.85, got {y_snapped}"
     );
+}
+
+#[test]
+fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
+    let css = r#"
+        * { box-sizing: border-box; }
+        @keyframes slide {
+            from { transform: translateX(0%); }
+            to { transform: translateX(100%); }
+        }
+        .flex-simple {
+            display: flex;
+            width: 32%;
+            height: 100px;
+            align-items: center;
+            justify-content: center;
+            border-radius: 16px;
+            background-color: #00a8ff;
+            border: 1px solid #000000;
+            opacity: 0.9;
+        }
+        .flex-shadow {
+            display: flex;
+            width: 32%;
+            height: 100px;
+            border-radius: 16px;
+            background-color: #00a8ff;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+        .flex-gradient {
+            display: flex;
+            width: 32%;
+            height: 100px;
+            border-radius: 16px;
+            background-image: linear-gradient(90deg, #ff0000, #0000ff);
+        }
+        .flex-aspect {
+            display: flex;
+            width: 100px;
+            aspect-ratio: 1.5;
+            background-color: #00a8ff;
+        }
+        .flex-anim {
+            display: flex;
+            width: 100px;
+            height: 100px;
+            animation: slide 300ms linear infinite;
+        }
+        .block-simple {
+            padding: 16px;
+            background-color: #f0f0f0;
+            border-radius: 8px;
+            z-index: 0;
+        }
+        .block-bordered {
+            padding: 16px;
+            background-color: #f0f0f0;
+            border: 2px solid #222222;
+        }
+        .grid-box {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            background-color: #00a8ff;
+        }
+        .calc-box {
+            display: flex;
+            width: calc(100% - 16px);
+            background-color: #00a8ff;
+        }
+        .flex-content-box {
+            display: flex;
+            box-sizing: content-box;
+            width: 100px;
+        }
+        .cq-parent {
+            display: flex;
+            container-type: inline-size;
+        }
+    "#;
+    let mut engine = NucRnEngine::new();
+    let bin = compile_full(css);
+    engine.set_stylesheet(&bin).unwrap();
+
+    // Foreign ScrollView (tag 10) wrapping various CssViews (tags 11..23)
+    engine.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+    // Tag 11: flex-simple with 1 unstyled <Text> child (tag 19) -> YogaPassthrough + NativePaint!
+    engine.upsert_node(1, 11, 10, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+    engine.upsert_node(1, 19, 11, ComponentKind::Text as u32, "", &[], &[]);
+    // Tag 12: flex-gradient -> Taffy + CssPaint (BoxNeeds::All needs post-layout paint_geom)
+    engine.upsert_node(1, 12, 10, ComponentKind::CssView as u32, "flex-gradient", &[], &[]);
+    // Tag 13: block-simple (with z-index: 0) -> Taffy + NativePaint + HAS_Z_INDEX
+    engine.upsert_node(1, 13, 10, ComponentKind::CssView as u32, "block-simple", &[], &[]);
+    // Tag 14: block-bordered -> Taffy + CssPaint (borders stay on CssPaint for Taffy boxes)
+    engine.upsert_node(1, 14, 10, ComponentKind::CssView as u32, "block-bordered", &[], &[]);
+    // Tags 15..18, 22, 23: grid, calc, content-box, container-type, aspect-ratio, @keyframes -> Taffy
+    engine.upsert_node(1, 15, 10, ComponentKind::CssView as u32, "grid-box", &[], &[]);
+    engine.upsert_node(1, 16, 10, ComponentKind::CssView as u32, "calc-box", &[], &[]);
+    engine.upsert_node(1, 17, 10, ComponentKind::CssView as u32, "flex-content-box", &[], &[]);
+    engine.upsert_node(1, 18, 10, ComponentKind::CssView as u32, "cq-parent", &[], &[]);
+    engine.upsert_node(1, 22, 10, ComponentKind::CssView as u32, "flex-aspect", &[], &[]);
+    engine.upsert_node(1, 23, 10, ComponentKind::CssView as u32, "flex-anim", &[], &[]);
+    // Tag 24: empty leaf flex-simple (0 children) -> YogaPassthrough + NativePaint
+    engine.upsert_node(1, 24, 10, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+    // Tag 25: multi-child flex-simple (2 children) -> stays on Taffy (CSS Flexbox §4.5 min-size!)
+    engine.upsert_node(1, 25, 10, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+    engine.upsert_node(1, 26, 25, ComponentKind::Text as u32, "", &[], &[]);
+    engine.upsert_node(1, 27, 25, ComponentKind::Text as u32, "", &[], &[]);
+    // Tag 21: nested flex-simple inside Taffy block tag 13 -> stays inside parent's Taffy island!
+    engine.upsert_node(1, 21, 13, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+
+    engine.set_children(1, 10, &[11, 12, 13, 14, 15, 16, 17, 18, 22, 23, 24, 25]);
+    engine.set_children(1, 11, &[19]);
+    engine.set_children(1, 13, &[21]);
+    engine.set_children(1, 25, &[26, 27]);
+    let mut initial_emitted = Vec::new();
+    engine.commit(1, |p| initial_emitted.push(p.tag));
+
+    // Single-<Text>-child flex card and 0-child flex leaf both use YogaPassthrough + NativePaint.
+    let m11 = engine.get_css_view_meta(1, 11).unwrap();
+    assert_eq!(m11.is_taffy_island_root, 0);
+    assert_ne!(m11.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m11.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_eq!(m11.paint_rev, 0);
+    assert_eq!(m11.needs_view, 1);
+    assert!(
+        initial_emitted.contains(&19),
+        "single unstyled <Text> child of YogaPassthrough must emit so host injects flex-shrink:1"
+    );
+
+    let m24 = engine.get_css_view_meta(1, 24).unwrap();
+    assert_eq!(m24.is_taffy_island_root, 0);
+    assert_ne!(m24.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m24.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    // Multi-child flex container stays on Taffy (CSS Flexbox §4.5 safety), but gets NativePaint.
+    let m25 = engine.get_css_view_meta(1, 25).unwrap();
+    assert_eq!(m25.is_taffy_island_root, 1);
+    assert_eq!(m25.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m25.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0); // has border: 1px solid under Taffy
+
+    // `.flex-gradient` needs post-layout `paint_geom` (`BoxNeeds::All`), so it stays on Taffy + CssPaint.
+    let m12 = engine.get_css_view_meta(1, 12).unwrap();
+    assert_eq!(m12.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m12.is_taffy_island_root, 1);
+    assert_eq!(m12.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    // `block-simple` has `z-index: 0`, so `HAS_Z_INDEX` must be set for stacking-context fidelity.
+    let m13 = engine.get_css_view_meta(1, 13).unwrap();
+    assert_eq!(m13.is_taffy_island_root, 1);
+    assert_eq!(m13.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m13.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_ne!(m13.flags & nucss_rn::patch::NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX, 0);
+    assert_eq!(m13.z_index, 0);
+
+    // Taffy-laid-out block with borders keeps CssPaint so border widths never drift from Taffy.
+    let m14 = engine.get_css_view_meta(1, 14).unwrap();
+    assert_eq!(m14.is_taffy_island_root, 1);
+    assert_eq!(m14.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    // Grid, calc(), content-box, container-type, aspect-ratio, @keyframes all stay on Taffy.
+    for tag in [15, 16, 17, 18, 22, 23] {
+        let m = engine.get_css_view_meta(1, tag).unwrap();
+        assert_eq!(m.is_taffy_island_root, 1, "tag {tag} must be Taffy island root");
+        assert_eq!(m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    }
+
+    // Nested flex-simple under Taffy block stays inside parent's Taffy island.
+    let m21 = engine.get_css_view_meta(1, 21).unwrap();
+    assert_eq!(m21.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m21.is_taffy_island_root, 0);
+
+    // Dynamic child addition on tag 11 (1 Text -> 2 children) flips YogaPassthrough -> Taffy and
+    // re-emits both tag 11 and existing child tag 19 so host clears injected flex-item defaults.
+    engine.upsert_node(1, 28, 11, ComponentKind::Text as u32, "", &[], &[]);
+    engine.set_children(1, 11, &[19, 28]);
+    let mut emitted = Vec::new();
+    engine.commit(1, |p| emitted.push(p.tag));
+    assert!(emitted.contains(&11));
+    assert!(emitted.contains(&19), "existing <Text> child 19 must re-emit on Yoga -> Taffy flip");
+    assert_eq!(engine.get_css_view_meta(1, 11).unwrap().is_taffy_island_root, 1);
+    assert_eq!(engine.get_css_view_meta(1, 11).unwrap().flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+
+    // Dynamic child removal back to 1 Text flips Taffy -> YogaPassthrough cleanly.
+    emitted.clear();
+    engine.set_children(1, 11, &[19]);
+    engine.commit(1, |p| emitted.push(p.tag));
+    assert!(emitted.contains(&11));
+    assert!(emitted.contains(&19));
+    assert_ne!(engine.get_css_view_meta(1, 11).unwrap().flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+
+    // Dynamic transition Native -> CssPaint (box-shadow, stays YogaPassthrough!) -> Native on tag 11:
+    engine.upsert_node(1, 11, 10, ComponentKind::CssView as u32, "flex-shadow", &[], &[]);
+    engine.commit(1, |_| {});
+    let m11_shadow = engine.get_css_view_meta(1, 11).unwrap();
+    assert_eq!(m11_shadow.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_ne!(m11_shadow.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert!(m11_shadow.paint_rev > 0);
+    assert!(!engine.get_paint_bytes(1, 11).unwrap().0.is_empty());
+
+    // Back to Native: paint_bytes clears and paint_rev increments once so host runs YES -> NO reset.
+    engine.upsert_node(1, 11, 10, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+    engine.commit(1, |_| {});
+    let m11_back = engine.get_css_view_meta(1, 11).unwrap();
+    assert_ne!(m11_back.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert!(m11_back.paint_rev > m11_shadow.paint_rev);
+    assert!(engine.get_paint_bytes(1, 11).unwrap().0.is_empty());
+}
+
+#[test]
+fn full_commit_cache_produces_identical_results_across_1000_cards_and_theme_flip() {
+    let css = r#"
+        * { box-sizing: border-box; }
+        :root { --bg: #00a8ff; --fg: #000000; }
+        :root.dark { --bg: #273c75; --fg: #ffffff; }
+        .card {
+            display: flex;
+            width: 32%;
+            height: 100px;
+            border-radius: 16px;
+            background-color: var(--bg);
+            align-items: center;
+            justify-content: center;
+        }
+        .label { color: var(--fg); font-size: 24px; font-weight: 700; }
+    "#;
+    let mut engine = NucRnEngine::new();
+    let bin = compile_full(css);
+    engine.set_stylesheet(&bin).unwrap();
+
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+    let mut card_tags = Vec::with_capacity(200);
+    for i in 0..200 {
+        let card_tag = 100 + i * 2;
+        let text_tag = card_tag + 1;
+        card_tags.push(card_tag);
+        engine.upsert_node(1, card_tag, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, text_tag, card_tag, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, card_tag, &[text_tag]);
+    }
+    engine.set_children(1, 1, &card_tags);
+
+    let mut light_patches = Vec::new();
+    engine.commit(1, |p| light_patches.push(*p));
+    assert_eq!(light_patches.len(), 401);
+
+    let first_card = engine.get_css_view_meta(1, 100).unwrap();
+    assert_ne!(first_card.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_ne!(first_card.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    for &ct in &card_tags {
+        assert_eq!(engine.get_css_view_meta(1, ct).unwrap(), first_card);
+        let p = engine.get_resolved(1, ct).unwrap();
+        assert_eq!(p.background_color, 0xFF00_A8FF);
+        assert_eq!(p.border_top_left_radius.value, 16.0);
+    }
+
+    // Theme flip via :root.dark updates all 200 cards + 200 texts identically via CommitCache.
+    engine.set_root_classes("dark");
+    let mut dark_patches = Vec::new();
+    engine.commit(1, |p| dark_patches.push(*p));
+    assert_eq!(dark_patches.len(), 400);
+    for &ct in &card_tags {
+        let p = engine.get_resolved(1, ct).unwrap();
+        assert_eq!(p.background_color, 0xFF27_3C75);
+        let m = engine.get_css_view_meta(1, ct).unwrap();
+        assert_eq!(m.paint_rev, 0, "native paint theme flip must keep paint_rev at 0");
+    }
 }

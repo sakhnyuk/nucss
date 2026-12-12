@@ -63,28 +63,46 @@ class CssViewManager : ReactViewManager() {
     if (cssView != null) {
       if (props.hasKey(ViewProps.BACKGROUND_COLOR)) {
         if (props.isNull(ViewProps.BACKGROUND_COLOR)) {
-          cssView.inlineProps.backgroundColorSet = false
-          cssView.inlineProps.backgroundColorArgb = 0
-        } else {
-          val resolved = try {
-            ColorPropConverter.getColor(props.getDynamic(ViewProps.BACKGROUND_COLOR), cssView.context, Color.TRANSPARENT)
-          } catch (_: Throwable) {
-            props.getInt(ViewProps.BACKGROUND_COLOR, Color.TRANSPARENT)
+          cssView.inlinePropsOrNull?.let { ip ->
+            ip.backgroundColorSet = false
+            ip.backgroundColorArgb = 0
           }
-          cssView.inlineProps.backgroundColorSet = true
-          cssView.inlineProps.backgroundColorArgb = resolved
+        } else {
+          // Record presence without allocating `DynamicFromMap`; `setBackgroundColor` receives
+          // the already-resolved ARGB `Int` during `super.updateProperties` (or if `hasCssPaint`
+          // is active, resolve lazily here only when needed).
+          val ip = cssView.inlineProps
+          ip.backgroundColorSet = true
+          if (cssView.hasCssPaint) {
+            ip.backgroundColorArgb = try {
+              ColorPropConverter.getColor(
+                props.getDynamic(ViewProps.BACKGROUND_COLOR),
+                cssView.context,
+                Color.TRANSPARENT,
+              )
+            } catch (_: Throwable) {
+              props.getInt(ViewProps.BACKGROUND_COLOR, Color.TRANSPARENT)
+            }
+          }
         }
-        cssView.inlineVisualsDirty = true
+        if (cssView.hasCssPaint) {
+          cssView.inlineVisualsDirty = true
+        }
       }
       if (props.hasKey(ViewProps.OPACITY)) {
         if (props.isNull(ViewProps.OPACITY)) {
-          cssView.inlineProps.opacitySet = false
-          cssView.inlineProps.opacity = 1f
+          cssView.inlinePropsOrNull?.let { ip ->
+            ip.opacitySet = false
+            ip.opacity = 1f
+          }
         } else {
-          cssView.inlineProps.opacitySet = true
-          cssView.inlineProps.opacity = props.getFloat(ViewProps.OPACITY, 1f)
+          val ip = cssView.inlineProps
+          ip.opacitySet = true
+          ip.opacity = props.getFloat(ViewProps.OPACITY, 1f)
         }
-        cssView.inlineVisualsDirty = true
+        if (cssView.hasCssPaint) {
+          cssView.inlineVisualsDirty = true
+        }
       }
       if (props.hasKey(ViewProps.OUTLINE_WIDTH)) {
         cssView.inlineProps.outlineWidth =
@@ -135,11 +153,18 @@ class CssViewManager : ReactViewManager() {
 
   override fun setBackgroundColor(view: ReactViewGroup, backgroundColor: Int) {
     val cssView = view as? CssViewGroup
-    if (cssView != null && cssView.hasCssPaint) {
-      // `backgroundColorSet` / `backgroundColorArgb` already captured with exact null distinction
-      // in `updateProperties`; skip `BackgroundStyleApplicator` while `CssPaint` owns background.
-      cssView.inlineVisualsDirty = true
-      return
+    if (cssView != null) {
+      if (cssView.hasCssPaint) {
+        // `backgroundColorSet` / `backgroundColorArgb` already captured with exact null distinction
+        // in `updateProperties`; skip `BackgroundStyleApplicator` while `CssPaint` owns background.
+        cssView.inlineVisualsDirty = true
+        return
+      }
+      cssView.inlinePropsOrNull?.let { ip ->
+        if (ip.backgroundColorSet) {
+          ip.backgroundColorArgb = backgroundColor
+        }
+      }
     }
     super.setBackgroundColor(view, backgroundColor)
   }
@@ -461,7 +486,13 @@ class CssViewManager : ReactViewManager() {
    * when CSS paint transitions `YES -> NO`.
    */
   internal fun restoreInlinePropsToReactView(view: CssViewGroup) {
-    val ip = view.inlineProps
+    val ip = view.inlinePropsOrNull
+    if (ip == null) {
+      super.setOpacity(view, 1f)
+      super.setBackfaceVisibility(view, "visible")
+      super.onAfterUpdateTransaction(view)
+      return
+    }
     if (ip.backgroundColorSet) {
       super.setBackgroundColor(view, ip.backgroundColorArgb)
     }

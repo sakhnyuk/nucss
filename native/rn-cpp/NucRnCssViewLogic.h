@@ -18,10 +18,30 @@
 
 namespace nucss::rnlite {
 
-// Compile-time ABI check matching `crates/nucss-rn/src/patch.rs` (`NucRnInlineLayout`).
+// Compile-time ABI checks matching `crates/nucss-rn/src/patch.rs`.
 static_assert(
     sizeof(NucRnInlineLayout) == 240 && alignof(NucRnInlineLayout) == 8,
     "NucRnInlineLayout C ABI layout drifted from crates/nucss-rn/src/patch.rs");
+static_assert(
+    sizeof(NucRnCssViewMeta) == 32 && alignof(NucRnCssViewMeta) == 8,
+    "NucRnCssViewMeta C ABI layout drifted from crates/nucss-rn/src/patch.rs");
+
+// Text style bits that can change text glyph metrics / line wrapping (and therefore invalidate
+// enclosing Taffy island layout). Visual-only text bits (`COLOR`, `TEXT_DECORATION_*`,
+// `TEXT_SHADOW`, `USER_SELECT`, `PLACEHOLDER_COLOR`) never affect text measurement.
+inline constexpr uint64_t kGeometryAffectingTextMask =
+    NUC_RN_TEXT_FONT_FAMILY |
+    NUC_RN_TEXT_FONT_SIZE |
+    NUC_RN_TEXT_FONT_WEIGHT |
+    NUC_RN_TEXT_FONT_STYLE |
+    NUC_RN_TEXT_LINE_HEIGHT |
+    NUC_RN_TEXT_LETTER_SPACING |
+    NUC_RN_TEXT_TEXT_ALIGN |
+    NUC_RN_TEXT_TEXT_TRANSFORM |
+    NUC_RN_TEXT_FONT_VARIANT |
+    NUC_RN_TEXT_LINE_CLAMP |
+    NUC_RN_TEXT_TEXT_OVERFLOW |
+    NUC_RN_TEXT_TEXT_WRAP_MODE;
 
 inline constexpr uint64_t kCssViewRootYogaLayoutMask =
     NUC_RN_LAYOUT_DISPLAY | NUC_RN_LAYOUT_POSITION | NUC_RN_LAYOUT_ALIGN_SELF |
@@ -166,7 +186,9 @@ inline bool shouldInvalidateCssViewMeasurement(
     bool srcHidden,
     bool dstHidden,
     bool srcIsContents,
-    bool dstIsContents) noexcept {
+    bool dstIsContents,
+    bool srcYogaPassthrough = false,
+    bool dstYogaPassthrough = false) noexcept {
   if (hasNewChildren || yogaStyleChanged) {
     return true;
   }
@@ -174,7 +196,8 @@ inline bool shouldInvalidateCssViewMeasurement(
     return (srcLayoutVersion != dstLayoutVersion) ||
         (srcIsIslandRoot != dstIsIslandRoot) ||
         (srcHidden != dstHidden) ||
-        (srcIsContents != dstIsContents);
+        (srcIsContents != dstIsContents) ||
+        (srcYogaPassthrough != dstYogaPassthrough);
   }
   return false;
 }

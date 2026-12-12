@@ -1,6 +1,8 @@
 //! Stateful style engine (`NucRnEngine`): incremental selector matching, invalidation,
 //! multi-surface commit, `FOCUS_WITHIN` propagation, `get_resolved`, and `get_var`.
 
+#[cfg(feature = "full")]
+use std::rc::Rc;
 use std::sync::Arc;
 
 use css_match::{
@@ -36,6 +38,10 @@ struct CachedNodeRes {
     env_deps: u16,
     resolved: ResolvedStyle,
     motion: Option<ResolvedMotionData>,
+    #[cfg(feature = "full")]
+    full: Option<Arc<crate::resolve::FullResolution>>,
+    #[cfg(feature = "full")]
+    full_layout: Option<Rc<crate::full::CachedFullLayout>>,
 }
 
 type CommitCacheKey = (usize, u8, u16, usize, u32);
@@ -341,11 +347,17 @@ impl NucRnEngine {
                 if outcome.parent_changed && outcome.old_parent != NO_NODE {
                     crate::full::rebuild_layout_children(&mut self.tree, outcome.old_parent);
                     crate::full::invalidate_layout_up(&mut self.tree, outcome.old_parent);
+                    if self.tree.node(outcome.old_parent).kind == crate::node::ComponentKind::CssView {
+                        self.mark_dirty_resolve(outcome.old_parent);
+                    }
                 }
                 let cur_p = self.tree.node(idx).parent;
                 if cur_p != NO_NODE {
                     crate::full::rebuild_layout_children(&mut self.tree, cur_p);
                     crate::full::invalidate_layout_up(&mut self.tree, cur_p);
+                    if self.tree.node(cur_p).kind == crate::node::ComponentKind::CssView {
+                        self.mark_dirty_resolve(cur_p);
+                    }
                 }
                 if !crate::full::needs_full_node_data(&self.tree, idx) {
                     self.full.release_node(idx, self.tree.node_mut(idx));
@@ -420,10 +432,16 @@ impl NucRnEngine {
             self.full.bump_layout_prep_gen();
             crate::full::rebuild_layout_children(&mut self.tree, parent_idx);
             crate::full::invalidate_layout_up(&mut self.tree, parent_idx);
+            if self.tree.node(parent_idx).kind == crate::node::ComponentKind::CssView {
+                self.mark_dirty_resolve(parent_idx);
+            }
             for &old_p in &outcome.old_parents {
                 if self.tree.node(old_p).flags.has(NodeFlags::ALIVE) {
                     crate::full::rebuild_layout_children(&mut self.tree, old_p);
                     crate::full::invalidate_layout_up(&mut self.tree, old_p);
+                    if self.tree.node(old_p).kind == crate::node::ComponentKind::CssView {
+                        self.mark_dirty_resolve(old_p);
+                    }
                 }
             }
             for &moved in &outcome.moved_children {
@@ -495,6 +513,9 @@ impl NucRnEngine {
             if old_parent != NO_NODE && self.tree.node(old_parent).flags.has(NodeFlags::ALIVE) {
                 crate::full::rebuild_layout_children(&mut self.tree, old_parent);
                 crate::full::invalidate_layout_up(&mut self.tree, old_parent);
+                if self.tree.node(old_parent).kind == crate::node::ComponentKind::CssView {
+                    self.mark_dirty_resolve(old_parent);
+                }
             }
         }
         if freed {
@@ -717,6 +738,7 @@ impl NucRnEngine {
                 r,
                 false,
                 false,
+                false,
                 &base_lens,
                 &root_base_inherited,
                 &mut commit_cache,
@@ -854,6 +876,7 @@ impl NucRnEngine {
         &mut self,
         idx: u32,
         force_resolve: bool,
+        parent_yoga_changed: bool,
         ancestor_hidden: bool,
         base_lens: &Lens,
         root_base_inherited: &Inherited,
@@ -871,12 +894,14 @@ impl NucRnEngine {
         let dirty_resolve = flags.has(NodeFlags::DIRTY_RESOLVE);
         let dirty_subtree = flags.has(NodeFlags::DIRTY_SUBTREE);
 
-        let needs_work = dirty_match || dirty_resolve || force_resolve;
+        let needs_work = dirty_match || dirty_resolve || force_resolve || parent_yoga_changed;
         if !needs_work && !dirty_subtree {
             return;
         }
 
         let mut children_force_resolve = false;
+        #[allow(unused_mut)]
+        let mut self_yoga_changed = false;
 
         if needs_work {
             *visited += 1;
@@ -914,6 +939,12 @@ impl NucRnEngine {
 
             #[cfg(feature = "full")]
             let want_full = crate::full::needs_full_node_data(&self.tree, idx);
+            #[cfg(feature = "full")]
+            let parent_has_container = parent_idx != NO_NODE
+                && self.tree.node(parent_idx).full.as_deref().is_some_and(|pf| {
+                    pf.container_type != css_schema::ContainerType::Normal
+                        || !pf.container_names.is_empty()
+                });
             let (matched_arc, rel_states, cacheable, surface_id, tag, kind, watched_states) = {
                 let node = self.tree.node(idx);
                 let matched_arc = node.matched.clone();
@@ -923,8 +954,9 @@ impl NucRnEngine {
                 let mut ok = !node.flags.has(NodeFlags::HAS_INLINE_VARS)
                     && node.dir_attr == crate::node::DirAttr::Inherit;
                 #[cfg(feature = "full")]
-                if want_full
+                if parent_has_container
                     || (node.env_deps & crate::node::DEP_CONTAINER) != 0
+                    || node.full.as_deref().is_some_and(|f| f.inline_layout.is_some())
                     || self.sheet.as_ref().is_some_and(|s| {
                         let media_len = s.stylesheet().media.len();
                         !s.stylesheet().containers.is_empty()
@@ -949,9 +981,14 @@ impl NucRnEngine {
                 .as_ref()
                 .map_or(0usize, |m| Arc::as_ptr(m) as usize);
 
+            #[cfg(feature = "full")]
+            let kind_key = (kind as u8) | (u8::from(want_full) << 7);
+            #[cfg(not(feature = "full"))]
+            let kind_key = kind as u8;
+
             let cache_key: CommitCacheKey = (
                 matched_ptr,
-                kind as u8,
+                kind_key,
                 rel_states,
                 parent_inh_ptr,
                 parent_em.to_bits(),
@@ -983,9 +1020,12 @@ impl NucRnEngine {
             };
 
             #[cfg(feature = "full")]
-            let mut full_res: Option<crate::resolve::FullResolution> = None;
+            let full_res: Option<Arc<crate::resolve::FullResolution>>;
+            #[cfg(feature = "full")]
+            let mut cached_full_layout: Option<Rc<crate::full::CachedFullLayout>> = None;
             #[cfg(feature = "full")]
             let mut reads_container_conds = false;
+            let mut deferred_cache_entry: Option<CachedNodeRes> = None;
 
             let (next_vars, next_inherited, next_em, next_env_deps, mut resolved, motion_data) =
                 if let Some(cached) = hit {
@@ -1009,6 +1049,11 @@ impl NucRnEngine {
                             | NUC_RN_PATCH_FLAG_NEEDS_NON_COLLAPSABLE;
                     }
                     r.patch.flags = pflags;
+                    #[cfg(feature = "full")]
+                    {
+                        full_res = cached.full.clone();
+                        cached_full_layout = cached.full_layout.clone();
+                    }
                     (
                         cached.vars.clone(),
                         Arc::clone(&cached.inherited),
@@ -1096,7 +1141,7 @@ impl NucRnEngine {
                     };
                     #[cfg(feature = "full")]
                     {
-                        full_res = res.full;
+                        full_res = res.full.map(Arc::new);
                     }
 
                     #[allow(unused_mut)]
@@ -1120,13 +1165,19 @@ impl NucRnEngine {
                     };
 
                     #[cfg(feature = "full")]
-                    let store_in_cache =
-                        cacheable && (res_env_deps & crate::node::DEP_CONTAINER) == 0;
+                    let store_in_cache = cacheable
+                        && (res_env_deps & crate::node::DEP_CONTAINER) == 0
+                        && full_res.as_deref().is_none_or(|fr| {
+                            fr.container_type == css_schema::ContainerType::Normal
+                                && !fr.reads_container_units
+                                && fr.declared_motion.is_none()
+                                && !fr.has_starting
+                        });
                     #[cfg(not(feature = "full"))]
                     let store_in_cache = cacheable;
 
                     if store_in_cache {
-                        commit_cache.entry(cache_key).or_default().push(CachedNodeRes {
+                        deferred_cache_entry = Some(CachedNodeRes {
                             matched: matched_arc,
                             parent_inherited: parent_inherited_arc.clone(),
                             parent_vars: parent_vars.clone(),
@@ -1136,6 +1187,10 @@ impl NucRnEngine {
                             env_deps: res_env_deps,
                             resolved: res.resolved.clone(),
                             motion: res.motion.clone(),
+                            #[cfg(feature = "full")]
+                            full: full_res.clone(),
+                            #[cfg(feature = "full")]
+                            full_layout: None,
                         });
                     }
 
@@ -1191,12 +1246,20 @@ impl NucRnEngine {
             };
             children_force_resolve = vars_changed || inh_changed || em_changed;
 
+            #[allow(unused_mut)]
+            let mut full_mode_changed = parent_yoga_changed;
             #[cfg(feature = "full")]
-            if let Some(fr) = full_res {
+            if let Some(fr) = full_res.as_deref() {
+                let prev_native_paint = self
+                    .tree
+                    .node(idx)
+                    .full
+                    .as_deref()
+                    .is_some_and(|f| f.native_paint);
                 let parent_inherited_ref = parent_inherited_arc
                     .as_deref()
                     .unwrap_or(root_base_inherited);
-                let (nv, hm) = self.apply_full_resolution(
+                let (nv, hm, yoga_changed, new_cached_layout) = self.apply_full_resolution(
                     idx,
                     fr,
                     reads_container_conds,
@@ -1205,7 +1268,41 @@ impl NucRnEngine {
                     parent_vars.as_ref(),
                     parent_em,
                     base_lens,
+                    cached_full_layout.as_deref(),
                 );
+                let next_native_paint = self
+                    .tree
+                    .node(idx)
+                    .full
+                    .as_deref()
+                    .is_some_and(|f| f.native_paint);
+                let next_is_island_root = crate::full::is_taffy_island_root(&self.tree, idx);
+                let island_root_changed = if let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() {
+                    let prev = full.was_island_root;
+                    full.was_island_root = next_is_island_root;
+                    prev != next_is_island_root
+                } else {
+                    false
+                };
+                if island_root_changed {
+                    full_mode_changed = true;
+                    if next_is_island_root {
+                        crate::full::invalidate_layout_up(&mut self.tree, idx);
+                    }
+                }
+                if yoga_changed {
+                    children_force_resolve = true;
+                    self_yoga_changed = true;
+                    full_mode_changed = true;
+                }
+                if prev_native_paint != next_native_paint {
+                    full_mode_changed = true;
+                }
+                if let Some(ref mut entry) = deferred_cache_entry
+                    && let Some(cl) = new_cached_layout
+                {
+                    entry.full_layout = Some(Rc::new(cl));
+                }
                 if is_css_view {
                     crate::full::paint_motion::apply_css_view_patch_flags(
                         &mut resolved.patch.flags,
@@ -1214,11 +1311,14 @@ impl NucRnEngine {
                     );
                 }
             }
+            if let Some(entry) = deferred_cache_entry {
+                commit_cache.entry(cache_key).or_default().push(entry);
+            }
 
             if !run_motion {
                 // Zero-overhead fast path when stylesheet declares no motion.
                 let node = self.tree.node_mut(idx);
-                let should_emit = resolved.diff_against(node.resolved.as_deref());
+                let should_emit = resolved.diff_against(node.resolved.as_deref()) || full_mode_changed;
                 let is_empty = resolved.is_empty();
                 let empty_reset_patch = if should_emit && is_empty {
                     Some(resolved.as_c_patch())
@@ -1337,7 +1437,7 @@ impl NucRnEngine {
                 emitted_style.patch.tag = tag;
                 emitted_style.patch.watched_states = watched_states;
 
-                let should_emit = emitted_style.diff_against(prev_emitted);
+                let should_emit = emitted_style.diff_against(prev_emitted) || full_mode_changed;
 
                 // Update stored `node.resolved` (pure target) and `motion.effective` before callback.
                 self.tree.node_mut(idx).resolved = if is_target_empty {
@@ -1374,13 +1474,16 @@ impl NucRnEngine {
             node.flags.clear(NodeFlags::DIRTY_SUBTREE);
         }
 
-        if (dirty_subtree || children_force_resolve) && !self.tree.node(idx).children.is_empty() {
+        if (dirty_subtree || children_force_resolve || self_yoga_changed)
+            && !self.tree.node(idx).children.is_empty()
+        {
             let next_ancestor_hidden = ancestor_hidden || self.is_node_effectively_hidden(idx);
             let kids = self.tree.node(idx).children.clone();
             for c in kids {
                 self.walk_commit(
                     c,
                     children_force_resolve,
+                    self_yoga_changed,
                     next_ancestor_hidden,
                     base_lens,
                     root_base_inherited,
