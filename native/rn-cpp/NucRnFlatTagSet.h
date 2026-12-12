@@ -66,6 +66,26 @@ class FlatTagSet {
   };
 
   FlatTagSet() = default;
+  FlatTagSet(const FlatTagSet&) = default;
+  FlatTagSet& operator=(const FlatTagSet&) = default;
+  // A moved-from set is empty (not just storage-less with a stale size).
+  FlatTagSet(FlatTagSet&& other) noexcept
+      : keys_(std::move(other.keys_)),
+        used_(std::move(other.used_)),
+        size_(std::exchange(other.size_, 0)) {
+    other.keys_.clear();
+    other.used_.clear();
+  }
+  FlatTagSet& operator=(FlatTagSet&& other) noexcept {
+    if (this != &other) {
+      keys_ = std::move(other.keys_);
+      used_ = std::move(other.used_);
+      size_ = std::exchange(other.size_, 0);
+      other.keys_.clear();
+      other.used_.clear();
+    }
+    return *this;
+  }
 
   InsertResult insert(int32_t tag) {
     if ((size_ + 1) * 4 > keys_.size() * 3) {

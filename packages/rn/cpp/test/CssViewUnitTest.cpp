@@ -1436,6 +1436,19 @@ void testFlatTagSetMatchesUnorderedSet() {
   FlatTagSet copy = flat;
   copy.insert(999999);
   assert(!flat.contains(999999) && copy.size() == flat.size() + 1);
+
+  // Moving leaves the source empty and usable; the destination holds every tag.
+  const size_t copySize = copy.size();
+  FlatTagSet moved = std::move(copy);
+  assert(moved.size() == copySize && moved.contains(999999));
+  assert(copy.size() == 0 && copy.empty() && !copy.contains(999999));  // NOLINT(bugprone-use-after-move)
+  assert(copy.begin() == copy.end());                                  // NOLINT(bugprone-use-after-move)
+  assert(copy.insert(7).second && copy.contains(7) && copy.size() == 1);
+  FlatTagSet assigned;
+  assigned.insert(1);
+  assigned = std::move(moved);
+  assert(assigned.size() == copySize && assigned.contains(999999) && !assigned.contains(1));
+  assert(moved.size() == 0 && moved.empty() && !moved.contains(999999));  // NOLINT(bugprone-use-after-move)
   std::printf("[PASS] testFlatTagSetMatchesUnorderedSet\n");
 }
 
