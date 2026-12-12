@@ -1423,6 +1423,37 @@ void testFlatTagSetMatchesUnorderedSet() {
   std::printf("[PASS] testFlatTagSetMatchesUnorderedSet\n");
 }
 
+void testWritableStylePatchCopiesScalarsOnly() {
+  using nucss::rnlite::writableStylePatch;
+  static const char kFamily[] = "Inter";
+  static const NucRnTransformOp kOps[2]{};
+  NucRnStylePatch source{};
+  source.font_family = kFamily;
+  source.font_family_len = 5;
+  source.transforms = kOps;
+  source.transform_len = 2;
+  source.present_layout_mask = 1;
+  NucRnStylePatch owned{};
+  NucRnStylePatch scratch{};
+
+  const NucRnStylePatch* current = &source;
+  NucRnStylePatch& w = writableStylePatch(current, owned, scratch);
+  assert(&w == &scratch && current == &scratch);
+  // Pointer fields keep referencing the source's storage; the source is left untouched.
+  assert(w.font_family == kFamily && w.font_family_len == 5 && w.transforms == kOps);
+  w.present_layout_mask |= 2;
+  w.flex_shrink = 1.0f;
+  assert(source.present_layout_mask == 1);
+  // A second edit continues on the same copy.
+  NucRnStylePatch& again = writableStylePatch(current, owned, scratch);
+  assert(&again == &scratch && again.present_layout_mask == 3);
+
+  // A patch the caller already owns is edited in place.
+  current = &owned;
+  assert(&writableStylePatch(current, owned, scratch) == &owned && current == &owned);
+  std::printf("[PASS] testWritableStylePatchCopiesScalarsOnly\n");
+}
+
 } // namespace
 
 int main() {
@@ -1449,6 +1480,7 @@ int main() {
   testInlineLayoutExtractionSkipNeedsPristineNewNode();
   testEngineUndoRollbackRestoresEngineExactly();
   testFlatTagSetMatchesUnorderedSet();
-  std::printf("ALL CssViewUnitTest PASSED (23/23)\n");
+  testWritableStylePatchCopiesScalarsOnly();
+  std::printf("ALL CssViewUnitTest PASSED (24/24)\n");
   return 0;
 }

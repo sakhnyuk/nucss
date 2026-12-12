@@ -522,6 +522,22 @@ class CssViewReentrantTracker final {
 };
 
 // Resolved Taffy axis constraint for `CssViewShadowNode::measureContent`.
+// Returns a style patch whose scalar fields the caller may change. When `current` points at neither
+// `owned` nor `scratch`, `scratch` becomes a plain copy of it: its pointer fields (font family,
+// transforms, shadows, filters) keep referencing the source patch's storage, which must outlive
+// `scratch`. Saves a deep copy when only scalars change.
+template <typename PatchT>
+PatchT& writableStylePatch(const PatchT*& current, PatchT& owned, PatchT& scratch) noexcept {
+  if (current == &owned) {
+    return owned;
+  }
+  if (current != &scratch) {
+    scratch = *current;
+    current = &scratch;
+  }
+  return scratch;
+}
+
 // Whether a commit can skip extracting inline layout from a node's props. Inline layout comes from
 // `__nucInlineKeys` masks and from any non-default `yogaStyle` or visual prop, so empty masks alone
 // prove nothing. Only a new node matched to the metadata of its own create payload, which carried

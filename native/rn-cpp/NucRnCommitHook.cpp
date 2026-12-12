@@ -2623,6 +2623,8 @@ std::shared_ptr<const ShadowNode> applyClones(
   if (!isRootView && (isChanged || isReapply)) {
     const NucRnStylePatch* patchPtr = nullptr;
     OwnedStylePatch localOwnedPatch;
+    // Scalar-only edits of `changedPatches` entries, which outlive this node's processing.
+    NucRnStylePatch scalarPatch{};
     bool havePatch = false;
     const auto* existingNode = findNodeState(surface, pending, tag);
     if (isChanged) {
@@ -2893,19 +2895,17 @@ std::shared_ptr<const ShadowNode> applyClones(
             injectedDefaults |= NUC_RN_LAYOUT_ALIGN_CONTENT;
           }
           if (injectedDefaults != 0) {
-            if (patchPtr != &localOwnedPatch.patch) {
-              localOwnedPatch = OwnedStylePatch(*patchPtr);
-              patchPtr = &localOwnedPatch.patch;
-            }
+            NucRnStylePatch& writable =
+                writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch);
             if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_DIRECTION) != 0) {
-              localOwnedPatch.patch.flex_direction = NUC_RN_FLEX_DIR_ROW;
+              writable.flex_direction = NUC_RN_FLEX_DIR_ROW;
             }
             if ((injectedDefaults & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0) {
-              localOwnedPatch.patch.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
+              writable.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
             }
-            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
-            if (localOwnedPatch.patch.style_hash != 0) {
-              localOwnedPatch.patch.style_hash ^=
+            writable.present_layout_mask |= injectedDefaults;
+            if (writable.style_hash != 0) {
+              writable.style_hash ^=
                   (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0x517cc1b727220a95ULL;
             }
             effPresentLayout |= injectedDefaults;
@@ -2921,12 +2921,8 @@ std::shared_ptr<const ShadowNode> applyClones(
           uint64_t extraChangedLayout = 0;
           uint64_t forceYogaLayoutMask = 0;
           // B3 + Maj-2: Unify `box-sizing` between island root and inner CssView.
-          if (patchPtr != &localOwnedPatch.patch) {
-            localOwnedPatch = OwnedStylePatch(*patchPtr);
-            patchPtr = &localOwnedPatch.patch;
-          }
           adjustCssViewRootContentBox(
-              localOwnedPatch.patch,
+              writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch),
               rootMask,
               extraChangedLayout,
               forceYogaLayoutMask,
@@ -2977,19 +2973,17 @@ std::shared_ptr<const ShadowNode> applyClones(
             injectedDefaults |= NUC_RN_LAYOUT_POSITION;
           }
           if (injectedDefaults != 0) {
-            if (patchPtr != &localOwnedPatch.patch) {
-              localOwnedPatch = OwnedStylePatch(*patchPtr);
-              patchPtr = &localOwnedPatch.patch;
-            }
+            NucRnStylePatch& writable =
+                writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch);
             if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) {
-              localOwnedPatch.patch.flex_shrink = 1.0f;
+              writable.flex_shrink = 1.0f;
             }
             if ((injectedDefaults & NUC_RN_LAYOUT_POSITION) != 0) {
-              localOwnedPatch.patch.position = NUC_RN_POSITION_STATIC;
+              writable.position = NUC_RN_POSITION_STATIC;
             }
-            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
-            if (localOwnedPatch.patch.style_hash != 0) {
-              localOwnedPatch.patch.style_hash ^=
+            writable.present_layout_mask |= injectedDefaults;
+            if (writable.style_hash != 0) {
+              writable.style_hash ^=
                   (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0xa24baed4963ee407ULL;
             }
             effPresentLayout |= injectedDefaults;
