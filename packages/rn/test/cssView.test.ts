@@ -18,12 +18,10 @@ afterEach(() => {
   setScopeViewComponentForTests(undefined)
 })
 
-type ForwardRefLike = {
-  displayName?: string
-  render: (
-    props: Record<string, unknown>,
-    ref: unknown,
-  ) => { type: unknown; props: Record<string, unknown> }
+type CssViewElement = { type: unknown; props: Record<string, unknown> }
+
+function renderCssView(props: Record<string, unknown>): CssViewElement {
+  return (CssView as unknown as (p: Record<string, unknown>) => CssViewElement)(props)
 }
 
 function renderWithContext<T>(
@@ -70,25 +68,31 @@ describe('<CssView> & NucCssView spec', () => {
     expect(() => getNativeCssView()).toThrow(/simulated codegen load failure/)
   })
 
-  test('forwards ref, ViewProps, className, data-*, and --* vars to NucCssView host', () => {
+  test('is a plain React 19 function component that forwards ref without cloning fast-path props', () => {
     const FakeNativeHost = () => null
     setCssViewNativeComponentForTests(FakeNativeHost)
 
+    expect(typeof CssView).toBe('function')
+    expect(CssView.displayName).toBe('CssView')
+
     const ref = createRef<unknown>()
+    const fastProps = { className: 'flex p-4', ref, children: 'fast' }
+    const fastRendered = renderWithContext(() => renderCssView(fastProps))
+    expect(fastRendered.type).toBe(FakeNativeHost)
+    expect(fastRendered.props).toBe(fastProps)
+    expect(fastRendered.props.ref).toBe(ref)
+
     const rendered = renderWithContext(() =>
-      (CssView as unknown as ForwardRefLike).render(
-        {
-          className: 'grid grid-cols-2 gap-4',
-          testID: 'grid-root',
-          'data-active': 'true',
-          style: { padding: 8, '--accent': '#0a84ff' },
-          children: 'hello',
-        },
+      renderCssView({
         ref,
-      ),
+        className: 'grid grid-cols-2 gap-4',
+        testID: 'grid-root',
+        'data-active': 'true',
+        style: { padding: 8, '--accent': '#0a84ff' },
+        children: 'hello',
+      }),
     )
 
-    expect(CssView.displayName).toBe('CssView')
     expect(rendered.type).toBe(FakeNativeHost)
     expect(rendered.props.ref).toBe(ref)
     expect(rendered.props.className).toBe('grid grid-cols-2 gap-4')
@@ -105,22 +109,19 @@ describe('<CssView> & NucCssView spec', () => {
     setCssViewNativeComponentForTests(FakeNativeHost)
 
     const rendered = renderWithContext(() =>
-      (CssView as unknown as ForwardRefLike).render(
-        {
-          className: 'card',
-          id: 'hero',
-          tabIndex: 0,
-          'aria-label': 'Hero section',
-          'aria-labelledby': 'title, subtitle',
-          'aria-live': 'off',
-          'aria-hidden': true,
-          'aria-disabled': true,
-          'aria-checked': true,
-          'aria-valuenow': 50,
-          'aria-valuemax': 100,
-        },
-        null,
-      ),
+      renderCssView({
+        className: 'card',
+        id: 'hero',
+        tabIndex: 0,
+        'aria-label': 'Hero section',
+        'aria-labelledby': 'title, subtitle',
+        'aria-live': 'off',
+        'aria-hidden': true,
+        'aria-disabled': true,
+        'aria-checked': true,
+        'aria-valuenow': 50,
+        'aria-valuemax': 100,
+      }),
     )
 
     expect(rendered.props.nativeID).toBe('hero')
@@ -151,13 +152,10 @@ describe('<CssView> & NucCssView spec', () => {
 
     // Nullish `aria-*` overrides still map like stock RN View.js even when `__nucAttrs` is absent.
     const nullOverride = renderWithContext(() =>
-      (CssView as unknown as ForwardRefLike).render(
-        {
-          accessibilityLabel: 'Fallback',
-          'aria-label': null,
-        },
-        null,
-      ),
+      renderCssView({
+        accessibilityLabel: 'Fallback',
+        'aria-label': null,
+      }),
     )
     expect(nullOverride.props.accessibilityLabel).toBeNull()
   })
@@ -170,11 +168,7 @@ describe('<CssView> & NucCssView spec', () => {
 
     // Inside <Text> (`TextAncestorContext === true`): wraps NucCssView in Provider value={false}.
     const insideText = renderWithContext(
-      () =>
-        (CssView as unknown as ForwardRefLike).render(
-          { className: 'inline-badge', children: 'nested text' },
-          null,
-        ),
+      () => renderCssView({ className: 'inline-badge', children: 'nested text' }),
       new Map([[TextAncestorCtx as Context<unknown>, true]]),
     )
     expect(insideText.type).toBe(TextAncestorCtx.Provider)
@@ -185,10 +179,16 @@ describe('<CssView> & NucCssView spec', () => {
 
     // Outside <Text> (`TextAncestorContext === false`): returns NucCssView directly without extra Provider.
     const outsideText = renderWithContext(
-      () => (CssView as unknown as ForwardRefLike).render({ className: 'box' }, null),
+      () => renderCssView({ className: 'box' }),
       new Map([[TextAncestorCtx as Context<unknown>, false]]),
     )
     expect(outsideText.type).toBe(FakeNativeHost)
+
+    // Switching test overrides dynamically updates the active cached Host and TextAncestorContext.
+    const AltHost = () => null
+    setCssViewNativeComponentForTests(AltHost)
+    const altRendered = renderWithContext(() => renderCssView({ className: 'box' }))
+    expect(altRendered.type).toBe(AltHost)
   })
 
   test('CSSScope in @nucss/rn renders CssView by default to preserve the Taffy island', () => {
