@@ -163,12 +163,9 @@ describe('Fabric runtime motion wiring & zero JS function RawProps guarantee', (
       null,
     )
 
-    // Verify zero JS functions reached Fabric createNode.
+    // Verify zero JS functions and zero nucss-only keys reached Fabric createNode.
     expect(receivedPayloads).toHaveLength(1)
-    expect(receivedPayloads[0]).toEqual({ className: 'card' })
-    for (const val of Object.values(receivedPayloads[0]!)) {
-      expect(typeof val).not.toBe('function')
-    }
+    expect(receivedPayloads[0]).toBeNull()
 
     expect(maskCalls).toHaveLength(1)
     expect(maskCalls[0]!.tag).toBe(42)
@@ -343,6 +340,47 @@ describe('Fabric runtime motion wiring & zero JS function RawProps guarantee', (
     expect(reported).toHaveLength(1)
     expect(secondHandlerCalled).toBe(true)
     expect(getMotionEventListenerCountForTests()).toBe(1)
+  })
+
+  test('stripNucPropsOnCreate forwards null for className + motion handlers and preserves both meta and motion bindings', () => {
+    const receivedPayloads: Array<Record<string, unknown> | null> = []
+    const metaClasses: Array<string | null> = []
+    const { runtime, maskCalls } = createMotionMockRuntime()
+    runtime.setNodeMeta = (_t, _s, _r, _w, cls) => {
+      metaClasses.push(cls)
+    }
+
+    const rpi: RnPrivateInterface = {
+      fabricUIManager: {
+        createNode: (tag, _viewName, surfaceId, props) => {
+          receivedPayloads.push(props)
+          return { tag, surfaceId }
+        },
+        cloneNodeWithNewProps: (wrapper) => wrapper,
+        cloneNodeWithNewChildrenAndProps: (wrapper) => wrapper,
+      },
+    }
+
+    expect(
+      installRnLiteRuntime({ privateInterface: rpi, runtime, stripNucPropsOnCreate: true }),
+    ).toBe(true)
+
+    const onTransitionEnd = () => {}
+    rpi.fabricUIManager!.createNode!(51, 'NucCssView', 1, { className: 'fade', onTransitionEnd }, null)
+    expect(receivedPayloads[0]).toBeNull()
+    expect(metaClasses).toEqual(['fade'])
+    expect(maskCalls[0]!.mask).toBe(NucMotionEventKind.TransitionEnd)
+
+    rpi.fabricUIManager!.createNode!(
+      52,
+      'NucCssView',
+      1,
+      { className: 'fade', testID: 'm52', onTransitionEnd },
+      null,
+    )
+    expect(receivedPayloads[1]).toEqual({ testID: 'm52' })
+    expect(metaClasses).toEqual(['fade', 'fade'])
+    expect(maskCalls[1]!.mask).toBe(NucMotionEventKind.TransitionEnd)
   })
 })
 

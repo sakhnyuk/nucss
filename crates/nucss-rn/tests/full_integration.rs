@@ -2720,3 +2720,78 @@ fn full_commit_cache_produces_identical_results_across_1000_cards_and_theme_flip
         assert_eq!(m.paint_rev, 0, "native paint theme flip must keep paint_rev at 0");
     }
 }
+
+/// A node the engine has just created holds no inline layout and no children, so clearing its inline
+/// layout and setting an empty child list change nothing: the host may skip both calls on insert,
+/// including for a slot reused after a node with inline layout and children was removed.
+#[test]
+fn fresh_node_clear_inline_layout_and_empty_children_are_no_ops() {
+    let css = r#"
+        .root { width: 200px; display: flex; flex-direction: column; padding: 4px; }
+        .card { height: 30px; margin: 2px; background-color: #f00; }
+    "#;
+    let bytes = compile_full(css);
+
+    type Snapshot = (
+        Vec<(i32, u64, u64, u64, u64)>,
+        Vec<(i32, NucRnLayoutFrame)>,
+        Vec<Option<NucRnCssViewMeta>>,
+    );
+    let run = |with_noop_calls: bool| -> Snapshot {
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&bytes).unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "root", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 3, 2, ComponentKind::View as u32, "", &[], &[]);
+        let wide = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_HEIGHT,
+            height: NucRnDim::pt(50.0),
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 2, Some(wide)), 1);
+        engine.set_children(1, 1, &[2]);
+        engine.set_children(1, 2, &[3]);
+        engine.commit(1, |_| {});
+        let _ = layout_map(&mut engine, 1, 1, 200.0, 400.0);
+
+        // Remove the card (inline layout + child) so the next inserts reuse its slots.
+        engine.remove_node(1, 3);
+        engine.remove_node(1, 2);
+        engine.set_children(1, 1, &[]);
+        engine.commit(1, |_| {});
+
+        for tag in [10, 11] {
+            engine.upsert_node(1, tag, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+            if with_noop_calls {
+                assert_eq!(engine.set_inline_layout(1, tag, None), 0);
+                engine.set_children(1, tag, &[]);
+            }
+        }
+        engine.set_children(1, 1, &[10, 11]);
+        let mut patches = Vec::new();
+        engine.commit(1, |p| {
+            patches.push((
+                p.tag,
+                p.present_layout_mask,
+                p.changed_layout_mask,
+                p.present_visual_mask,
+                p.changed_visual_mask,
+            ));
+        });
+        patches.sort_by_key(|p| p.0);
+        let (_, frames) = layout_map(&mut engine, 1, 1, 200.0, 400.0);
+        let mut frames: Vec<_> = frames.into_iter().collect();
+        frames.sort_by_key(|f| f.0);
+        let metas = [1, 10, 11]
+            .iter()
+            .map(|&t| engine.get_css_view_meta(1, t))
+            .collect();
+        (patches, frames, metas)
+    };
+
+    let skipped = run(false);
+    let called = run(true);
+    assert_eq!(skipped, called);
+    let card = skipped.1.iter().find(|f| f.0 == 10).expect("card frame").1;
+    assert!(approx(card.height, 30.0), "a reused slot must not keep the removed node's inline height");
+}

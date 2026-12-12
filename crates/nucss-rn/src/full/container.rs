@@ -9,7 +9,7 @@ use css_values::Lens;
 use css_vars::Vars;
 
 use crate::engine::NucRnEngine;
-use crate::full::{invalidate_layout_up, needs_full_node_data};
+use crate::full::{invalidate_layout_up, wants_full_resolution};
 use crate::node::{ComponentKind, DEP_CONTAINER, NO_NODE, NodeFlags};
 use crate::resolve::{self, ResolveCtx};
 use crate::tree::{ROOT_IDX, Tree};
@@ -343,7 +343,7 @@ impl NucRnEngine {
                 (ContainerType::Normal, &[][..])
             };
             let cq = container_units_for(&self.tree, idx);
-            let want_full = needs_full_node_data(&self.tree, idx);
+            let want_full = wants_full_resolution(&self.tree, idx);
             let sheet_has_motion = self.motion.sheet_has_motion;
 
             let res = {

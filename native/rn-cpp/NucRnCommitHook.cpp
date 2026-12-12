@@ -1476,14 +1476,14 @@ struct DiffContext {
   bool disableSkip{false};
   const TargetTable* targetTable{nullptr};
   PendingCommitState* pending{nullptr};
-  std::unordered_set<Tag> seenTags;
-  std::unordered_set<Tag> reapplyTags;
-  std::unordered_set<Tag> newNodeTags;
-  std::unordered_set<Tag> exactPristineNewTags;
-  std::unordered_set<Tag> preallocatableNewTags;
+  FlatTagSet seenTags;
+  FlatTagSet reapplyTags;
+  FlatTagSet newNodeTags;
+  FlatTagSet exactPristineNewTags;
+  FlatTagSet preallocatableNewTags;
   std::vector<std::shared_ptr<const ShadowNode>> removedRoots;
 #ifdef NUC_RN_FULL
-  std::unordered_set<Tag> dirtyIslandRootTags;
+  FlatTagSet dirtyIslandRootTags;
 #endif
 };
 
@@ -2084,30 +2084,12 @@ void diffWalk(
   const Props::Shared& incomingProps = newNode->getProps();
   SharedNodeMeta effectiveMeta = emptyNodeMeta();
   bool hasPendingMeta = false;
-  auto pmIt = surface.pendingMetaByNode.find(newNode.get());
-  if (pmIt != surface.pendingMetaByNode.end() && !pmIt->second.nodeWeak.expired()) {
-    if (pmIt->second.meta) {
-      effectiveMeta = pmIt->second.meta;
+  if (const SharedNodeMeta* pendingMeta = surface.pendingMeta.lookup(
+          tag, newNode.get(), incomingProps, ctx.pending->consumedPendingMeta)) {
+    if (*pendingMeta) {
+      effectiveMeta = *pendingMeta;
     }
     hasPendingMeta = true;
-    ctx.pending->consumedPendingMetaPtrs.push_back(newNode.get());
-    if (incomingProps) {
-      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
-    }
-  } else if (incomingProps) {
-    auto pmPropsIt = surface.pendingMetaByProps.find(incomingProps.get());
-    if (pmPropsIt != surface.pendingMetaByProps.end() &&
-        !pmPropsIt->second.propsWeak.expired() &&
-        pmPropsIt->second.propsWeak.lock() == incomingProps) {
-      if (pmPropsIt->second.meta) {
-        effectiveMeta = pmPropsIt->second.meta;
-      }
-      hasPendingMeta = true;
-      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
-      if (pmPropsIt->second.nodePtr != nullptr) {
-        ctx.pending->consumedPendingMetaPtrs.push_back(pmPropsIt->second.nodePtr);
-      }
-    }
   }
   if (!hasPendingMeta) {
     if (!isNew) {
@@ -2214,7 +2196,14 @@ void diffWalk(
     bool inlineLayoutChanged = false;
     bool nextHasInlineLayout = false;
     NucRnInlineLayout nextInlineLayout{};
-    if (isFullEngineEnabled()) {
+    const bool skipExtraction = canSkipInlineLayoutExtraction(
+        isNew,
+        hasPendingMeta,
+        (effectiveMeta->inlineFlags & kInlineFlagPristinePure) != 0,
+        effectiveMeta->inlineMasks.layoutMask,
+        effectiveMeta->inlineMasks.visualMask,
+        staged.hasInlineLayout);
+    if (isFullEngineEnabled() && !skipExtraction) {
       bool parentIsCssView = false;
       if (parentTag > 0) {
         const auto* pSt = findNodeState(surface, *ctx.pending, parentTag);
@@ -2233,15 +2222,9 @@ void diffWalk(
 #endif
 
     if (needsUpsert) {
-      EngineUndoOp undo{};
-      undo.tag = tag;
-      if (isNew) {
-        undo.kind = EngineUndoKind::RemoveInsertedNode;
-      } else {
-        undo.kind = EngineUndoKind::RestoreUpsertedNode;
-        undo.prevState = committedIt->second;
-      }
-      ctx.pending->undoOps.push_back(std::move(undo));
+      ctx.pending->undoOps.push_back(
+          isNew ? EngineUndoOp::removeInserted(tag)
+                : EngineUndoOp::restoreUpserted(tag, committedIt->second));
       ctx.pending->upsertedTags.insert(tag);
 
 #ifdef NUC_RN_FULL
@@ -2251,7 +2234,7 @@ void diffWalk(
       }
 #endif
       staged.syncedMetaVersion = effectiveMeta->version;
-      reg.upsertNodeInEngineLocked(ctx.surfaceId, tag, staged);
+      reg.upsertNodeInEngineLocked(ctx.surfaceId, tag, staged, /*freshInsert=*/isNew);
       ctx.treeOrMetaChanged = true;
 
       // Sync JSX-managed state bits (:disabled, :checked, :invalid) while preserving
@@ -2273,11 +2256,7 @@ void diffWalk(
       }
       const uint32_t curJsxBits = curBits & kJsxManagedStateMask;
       if (wantJsxBits != curJsxBits) {
-        EngineUndoOp stUndo{};
-        stUndo.kind = EngineUndoKind::RestoreStateBits;
-        stUndo.tag = tag;
-        stUndo.prevStateBits = curJsxBits;
-        ctx.pending->undoOps.push_back(std::move(stUndo));
+        ctx.pending->undoOps.push_back(EngineUndoOp::restoreStateBits(tag, curJsxBits));
 
         const uint32_t nextBits = (curBits & ~kJsxManagedStateMask) | wantJsxBits;
         ctx.pending->jsxStateChanges[tag] = wantJsxBits;
@@ -2287,11 +2266,8 @@ void diffWalk(
 #ifdef NUC_RN_FULL
     else if (inlineLayoutChanged && isFullEngineEnabled()) {
       if (!isNew && committedIt != surface.committedNodes.end()) {
-        EngineUndoOp ilUndo{};
-        ilUndo.kind = EngineUndoKind::RestoreInlineLayout;
-        ilUndo.tag = tag;
-        ilUndo.prevState = committedIt->second;
-        ctx.pending->undoOps.push_back(std::move(ilUndo));
+        ctx.pending->undoOps.push_back(
+            EngineUndoOp::restoreInlineLayout(tag, committedIt->second));
       }
       staged.hasInlineLayout = nextHasInlineLayout;
       staged.inlineLayout = nextInlineLayout;
@@ -2402,23 +2378,24 @@ void diffWalk(
   const bool childrenChanged = (isNew || curState == nullptr || curChildren != newChildTags);
   if (childrenChanged) {
     if (!isNew && committedIt != surface.committedNodes.end()) {
-      EngineUndoOp undo{};
-      undo.kind = EngineUndoKind::RestoreChildren;
-      undo.tag = tag;
-      undo.prevState.children = committedIt->second.children;
-      ctx.pending->undoOps.push_back(std::move(undo));
+      ctx.pending->undoOps.push_back(
+          EngineUndoOp::restoreChildren(tag, committedIt->second.children));
     }
     auto& staged = ensureStagedNode(surface, *ctx.pending, tag);
     staged.children = newChildTags.empty()
         ? emptyChildrenList()
         : std::make_shared<const std::vector<Tag>>(std::move(newChildTags));
     ctx.pending->childrenChangedTags.insert(tag);
-    nuc_rn_set_children(
-        reg.engineLocked(),
-        ctx.surfaceId,
-        tag,
-        staged.children->empty() ? nullptr : staged.children->data(),
-        staged.children->size());
+    // A node inserted by this commit starts without children in the engine (competing commits that
+    // inserted it were rolled back before this one started), so an empty list changes nothing.
+    if (!isNew || !staged.children->empty()) {
+      nuc_rn_set_children(
+          reg.engineLocked(),
+          ctx.surfaceId,
+          tag,
+          staged.children->empty() ? nullptr : staged.children->data(),
+          staged.children->size());
+    }
     ctx.treeOrMetaChanged = true;
   }
 
@@ -2458,7 +2435,7 @@ void removeSubtreeStaged(
     SurfaceState& surface,
     SurfaceId surfaceId,
     const std::shared_ptr<const ShadowNode>& node,
-    const std::unordered_set<Tag>& seenTags,
+    const FlatTagSet& seenTags,
     PendingCommitState& pending,
     bool& treeChanged) {
   if (!node) {
@@ -2469,7 +2446,7 @@ void removeSubtreeStaged(
     return;
   }
   const Tag tag = node->getTag();
-  if (seenTags.find(tag) != seenTags.end()) {
+  if (seenTags.contains(tag)) {
     return;
   }
   // Iterate children in reverse so Rust detach_from_parent pops from the back in O(1).
@@ -2482,15 +2459,10 @@ void removeSubtreeStaged(
   }
   auto cIt = surface.committedNodes.find(tag);
   if (cIt != surface.committedNodes.end()) {
-    EngineUndoOp undo{};
-    undo.kind = EngineUndoKind::RestoreRemovedNode;
-    undo.tag = tag;
-    undo.prevState = cIt->second;
     auto stIt = surface.stateBits.find(tag);
-    if (stIt != surface.stateBits.end()) {
-      undo.prevStateBits = stIt->second;
-    }
-    pending.undoOps.push_back(std::move(undo));
+    const uint32_t prevBits = (stIt != surface.stateBits.end()) ? stIt->second : 0u;
+    pending.undoOps.push_back(
+        EngineUndoOp::restoreRemoved(tag, cIt->second, cIt->second.children, prevBits));
   }
   nuc_rn_remove_node(reg.engineLocked(), surfaceId, tag);
   treeChanged = true;
@@ -2580,21 +2552,21 @@ std::shared_ptr<const ShadowNode> applyClones(
     const std::shared_ptr<const ShadowNode>& node,
     SurfaceId surfaceId,
     uint64_t commitIndex,
-    const std::unordered_set<Tag>& dirtyPathTags,
+    const FlatTagSet& dirtyPathTags,
     const std::unordered_map<Tag, OwnedStylePatch>& changedPatches,
-    const std::unordered_set<Tag>& reapplyTags,
-    const std::unordered_set<Tag>& newNodeTags,
-    const std::unordered_set<Tag>& exactPristineNewTags,
-    const std::unordered_set<Tag>& preallocatableNewTags,
+    const FlatTagSet& reapplyTags,
+    const FlatTagSet& newNodeTags,
+    const FlatTagSet& exactPristineNewTags,
+    const FlatTagSet& preallocatableNewTags,
 #ifdef NUC_RN_FULL
-    const std::unordered_set<Tag>& dirtyIslandRootTags,
+    const FlatTagSet& dirtyIslandRootTags,
 #endif
     CloneStats& stats) {
   if (!node) {
     return node;
   }
   const Tag tag = node->getTag();
-  if (dirtyPathTags.find(tag) == dirtyPathTags.end()) {
+  if (!dirtyPathTags.contains(tag)) {
     return node;
   }
 
@@ -2602,7 +2574,7 @@ std::shared_ptr<const ShadowNode> applyClones(
   const auto& children = node->getChildren();
   for (size_t i = 0; i < children.size(); ++i) {
     const auto& child = children[i];
-    if (dirtyPathTags.find(child->getTag()) == dirtyPathTags.end()) {
+    if (!dirtyPathTags.contains(child->getTag())) {
       continue;
     }
     auto clonedChild = applyClones(
@@ -2636,11 +2608,11 @@ std::shared_ptr<const ShadowNode> applyClones(
   State::Shared newState;
   auto changedIt = changedPatches.find(tag);
   const bool isChanged = (changedIt != changedPatches.end());
-  const bool isReapply = (reapplyTags.find(tag) != reapplyTags.end());
-  const bool isNew = (newNodeTags.find(tag) != newNodeTags.end());
+  const bool isReapply = reapplyTags.contains(tag);
+  const bool isNew = newNodeTags.contains(tag);
 #ifdef NUC_RN_FULL
   const bool isDirtyIslandRoot =
-      (dirtyIslandRootTags.find(tag) != dirtyIslandRootTags.end());
+      dirtyIslandRootTags.contains(tag);
 #endif
   // Never clone RootView's RootProps via CSS (e.g. Tailwind's `* { box-sizing: border-box }`):
   // on RN 0.82–0.86 RootProps(context, sourceProps, rawProps) resets layoutConstraints &
@@ -2651,6 +2623,10 @@ std::shared_ptr<const ShadowNode> applyClones(
   if (!isRootView && (isChanged || isReapply)) {
     const NucRnStylePatch* patchPtr = nullptr;
     OwnedStylePatch localOwnedPatch;
+#ifdef NUC_RN_FULL
+    // Scalar-only edits of `changedPatches` entries, which outlive this node's processing.
+    NucRnStylePatch scalarPatch{};
+#endif
     bool havePatch = false;
     const auto* existingNode = findNodeState(surface, pending, tag);
     if (isChanged) {
@@ -2921,19 +2897,17 @@ std::shared_ptr<const ShadowNode> applyClones(
             injectedDefaults |= NUC_RN_LAYOUT_ALIGN_CONTENT;
           }
           if (injectedDefaults != 0) {
-            if (patchPtr != &localOwnedPatch.patch) {
-              localOwnedPatch = OwnedStylePatch(*patchPtr);
-              patchPtr = &localOwnedPatch.patch;
-            }
+            NucRnStylePatch& writable =
+                writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch);
             if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_DIRECTION) != 0) {
-              localOwnedPatch.patch.flex_direction = NUC_RN_FLEX_DIR_ROW;
+              writable.flex_direction = NUC_RN_FLEX_DIR_ROW;
             }
             if ((injectedDefaults & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0) {
-              localOwnedPatch.patch.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
+              writable.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
             }
-            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
-            if (localOwnedPatch.patch.style_hash != 0) {
-              localOwnedPatch.patch.style_hash ^=
+            writable.present_layout_mask |= injectedDefaults;
+            if (writable.style_hash != 0) {
+              writable.style_hash ^=
                   (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0x517cc1b727220a95ULL;
             }
             effPresentLayout |= injectedDefaults;
@@ -2949,12 +2923,8 @@ std::shared_ptr<const ShadowNode> applyClones(
           uint64_t extraChangedLayout = 0;
           uint64_t forceYogaLayoutMask = 0;
           // B3 + Maj-2: Unify `box-sizing` between island root and inner CssView.
-          if (patchPtr != &localOwnedPatch.patch) {
-            localOwnedPatch = OwnedStylePatch(*patchPtr);
-            patchPtr = &localOwnedPatch.patch;
-          }
           adjustCssViewRootContentBox(
-              localOwnedPatch.patch,
+              writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch),
               rootMask,
               extraChangedLayout,
               forceYogaLayoutMask,
@@ -3005,19 +2975,17 @@ std::shared_ptr<const ShadowNode> applyClones(
             injectedDefaults |= NUC_RN_LAYOUT_POSITION;
           }
           if (injectedDefaults != 0) {
-            if (patchPtr != &localOwnedPatch.patch) {
-              localOwnedPatch = OwnedStylePatch(*patchPtr);
-              patchPtr = &localOwnedPatch.patch;
-            }
+            NucRnStylePatch& writable =
+                writableStylePatch(patchPtr, localOwnedPatch.patch, scalarPatch);
             if ((injectedDefaults & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) {
-              localOwnedPatch.patch.flex_shrink = 1.0f;
+              writable.flex_shrink = 1.0f;
             }
             if ((injectedDefaults & NUC_RN_LAYOUT_POSITION) != 0) {
-              localOwnedPatch.patch.position = NUC_RN_POSITION_STATIC;
+              writable.position = NUC_RN_POSITION_STATIC;
             }
-            localOwnedPatch.patch.present_layout_mask |= injectedDefaults;
-            if (localOwnedPatch.patch.style_hash != 0) {
-              localOwnedPatch.patch.style_hash ^=
+            writable.present_layout_mask |= injectedDefaults;
+            if (writable.style_hash != 0) {
+              writable.style_hash ^=
                   (injectedDefaults * 0x9e3779b97f4a7c15ULL) ^ 0xa24baed4963ee407ULL;
             }
             effPresentLayout |= injectedDefaults;
@@ -3072,7 +3040,7 @@ std::shared_ptr<const ShadowNode> applyClones(
 
       if (shouldUpdate) {
         uint8_t pristinePropsKind = 0;
-        if (isNew && exactPristineNewTags.find(tag) != exactPristineNewTags.end()) {
+        if (isNew && exactPristineNewTags.contains(tag)) {
           if ((stagedMeta.inlineFlags & kInlineFlagPristinePure) != 0) {
             pristinePropsKind = 1;
           } else if ((stagedMeta.inlineFlags & kInlineFlagPristineDefaultText) != 0) {
@@ -3499,7 +3467,7 @@ std::shared_ptr<const ShadowNode> applyClones(
           // layout/wrap props (`numberOfLines`, `ellipsizeMode`, `textAlign`, `selectable`) need
           // prealloc rawProps sync, avoiding redundant folly::dynamic + JNI calls on plain <Text>.
           if (stats.needsPreallocPatch &&
-              preallocatableNewTags.find(tag) != preallocatableNewTags.end()) {
+              preallocatableNewTags.contains(tag)) {
             const uint64_t preallocLayout = nextAppliedLayout & kBorderWidthSidesMask;
             constexpr uint64_t kAndroidPreallocParagraphTextMask =
                 NUC_RN_TEXT_LINE_CLAMP | NUC_RN_TEXT_TEXT_WRAP_MODE |
@@ -3656,6 +3624,32 @@ void clearPreviousThreadInFlightLocked(NucRnRegistry& reg) noexcept {
   tlLastInFlightCommit = ThreadInFlightCommit{};
 }
 
+// Attaches the layout counters this thread accumulated since its last commit boundary to the commit
+// they belong to. Must be called under `reg.mutex()`; the log line is emitted by the caller after
+// unlocking.
+void attachThreadLayoutCountersLocked(NucRnRegistry& reg, std::string& outLog) {
+  uint64_t layoutCommitIndex = 0;
+  const LayoutPhaseCounters counters = NucRnPhaseMetrics::takeLocal(layoutCommitIndex);
+  if (layoutCommitIndex == 0 || !counters.any()) {
+    return;
+  }
+  reg.attachLayoutCountersLocked(layoutCommitIndex, counters);
+  outLog = NucRnPhaseMetrics::formatLayoutLine(layoutCommitIndex, counters);
+}
+
+void fillCommitCountSample(
+    CommitMetricsSample& sample,
+    SurfaceState& surface,
+    const PendingCommitState& pending,
+    size_t newNodes) noexcept {
+  sample.newNodes = static_cast<uint32_t>(newNodes);
+  sample.removedNodes = static_cast<uint32_t>(pending.removedTags.size());
+  sample.upsertedNodes = static_cast<uint32_t>(pending.upsertedTags.size());
+  sample.undoOps = static_cast<uint32_t>(pending.undoOps.size());
+  sample.pendingMetaSweepIterations = surface.pendingMetaSweepIterations;
+  surface.pendingMetaSweepIterations = 0;
+}
+
 } // namespace
 
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
@@ -3683,6 +3677,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   const SurfaceId surfaceId = shadowTree.getSurfaceId();
   const double motionNowMs = NucRnMotion::nowMs();
   std::string deferredLog;
+  std::string deferredLayoutLog;
   std::vector<Tag> deferredSvgInvalidations;
   std::vector<Tag> deferredRemovedMotionTags;
   NucRnMotionSchedule motionSchedule{};
@@ -3696,6 +3691,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     std::lock_guard<std::mutex> lock(reg.mutex());
 
     clearPreviousThreadInFlightLocked(reg);
+    const bool phaseMetricsOn = NucRnPhaseMetrics::instance().isEnabled();
+    if (phaseMetricsOn) {
+      attachThreadLayoutCountersLocked(reg, deferredLayoutLog);
+    }
 
     const double t0 = nowUs();
     auto& surface = surfaceId >= 0 ? reg.surfaces_[surfaceId] : reg.surfaces_[0];
@@ -3725,6 +3724,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     }
 
     const uint64_t commitIndex = ++reg.commitCounter_;
+    NucRnPhaseMetrics::localCommitIndex() = commitIndex;
     auto pending = std::make_unique<PendingCommitState>();
     pending->commitIndex = commitIndex;
     pending->engineEpoch = surface.engineEpoch;
@@ -3835,7 +3835,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       }
       for (Tag t : surface.pointerBoxNonePromotedTags) {
         if (nextPromoted.find(t) == nextPromoted.end() &&
-            pending->removedTags.find(t) == pending->removedTags.end()) {
+            !pending->removedTags.contains(t)) {
           diffCtx.reapplyTags.insert(t);
         }
       }
@@ -3847,7 +3847,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     // Re-evaluate surviving tags from any rolled-back speculative commit (including tags whose
     // CSS properties were completely cleared where nuc_rn_get_resolved returns 0).
     for (Tag abortedTag : surface.pendingReapplyTags) {
-      if (pending->removedTags.find(abortedTag) != pending->removedTags.end()) {
+      if (pending->removedTags.contains(abortedTag)) {
         continue;
       }
       if (changedPatches.find(abortedTag) == changedPatches.end()) {
@@ -3859,7 +3859,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     if (isFullEngineEnabled()) {
       NucRnEngine* eng = reg.engineLocked();
       for (const auto& [ptag, owned] : changedPatches) {
-        if (pending->removedTags.find(ptag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(ptag)) {
           continue;
         }
         const auto* st = findNodeState(surface, *pending, ptag);
@@ -3901,17 +3901,17 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         }
       }
       for (const auto& [ltag, gen] : surface.pendingLayoutDirtyTags.tags) {
-        if (pending->removedTags.find(ltag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(ltag)) {
           continue;
         }
         pending->emittedLayoutDirtyTags.emplace_back(ltag, gen);
         const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, ltag);
-        if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+        if (rootTag > 0 && !pending->removedTags.contains(rootTag)) {
           diffCtx.dirtyIslandRootTags.insert(rootTag);
         }
       }
       for (Tag rtag : diffCtx.reapplyTags) {
-        if (pending->removedTags.find(rtag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(rtag)) {
           continue;
         }
         const auto* st = findNodeState(surface, *pending, rtag);
@@ -3922,7 +3922,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
               (meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) == 0u &&
               meta.layout_dirty != 0u) {
             const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, rtag);
-            if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+            if (rootTag > 0 && !pending->removedTags.contains(rootTag)) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
             }
           }
@@ -3932,7 +3932,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 #endif
     const double t2 = nowUs();
 
-    pending->newNodeTags = diffCtx.newNodeTags;
+    pending->newNodeTags = std::move(diffCtx.newNodeTags);
 
     // Phase 3: Early exit when nothing changed and nothing needs re-apply.
     if (changedPatches.empty() && diffCtx.reapplyTags.empty()
@@ -3942,7 +3942,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     ) {
       const double t3 = nowUs();
       const uint32_t totalNodes =
-          static_cast<uint32_t>(surface.committedNodes.size() + diffCtx.newNodeTags.size());
+          static_cast<uint32_t>(surface.committedNodes.size() + pending->newNodeTags.size());
 
       CommitMetricsSample sample{};
       sample.commitIndex = commitIndex;
@@ -3958,6 +3958,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = 0.0;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = (oldRootShadowNode != nullptr && diffCtx.skippedSubtrees > 0);
+      fillCommitCountSample(sample, surface, *pending, pending->newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       pending->resultRoot = resultRoot;
@@ -3968,7 +3969,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
-      if (commitIndex <= 5) {
+      if (commitIndex <= 5 || phaseMetricsOn) {
         char buf[256];
         std::snprintf(
             buf,
@@ -3985,7 +3986,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     } else {
       // Build dirtyPathTags: only nodes on ancestor chains from changed/reapply tags to root.
       const size_t approxChanged = changedPatches.size() + diffCtx.reapplyTags.size();
-      std::unordered_set<Tag> dirtyPathTags;
+      FlatTagSet dirtyPathTags;
       if (approxChanged >= 64) {
         dirtyPathTags.reserve(approxChanged + 64);
         pending->stagedNodes.reserve(
@@ -4038,7 +4039,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           dirtyPathTags,
           changedPatches,
           diffCtx.reapplyTags,
-          diffCtx.newNodeTags,
+          pending->newNodeTags,
           diffCtx.exactPristineNewTags,
           diffCtx.preallocatableNewTags,
 #ifdef NUC_RN_FULL
@@ -4048,7 +4049,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       const double t3 = nowUs();
       const uint32_t totalNodes =
-          static_cast<uint32_t>(surface.committedNodes.size() + diffCtx.newNodeTags.size());
+          static_cast<uint32_t>(surface.committedNodes.size() + pending->newNodeTags.size());
 
       CommitMetricsSample sample{};
       sample.commitIndex = commitIndex;
@@ -4064,6 +4065,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = t3 - t2;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = false;
+      fillCommitCountSample(sample, surface, *pending, pending->newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       for (const auto& [tag, _] : changedPatches) {
@@ -4085,9 +4087,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       surface.inFlightCommits.push_back(std::move(pending));
 
 #ifndef NDEBUG
-      const bool emittedCommitLog = (commitIndex <= 10 || cloneStats.propsCloned > 0);
+      const bool emittedCommitLog =
+          (commitIndex <= 10 || cloneStats.propsCloned > 0 || phaseMetricsOn);
 #else
-      const bool emittedCommitLog = (commitIndex <= 10);
+      const bool emittedCommitLog = (commitIndex <= 10 || phaseMetricsOn);
 #endif
       if (emittedCommitLog) {
         char buf[320];
@@ -4131,6 +4134,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   if (!deferredSvgInvalidations.empty()) {
     NucRnRegistry::instance().enqueueSvgInvalidations(surfaceId, deferredSvgInvalidations);
   }
+  if (!deferredLayoutLog.empty()) {
+    NucRnRuntime::logLine(deferredLayoutLog);
+  }
   if (!deferredLog.empty()) {
     NucRnRuntime::logLine(deferredLog);
   }
@@ -4153,10 +4159,16 @@ void finalizeCommittedRoot(
   }
   std::vector<Tag> svgInvalidations;
   std::vector<Tag> removedMotionTags;
+  std::string layoutLog;
 
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+
+    // `shadowTreeDidCommit` runs after this thread laid out the commit: attach its layout counters.
+    if (fromDidCommit && NucRnPhaseMetrics::instance().isEnabled()) {
+      attachThreadLayoutCountersLocked(reg, layoutLog);
+    }
 
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt == reg.surfaces_.end()) {
@@ -4198,6 +4210,9 @@ void finalizeCommittedRoot(
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
   }
 
+  if (!layoutLog.empty()) {
+    NucRnRuntime::logLine(layoutLog);
+  }
   for (Tag removedTag : removedMotionTags) {
     NucRnMotion::instance().enqueueCleanupEvent(surfaceId, removedTag);
   }

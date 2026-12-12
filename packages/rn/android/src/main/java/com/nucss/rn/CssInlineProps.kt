@@ -11,6 +11,9 @@ import com.nucss.paint.SID
 import com.nucss.paint.Shadow
 import com.nucss.paint.StyleValue
 import com.nucss.paint.Transform3Function
+import java.lang.reflect.Method
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.min
 
@@ -189,7 +192,8 @@ class CssInlinePropsState {
 
     fun parseMixBlendModeCode(mode: String?): Int? =
       when (mode?.lowercase()) {
-        null, "normal" -> null
+        null -> null
+        "normal" -> CssBlendMode.NORMAL.code
         "multiply" -> CssBlendMode.MULTIPLY.code
         "screen" -> CssBlendMode.SCREEN.code
         "overlay" -> CssBlendMode.OVERLAY.code
@@ -223,7 +227,51 @@ class CssInlinePropsState {
         else -> null
       }
 
+    fun lineStyleCodeToString(code: Int): String =
+      when (code) {
+        CssLineStyle.DASHED.code -> "dashed"
+        CssLineStyle.DOTTED.code -> "dotted"
+        else -> "solid"
+      }
+
+    fun overflowCodeToString(code: Int): String =
+      when (code) {
+        CssOverflow.HIDDEN.code -> "hidden"
+        CssOverflow.SCROLL.code -> "scroll"
+        CssOverflow.CLIP.code -> "clip"
+        else -> "visible"
+      }
+
+    fun mixBlendModeCodeToString(code: Int): String? =
+      when (code) {
+        CssBlendMode.NORMAL.code -> "normal"
+        CssBlendMode.MULTIPLY.code -> "multiply"
+        CssBlendMode.SCREEN.code -> "screen"
+        CssBlendMode.OVERLAY.code -> "overlay"
+        CssBlendMode.DARKEN.code -> "darken"
+        CssBlendMode.LIGHTEN.code -> "lighten"
+        CssBlendMode.COLOR_DODGE.code -> "color-dodge"
+        CssBlendMode.COLOR_BURN.code -> "color-burn"
+        CssBlendMode.HARD_LIGHT.code -> "hard-light"
+        CssBlendMode.SOFT_LIGHT.code -> "soft-light"
+        CssBlendMode.DIFFERENCE.code -> "difference"
+        CssBlendMode.EXCLUSION.code -> "exclusion"
+        CssBlendMode.HUE.code -> "hue"
+        CssBlendMode.SATURATION.code -> "saturation"
+        CssBlendMode.COLOR.code -> "color"
+        CssBlendMode.LUMINOSITY.code -> "luminosity"
+        CssBlendMode.PLUS_LIGHTER.code -> "plus-lighter"
+        else -> null
+      }
+
     val EMPTY_SNAPSHOT = Snapshot(emptyMap(), false)
+
+    val IDENTITY_MATRIX_3D: List<Float> = listOf(
+      1f, 0f, 0f, 0f,
+      0f, 1f, 0f, 0f,
+      0f, 0f, 1f, 0f,
+      0f, 0f, 0f, 1f,
+    )
   }
 
   data class Snapshot(
@@ -272,16 +320,17 @@ class CssInlinePropsState {
   val hasAnyInlineVisual: Boolean
     get() {
       if (backgroundColorSet ||
-        (opacitySet && opacity != 1f) ||
+        opacitySet ||
         borderStyleCode != null ||
-        (overflowCode != null && overflowCode != CssOverflow.VISIBLE.code) ||
+        overflowCode != null ||
         !boxShadows.isNullOrEmpty() ||
         outlineWidth != null ||
+        outlineStyleCode != null ||
         outlineColorArgb != null ||
         outlineOffset != null ||
         hasTransform ||
         !filters.isNullOrEmpty() ||
-        (mixBlendModeCode != null && mixBlendModeCode != CssBlendMode.NORMAL.code)
+        mixBlendModeCode != null
       ) {
         return true
       }
@@ -361,8 +410,8 @@ class CssInlinePropsState {
       out[SID.BACKGROUND_COLOR] = argbToRgba(backgroundColorArgb)
     }
 
-    // Opacity (only when explicitly set to a non-default value, matching iOS `vp.opacity != 1.0f`).
-    if (opacitySet && opacity.isFinite() && opacity != 1f) {
+    // Opacity (explicit `style={{ opacity: 1 }}` overrides CSS `opacity`).
+    if (opacitySet && opacity.isFinite()) {
       out[SID.OPACITY] = StyleValue.Number(opacity.coerceIn(0f, 1f))
     }
 
@@ -459,9 +508,9 @@ class CssInlinePropsState {
       out[SID.BORDER_RADIUS.first + i] = StyleValue.Number(pt)
     }
 
-    // Overflow (non-visible clips content).
+    // Overflow (explicit `overflow: 'visible'` overrides CSS `overflow: hidden`).
     val ov = overflowCode
-    if (ov != null && ov != CssOverflow.VISIBLE.code) {
+    if (ov != null) {
       out[SID.OVERFLOW] = StyleValue.Keyword(ov)
       out[SID.OVERFLOW_Y] = StyleValue.Keyword(ov)
     }
@@ -486,11 +535,15 @@ class CssInlinePropsState {
       out[SID.BOX_SHADOW] = StyleValue.Shadows(list)
     }
 
-    // Outline.
+    // Outline (explicit `outlineWidth: 0` overrides CSS outline width).
     val ow = outlineWidth
-    if (ow != null && ow.isFinite() && ow > 0f) {
+    if (ow != null && ow.isFinite() && ow >= 0f) {
       out[SID.OUTLINE_WIDTH] = StyleValue.Number(ow)
-      out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode ?: CssLineStyle.SOLID.code)
+      if (ow > 0f || outlineStyleCode != null) {
+        out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode ?: CssLineStyle.SOLID.code)
+      }
+    } else if (outlineStyleCode != null) {
+      out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode!!)
     }
     val oc = outlineColorArgb
     if (oc != null) {
@@ -535,15 +588,289 @@ class CssInlinePropsState {
       out[SID.FILTER] = StyleValue.Filters(list)
     }
 
-    // Mix blend mode.
+    // Mix blend mode (explicit `mixBlendMode: 'normal'` overrides CSS blend mode).
     val bm = mixBlendModeCode
-    if (bm != null && bm != CssBlendMode.NORMAL.code) {
+    if (bm != null) {
       out[SID.MIX_BLEND_MODE] = StyleValue.Keyword(bm)
     }
 
     return Snapshot(out, boundsDependent)
   }
+
+  /**
+   * Resets and hydrates this inline state from a compact little-endian baseline visual buffer
+   * encoded from C++ `CommittedNodeState::baselineProps` (`ViewProps`) on `NO -> YES` CssPaint
+   * handoff.
+   */
+  fun hydrateFromBaselineBuffer(buf: ByteBuffer) {
+    reset()
+    InlineBaselineCodec.decodeInto(buf, this)
+  }
 }
+
+/**
+ * Compact little-endian binary codec shared between `NucRnAndroidRuntime.cpp` and Kotlin
+ * `CssInlinePropsState` for hydrating true author inline visual properties from C++ `baselineProps`
+ * when a `CssViewGroup` transitions `NativePaint -> CssPaint` (or mounts directly in `CssPaint`).
+ */
+internal object InlineBaselineCodec {
+  const val TAG_BACKGROUND_COLOR = 1
+  const val TAG_OPACITY = 2
+  const val TAG_BORDER_WIDTH = 3
+  const val TAG_BORDER_COLOR = 4
+  const val TAG_BORDER_STYLE = 5
+  const val TAG_BORDER_RADIUS = 6
+  const val TAG_OVERFLOW = 7
+  const val TAG_BOX_SHADOWS = 8
+  const val TAG_OUTLINE_WIDTH = 9
+  const val TAG_OUTLINE_STYLE = 10
+  const val TAG_OUTLINE_COLOR = 11
+  const val TAG_OUTLINE_OFFSET = 12
+  const val TAG_FILTERS = 13
+  const val TAG_MIX_BLEND_MODE = 14
+  const val TAG_BACKFACE_VISIBILITY = 15
+  const val TAG_ELEVATION = 16
+  const val TAG_SHADOW_COLOR = 17
+  const val TAG_HAS_TRANSFORM = 18
+
+  const val FILTER_KIND_AMOUNT = 0
+  const val FILTER_KIND_DROP_SHADOW = 1
+
+  fun decodeInto(rawBuf: ByteBuffer, target: CssInlinePropsState) {
+    val buf = rawBuf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+    while (buf.hasRemaining()) {
+      when (buf.get().toInt() and 0xFF) {
+        TAG_BACKGROUND_COLOR -> {
+          if (buf.remaining() < 4) return
+          target.backgroundColorSet = true
+          target.backgroundColorArgb = buf.int
+        }
+        TAG_OPACITY -> {
+          if (buf.remaining() < 4) return
+          target.opacitySet = true
+          target.opacity = buf.float
+        }
+        TAG_BORDER_WIDTH -> {
+          if (buf.remaining() < 5) return
+          val slot = buf.get().toInt() and 0xFF
+          val width = buf.float
+          if (slot in 0 until CssInlinePropsState.EDGE_COUNT) {
+            target.borderWidths[slot] = width
+          }
+        }
+        TAG_BORDER_COLOR -> {
+          if (buf.remaining() < 5) return
+          val slot = buf.get().toInt() and 0xFF
+          val argb = buf.int
+          if (slot in 0 until CssInlinePropsState.EDGE_COUNT) {
+            target.borderColors[slot] = argb
+          }
+        }
+        TAG_BORDER_STYLE -> {
+          if (buf.remaining() < 1) return
+          target.borderStyleCode = buf.get().toInt() and 0xFF
+        }
+        TAG_BORDER_RADIUS -> {
+          if (buf.remaining() < 6) return
+          val slot = buf.get().toInt() and 0xFF
+          val isPercent = (buf.get().toInt() and 0xFF) != 0
+          val value = buf.float
+          if (slot in 0 until CssInlinePropsState.RADIUS_COUNT) {
+            target.borderRadii[slot] = InlineLength(value, isPercent)
+          }
+        }
+        TAG_OVERFLOW -> {
+          if (buf.remaining() < 1) return
+          target.overflowCode = buf.get().toInt() and 0xFF
+        }
+        TAG_BOX_SHADOWS -> {
+          if (buf.remaining() < 1) return
+          val count = buf.get().toInt() and 0xFF
+          val list = ArrayList<InlineBoxShadow>(count)
+          for (i in 0 until count) {
+            if (buf.remaining() < 22) return
+            val ox = buf.float
+            val oy = buf.float
+            val blur = buf.float
+            val spread = buf.float
+            val inset = (buf.get().toInt() and 0xFF) != 0
+            val hasColor = (buf.get().toInt() and 0xFF) != 0
+            val argb = buf.int
+            list.add(InlineBoxShadow(ox, oy, blur, spread, inset, if (hasColor) argb else null))
+          }
+          if (list.isNotEmpty()) {
+            target.boxShadows = list
+          }
+        }
+        TAG_OUTLINE_WIDTH -> {
+          if (buf.remaining() < 4) return
+          target.outlineWidth = buf.float
+        }
+        TAG_OUTLINE_STYLE -> {
+          if (buf.remaining() < 1) return
+          target.outlineStyleCode = buf.get().toInt() and 0xFF
+        }
+        TAG_OUTLINE_COLOR -> {
+          if (buf.remaining() < 4) return
+          target.outlineColorArgb = buf.int
+        }
+        TAG_OUTLINE_OFFSET -> {
+          if (buf.remaining() < 4) return
+          target.outlineOffset = buf.float
+        }
+        TAG_FILTERS -> {
+          if (buf.remaining() < 1) return
+          val count = buf.get().toInt() and 0xFF
+          val list = ArrayList<InlineFilter>(count)
+          for (i in 0 until count) {
+            if (buf.remaining() < 1) return
+            when (buf.get().toInt() and 0xFF) {
+              FILTER_KIND_AMOUNT -> {
+                if (buf.remaining() < 5) return
+                val opCode = buf.get().toInt() and 0xFF
+                val amount = buf.float
+                val op = CssFilterOp.fromCode(opCode)
+                if (op != null) {
+                  list.add(InlineFilter.Amount(op, amount))
+                }
+              }
+              FILTER_KIND_DROP_SHADOW -> {
+                if (buf.remaining() < 17) return
+                val ox = buf.float
+                val oy = buf.float
+                val stdDev = buf.float
+                val hasColor = (buf.get().toInt() and 0xFF) != 0
+                val argb = buf.int
+                list.add(InlineFilter.DropShadow(ox, oy, stdDev, if (hasColor) argb else null))
+              }
+              else -> return
+            }
+          }
+          if (list.isNotEmpty()) {
+            target.filters = list
+          }
+        }
+        TAG_MIX_BLEND_MODE -> {
+          if (buf.remaining() < 1) return
+          target.mixBlendModeCode = buf.get().toInt() and 0xFF
+        }
+        TAG_BACKFACE_VISIBILITY -> {
+          if (buf.remaining() < 1) return
+          target.backfaceVisible = (buf.get().toInt() and 0xFF) == 0
+        }
+        TAG_ELEVATION -> {
+          if (buf.remaining() < 4) return
+          target.elevation = buf.float
+        }
+        TAG_SHADOW_COLOR -> {
+          if (buf.remaining() < 4) return
+          target.shadowColorArgb = buf.int
+        }
+        TAG_HAS_TRANSFORM -> {
+          target.hasTransform = true
+        }
+        else -> return
+      }
+    }
+  }
+}
+
+/**
+ * Whether `CssViewManager` should track incoming visual props into `CssViewGroup.inlineProps`.
+ * While `hasCssPaint == false` (`NativePaint` mode), incoming `ReactStylesDiffMap` carries CSS
+ * values written by `NucRnPropsFastPath`; skipping tracking avoids allocating `CssInlinePropsState`
+ * and prevents CSS visuals from leaking into inline override state on `NativePaint -> CssPaint`.
+ */
+internal fun shouldTrackInlineVisualProp(hasCssPaint: Boolean): Boolean = hasCssPaint
+
+/**
+ * Pure-Kotlin mirror of `CssViewGroup`'s `NativePaint <-> CssPaint` inline-prop handoff lifecycle
+ * for deterministic JVM unit testing of allocation avoidance and CSS-vs-inline isolation.
+ */
+internal class CssPaintOwnershipTracker {
+  var hasCssPaint: Boolean = false
+    private set
+  var inlinePropsOrNull: CssInlinePropsState? = null
+    private set
+
+  fun onVisualPropUpdate(mutate: (CssInlinePropsState) -> Unit) {
+    if (!shouldTrackInlineVisualProp(hasCssPaint)) return
+    val ip = inlinePropsOrNull ?: CssInlinePropsState().also { inlinePropsOrNull = it }
+    mutate(ip)
+  }
+
+  fun onEnterCssPaint(baselineInlineBuffer: ByteBuffer?) {
+    hasCssPaint = true
+    if (baselineInlineBuffer != null && baselineInlineBuffer.hasRemaining()) {
+      val ip = inlinePropsOrNull ?: CssInlinePropsState().also { inlinePropsOrNull = it }
+      ip.hydrateFromBaselineBuffer(baselineInlineBuffer)
+    } else {
+      inlinePropsOrNull?.reset()
+      inlinePropsOrNull = null
+    }
+  }
+
+  fun onExitCssPaint(): CssInlinePropsState? {
+    hasCssPaint = false
+    val restored = inlinePropsOrNull
+    inlinePropsOrNull = null
+    return restored
+  }
+
+  fun resetForRecycle() {
+    hasCssPaint = false
+    inlinePropsOrNull = null
+  }
+}
+
+/**
+ * Tracks whether `CssViewManager.updateState` is executing inside `ViewManager.createViewInstance`
+ * (UI thread only) so preallocated `CssViewGroup` instances receiving a post-commit
+ * `UpdateStateMountItem` (which passes non-null `viewState.currentProps` in RN 0.88+) are never
+ * mistaken for freshly created views that already received committed props.
+ */
+internal class CssViewCreateScope {
+  var inCreateView: Boolean = false
+    private set
+
+  inline fun <T> runCreateView(block: () -> T): T {
+    val prev = inCreateView
+    inCreateView = true
+    return try {
+      block()
+    } finally {
+      inCreateView = prev
+    }
+  }
+
+  /**
+   * Returns `true` only when `updateState` runs inside `ViewManager.createViewInstance`
+   * (`inCreateView == true`) with non-null initial props AND post-commit `CssViewState`
+   * (`stateInitialized == true`). Callers update the view's skip flag only while `inCreateView`
+   * holds so a same-batch Insert `UpdateStateMountItem` does not clear it before `didMountItems`.
+   */
+  fun computeCreatedWithCommittedProps(
+    hasInitialProps: Boolean,
+    stateInitialized: Boolean,
+  ): Boolean = inCreateView && hasInitialProps && stateInitialized
+}
+
+/**
+ * One-time reflective lookup for `SurfaceMountingManager.updatePropsSynchronously(int, ReadableMap)`
+ * (added in RN 0.83; absent in RN 0.82, which falls back to
+ * `FabricUIManager.synchronouslyUpdateViewOnUIThread`). Using `Method` keeps Kotlin bytecode
+ * compile-compatible with RN 0.82 (`minSdk 24`, no `MethodHandle`).
+ */
+internal fun findPublicMethod(
+  clazz: Class<*>,
+  methodName: String,
+  vararg paramTypes: Class<*>,
+): Method? =
+  try {
+    clazz.getMethod(methodName, *paramTypes).apply { isAccessible = true }
+  } catch (_: Throwable) {
+    null
+  }
 
 /**
  * Whether a `CssViewGroup` should report platform-owned clipping to `CssPaintHost.clipsToBounds`.

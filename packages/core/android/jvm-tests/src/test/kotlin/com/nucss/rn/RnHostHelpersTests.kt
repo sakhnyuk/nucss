@@ -206,4 +206,99 @@ class RnHostHelpersTests {
     snapshot.forEach { it.run() }
     assertEquals(1, flushes)
   }
+
+  @Test
+  fun preallocatedCssViewNeverSkipsPreallocPatchWhenUpdateStatePassesNonNullProps() {
+    val scope = CssViewCreateScope()
+    var createdWithCommittedProps = false
+
+    fun simulateCreateView(hasProps: Boolean, stateInitialized: Boolean) {
+      scope.runCreateView {
+        if (scope.inCreateView) {
+          createdWithCommittedProps = scope.computeCreatedWithCommittedProps(
+            hasInitialProps = hasProps,
+            stateInitialized = stateInitialized,
+          )
+        }
+      }
+    }
+
+    fun simulateUpdateStateMountItem(hasProps: Boolean, stateInitialized: Boolean) {
+      // RN 0.88 SurfaceMountingManager.updateState passes non-null viewState.currentProps outside
+      // createView; CssViewManager only writes createdWithCommittedProps inside createScope.inCreateView.
+      if (scope.inCreateView) {
+        createdWithCommittedProps = scope.computeCreatedWithCommittedProps(
+          hasInitialProps = hasProps,
+          stateInitialized = stateInitialized,
+        )
+      }
+    }
+
+    fun simulatePreallocDrainSkipsPatch(): Boolean {
+      if (!createdWithCommittedProps) return false
+      createdWithCommittedProps = false
+      return true
+    }
+
+    // 1. Preallocated CssView: createView runs before shadowTreeWillCommit (stateInitialized == false),
+    // then post-commit UpdateStateMountItem passes NON-NULL currentProps with stateInitialized == true.
+    // Prealloc patch MUST NOT be skipped!
+    simulateCreateView(hasProps = true, stateInitialized = false)
+    assertFalse(createdWithCommittedProps)
+    simulateUpdateStateMountItem(hasProps = true, stateInitialized = true)
+    assertFalse(createdWithCommittedProps)
+    assertFalse(simulatePreallocDrainSkipsPatch())
+
+    // 2. Non-preallocated CssView: createView runs after shadowTreeWillCommit (hasProps=true, init=true),
+    // followed by RN's same-batch Insert UpdateStateMountItem BEFORE didMountItems/drain.
+    // The Insert UpdateStateMountItem must NOT clobber createdWithCommittedProps; first drain skips
+    // the redundant duplicate patch once, and second drain does not skip.
+    simulateCreateView(hasProps = true, stateInitialized = true)
+    assertTrue(createdWithCommittedProps)
+    simulateUpdateStateMountItem(hasProps = true, stateInitialized = true)
+    assertTrue(createdWithCommittedProps)
+    assertTrue(simulatePreallocDrainSkipsPatch())
+    assertFalse(simulatePreallocDrainSkipsPatch())
+
+    // 3. Create with null initialProps never skips even if stateInitialized is true.
+    simulateCreateView(hasProps = false, stateInitialized = true)
+    assertFalse(createdWithCommittedProps)
+    assertFalse(simulatePreallocDrainSkipsPatch())
+  }
+
+  @Suppress("unused")
+  private class ModernSurfaceManagerStub {
+    var lastTag: Int = -1
+    var lastProps: Map<String, Any>? = null
+    fun updatePropsSynchronously(tag: Int, props: Map<String, Any>) {
+      lastTag = tag
+      lastProps = props
+    }
+  }
+
+  private class LegacySurfaceManagerStub
+
+  @Test
+  fun findUpdatePropsSynchronouslyResolvesOnRn83PlusAndFallsBackOnRn82() {
+    val modernMethod = findPublicMethod(
+      ModernSurfaceManagerStub::class.java,
+      "updatePropsSynchronously",
+      Int::class.javaPrimitiveType!!,
+      Map::class.java,
+    )
+    assertTrue(modernMethod != null)
+    val stub = ModernSurfaceManagerStub()
+    val payload = mapOf("opacity" to 0.5)
+    modernMethod!!.invoke(stub, 42, payload)
+    assertEquals(42, stub.lastTag)
+    assertEquals(payload, stub.lastProps)
+
+    val legacyMethod = findPublicMethod(
+      LegacySurfaceManagerStub::class.java,
+      "updatePropsSynchronously",
+      Int::class.javaPrimitiveType!!,
+      Map::class.java,
+    )
+    assertTrue(legacyMethod == null)
+  }
 }

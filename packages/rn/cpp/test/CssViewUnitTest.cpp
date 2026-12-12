@@ -9,14 +9,29 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
+#include "NucRnEngineUndo.h"
+#include "NucRnFlatTagSet.h"
+#include "NucRnPendingMeta.h"
+#include "NucRnPhaseMetrics.h"
+#include "NucRnPureMetaIntern.h"
+#include "NucRnTargetRegistry.h"
 
 using facebook::react::CssViewMeasureCache;
 using facebook::react::CssViewMeasureCacheKey;
@@ -915,6 +930,602 @@ void testHybridFastPathInvariants() {
   std::printf("[PASS] testHybridFastPathInvariants\n");
 }
 
+void testPhaseMetricsOptInThreadLocalAndRingAttach() {
+  using nucss::rnlite::LayoutPhaseCounters;
+  using nucss::rnlite::NucRnPhaseMetrics;
+  auto& pm = NucRnPhaseMetrics::instance();
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(false);
+
+  pm.setEnabled(false);
+  assert(!pm.isEnabled());
+  pm.setEnabled(true);
+  assert(pm.isEnabled());
+  pm.setEnabled(false);
+  // `NucRnMotionStats` also turns phase metrics on.
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(true);
+  assert(pm.isEnabled());
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(false);
+  assert(!pm.isEnabled());
+
+  // Thread-local accumulation is taken and cleared together with the commit it belongs to.
+  NucRnPhaseMetrics::local() = LayoutPhaseCounters{};
+  NucRnPhaseMetrics::localCommitIndex() = 41;
+  NucRnPhaseMetrics::local().measureCalls += 2;
+  NucRnPhaseMetrics::local().foreignLeafProbes += 3;
+  NucRnPhaseMetrics::local().layoutUs += 12.5;
+  uint64_t idx = 0;
+  const LayoutPhaseCounters taken = NucRnPhaseMetrics::takeLocal(idx);
+  assert(idx == 41);
+  assert(taken.measureCalls == 2 && taken.foreignLeafProbes == 3 && taken.any());
+  assert(approxEq(static_cast<float>(taken.layoutUs), 12.5f));
+  assert(!NucRnPhaseMetrics::local().any());
+
+  // Another thread never sees this thread's counters.
+  NucRnPhaseMetrics::local().layoutCalls = 7;
+  uint32_t otherThreadLayoutCalls = 99;
+  uint64_t otherThreadCommit = 99;
+  std::thread([&] {
+    otherThreadLayoutCalls = NucRnPhaseMetrics::local().layoutCalls;
+    otherThreadCommit = NucRnPhaseMetrics::localCommitIndex();
+  }).join();
+  assert(otherThreadLayoutCalls == 0);
+  assert(otherThreadCommit == 0);
+  NucRnPhaseMetrics::local() = LayoutPhaseCounters{};
+
+  // Ring attach: exact commit, ascending order, evicted commits and commit 0 are ignored.
+  struct Sample {
+    uint64_t commitIndex{0};
+    bool hasLayout{false};
+    LayoutPhaseCounters layout{};
+  };
+  std::deque<Sample> ring;
+  for (uint64_t c : {10u, 11u, 13u}) {
+    ring.push_back(Sample{.commitIndex = c});
+  }
+  LayoutPhaseCounters add{};
+  add.layoutCalls = 1;
+  add.cssChildClones = 5;
+  assert(nucss::rnlite::attachLayoutCountersToRing(ring, 11, add));
+  assert(nucss::rnlite::attachLayoutCountersToRing(ring, 11, add));
+  assert(ring[1].hasLayout && ring[1].layout.layoutCalls == 2 && ring[1].layout.cssChildClones == 10);
+  assert(!ring[0].hasLayout && !ring[2].hasLayout);
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 12, add));
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 9, add));
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 0, add));
+  assert(!ring[0].hasLayout && !ring[2].hasLayout);
+
+  const std::string line = NucRnPhaseMetrics::formatLayoutLine(11, ring[1].layout);
+  assert(line.find("[nucss-rn] layout #11 ") != std::string::npos);
+  assert(line.find("css clones=10") != std::string::npos);
+  std::printf("[PASS] testPhaseMetricsOptInThreadLocalAndRingAttach\n");
+}
+
+struct FakeProps {
+  int id{0};
+};
+struct FakeNode {
+  int tag{0};
+  std::shared_ptr<const FakeProps> props;
+};
+using FakeMeta = std::shared_ptr<const std::string>;
+using FakePendingMeta = nucss::rnlite::PendingMetaIndex<FakeNode, FakeProps, FakeMeta>;
+
+FakeMeta fakeMeta(const char* text) {
+  return std::make_shared<const std::string>(text);
+}
+
+void testPendingMetaMatchConsumeAndSweep() {
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+
+  // Exact ShadowNode revision wins; the match records both the node and its props for consumption.
+  auto propsA = std::make_shared<const FakeProps>(FakeProps{.id = 1});
+  auto nodeA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA});
+  index.record(10, nodeA, propsA, 1, fakeMeta("a"), sweeps);
+  {
+    FakePendingMeta::ConsumeList consumed;
+    const FakeMeta* m = index.lookup(10, nodeA.get(), propsA, consumed);
+    assert(m != nullptr && **m == "a");
+    assert(consumed.nodes.size() == 1 && consumed.props.size() == 1);
+  }
+
+  // Fabric re-cloned the revision with the same props (State rebase): the props entry matches and
+  // also marks the originally registered node for consumption.
+  auto rebasedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA});
+  {
+    FakePendingMeta::ConsumeList consumed;
+    const FakeMeta* m = index.lookup(10, rebasedA.get(), propsA, consumed);
+    assert(m != nullptr && **m == "a");
+    assert(consumed.nodes.size() == 1 && consumed.nodes[0] == nodeA.get());
+    index.consume(consumed);
+    assert(index.nodeCount() == 0 && index.propsCount() == 0);
+  }
+
+  // New props (`cloneNodeWithNewProps`) never match a stale props entry.
+  index.record(10, nodeA, propsA, 2, fakeMeta("a2"), sweeps);
+  auto propsA2 = std::make_shared<const FakeProps>(FakeProps{.id = 2});
+  auto clonedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA2});
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(10, clonedA.get(), propsA2, consumed) == nullptr);
+    assert(consumed.nodes.empty() && consumed.props.empty());
+  }
+
+  // Discarded concurrent render: an expired revision never matches and is swept after a commit.
+  index.clear();
+  std::vector<std::shared_ptr<const FakeNode>> alive;
+  for (int i = 0; i < 100; ++i) {
+    auto props = std::make_shared<const FakeProps>(FakeProps{.id = 100 + i});
+    auto node = std::make_shared<const FakeNode>(FakeNode{.tag = 100 + i, .props = props});
+    index.record(100 + i, node, props, 3, fakeMeta("x"), sweeps);
+    if (i % 2 == 0) {
+      alive.push_back(node);
+    }
+  }
+  const FakeNode* expiredPtr = nullptr;
+  {
+    auto props = std::make_shared<const FakeProps>(FakeProps{.id = 999});
+    auto node = std::make_shared<const FakeNode>(FakeNode{.tag = 999, .props = props});
+    index.record(999, node, props, 3, fakeMeta("gone"), sweeps);
+    expiredPtr = node.get();
+  }
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(999, expiredPtr, nullptr, consumed) == nullptr);
+    index.consume(consumed);
+  }
+  assert(index.nodeCount() == alive.size());
+  assert(index.propsCount() == alive.size());
+  for (const auto& node : alive) {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(node->tag, node.get(), node->props, consumed) != nullptr);
+  }
+  std::printf("[PASS] testPendingMetaMatchConsumeAndSweep\n");
+}
+
+void testPendingMetaSharedDefaultPropsNeverCollide() {
+  // Nodes created without props share Fabric's `defaultSharedProps()`: one `Props*` for many tags.
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+  auto sharedDefault = std::make_shared<const FakeProps>(FakeProps{.id = 0});
+  auto nodeA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = sharedDefault});
+  auto nodeB = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+  index.record(10, nodeA, sharedDefault, 1, fakeMeta("card"), sweeps);
+  index.record(11, nodeB, sharedDefault, 1, fakeMeta("title"), sweeps);
+
+  // Both exact revisions resolve to their own metadata.
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(**index.lookup(10, nodeA.get(), sharedDefault, consumed) == "card");
+    assert(**index.lookup(11, nodeB.get(), sharedDefault, consumed) == "title");
+  }
+
+  // A State rebase re-clones node 10 with the same (shared) props: the props fallback must return
+  // node 10's metadata, not the last writer's (node 11).
+  auto rebasedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedA;
+  const FakeMeta* m = index.lookup(10, rebasedA.get(), sharedDefault, consumedA);
+  assert(m != nullptr && **m == "card");
+
+  // Consuming node 10's entries leaves node 11's props entry intact.
+  index.consume(consumedA);
+  auto rebasedB = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedB;
+  m = index.lookup(11, rebasedB.get(), sharedDefault, consumedB);
+  assert(m != nullptr && **m == "title");
+
+  // A tag that never registered metadata does not pick up a neighbour's entry through shared props.
+  auto stranger = std::make_shared<const FakeNode>(FakeNode{.tag = 12, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedC;
+  assert(index.lookup(12, stranger.get(), sharedDefault, consumedC) == nullptr);
+
+  // A discarded render of node 11 (expired) does not hide a live entry of node 10 with the same props.
+  index.clear();
+  index.record(10, nodeA, sharedDefault, 2, fakeMeta("card2"), sweeps);
+  {
+    auto discarded = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+    index.record(11, discarded, sharedDefault, 2, fakeMeta("discarded"), sweeps);
+  }
+  FakePendingMeta::ConsumeList consumedD;
+  m = index.lookup(10, rebasedA.get(), sharedDefault, consumedD);
+  assert(m != nullptr && **m == "card2");
+
+  // Discarded renders of nodes holding the shared default props: the props never expire, but the
+  // nodes do, and their entries are swept with them.
+  index.clear();
+  for (int i = 0; i < 100; ++i) {
+    auto discarded = std::make_shared<const FakeNode>(FakeNode{.tag = 100 + i, .props = sharedDefault});
+    index.record(100 + i, discarded, sharedDefault, 3, fakeMeta("discarded"), sweeps);
+  }
+  index.record(10, nodeA, sharedDefault, 3, fakeMeta("card3"), sweeps);
+  index.consume(FakePendingMeta::ConsumeList{});
+  assert(index.nodeCount() == 1);
+  assert(index.propsCount() == 1);
+  FakePendingMeta::ConsumeList consumedE;
+  m = index.lookup(10, rebasedA.get(), sharedDefault, consumedE);
+  assert(m != nullptr && **m == "card3");
+  std::printf("[PASS] testPendingMetaSharedDefaultPropsNeverCollide\n");
+}
+
+void testPendingMetaSweepIsAmortized() {
+  // A large first mount registers metadata for thousands of live nodes before any commit consumes
+  // them. Sweeping every map on each record past a fixed threshold is quadratic; the sweeps must stay
+  // linear in the number of records.
+  constexpr size_t kNodes = 2500;
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+  std::vector<std::shared_ptr<const FakeNode>> nodes;
+  std::vector<std::shared_ptr<const FakeProps>> props;
+  nodes.reserve(kNodes);
+  props.reserve(kNodes);
+  for (size_t i = 0; i < kNodes; ++i) {
+    props.push_back(std::make_shared<const FakeProps>(FakeProps{.id = static_cast<int>(i)}));
+    nodes.push_back(std::make_shared<const FakeNode>(
+        FakeNode{.tag = static_cast<int>(i) + 1, .props = props.back()}));
+    index.record(static_cast<int>(i) + 1, nodes.back(), props.back(), 1, fakeMeta("m"), sweeps);
+  }
+  assert(index.nodeCount() == kNodes && index.propsCount() == kNodes);
+  assert(sweeps <= 4 * kNodes);
+
+  // Expired entries are still reclaimed while recording continues.
+  const uint64_t before = sweeps;
+  nodes.clear();
+  props.clear();
+  std::vector<std::shared_ptr<const FakeNode>> keep;
+  std::vector<std::shared_ptr<const FakeProps>> keepProps;
+  for (size_t i = 0; i < 2 * kNodes + 600; ++i) {
+    keepProps.push_back(std::make_shared<const FakeProps>(FakeProps{.id = static_cast<int>(i)}));
+    keep.push_back(std::make_shared<const FakeNode>(
+        FakeNode{.tag = static_cast<int>(i) + 1, .props = keepProps.back()}));
+    index.record(static_cast<int>(i) + 1, keep.back(), keepProps.back(), 2, fakeMeta("m"), sweeps);
+    if (i % 2 == 0) {
+      keep.pop_back();
+      keepProps.pop_back();
+    }
+  }
+  assert(sweeps > before);
+  assert(index.nodeCount() < 2 * kNodes + 600);
+  // Each sweep visits at most twice the records made since the previous sweep of that map, so over
+  // both maps the total stays within four visits per record.
+  assert(sweeps <= 4 * (kNodes + 2 * kNodes + 600));
+
+  // A commit that consumes most entries brings the threshold back down, so a later small burst of
+  // discarded renders is still swept.
+  FakePendingMeta::ConsumeList all;
+  for (const auto& node : keep) {
+    const FakeMeta* m = index.lookup(node->tag, node.get(), node->props, all);
+    assert(m != nullptr);
+  }
+  index.consume(all);
+  keep.clear();
+  keepProps.clear();
+  for (int i = 0; i < 300; ++i) {
+    auto p = std::make_shared<const FakeProps>(FakeProps{.id = i});
+    auto n = std::make_shared<const FakeNode>(FakeNode{.tag = i + 1, .props = p});
+    index.record(i + 1, n, p, 3, fakeMeta("x"), sweeps);
+  }
+  assert(index.nodeCount() <= 258);
+  std::printf("[PASS] testPendingMetaSweepIsAmortized\n");
+}
+
+void testPureMetaInternLooksUpByView() {
+  using nucss::rnlite::PureMetaInternKey;
+  using nucss::rnlite::PureMetaInternKeyEqual;
+  using nucss::rnlite::PureMetaInternKeyHash;
+  using nucss::rnlite::PureMetaInternView;
+  std::unordered_map<PureMetaInternKey, int, PureMetaInternKeyHash, PureMetaInternKeyEqual> intern;
+  intern.emplace(PureMetaInternKey{.className = "card title", .inlineFlags = 4}, 1);
+  intern.emplace(PureMetaInternKey{.className = "card title", .inlineFlags = 0}, 2);
+  intern.emplace(PureMetaInternKey{.className = "", .inlineFlags = 4}, 3);
+
+  // A view over a buffer with a longer lifetime but different storage finds the owning key.
+  const std::string buffer = "xx card title yy";
+  const std::string_view sub = std::string_view(buffer).substr(3, 10);
+  assert(PureMetaInternKeyHash{}(PureMetaInternView{sub, 4}) ==
+         PureMetaInternKeyHash{}(PureMetaInternKey{.className = "card title", .inlineFlags = 4}));
+  auto it = intern.find(PureMetaInternView{sub, 4});
+  assert(it != intern.end() && it->second == 1);
+  it = intern.find(PureMetaInternView{sub, 0});
+  assert(it != intern.end() && it->second == 2);
+  it = intern.find(PureMetaInternView{std::string_view(), 4});
+  assert(it != intern.end() && it->second == 3);
+  assert(intern.find(PureMetaInternView{sub, 8}) == intern.end());
+  assert(intern.find(PureMetaInternView{"card", 4}) == intern.end());
+  assert(intern.find(PureMetaInternKey{.className = "card title", .inlineFlags = 4}) != intern.end());
+  std::printf("[PASS] testPureMetaInternLooksUpByView\n");
+}
+
+void testFingerprintMemoComputesOncePerLeaf() {
+  using nucss::rnlite::CssViewFingerprintMemo;
+  std::vector<CssViewFingerprintMemo> memo(2);
+  int walks = 0;
+  auto walkA = [&] {
+    ++walks;
+    return std::optional<uint64_t>(42);
+  };
+  auto walkDeep = [&] {
+    ++walks;
+    return std::optional<uint64_t>();
+  };
+  assert(memo[0].get(walkA) == std::optional<uint64_t>(42));
+  assert(memo[0].get(walkA) == std::optional<uint64_t>(42));
+  assert(walks == 1);
+  // A subtree past the depth limit has no fingerprint; that result is memoized too.
+  assert(!memo[1].get(walkDeep).has_value());
+  assert(!memo[1].get(walkDeep).has_value());
+  assert(walks == 2);
+  std::printf("[PASS] testFingerprintMemoComputesOncePerLeaf\n");
+}
+
+void testInlineLayoutExtractionSkipNeedsPristineNewNode() {
+  using nucss::rnlite::canSkipInlineLayoutExtraction;
+  // New node created with only nucss metadata, matched to that payload's metadata.
+  assert(canSkipInlineLayoutExtraction(true, true, true, 0, 0, false));
+  // `<CssView style={{ padding: 4 }}>` without `__nucInlineKeys`: masks are empty but the create
+  // payload carried `style`, so it is not pristine and its Yoga style must be read.
+  assert(!canSkipInlineLayoutExtraction(true, true, false, 0, 0, false));
+  // Metadata inherited from a JS revision other than this node's (no pending match).
+  assert(!canSkipInlineLayoutExtraction(true, false, true, 0, 0, false));
+  // An existing node: its props may have changed since create.
+  assert(!canSkipInlineLayoutExtraction(false, true, true, 0, 0, false));
+  // A node with inline layout to clear (`hasInlineLayout: true -> false`).
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 0, 0, true));
+  // Inline layout or visual keys present.
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 1, 0, false));
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 0, 1, false));
+  std::printf("[PASS] testInlineLayoutExtractionSkipNeedsPristineNewNode\n");
+}
+
+// Engine model for rollback: nodes, child lists, inline layout and state bits. Like the engine, it
+// drops children it does not know when setting a child list.
+struct UndoModelState {
+  int parent{0};
+  std::string className;
+  int inlineHeight{0};
+  std::shared_ptr<const std::vector<int>> children;
+  bool operator==(const UndoModelState& o) const {
+    return parent == o.parent && className == o.className && inlineHeight == o.inlineHeight;
+  }
+};
+using UndoModelOp =
+    nucss::rnlite::EngineUndoOpT<int, UndoModelState, std::shared_ptr<const std::vector<int>>>;
+
+struct UndoModelEngine {
+  struct Node {
+    int parent{0};
+    std::string className;
+    int inlineHeight{0};
+    std::vector<int> children;
+    bool operator==(const Node&) const = default;
+  };
+  std::map<int, Node> nodes;
+  std::map<int, uint32_t> stateBits;
+  bool operator==(const UndoModelEngine& o) const {
+    return nodes == o.nodes && stateBits == o.stateBits;
+  }
+
+  void removeNode(int tag) {
+    nodes.erase(tag);
+    stateBits.erase(tag);
+  }
+  void upsertNode(int tag, const UndoModelState& st) {
+    auto& n = nodes[tag];
+    n.parent = st.parent;
+    n.className = st.className;
+    n.inlineHeight = st.inlineHeight;
+  }
+  void restoreRemovedStateBits(int tag, uint32_t bits) { stateBits[tag] = bits; }
+  void restoreJsxStateBits(int tag, uint32_t bits) {
+    constexpr uint32_t kJsx = 0x7;
+    stateBits[tag] = (stateBits[tag] & ~kJsx) | (bits & kJsx);
+  }
+  void restoreInlineLayout(int tag, const UndoModelState& st) { nodes[tag].inlineHeight = st.inlineHeight; }
+  void setChildren(int tag, const std::shared_ptr<const std::vector<int>>& kids) {
+    auto& out = nodes[tag].children;
+    out.clear();
+    if (kids) {
+      for (int k : *kids) {
+        if (nodes.count(k) != 0) {
+          out.push_back(k);
+        }
+      }
+    }
+  }
+};
+
+void testEngineUndoRollbackRestoresEngineExactly() {
+  using nucss::rnlite::rollbackEngineUndoOps;
+  auto list = [](std::vector<int> v) { return std::make_shared<const std::vector<int>>(std::move(v)); };
+  // Committed state: 1 -> [2, 3], 3 -> [5]; 3 has inline layout; 2 and 3 have state bits.
+  std::map<int, UndoModelState> committed{
+      {1, {0, "root", 0, list({2, 3})}},
+      {2, {1, "a", 0, list({})}},
+      {3, {1, "b", 40, list({5})}},
+      {5, {3, "leaf", 0, list({})}},
+  };
+  UndoModelEngine engine;
+  for (const auto& [tag, st] : committed) {
+    engine.upsertNode(tag, st);
+  }
+  for (const auto& [tag, st] : committed) {
+    engine.setChildren(tag, st.children);
+  }
+  engine.stateBits = {{2, 0x1u | 0x10u}, {3, 0x2u}, {5, 0x4u}};
+  const UndoModelEngine before = engine;
+
+  // A commit in flight: inserts 4 under 1, restyles 2, changes 1's inline layout, toggles 2's
+  // JSX state bits, removes 3 with its subtree, and reorders 1's children.
+  std::vector<UndoModelOp> undo;
+  undo.push_back(UndoModelOp::removeInserted(4));
+  engine.upsertNode(4, {1, "new", 0, list({})});
+  undo.push_back(UndoModelOp::restoreUpserted(2, committed[2]));
+  engine.upsertNode(2, {1, "a2", 0, list({})});
+  undo.push_back(UndoModelOp::restoreInlineLayout(1, committed[1]));
+  engine.nodes[1].inlineHeight = 12;
+  undo.push_back(UndoModelOp::restoreStateBits(2, engine.stateBits[2] & 0x7u));
+  engine.stateBits[2] = (engine.stateBits[2] & ~0x7u) | 0x2u;
+  for (int tag : {5, 3}) {
+    undo.push_back(UndoModelOp::restoreRemoved(
+        tag, committed[tag], committed[tag].children, engine.stateBits[tag]));
+    engine.removeNode(tag);
+  }
+  undo.push_back(UndoModelOp::restoreChildren(1, committed[1].children));
+  engine.setChildren(1, list({4, 2}));
+  // A native interaction (`:active`, not JSX-managed) lands while the commit is in flight.
+  engine.stateBits[2] |= 0x20u;
+
+  // Only node-restoring kinds carry a snapshot.
+  assert(!undo[0].prevState && undo[1].prevState && undo[2].prevState && !undo[3].prevState);
+  assert(!undo.back().prevState && undo.back().prevChildren);
+
+  rollbackEngineUndoOps(undo, engine);
+  UndoModelEngine expected = before;
+  expected.stateBits[2] |= 0x20u;
+  assert(engine == expected);
+  assert((engine.nodes[1].children == std::vector<int>{2, 3}));
+  assert((engine.nodes[3].children == std::vector<int>{5}));
+  std::printf("[PASS] testEngineUndoRollbackRestoresEngineExactly\n");
+}
+
+void testFlatTagSetMatchesUnorderedSet() {
+  using nucss::rnlite::FlatTagSet;
+  FlatTagSet set;
+  assert(set.empty() && set.begin() == set.end() && !set.contains(0));
+  assert(set.insert(0).second);
+  assert(!set.insert(0).second);
+  assert(set.insert(-7).second);
+  assert(set.insert(INT32_MAX).second && set.insert(INT32_MIN).second);
+  assert(set.size() == 4 && set.contains(0) && set.contains(-7) && set.contains(INT32_MIN));
+  assert(!set.contains(1));
+
+  // Grows through several rehashes; sequential and strided tags (Fabric allocates both).
+  for (int32_t t = 2; t < 4000; t += 2) {
+    assert(set.insert(t).second);
+  }
+  for (int32_t t = 1 << 16; t < (1 << 16) + 1024 * 4096; t += 4096) {
+    assert(set.insert(t).second);
+  }
+  std::unordered_set<int32_t> seen;
+  for (int32_t t : set) {
+    assert(seen.insert(t).second);
+  }
+  assert(seen.size() == set.size());
+
+  // `clear` keeps the table and reuses it.
+  const size_t cap = set.capacity();
+  set.clear();
+  assert(set.empty() && set.begin() == set.end() && !set.contains(2) && set.capacity() == cap);
+  assert(set.insert(2).second && set.size() == 1 && set.contains(2));
+
+  // Differential: 10 000 random operations against `std::unordered_set`.
+  std::mt19937 rng(12345);
+  std::uniform_int_distribution<int32_t> dist(-5000, 20000);
+  FlatTagSet flat;
+  flat.reserve(64);
+  std::unordered_set<int32_t> ref;
+  for (int i = 0; i < 10000; ++i) {
+    const int32_t t = dist(rng);
+    assert(flat.insert(t).second == ref.insert(t).second);
+    const int32_t probe = dist(rng);
+    assert(flat.contains(probe) == (ref.count(probe) != 0));
+  }
+  assert(flat.size() == ref.size());
+  std::unordered_set<int32_t> iterated(flat.begin(), flat.end());
+  assert(iterated == ref);
+
+  // A copy is independent.
+  FlatTagSet copy = flat;
+  copy.insert(999999);
+  assert(!flat.contains(999999) && copy.size() == flat.size() + 1);
+
+  // Moving leaves the source empty and usable; the destination holds every tag.
+  const size_t copySize = copy.size();
+  FlatTagSet moved = std::move(copy);
+  assert(moved.size() == copySize && moved.contains(999999));
+  assert(copy.size() == 0 && copy.empty() && !copy.contains(999999));  // NOLINT(bugprone-use-after-move)
+  assert(copy.begin() == copy.end());                                  // NOLINT(bugprone-use-after-move)
+  assert(copy.insert(7).second && copy.contains(7) && copy.size() == 1);
+  FlatTagSet assigned;
+  assigned.insert(888888);
+  assigned = std::move(moved);
+  assert(assigned.size() == copySize && assigned.contains(999999) && !assigned.contains(888888));
+  assert(moved.size() == 0 && moved.empty() && !moved.contains(999999));  // NOLINT(bugprone-use-after-move)
+  std::printf("[PASS] testFlatTagSetMatchesUnorderedSet\n");
+}
+
+void testWritableStylePatchCopiesScalarsOnly() {
+  using nucss::rnlite::writableStylePatch;
+  static const char kFamily[] = "Inter";
+  static const NucRnTransformOp kOps[2]{};
+  NucRnStylePatch source{};
+  source.font_family = kFamily;
+  source.font_family_len = 5;
+  source.transforms = kOps;
+  source.transform_len = 2;
+  source.present_layout_mask = 1;
+  NucRnStylePatch owned{};
+  NucRnStylePatch scratch{};
+
+  const NucRnStylePatch* current = &source;
+  NucRnStylePatch& w = writableStylePatch(current, owned, scratch);
+  assert(&w == &scratch && current == &scratch);
+  // Pointer fields keep referencing the source's storage; the source is left untouched.
+  assert(w.font_family == kFamily && w.font_family_len == 5 && w.transforms == kOps);
+  w.present_layout_mask |= 2;
+  w.flex_shrink = 1.0f;
+  assert(source.present_layout_mask == 1);
+  // A second edit continues on the same copy.
+  NucRnStylePatch& again = writableStylePatch(current, owned, scratch);
+  assert(&again == &scratch && again.present_layout_mask == 3);
+
+  // A patch the caller already owns is edited in place.
+  current = &owned;
+  assert(&writableStylePatch(current, owned, scratch) == &owned && current == &owned);
+  std::printf("[PASS] testWritableStylePatchCopiesScalarsOnly\n");
+}
+
+void testTargetTableLooksUpByView() {
+  using nucss::rnlite::TargetRule;
+  using nucss::rnlite::TargetTable;
+  TargetTable table;
+  table.emplace(
+      "NucCssView",
+      TargetRule{
+          .componentName = "NucCssView",
+          .componentKind = NUC_RN_KIND_CSS_VIEW,
+          .mappings = {},
+      });
+  table.emplace(
+      "Paragraph",
+      TargetRule{
+          .componentName = "Paragraph",
+          .componentKind = NUC_RN_KIND_TEXT,
+          .mappings = {},
+      });
+  table.emplace(
+      "AndroidHorizontalScrollContentView",
+      TargetRule{
+          .componentName = "AndroidHorizontalScrollContentView",
+          .componentKind = NUC_RN_KIND_VIEW,
+          .mappings = {},
+      });
+  // Component names arrive as `const char*` from other storage.
+  const char names[] = "Paragraph\0NucCssView\0AndroidHorizontalScrollContentView\0RawText";
+  const char* paragraph = names;
+  const char* cssView = names + 10;
+  const char* longName = names + 21;
+  const char* rawText = names + 56;
+  assert(table.find(std::string_view(paragraph))->second.componentKind == NUC_RN_KIND_TEXT);
+  assert(table.find(std::string_view(cssView))->second.componentKind == NUC_RN_KIND_CSS_VIEW);
+  assert(table.find(std::string_view(longName)) != table.end());
+  assert(table.find(std::string_view(rawText)) == table.end());
+  assert(table.find(std::string_view("NucCss")) == table.end());
+  // A copy (as a registration snapshot makes) looks up the same way.
+  const TargetTable copy = table;
+  assert(copy.find(std::string_view(cssView))->second.componentKind == NUC_RN_KIND_CSS_VIEW);
+  std::printf("[PASS] testTargetTableLooksUpByView\n");
+}
+
 } // namespace
 
 int main() {
@@ -932,6 +1543,17 @@ int main() {
   testPendingLayoutDirtyQueueConcurrentGenerationSafety();
   testHybridFastPathInvariants();
   testMotionStatsOptInAndRunSummary();
-  std::printf("ALL CssViewUnitTest PASSED (14/14)\n");
+  testPhaseMetricsOptInThreadLocalAndRingAttach();
+  testPendingMetaMatchConsumeAndSweep();
+  testPendingMetaSharedDefaultPropsNeverCollide();
+  testPendingMetaSweepIsAmortized();
+  testPureMetaInternLooksUpByView();
+  testFingerprintMemoComputesOncePerLeaf();
+  testInlineLayoutExtractionSkipNeedsPristineNewNode();
+  testEngineUndoRollbackRestoresEngineExactly();
+  testFlatTagSetMatchesUnorderedSet();
+  testWritableStylePatchCopiesScalarsOnly();
+  testTargetTableLooksUpByView();
+  std::printf("ALL CssViewUnitTest PASSED (25/25)\n");
   return 0;
 }

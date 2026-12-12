@@ -694,22 +694,23 @@ void NucRnRegistry::onSetNodeMeta(
 
   if (isPureFreshCreate) {
     const uint32_t flags = static_cast<uint32_t>(inlineFlags);
-    PureMetaInternKey internKey{
-        .className = className.has_value() ? *className : std::string(),
+    const PureMetaInternView internView{
+        .className = className.has_value() ? std::string_view(*className) : std::string_view(),
         .inlineFlags = flags,
     };
-    auto internIt = pureMetaIntern_.find(internKey);
+    auto internIt = pureMetaIntern_.find(internView);
     if (internIt != pureMetaIntern_.end()) {
       sharedMeta = internIt->second;
     } else {
       NodeMeta fresh{};
-      fresh.className = internKey.className;
+      fresh.className = std::string(internView.className);
       fresh.inlineFlags = flags;
       fresh.inlineMasks = computeInlineStyleMasks(fresh.inlineStyleKeys, flags);
       fresh.version = ++metaVersionCounter_;
       sharedMeta = std::make_shared<const NodeMeta>(std::move(fresh));
       if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
-        pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+        pureMetaIntern_.emplace(
+            PureMetaInternKey{.className = sharedMeta->className, .inlineFlags = flags}, sharedMeta);
       }
     }
   } else {
@@ -788,11 +789,10 @@ void NucRnRegistry::onSetNodeMeta(
 
     if (merged.attrsEncoded.empty() && merged.inlineVarsEncoded.empty() &&
         merged.inlineStyleKeys.empty()) {
-      PureMetaInternKey internKey{
+      auto internIt = pureMetaIntern_.find(PureMetaInternView{
           .className = merged.className,
           .inlineFlags = merged.inlineFlags,
-      };
-      auto internIt = pureMetaIntern_.find(internKey);
+      });
       if (internIt != pureMetaIntern_.end()) {
         sharedMeta = internIt->second;
       } else {
@@ -800,7 +800,9 @@ void NucRnRegistry::onSetNodeMeta(
         merged.version = ++metaVersionCounter_;
         sharedMeta = std::make_shared<const NodeMeta>(std::move(merged));
         if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
-          pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+          pureMetaIntern_.emplace(
+              PureMetaInternKey{.className = sharedMeta->className, .inlineFlags = sharedMeta->inlineFlags},
+              sharedMeta);
         }
       }
     } else {
@@ -817,46 +819,21 @@ void NucRnRegistry::onSetNodeMeta(
   };
 
   if (shadowNode) {
-    // Periodic opportunistic sweep of expired ShadowNode entries (cancelled speculative renders).
-    if (surface.pendingMetaByNode.size() > 256) {
-      for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
-        if (it->second.nodeWeak.expired()) {
-          it = surface.pendingMetaByNode.erase(it);
-        } else {
-          ++it;
-        }
-      }
-    }
-    if (const auto& props = shadowNode->getProps()) {
-      if (surface.pendingMetaByProps.size() > 256) {
-        for (auto it = surface.pendingMetaByProps.begin();
-             it != surface.pendingMetaByProps.end();) {
-          if (it->second.propsWeak.expired()) {
-            it = surface.pendingMetaByProps.erase(it);
-          } else {
-            ++it;
-          }
-        }
-      }
-      surface.pendingMetaByProps[props.get()] = PendingPropsMetaEntry{
-          .propsWeak = props,
-          .nodePtr = shadowNode.get(),
-          .jsRevision = jsRevision,
-          .meta = sharedMeta,
-      };
-    }
-    surface.pendingMetaByNode[shadowNode.get()] = PendingNodeMetaEntry{
-        .nodeWeak = shadowNode,
-        .jsRevision = jsRevision,
-        .meta = std::move(sharedMeta),
-    };
+    surface.pendingMeta.record(
+        tag,
+        shadowNode,
+        shadowNode->getProps(),
+        jsRevision,
+        std::move(sharedMeta),
+        surface.pendingMetaSweepIterations);
   }
 }
 
 void NucRnRegistry::upsertNodeInEngineLocked(
     SurfaceId surfaceId,
     Tag tag,
-    const CommittedNodeState& node) {
+    const CommittedNodeState& node,
+    bool freshInsert) {
   const NodeMeta& meta = node.meta ? *node.meta : *emptyNodeMeta();
   std::vector<NucRnAttr> attrs;
   std::vector<NucRnAttr> vars;
@@ -885,10 +862,12 @@ void NucRnRegistry::upsertNodeInEngineLocked(
     }
   }
 #ifdef NUC_RN_FULL
-  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u && (node.hasInlineLayout || !freshInsert)) {
     nuc_rn_set_inline_layout(
         eng, surfaceId, tag, node.hasInlineLayout ? &node.inlineLayout : nullptr);
   }
+#else
+  (void)freshInsert;
 #endif
 }
 
@@ -900,65 +879,50 @@ void NucRnRegistry::rollbackCommitEngineOpsLocked(
     return;
   }
   auto* eng = engineLocked();
-  // Pass 1: undo node removals/insertions/upserts/state changes so every restored child exists
-  // before Pass 2 restores parent->children ordering.
-  std::vector<const EngineUndoOp*> childrenRestoreOps;
-  for (auto it = commit.undoOps.rbegin(); it != commit.undoOps.rend(); ++it) {
-    const auto& op = *it;
-    switch (op.kind) {
-      case EngineUndoKind::RemoveInsertedNode:
-        nuc_rn_remove_node(eng, surfaceId, op.tag);
-        break;
-      case EngineUndoKind::RestoreUpsertedNode:
-        upsertNodeInEngineLocked(surfaceId, op.tag, op.prevState);
-        break;
-      case EngineUndoKind::RestoreChildren:
-        childrenRestoreOps.push_back(&op);
-        break;
-      case EngineUndoKind::RestoreRemovedNode:
-        upsertNodeInEngineLocked(surfaceId, op.tag, op.prevState);
-        if (op.prevStateBits != 0) {
-          surface.stateBits[op.tag] = op.prevStateBits;
-          nuc_rn_set_state(eng, surfaceId, op.tag, op.prevStateBits);
-        }
-        childrenRestoreOps.push_back(&op);
-        break;
-      case EngineUndoKind::RestoreStateBits: {
-        // Restore only JSX-managed state bits (DISABLED | CHECKED | INVALID) so concurrent
-        // ACTIVE / FOCUS / HOVER updates that arrived while this commit was in flight are preserved.
-        uint32_t curBits = 0;
-        auto curIt = surface.stateBits.find(op.tag);
-        if (curIt != surface.stateBits.end()) {
-          curBits = curIt->second;
-        }
-        const uint32_t restoredBits =
-            (curBits & ~kJsxManagedStateMask) | (op.prevStateBits & kJsxManagedStateMask);
-        setNodeStateLocked(surfaceId, op.tag, restoredBits, /*bumpEngineEpoch=*/false);
-        break;
+  struct EngineRollback {
+    NucRnRegistry& reg;
+    NucRnEngine* eng;
+    SurfaceId surfaceId;
+    SurfaceState& surface;
+
+    void removeNode(Tag tag) { nuc_rn_remove_node(eng, surfaceId, tag); }
+    void upsertNode(Tag tag, const CommittedNodeState& state) {
+      reg.upsertNodeInEngineLocked(surfaceId, tag, state);
+    }
+    void restoreRemovedStateBits(Tag tag, uint32_t bits) {
+      surface.stateBits[tag] = bits;
+      nuc_rn_set_state(eng, surfaceId, tag, bits);
+    }
+    // Restores only JSX-managed state bits (DISABLED | CHECKED | INVALID) so concurrent
+    // ACTIVE / FOCUS / HOVER updates that arrived while the commit was in flight are preserved.
+    void restoreJsxStateBits(Tag tag, uint32_t jsxBits) {
+      uint32_t curBits = 0;
+      auto curIt = surface.stateBits.find(tag);
+      if (curIt != surface.stateBits.end()) {
+        curBits = curIt->second;
       }
+      const uint32_t restoredBits =
+          (curBits & ~kJsxManagedStateMask) | (jsxBits & kJsxManagedStateMask);
+      reg.setNodeStateLocked(surfaceId, tag, restoredBits, /*bumpEngineEpoch=*/false);
+    }
+    void restoreInlineLayout(Tag tag, const CommittedNodeState& state) {
 #ifdef NUC_RN_FULL
-      case EngineUndoKind::RestoreInlineLayout:
-        if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
-          nuc_rn_set_inline_layout(
-              eng,
-              surfaceId,
-              op.tag,
-              op.prevState.hasInlineLayout ? &op.prevState.inlineLayout : nullptr);
-        }
-        break;
+      if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+        nuc_rn_set_inline_layout(
+            eng, surfaceId, tag, state.hasInlineLayout ? &state.inlineLayout : nullptr);
+      }
+#else
+      (void)tag;
+      (void)state;
 #endif
     }
-  }
-  // Pass 2: restore children lists now that all removed nodes have been re-inserted.
-  for (const EngineUndoOp* op : childrenRestoreOps) {
-    const auto& kids = op->prevState.children ? *op->prevState.children : *emptyChildrenList();
-    nuc_rn_set_children(
-        eng,
-        surfaceId,
-        op->tag,
-        kids.empty() ? nullptr : kids.data(),
-        kids.size());
-  }
+    void setChildren(Tag tag, const SharedTagList& children) {
+      const auto& kids = children ? *children : *emptyChildrenList();
+      nuc_rn_set_children(eng, surfaceId, tag, kids.empty() ? nullptr : kids.data(), kids.size());
+    }
+  };
+  EngineRollback rollback{*this, eng, surfaceId, surface};
+  rollbackEngineUndoOps(commit.undoOps, rollback);
 
   // Restore transactional motion state (NodeMotion, HAS_MOTION, and resolved targets)
   // without cancelling live transitions/animations or arming skip_next_transition.
@@ -998,7 +962,7 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
 #ifdef NUC_RN_FULL
   if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
     for (Tag ilTag : commit.inlineLayoutChangedTags) {
-      if (commit.upsertedTags.find(ilTag) != commit.upsertedTags.end()) {
+      if (commit.upsertedTags.contains(ilTag)) {
         continue; // already synced by upsertNodeInEngineLocked
       }
       auto it = commit.stagedNodes.find(ilTag);
@@ -1134,7 +1098,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
 
   // Build evicted prealloc set: removed tags + ALL updated non-new tags (Fabric emits
   // UpdatePropsMountItem for them, so any earlier queued prealloc patch is stale).
-  std::unordered_set<Tag> evictedPreallocTags = pending->removedTags;
+  FlatTagSet evictedPreallocTags = pending->removedTags;
 
   // Commit staged nodes and clear consumed/matching speculative entries from latestJsMetaByTag
   // (committedNodes is the authoritative store once committed, avoiding 2x mirror churn).
@@ -1142,7 +1106,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
   // before N2 finalized) are intentionally kept alive until they commit or expire.
   const bool hadLatestJsMeta = !surface.latestJsMetaByTag.empty();
   for (auto& [tag, state] : pending->stagedNodes) {
-    if (pending->newNodeTags.find(tag) == pending->newNodeTags.end()) {
+    if (!pending->newNodeTags.contains(tag)) {
       evictedPreallocTags.insert(tag);
     }
     state.lastUpdatedCommit = pending->commitIndex;
@@ -1208,30 +1172,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
   }
 
   // Consume matched pending B1 metadata entries and sweep expired speculative entries.
-  for (const ShadowNode* ptr : pending->consumedPendingMetaPtrs) {
-    surface.pendingMetaByNode.erase(ptr);
-  }
-  for (const Props* ptr : pending->consumedPendingMetaPropsPtrs) {
-    surface.pendingMetaByProps.erase(ptr);
-  }
-  if (surface.pendingMetaByNode.size() > 64) {
-    for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
-      if (it->second.nodeWeak.expired()) {
-        it = surface.pendingMetaByNode.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
-  if (surface.pendingMetaByProps.size() > 64) {
-    for (auto it = surface.pendingMetaByProps.begin(); it != surface.pendingMetaByProps.end();) {
-      if (it->second.propsWeak.expired()) {
-        it = surface.pendingMetaByProps.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
+  surface.pendingMeta.consume(pending->consumedPendingMeta);
 
   // Sweep expired speculative latestJsMetaByTag entries that never committed.
   if (!surface.latestJsMetaByTag.empty()) {
@@ -1270,7 +1211,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
     };
     shrinkMap(surface.committedNodes);
     shrinkMap(surface.latestJsMetaByTag);
-    shrinkMap(surface.pendingMetaByNode);
+    surface.pendingMeta.shrinkNodeBuckets();
   }
 
   // Publish Android preallocation patches and evict stale/unmounted tags under leaf preallocMutex_.
@@ -1732,7 +1673,7 @@ void NucRnRegistry::onSurfaceUnmounted(SurfaceId surfaceId) {
 void NucRnRegistry::publishPreallocPatchesLocked(
     SurfaceId surfaceId,
     std::vector<PendingPreallocPatch>&& patches,
-    const std::unordered_set<Tag>& evictedTags) {
+    const FlatTagSet& evictedTags) {
   std::lock_guard<std::mutex> pLock(preallocMutex_);
   if (!evictedTags.empty()) {
     auto sIt = pendingPreallocBySurface_.find(surfaceId);
@@ -1850,6 +1791,12 @@ void NucRnRegistry::recordMetricsLocked(const CommitMetricsSample& sample) {
     }
   }
   /* === /rn-js-api === */
+}
+
+void NucRnRegistry::attachLayoutCountersLocked(
+    uint64_t commitIndex,
+    const LayoutPhaseCounters& counters) {
+  attachLayoutCountersToRing(metricsRing_, commitIndex, counters);
 }
 
 RuntimeMetricsSnapshot NucRnRegistry::getMetricsSnapshot() {

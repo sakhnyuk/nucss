@@ -12,7 +12,7 @@ pub mod paint_motion;
 use std::sync::Arc;
 
 use css_layout::{Calcs, Facts};
-use css_match::{FxHashMap, Sheet};
+use css_match::{FxHashMap, FxHashSet, Sheet};
 use css_motion::{Declared, Record, Transitions, animations::Animations};
 use css_paint::{BoxNeeds, Geom, StyleValue};
 use css_schema::{self as schema, ContainerType, Style as Decl, StyleProp};
@@ -444,6 +444,15 @@ pub struct FullEngineState {
     /// Monotonic generation bumped on any tree topology, component kind, `order`, or `contents`
     /// change so steady-state animation ticks skip redundant `prepare_island_nodes` walks.
     pub layout_prep_gen: u64,
+    /// `CssView` nodes whose `layout_children` must be rebuilt before layout reads them. Mutations
+    /// defer the rebuild here, so inserting K children under one parent rebuilds it once, not K
+    /// times; `layout_island` flushes before any read in every mode, and `commit()` flushes at
+    /// commit end so apps without Taffy islands do not retain stale entries.
+    pending_layout_children: Vec<u32>,
+    pending_layout_children_set: FxHashSet<u32>,
+    /// Children visited by `layout_children` rebuilds made by flushes (regression tests).
+    #[cfg(test)]
+    pub layout_children_rebuild_visits: u64,
     /// Counter of post-layout paint finalizations (used by regression tests to verify zero
     /// spurious recomputation during layout-only transitions).
     #[cfg(test)]
@@ -472,6 +481,10 @@ impl FullEngineState {
             next_animation_id: 0,
             holding_nodes: Vec::new(),
             layout_prep_gen: 1,
+            pending_layout_children: Vec::new(),
+            pending_layout_children_set: FxHashSet::default(),
+            #[cfg(test)]
+            layout_children_rebuild_visits: 0,
             #[cfg(test)]
             paint_recompute_count: 0,
             surface_point_scales: FxHashMap::default(),
@@ -495,6 +508,31 @@ impl FullEngineState {
         } else {
             env_scale
         }
+    }
+
+    /// Schedules a rebuild of `idx`'s `layout_children` for the next `flush_layout_children`.
+    #[inline]
+    pub fn defer_layout_children(&mut self, idx: u32) {
+        if self.pending_layout_children_set.insert(idx) {
+            self.pending_layout_children.push(idx);
+        }
+    }
+
+    /// Rebuilds the `layout_children` of every live node deferred since the last flush.
+    pub fn flush_layout_children(&mut self, tree: &mut Tree) {
+        if self.pending_layout_children.is_empty() {
+            return;
+        }
+        for idx in self.pending_layout_children.drain(..) {
+            if tree.node(idx).flags.has(NodeFlags::ALIVE) {
+                rebuild_layout_children(tree, idx);
+                #[cfg(test)]
+                {
+                    self.layout_children_rebuild_visits += tree.node(idx).children.len() as u64;
+                }
+            }
+        }
+        self.pending_layout_children_set.clear();
     }
 
     #[inline]
@@ -566,6 +604,26 @@ pub fn needs_full_node_data(tree: &Tree, idx: u32) -> bool {
     }
     let parent = node.parent;
     parent != NO_NODE && parent != ROOT_IDX && tree.node(parent).kind == ComponentKind::CssView
+}
+
+/// Whether resolving `idx` produces Taffy data. Same as `needs_full_node_data`, except for a
+/// non-`CssView` child of a `YogaPassthrough` parent that holds no Taffy data yet: Yoga lays that
+/// parent out, so the child's Taffy data would go unused. A flip of the parent back to Taffy
+/// re-resolves its children, which then get their data. Inline layout still allocates through
+/// `set_inline_layout`, and data a node already holds keeps being updated.
+#[inline]
+pub fn wants_full_resolution(tree: &Tree, idx: u32) -> bool {
+    let node = tree.node(idx);
+    if node.kind == ComponentKind::CssView {
+        return true;
+    }
+    let parent = node.parent;
+    if parent == NO_NODE || parent == ROOT_IDX {
+        return false;
+    }
+    let p = tree.node(parent);
+    p.kind == ComponentKind::CssView
+        && (node.full.is_some() || !p.full.as_deref().is_some_and(|f| f.yoga_passthrough))
 }
 
 /// Whether `idx` is the root of a Taffy island: a `CssView` that is NOT in `yoga_passthrough`
@@ -1872,11 +1930,11 @@ impl crate::engine::NucRnEngine {
         if order_or_contents_changed || yoga_changed {
             self.full.bump_layout_prep_gen();
             if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
-                rebuild_layout_children(&mut self.tree, parent_idx);
+                self.full.defer_layout_children(parent_idx);
             }
         }
         if is_css_view && !is_yoga_now {
-            rebuild_layout_children(&mut self.tree, idx);
+            self.full.defer_layout_children(idx);
         }
         if yoga_changed && !is_yoga_now {
             invalidate_layout_subtree(&mut self.tree, idx);
@@ -2570,5 +2628,284 @@ mod tests {
         // Reparent node 3 from parent 1 to parent 2.
         engine.upsert_node(1, 3, 2, ComponentKind::CssView as u32, "", &[], &[]);
         assert!(engine.full.layout_prep_gen > before);
+    }
+
+    fn layout_root(engine: &mut NucRnEngine, flags: u32) -> NucRnIslandResult {
+        engine
+            .layout_island(
+                1,
+                1,
+                f32::NAN,
+                f32::NAN,
+                100.0,
+                f32::INFINITY,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_MAX_CONTENT,
+                2.0,
+                flags,
+                |_, _, _, _, _, _, _| NucRnSize { width: 0.0, height: 0.0 },
+                |_| {},
+            )
+            .expect("island root")
+    }
+
+    #[test]
+    fn measure_only_after_child_inserts_sees_rebuilt_layout_children() {
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .item { height: 10px; } .first { order: -1; } .tall { height: 25px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "item first", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        // A real pass prepares the island; `order` gives the root a custom child list.
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 20.0);
+
+        // New children, then a measure pass before any real layout (as `measureContent` runs).
+        engine.upsert_node(1, 4, 1, ComponentKind::CssView as u32, "item tall", &[], &[]);
+        engine.upsert_node(1, 5, 1, ComponentKind::CssView as u32, "item first", &[], &[]);
+        engine.set_children(1, 1, &[2, 3, 4, 5]);
+        engine.commit(1, |_| {});
+        let measured = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY);
+        assert_eq!(measured.root_height, 55.0);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 55.0);
+    }
+
+    #[test]
+    fn measure_after_uncommitted_removal_sees_rebuilt_layout_children() {
+        // A rollback removes nodes and restores child lists without an engine commit before the
+        // next `measureContent`, whose `MEASURE_ONLY` pass skips island preparation.
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .short { height: 10px; } .tall { height: 25px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "short", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "tall", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 35.0);
+
+        engine.remove_node(1, 3);
+        engine.set_children(1, 1, &[2]);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY).root_height, 10.0);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 10.0);
+    }
+
+    #[test]
+    fn commit_leaves_no_deferred_child_lists_without_islands() {
+        // Only Yoga views and text: no island is ever laid out by Taffy.
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(".a { padding: 4px; }"))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "a", &[], &[]);
+        let kids: Vec<i32> = (2..202).collect();
+        for &t in &kids {
+            engine.upsert_node(1, t, 1, ComponentKind::View as u32, "a", &[], &[]);
+            engine.upsert_node(1, t + 1000, t, ComponentKind::Text as u32, "", &[], &[]);
+            engine.set_children(1, t, &[t + 1000]);
+        }
+        engine.set_children(1, 1, &kids);
+        engine.commit(1, |_| {});
+        for &t in &kids[..100] {
+            engine.remove_node(1, t + 1000);
+            engine.remove_node(1, t);
+        }
+        engine.set_children(1, 1, &kids[100..]);
+        engine.commit(1, |_| {});
+        assert!(engine.full.pending_layout_children.is_empty());
+        assert!(engine.full.pending_layout_children_set.is_empty());
+    }
+
+    #[test]
+    fn layout_children_rebuild_work_is_linear_in_children() {
+        const K: i32 = 1000;
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .item { height: 2px; } .first { order: -1; } .contents { display: contents; } \
+                 .item:first-child { height: 4px; } .item:last-child { height: 6px; } \
+                 .item:nth-child(2n) { height: 1px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        let mut kids = Vec::new();
+        for i in 0..K {
+            let tag = 10 + i;
+            let class = if i == K / 2 {
+                "contents"
+            } else if i % 10 == 0 {
+                "item first"
+            } else {
+                "item"
+            };
+            engine.upsert_node(1, tag, 1, ComponentKind::CssView as u32, class, &[], &[]);
+            kids.push(tag);
+        }
+        engine.upsert_node(1, 5000, 10 + K / 2, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.upsert_node(1, 5001, 10 + K / 2, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.set_children(1, 10 + K / 2, &[5000, 5001]);
+        engine.set_children(1, 1, &kids);
+        engine.commit(1, |_| {});
+        let inserted = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY);
+        let visits_insert = engine.full.layout_children_rebuild_visits;
+        assert!(
+            visits_insert <= 3 * K as u64,
+            "inserting {K} children visited {visits_insert} children in rebuilds"
+        );
+        let real = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE);
+        assert_eq!(inserted.root_height, real.root_height);
+        assert!(real.root_height > 0.0);
+
+        for &tag in kids.iter().rev() {
+            if tag == 10 + K / 2 {
+                engine.remove_node(1, 5001);
+                engine.remove_node(1, 5000);
+            }
+            engine.remove_node(1, tag);
+        }
+        engine.set_children(1, 1, &[]);
+        engine.commit(1, |_| {});
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY).root_height, 0.0);
+        let visits_remove = engine.full.layout_children_rebuild_visits - visits_insert;
+        assert!(
+            visits_remove <= 3 * K as u64,
+            "removing {K} children visited {visits_remove} children in rebuilds"
+        );
+    }
+
+    fn island_frames(engine: &mut NucRnEngine) -> Vec<(i32, f32, f32, f32, f32)> {
+        let mut frames = Vec::new();
+        engine
+            .layout_island(
+                1,
+                1,
+                f32::NAN,
+                f32::NAN,
+                300.0,
+                f32::INFINITY,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_MAX_CONTENT,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize { width: 50.0, height: 20.0 },
+                |f| frames.push((f.tag, f.x, f.y, f.width, f.height)),
+            )
+            .expect("island root");
+        frames.sort_by_key(|f| f.0);
+        frames
+    }
+
+    fn has_full(engine: &NucRnEngine, tag: i32) -> bool {
+        let idx = engine.tree.get_idx(1, tag).expect("node");
+        engine.tree.node(idx).full.is_some()
+    }
+
+    fn is_passthrough(engine: &NucRnEngine, tag: i32) -> bool {
+        engine
+            .get_css_view_meta(1, tag)
+            .is_some_and(|m| (m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0)
+    }
+
+    const PASSTHROUGH_CSS: &str = "* { box-sizing: border-box; } \
+         .card { display: flex; width: 200px; padding: 4px; background-color: #ffffff; } \
+         .label { margin: 6px; flex-grow: 1; } .chip { width: 20px; height: 10px; }";
+
+    #[test]
+    fn foreign_child_of_yoga_passthrough_gets_taffy_data_only_once_laid_out_by_taffy() {
+        let bytes = compile_rn_full(PASSTHROUGH_CSS);
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&bytes).unwrap();
+        engine.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        engine.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[2]);
+        let mut label_patch = None;
+        engine.commit(1, |p| {
+            if p.tag == 2 {
+                label_patch = Some((p.present_layout_mask, p.margin_top, p.flex_grow));
+            }
+        });
+        assert!(is_passthrough(&engine, 1));
+        assert!(!has_full(&engine, 2), "Yoga lays the card out: its <Text> needs no Taffy data");
+        // The <Text>'s own CSS still reaches the host as a Yoga patch.
+        let (mask, margin_top, grow) = label_patch.expect("label patch");
+        assert_ne!(mask & NUC_RN_LAYOUT_MARGIN_TOP, 0);
+        assert_ne!(mask & NUC_RN_LAYOUT_FLEX_GROW, 0);
+        assert_eq!((margin_top.unit, margin_top.value), (NUC_RN_DIM_PT, 6.0));
+        assert_eq!(grow, 1.0);
+
+        // A second child flips the card to Taffy: the <Text> is re-resolved with Taffy data and lays
+        // out exactly as in a card that was on Taffy from the start.
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert!(!is_passthrough(&engine, 1));
+        assert!(has_full(&engine, 2));
+        let flipped = island_frames(&mut engine);
+
+        let mut reference = NucRnEngine::new();
+        reference.set_stylesheet(&bytes).unwrap();
+        reference.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        reference.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        reference.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        reference.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        reference.set_children(1, 1, &[2, 3]);
+        reference.commit(1, |_| {});
+        assert_eq!(flipped, island_frames(&mut reference));
+        let label = flipped.iter().find(|f| f.0 == 2).unwrap();
+        assert_eq!((label.1, label.2), (10.0, 10.0), "padding 4 + margin 6");
+
+        // Back to a single <Text>: passthrough again, and the card's paint is unchanged.
+        engine.remove_node(1, 3);
+        engine.set_children(1, 1, &[2]);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+        let meta = engine.get_css_view_meta(1, 1).unwrap();
+        assert_ne!(meta.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+        // Removed and re-inserted under the passthrough card: no Taffy data again.
+        engine.remove_node(1, 2);
+        engine.upsert_node(1, 4, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[4]);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+        assert!(!has_full(&engine, 4));
+    }
+
+    #[test]
+    fn inline_layout_of_yoga_passthrough_child_survives_flip_to_taffy() {
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&compile_rn_full(PASSTHROUGH_CSS)).unwrap();
+        engine.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        engine.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[2]);
+        let tall = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_HEIGHT,
+            height: NucRnDim::pt(30.0),
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 2, Some(tall)), 1);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert!(!is_passthrough(&engine, 1));
+        let frames = island_frames(&mut engine);
+        let label = frames.iter().find(|f| f.0 == 2).unwrap();
+        assert_eq!(label.4, 30.0, "inline height set while passthrough applies under Taffy");
     }
 }

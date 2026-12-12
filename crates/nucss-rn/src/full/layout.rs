@@ -836,6 +836,8 @@ impl NucRnEngine {
             return None;
         }
 
+        // Rebuild deferred `layout_children` first: `MEASURE_ONLY` may skip `prepare_island_nodes`.
+        self.full.flush_layout_children(&mut self.tree);
         let measure_only = (flags & NUC_RN_LAYOUT_FLAG_MEASURE_ONLY) != 0;
         let prep_gen = self.full.layout_prep_gen;
         let needs_prep = self

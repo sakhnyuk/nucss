@@ -158,6 +158,7 @@ class NucRnHostObject final : public jsi::HostObject {
         "setSafeAreaInsets",
         "getMetrics",
         "resetMetrics",
+        "setPhaseMetrics",
         "setDisableSkip",
         "inspectNode",
         "log",
@@ -423,6 +424,42 @@ class NucRnHostObject final : public jsi::HostObject {
               o.setProperty(rt, "engineUs", c.engineUs);
               o.setProperty(rt, "cloneUs", c.cloneUs);
               o.setProperty(rt, "wasSkippedFastPath", c.wasSkippedFastPath);
+              o.setProperty(rt, "newNodes", static_cast<double>(c.newNodes));
+              o.setProperty(rt, "removedNodes", static_cast<double>(c.removedNodes));
+              o.setProperty(rt, "upsertedNodes", static_cast<double>(c.upsertedNodes));
+              o.setProperty(rt, "undoOps", static_cast<double>(c.undoOps));
+              o.setProperty(
+                  rt,
+                  "pendingMetaSweepIterations",
+                  static_cast<double>(c.pendingMetaSweepIterations));
+              if (c.hasLayout) {
+                const auto& l = c.layout;
+                jsi::Object lo(rt);
+                lo.setProperty(rt, "measureCalls", static_cast<double>(l.measureCalls));
+                lo.setProperty(rt, "layoutCalls", static_cast<double>(l.layoutCalls));
+                lo.setProperty(rt, "measureUs", l.measureUs);
+                lo.setProperty(rt, "layoutUs", l.layoutUs);
+                lo.setProperty(rt, "rustUs", l.rustUs);
+                lo.setProperty(rt, "applyFramesUs", l.applyFramesUs);
+                lo.setProperty(rt, "foreignLeafProbes", static_cast<double>(l.foreignLeafProbes));
+                lo.setProperty(
+                    rt,
+                    "foreignLeafProbeReentrant",
+                    static_cast<double>(l.foreignLeafProbeReentrant));
+                lo.setProperty(
+                    rt, "foreignLeafCacheHits", static_cast<double>(l.foreignLeafCacheHits));
+                lo.setProperty(
+                    rt, "foreignLeafReLayouts", static_cast<double>(l.foreignLeafReLayouts));
+                lo.setProperty(rt, "foreignLeafReuses", static_cast<double>(l.foreignLeafReuses));
+                lo.setProperty(rt, "fingerprintWalks", static_cast<double>(l.fingerprintWalks));
+                lo.setProperty(rt, "cssChildClones", static_cast<double>(l.cssChildClones));
+                lo.setProperty(rt, "cssChildInPlace", static_cast<double>(l.cssChildInPlace));
+                lo.setProperty(
+                    rt,
+                    "followUpCommitsScheduled",
+                    static_cast<double>(l.followUpCommitsScheduled));
+                o.setProperty(rt, "layout", std::move(lo));
+              }
               commits.setValueAtIndex(rt, i, std::move(o));
             }
             out.setProperty(rt, "lastCommits", std::move(commits));
@@ -438,6 +475,19 @@ class NucRnHostObject final : public jsi::HostObject {
           [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
             NucRnRegistry::instance().resetMetrics();
             return jsi::Value::undefined();
+          });
+    }
+
+    if (prop == "setPhaseMetrics") {
+      return jsi::Function::createFromHostFunction(
+          rt,
+          name,
+          1,
+          [](jsi::Runtime&, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+            if (count >= 1 && args[0].isBool()) {
+              NucRnPhaseMetrics::instance().setEnabled(args[0].getBool());
+            }
+            return jsi::Value(NucRnPhaseMetrics::instance().isEnabled());
           });
     }
 

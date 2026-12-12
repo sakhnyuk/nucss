@@ -23,6 +23,11 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#include "NucRnEngineUndo.h"
+#include "NucRnFlatTagSet.h"
+#include "NucRnPendingMeta.h"
+#include "NucRnPhaseMetrics.h"
+#include "NucRnPureMetaIntern.h"
 #ifdef NUC_RN_FULL
 #include "NucRnCssViewLogic.h"
 #endif
@@ -112,18 +117,8 @@ inline const SharedTagList& emptyChildrenList() {
   return kEmpty;
 }
 
-struct PendingNodeMetaEntry {
-  std::weak_ptr<const facebook::react::ShadowNode> nodeWeak;
-  uint64_t jsRevision{0};
-  SharedNodeMeta meta{emptyNodeMeta()};
-};
-
-struct PendingPropsMetaEntry {
-  std::weak_ptr<const facebook::react::Props> propsWeak;
-  const facebook::react::ShadowNode* nodePtr{nullptr};
-  uint64_t jsRevision{0};
-  SharedNodeMeta meta{emptyNodeMeta()};
-};
+using PendingNodeMetaIndex =
+    PendingMetaIndex<facebook::react::ShadowNode, facebook::react::Props, SharedNodeMeta>;
 
 struct LatestJsMetaEntry {
   std::weak_ptr<const facebook::react::ShadowNode> nodeWeak;
@@ -168,23 +163,7 @@ struct PendingPreallocPatch {
   SharedDynamic props;
 };
 
-enum class EngineUndoKind : uint8_t {
-  RemoveInsertedNode,
-  RestoreUpsertedNode,
-  RestoreChildren,
-  RestoreRemovedNode,
-  RestoreStateBits,
-#ifdef NUC_RN_FULL
-  RestoreInlineLayout,
-#endif
-};
-
-struct EngineUndoOp {
-  EngineUndoKind kind{EngineUndoKind::RemoveInsertedNode};
-  facebook::react::Tag tag{0};
-  CommittedNodeState prevState;
-  uint32_t prevStateBits{0};
-};
+using EngineUndoOp = EngineUndoOpT<facebook::react::Tag, CommittedNodeState, SharedTagList>;
 
 struct PendingCommitState {
   uint64_t commitIndex{0};
@@ -199,29 +178,28 @@ struct PendingCommitState {
   bool awaitingDidCommit{false};
   std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
-  std::unordered_set<facebook::react::Tag> newNodeTags;
-  std::unordered_set<facebook::react::Tag> upsertedTags;
-  std::unordered_set<facebook::react::Tag> childrenChangedTags;
+  FlatTagSet newNodeTags;
+  FlatTagSet upsertedTags;
+  FlatTagSet childrenChangedTags;
   /* === rn-targets-states === */
   std::unordered_map<facebook::react::Tag, uint32_t> jsxStateChanges;
   std::unordered_set<facebook::react::Tag> stagedPointerAutoOverrideTags;
   std::unordered_set<facebook::react::Tag> stagedPointerBoxNonePromotedTags;
   bool pointerPromotionUpdated{false};
   /* === /rn-targets-states === */
-  std::unordered_set<facebook::react::Tag> removedTags;
-  std::vector<const facebook::react::ShadowNode*> consumedPendingMetaPtrs;
-  std::vector<const facebook::react::Props*> consumedPendingMetaPropsPtrs;
+  FlatTagSet removedTags;
+  PendingNodeMetaIndex::ConsumeList consumedPendingMeta;
   std::vector<PendingPreallocPatch> stagedPreallocPatches;
   std::vector<facebook::react::Tag> stagedSvgInvalidations;
   std::vector<EngineUndoOp> undoOps;
-  std::unordered_set<facebook::react::Tag> emittedPatchTags;
+  FlatTagSet emittedPatchTags;
   uint64_t motionTxnId{0};
 #ifdef NUC_RN_FULL
   // CssView motion revisions copied into CssViewState during shadowTreeWillCommit or layout();
   // acknowledged in finalizePendingCommitLocked once the speculative commit wins Fabric
   // (zero loss on rollback).
   std::vector<std::pair<facebook::react::Tag, uint64_t>> stagedMotionAcks;
-  std::unordered_set<facebook::react::Tag> inlineLayoutChangedTags;
+  FlatTagSet inlineLayoutChangedTags;
   std::vector<std::pair<facebook::react::Tag, uint64_t>> emittedLayoutDirtyTags;
 #endif
 };
@@ -234,8 +212,7 @@ struct MotionEventMaskEntry {
 
 struct SurfaceState {
   std::unordered_map<facebook::react::Tag, CommittedNodeState> committedNodes;
-  std::unordered_map<const facebook::react::ShadowNode*, PendingNodeMetaEntry> pendingMetaByNode;
-  std::unordered_map<const facebook::react::Props*, PendingPropsMetaEntry> pendingMetaByProps;
+  PendingNodeMetaIndex pendingMeta;
   std::unordered_map<facebook::react::Tag, LatestJsMetaEntry> latestJsMetaByTag;
   std::unordered_map<facebook::react::Tag, uint32_t> stateBits;
   std::unordered_set<facebook::react::Tag> activeTags;
@@ -255,6 +232,8 @@ struct SurfaceState {
   std::unordered_map<facebook::react::Tag, MotionEventMaskEntry> motionEventMasks;
   uint64_t engineEpoch{0};
   bool needsEngineCommit{false};
+  // Entries visited by `onSetNodeMeta` sweeps of the pending metadata maps since the last commit.
+  uint64_t pendingMetaSweepIterations{0};
 #ifdef NUC_RN_FULL
   // CssView tags whose layout transition stepped in Rust and need enclosing island relayout
   // without props cloning or inner-node state updates (per-tag monotonic generation prevents
@@ -280,6 +259,14 @@ struct CommitMetricsSample {
   double engineUs{0.0};
   double cloneUs{0.0};
   bool wasSkippedFastPath{false};
+  uint32_t newNodes{0};
+  uint32_t removedNodes{0};
+  uint32_t upsertedNodes{0};
+  uint32_t undoOps{0};
+  uint64_t pendingMetaSweepIterations{0};
+  // Layout of this commit (`CssView` measure / layout); filled only while phase metrics are enabled.
+  bool hasLayout{false};
+  LayoutPhaseCounters layout{};
 };
 
 struct RuntimeMetricsSnapshot {
@@ -394,10 +381,13 @@ class NucRnRegistry {
   /* === /rn-targets-states === */
 
   // Engine undo / replay / commit finalization helpers (called under registryMutex_).
+  // `freshInsert`: the commit inserts `tag`, so the engine creates the node without inline layout.
+  // Rollback and replay pass false: there the engine may hold a previous inline layout to clear.
   void upsertNodeInEngineLocked(
       facebook::react::SurfaceId surfaceId,
       facebook::react::Tag tag,
-      const CommittedNodeState& node);
+      const CommittedNodeState& node,
+      bool freshInsert = false);
   void rollbackCommitEngineOpsLocked(
       facebook::react::SurfaceId surfaceId,
       SurfaceState& surface,
@@ -423,7 +413,7 @@ class NucRnRegistry {
   void publishPreallocPatchesLocked(
       facebook::react::SurfaceId surfaceId,
       std::vector<PendingPreallocPatch>&& patches,
-      const std::unordered_set<facebook::react::Tag>& evictedTags);
+      const FlatTagSet& evictedTags);
   bool hasPendingPreallocPatches() const noexcept {
     return hasPendingPrealloc_.load(std::memory_order_acquire);
   }
@@ -438,6 +428,8 @@ class NucRnRegistry {
 
   // Metrics & diagnostics.
   void recordMetricsLocked(const CommitMetricsSample& sample);
+  // Adds layout counters to the recorded sample of `commitIndex` (no-op when it left the ring).
+  void attachLayoutCountersLocked(uint64_t commitIndex, const LayoutPhaseCounters& counters);
   RuntimeMetricsSnapshot getMetricsSnapshot();
   void resetMetrics();
   NodeInspection inspectNode(
@@ -509,22 +501,9 @@ class NucRnRegistry {
     uint8_t retries{0};
     SharedDynamic props;
   };
-  struct PureMetaInternKey {
-    std::string className;
-    uint32_t inlineFlags{0};
-    bool operator==(const PureMetaInternKey& o) const noexcept {
-      return inlineFlags == o.inlineFlags && className == o.className;
-    }
-  };
-  struct PureMetaInternKeyHash {
-    size_t operator()(const PureMetaInternKey& k) const noexcept {
-      size_t h = std::hash<std::string>{}(k.className);
-      h ^= static_cast<size_t>(k.inlineFlags) * 0x9e3779b97f4a7c15ULL + 0x9e3779b9 + (h << 6) + (h >> 2);
-      return h;
-    }
-  };
   static constexpr size_t kMaxPureMetaInternEntries = 2048;
-  std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash> pureMetaIntern_;
+  std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash, PureMetaInternKeyEqual>
+      pureMetaIntern_;
   std::mutex preallocMutex_;
   std::unordered_map<
       facebook::react::SurfaceId,

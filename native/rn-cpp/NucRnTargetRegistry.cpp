@@ -303,7 +303,7 @@ const TargetRule* NucRnTargetRegistry::findRule(
   if (componentName == nullptr || componentName[0] == '\0') {
     return nullptr;
   }
-  auto it = table.find(componentName);
+  auto it = table.find(std::string_view(componentName));
   return (it != table.end()) ? &it->second : nullptr;
 }
 

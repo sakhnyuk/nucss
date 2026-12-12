@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -48,7 +50,14 @@ struct TargetRule {
   bool isCustom{false};
 };
 
-using TargetTable = std::unordered_map<std::string, TargetRule>;
+// Hashes component names so the table is looked up by `std::string_view`, without building a
+// `std::string` per node.
+struct TargetNameHash {
+  using is_transparent = void;
+  size_t operator()(std::string_view name) const noexcept { return std::hash<std::string_view>{}(name); }
+};
+
+using TargetTable = std::unordered_map<std::string, TargetRule, TargetNameHash, std::equal_to<>>;
 
 class NucRnTargetRegistry {
  public:

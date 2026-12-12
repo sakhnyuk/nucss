@@ -29,11 +29,13 @@ function renderCssViewDirect(props: Record<string, unknown>, ref: unknown = null
   const readContext = (ctx: Context<unknown>) => (ctx as unknown as { _currentValue: unknown })._currentValue
   internals.H = { readContext, useContext: readContext }
   try {
+    const callProps = ref != null ? { ...props, ref } : props
     return (
-      CssView as unknown as {
-        render: (p: Record<string, unknown>, r: unknown) => { type: unknown; props: Record<string, unknown> }
+      CssView as unknown as (p: Record<string, unknown>) => {
+        type: unknown
+        props: Record<string, unknown>
       }
-    ).render(props, ref)
+    )(callProps)
   } finally {
     internals.H = prevH
   }

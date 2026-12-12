@@ -306,53 +306,66 @@ function isExplicitColorProp(value: unknown): boolean {
   return true
 }
 
-function isBuiltinDirectInlineProp(key: string): boolean {
+const BUILTIN_DIRECT_INLINE_PROPS: ReadonlySet<string> = new Set([
+  'tintColor',
+  'placeholderTextColor',
+  'resizeMode',
+  'onTintColor',
+  'trackColorForTrue',
+  'thumbColor',
+  'trackColor',
+])
+
+const RELEVANT_PROP_KEYS: ReadonlySet<string> = new Set([
+  'style',
+  'contentContainerClassName',
+  'contentContainerStyle',
+  'columnWrapperClassName',
+  'columnWrapperStyle',
+  'imageClassName',
+  'imageStyle',
+  'ListHeaderComponentClassName',
+  'ListHeaderComponentStyle',
+  'ListFooterComponentClassName',
+  'ListFooterComponentStyle',
+  'color',
+  'dir',
+  'role',
+  'disabled',
+  'inert',
+  'accessibilityState',
+  'onValueChange',
+  'onChange',
+  NUC_ATTRS_PROP,
+  NUC_VARS_PROP,
+  NUC_INLINE_FLAGS_PROP,
+  NUC_INLINE_KEYS_PROP,
+  ...BUILTIN_DIRECT_INLINE_PROPS,
+])
+
+function isDataOrAriaKey(key: string): boolean {
+  const c0 = key.charCodeAt(0)
   return (
-    key === 'tintColor' ||
-    key === 'placeholderTextColor' ||
-    key === 'resizeMode' ||
-    key === 'onTintColor' ||
-    key === 'trackColorForTrue' ||
-    key === 'thumbColor' ||
-    key === 'trackColor'
+    (c0 === 100 /* 'd' */ && key.startsWith('data-')) ||
+    (c0 === 97 /* 'a' */ && key.startsWith('aria-'))
   )
 }
 
-function isRelevantPropKey(key: string, value: unknown): boolean {
-  if (
-    key === 'className' ||
-    key === 'style' ||
-    key === 'contentContainerClassName' ||
-    key === 'contentContainerStyle' ||
-    key === 'columnWrapperClassName' ||
-    key === 'columnWrapperStyle' ||
-    key === 'imageClassName' ||
-    key === 'imageStyle' ||
-    key === 'ListHeaderComponentClassName' ||
-    key === 'ListHeaderComponentStyle' ||
-    key === 'ListFooterComponentClassName' ||
-    key === 'ListFooterComponentStyle' ||
-    key === 'color' ||
-    key === 'dir' ||
-    key === 'role' ||
-    key === 'disabled' ||
-    key === 'inert' ||
-    key === 'accessibilityState' ||
-    key === NUC_ATTRS_PROP ||
-    key === NUC_VARS_PROP ||
-    key === NUC_INLINE_FLAGS_PROP ||
-    key === NUC_INLINE_KEYS_PROP ||
-    isBuiltinDirectInlineProp(key)
-  ) {
+function isRelevantPropKey(
+  key: string,
+  raw: Record<string, unknown>,
+  checkRegisteredDirect: boolean,
+): boolean {
+  if (RELEVANT_PROP_KEYS.has(key)) {
     return true
   }
-  if (key === 'value' && typeof value === 'boolean') {
+  if (key === 'value') {
+    return typeof raw.value === 'boolean'
+  }
+  if (isDataOrAriaKey(key)) {
     return true
   }
-  if (key.startsWith('data-') || key.startsWith('aria-')) {
-    return true
-  }
-  return hasRegisteredTargetInlineProps() && isRegisteredTargetInlineProp(key)
+  return checkRegisteredDirect && isRegisteredTargetInlineProp(key)
 }
 
 /**
@@ -371,9 +384,10 @@ export function transformNucProps<P>(props: P): P {
   }
   const raw = props as Record<string, unknown>
 
+  const checkRegisteredDirect = hasRegisteredTargetInlineProps()
   let hasRelevant = false
   for (const key in raw) {
-    if (isRelevantPropKey(key, raw[key])) {
+    if (isRelevantPropKey(key, raw, checkRegisteredDirect)) {
       hasRelevant = true
       break
     }
@@ -402,7 +416,6 @@ export function transformNucProps<P>(props: P): P {
   let isCheckedValue = false
   let sawCheckedKey = false
 
-  const checkRegisteredDirect = hasRegisteredTargetInlineProps()
   let directInlineAdded: Set<string> | undefined
   let directInlineRemoved: Set<string> | undefined
 
@@ -417,7 +430,7 @@ export function transformNucProps<P>(props: P): P {
 
   for (const key in raw) {
     const val = raw[key]
-    if (key.startsWith('data-') || key.startsWith('aria-')) {
+    if (isDataOrAriaKey(key)) {
       if (val !== undefined && val !== null) {
         ;(attrs ??= {})[key] = typeof val === 'string' ? val : String(val)
       } else if (attrs !== undefined && key in attrs) {
@@ -508,7 +521,10 @@ export function transformNucProps<P>(props: P): P {
         ;(directInlineRemoved ??= new Set<string>()).add('onTintColor')
         directInlineRemoved.add('trackColorForTrue')
       }
-    } else if (isBuiltinDirectInlineProp(key) || (checkRegisteredDirect && isRegisteredTargetInlineProp(key))) {
+    } else if (
+      BUILTIN_DIRECT_INLINE_PROPS.has(key) ||
+      (checkRegisteredDirect && isRegisteredTargetInlineProp(key))
+    ) {
       if (val !== undefined && val !== null) {
         ;(directInlineAdded ??= new Set<string>()).add(key)
       } else {

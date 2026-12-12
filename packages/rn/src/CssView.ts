@@ -4,10 +4,10 @@
 // stock React Native `View.js` ARIA / `id` / `tabIndex` prop mapping, and `TextAncestorContext` reset.
 import {
   createContext,
-  forwardRef,
   useContext,
   type ComponentType,
   type Context,
+  type FunctionComponent,
   type ReactNode,
   type Ref,
 } from 'react'
@@ -33,10 +33,12 @@ type NativeCssViewLoader = () => unknown
 let cachedNativeCssView: NativeHostComponent | undefined
 let testNativeCssViewOverride: NativeHostComponent | undefined
 let testNativeCssViewLoader: NativeCssViewLoader | undefined
+let activeNativeCssView: NativeHostComponent | undefined
 
 const FALLBACK_TEXT_ANCESTOR_CONTEXT: Context<boolean> = createContext(false)
 let cachedTextAncestorContext: Context<boolean> | undefined
 let testTextAncestorContextOverride: Context<boolean> | undefined
+let activeTextAncestorContext: Context<boolean> | undefined
 
 function unwrapNativeComponentModule(mod: unknown): NativeHostComponent {
   const resolved =
@@ -56,15 +58,13 @@ function unwrapNativeComponentModule(mod: unknown): NativeHostComponent {
  * propagate rather than being silently hidden.
  */
 export function getNativeCssView(): NativeHostComponent {
-  if (testNativeCssViewOverride !== undefined) {
-    return testNativeCssViewOverride
-  }
-  if (cachedNativeCssView !== undefined) {
-    return cachedNativeCssView
+  if (activeNativeCssView !== undefined) {
+    return activeNativeCssView
   }
   if (testNativeCssViewLoader !== undefined) {
     const resolved = unwrapNativeComponentModule(testNativeCssViewLoader())
     cachedNativeCssView = resolved
+    activeNativeCssView = resolved
     return resolved
   }
   if (typeof require !== 'function') {
@@ -72,39 +72,42 @@ export function getNativeCssView(): NativeHostComponent {
   }
   const resolved = unwrapNativeComponentModule(require('../specs/CssViewNativeComponent.ts'))
   cachedNativeCssView = resolved
+  activeNativeCssView = resolved
   return resolved
 }
 
 function getTextAncestorContext(): Context<boolean> {
-  if (testTextAncestorContextOverride !== undefined) {
-    return testTextAncestorContextOverride
-  }
-  if (cachedTextAncestorContext !== undefined) {
-    return cachedTextAncestorContext
+  if (activeTextAncestorContext !== undefined) {
+    return activeTextAncestorContext
   }
   const ctx = loadReactNative()?.unstable_TextAncestorContext
   if (ctx != null && typeof ctx === 'object' && 'Provider' in ctx) {
     cachedTextAncestorContext = ctx as Context<boolean>
+    activeTextAncestorContext = cachedTextAncestorContext
     return cachedTextAncestorContext
   }
   cachedTextAncestorContext = FALLBACK_TEXT_ANCESTOR_CONTEXT
+  activeTextAncestorContext = cachedTextAncestorContext
   return cachedTextAncestorContext
 }
 
 /** Overrides the underlying native `NucCssView` component rendered by `<CssView>` (for tests). */
 export function setCssViewNativeComponentForTests(component: NativeHostComponent | undefined): void {
   testNativeCssViewOverride = component
+  activeNativeCssView = component ?? cachedNativeCssView
 }
 
 /** Overrides the native component loader used by `getNativeCssView()` (for error-propagation tests). */
 export function setCssViewLoaderForTests(loader: NativeCssViewLoader | undefined): void {
   testNativeCssViewLoader = loader
   cachedNativeCssView = undefined
+  activeNativeCssView = testNativeCssViewOverride
 }
 
 /** Overrides `unstable_TextAncestorContext` read by `<CssView>` (for tests). */
 export function setTextAncestorContextForTests(ctx: Context<boolean> | undefined): void {
   testTextAncestorContextOverride = ctx
+  activeTextAncestorContext = ctx ?? cachedTextAncestorContext
 }
 
 /** Clears cached `CssViewNativeComponent` and `TextAncestorContext` resolution (for tests). */
@@ -112,11 +115,13 @@ export function resetCssViewForTests(): void {
   cachedNativeCssView = undefined
   testNativeCssViewOverride = undefined
   testNativeCssViewLoader = undefined
+  activeNativeCssView = undefined
   cachedTextAncestorContext = undefined
   testTextAncestorContextOverride = undefined
+  activeTextAncestorContext = undefined
 }
 
-const VIEW_ARIA_KEYS = [
+const VIEW_ARIA_KEY_SET: ReadonlySet<string> = new Set([
   'aria-busy',
   'aria-checked',
   'aria-disabled',
@@ -130,9 +135,7 @@ const VIEW_ARIA_KEYS = [
   'aria-valuemin',
   'aria-valuenow',
   'aria-valuetext',
-  'id',
-  'tabIndex',
-] as const
+])
 
 function hasViewAriaMappingProp(props: Record<string, unknown>): boolean {
   // Fast-path scan over own props (typically 2-3 keys on hot cards) while preserving stock RN
@@ -141,7 +144,7 @@ function hasViewAriaMappingProp(props: Record<string, unknown>): boolean {
     if (
       k === 'id' ||
       k === 'tabIndex' ||
-      (k.charCodeAt(0) === 97 /* 'a' */ && k.startsWith('aria-') && (VIEW_ARIA_KEYS as readonly string[]).includes(k))
+      (k.charCodeAt(0) === 97 /* 'a' */ && VIEW_ARIA_KEY_SET.has(k))
     ) {
       return true
     }
@@ -250,16 +253,13 @@ function resolveViewAccessibilityProps(props: Record<string, unknown>): Record<s
  * Accepts all standard React Native `ViewProps` plus `className`, `data-*`, `dir`, `inert`,
  * inline `--*` custom properties, and CSS motion event handlers.
  */
-export const CssView = forwardRef<unknown, CssViewProps>(function CssView(props, ref) {
-  const textAncestorCtx = getTextAncestorContext()
+export const CssView: FunctionComponent<CssViewProps> = function CssView(props: CssViewProps) {
+  const textAncestorCtx = activeTextAncestorContext ?? getTextAncestorContext()
   const hasTextAncestor = useContext(textAncestorCtx)
   const normalized = transformNucProps(props as Record<string, unknown>)
   const resolved = resolveViewAccessibilityProps(normalized)
-  const Host = getNativeCssView()
-  const actualView =
-    ref != null
-      ? ReactJSXRuntime.jsx(Host as never, { ...resolved, ref })
-      : ReactJSXRuntime.jsx(Host as never, resolved)
+  const Host = activeNativeCssView ?? getNativeCssView()
+  const actualView = ReactJSXRuntime.jsx(Host as never, resolved)
   if (hasTextAncestor) {
     return ReactJSXRuntime.jsx(textAncestorCtx.Provider as never, {
       value: false,
@@ -267,5 +267,5 @@ export const CssView = forwardRef<unknown, CssViewProps>(function CssView(props,
     })
   }
   return actualView
-})
+}
 CssView.displayName = 'CssView'

@@ -237,13 +237,23 @@ impl Default for RnNode {
 struct ClassSlot {
     classes: Box<[String]>,
     refs: u32,
+    /// Raw class strings cached in `ClassPool::by_raw` for this slot (at most
+    /// `MAX_RAW_KEYS_PER_SLOT`), removed with the slot.
+    raw_keys: Vec<Box<str>>,
 }
+
+/// Raw spellings cached per class set ("a b", "b a", "a  b"...).
+const MAX_RAW_KEYS_PER_SLOT: usize = 4;
+/// Upper bound on cached raw class strings; past it new spellings are parsed on every intern.
+const MAX_RAW_KEYS: usize = 8192;
 
 /// Refcounted interning pool for class lists. Slot 0 is always the empty class list `&[]`.
 #[derive(Debug)]
 pub struct ClassPool {
     slots: Vec<ClassSlot>,
     by_classes: FxHashMap<Box<[String]>, u32>,
+    /// Raw class strings already parsed, so interning a known spelling allocates nothing.
+    by_raw: FxHashMap<Box<str>, u32>,
     free: Vec<u32>,
 }
 
@@ -259,8 +269,10 @@ impl ClassPool {
             slots: vec![ClassSlot {
                 classes: Box::new([]),
                 refs: 0,
+                raw_keys: Vec::new(),
             }],
             by_classes: FxHashMap::default(),
+            by_raw: FxHashMap::default(),
             free: Vec::new(),
         }
     }
@@ -268,6 +280,10 @@ impl ClassPool {
     /// Interns a whitespace-separated class string, incrementing its refcount.
     /// Classes are stored sorted and deduplicated for O(1) equality and zero-copy `css-match` lookup.
     pub fn intern_str(&mut self, class_name: &str) -> u32 {
+        if let Some(&id) = self.by_raw.get(class_name) {
+            self.slots[id as usize].refs += 1;
+            return id;
+        }
         let mut parts: Vec<String> = class_name
             .split_ascii_whitespace()
             .filter(|s| !s.is_empty())
@@ -278,7 +294,14 @@ impl ClassPool {
         }
         parts.sort();
         parts.dedup();
-        self.intern_sorted(parts.into_boxed_slice())
+        let id = self.intern_sorted(parts.into_boxed_slice());
+        let slot = &mut self.slots[id as usize];
+        if slot.raw_keys.len() < MAX_RAW_KEYS_PER_SLOT && self.by_raw.len() < MAX_RAW_KEYS {
+            let raw: Box<str> = class_name.into();
+            slot.raw_keys.push(raw.clone());
+            self.by_raw.insert(raw, id);
+        }
+        id
     }
 
     /// Interns an already-sorted, deduplicated class slice.
@@ -294,6 +317,7 @@ impl ClassPool {
             self.slots[slot_id as usize] = ClassSlot {
                 classes: boxed.clone(),
                 refs: 1,
+                raw_keys: Vec::new(),
             };
             slot_id
         } else {
@@ -301,6 +325,7 @@ impl ClassPool {
             self.slots.push(ClassSlot {
                 classes: boxed.clone(),
                 refs: 1,
+                raw_keys: Vec::new(),
             });
             slot_id
         };
@@ -347,6 +372,9 @@ impl ClassPool {
             slot.refs -= 1;
             if slot.refs == 0 {
                 self.by_classes.remove(&slot.classes);
+                for raw in slot.raw_keys.drain(..) {
+                    self.by_raw.remove(&raw);
+                }
                 slot.classes = Box::new([]);
                 self.free.push(id);
                 return true;
@@ -365,6 +393,11 @@ impl ClassPool {
     /// Number of active (non-empty, referenced) class sets in the pool.
     pub fn active_count(&self) -> usize {
         self.by_classes.len()
+    }
+
+    #[cfg(test)]
+    fn raw_cache_len(&self) -> usize {
+        self.by_raw.len()
     }
 }
 
@@ -404,5 +437,66 @@ mod tests {
         assert_eq!(pool.active_count(), 1);
         assert!(pool.release(b));
         assert_eq!(pool.active_count(), 0);
+    }
+
+    #[test]
+    fn class_pool_raw_spelling_cache_shares_slots_and_dies_with_them() {
+        let mut pool = ClassPool::new();
+        let ab = pool.intern_str("a b");
+        let ba = pool.intern_str("b a");
+        assert_eq!(ab, ba);
+        // Cached spellings resolve to the same slot and keep counting references.
+        assert_eq!(pool.intern_str("a b"), ab);
+        assert_eq!(pool.intern_str("a  b"), ab);
+        assert_eq!(pool.intern_str("a b a"), ab);
+        assert_eq!(pool.get(ab), &["a", "b"]);
+        assert!(pool.matches_str(ab, "b a"));
+        assert!(pool.matches_str(ab, "a b a"));
+        assert!(!pool.matches_str(ab, "a"));
+        // Four spellings ("a b", "b a", "a  b", "a b a") are cached for the slot.
+        assert_eq!(pool.raw_cache_len(), 4);
+        assert_eq!(pool.intern_str(" b  a "), ab);
+        assert_eq!(pool.raw_cache_len(), 4);
+
+        // Six references: releasing all of them frees the slot and its cached spellings.
+        for _ in 0..5 {
+            assert!(!pool.release(ab));
+        }
+        assert!(pool.release(ab));
+        assert_eq!(pool.active_count(), 0);
+        assert_eq!(pool.raw_cache_len(), 0);
+
+        // A freed slot is reused for a different set; old spellings never resolve to it.
+        let c = pool.intern_str("c");
+        assert_eq!(c, ab);
+        assert_eq!(pool.get(c), &["c"]);
+        let ab2 = pool.intern_str("a b");
+        assert_ne!(ab2, c);
+        assert_eq!(pool.get(ab2), &["a", "b"]);
+        assert!(pool.release(c));
+        assert!(pool.release(ab2));
+        assert_eq!(pool.active_count(), 0);
+        assert_eq!(pool.raw_cache_len(), 0);
+    }
+
+    #[test]
+    fn class_pool_raw_cache_is_bounded() {
+        let mut pool = ClassPool::new();
+        let mut ids = Vec::new();
+        for i in 0..(MAX_RAW_KEYS + 100) {
+            ids.push(pool.intern_str(&format!("c{i}")));
+        }
+        assert_eq!(pool.raw_cache_len(), MAX_RAW_KEYS);
+        // Spellings past the bound still intern correctly.
+        let last = format!("c{}", MAX_RAW_KEYS + 99);
+        assert_eq!(pool.intern_str(&last), *ids.last().unwrap());
+        assert_eq!(pool.get(*ids.last().unwrap()), &[last.as_str()]);
+        let last_id = *ids.last().unwrap();
+        for id in ids {
+            assert!(pool.release(id) || id == last_id);
+        }
+        assert!(pool.release(last_id));
+        assert_eq!(pool.active_count(), 0);
+        assert_eq!(pool.raw_cache_len(), 0);
     }
 }

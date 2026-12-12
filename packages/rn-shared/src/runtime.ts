@@ -117,6 +117,18 @@ const VALID_NUC_STYLE_ATTRIBUTES = [
   NUC_STYLE_INLINE_KEYS_PROP,
 ] as const
 
+const NUC_PAYLOAD_KEY_SET: ReadonlySet<string> = new Set([
+  ...VALID_NUC_ATTRIBUTES,
+  ...VALID_NUC_STYLE_ATTRIBUTES,
+])
+
+/**
+ * Strips `className` and `__nuc*` keys from `createNode` payloads before calling Fabric so
+ * pure-nucss nodes pass `null` and share `ConcreteComponentDescriptor::defaultSharedProps()`.
+ * Requires `(Tag, const Props*)` keying in native `NucRnRegistry::pendingMetaByProps`.
+ */
+const DEFAULT_STRIP_NUC_PROPS_ON_CREATE = true
+
 export interface InstallRuntimeOptions {
   /** Inject a mock private interface directly (for unit tests). */
   privateInterface?: RnPrivateInterface
@@ -124,6 +136,8 @@ export interface InstallRuntimeOptions {
   loader?: ModuleLoader
   /** Inject a runtime sink instead of reading `global.__nucRn` dynamically (for unit tests). */
   runtime?: NucRnRuntime
+  /** Strip `className` and `__nuc*` keys from `createNode` payloads forwarded to Fabric. */
+  stripNucPropsOnCreate?: boolean
 }
 
 let jsRevisionCounter = 0
@@ -277,11 +291,17 @@ export const INLINE_COMPONENT_PROP_KEYS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Shared empty key set stored in `derivedKeysByWrapper` for nodes with zero derived inline keys.
+ * Never mutated: `derivedInlineStyleKeys` always allocates a fresh `Set` before inserting/deleting.
+ */
+const EMPTY_KEY_SET: ReadonlySet<string> = new Set()
+
+/**
  * Tracks derived inline style keys per Fabric ShadowNodeWrapper (GC'd automatically when the
  * wrapper is released) so repeated value updates to already-tracked style keys skip redundant
  * JSI calls + native mutex acquisitions.
  */
-const derivedKeysByWrapper = new WeakMap<object, Set<string>>()
+const derivedKeysByWrapper = new WeakMap<object, ReadonlySet<string>>()
 
 function isSvgRootPayload(payload: Record<string, unknown>): boolean {
   return 'bbWidth' in payload || 'bbHeight' in payload
@@ -343,7 +363,7 @@ function derivedInlineStyleKeys(
   }
   if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
     if (!isUpdate) {
-      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? new Set<string>())
+      derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? EMPTY_KEY_SET)
     } else if (prevKeys !== undefined) {
       derivedKeysByWrapper.set(shadowNodeWrapper, nextKeys ?? prevKeys)
     }
@@ -401,65 +421,44 @@ function readFlagsField(payload: Record<string, unknown>, isUpdate: boolean): nu
 
 function hasMotionPayloadKeys(payload: Record<string, unknown> | null | undefined): boolean {
   if (!payload || typeof payload !== 'object') return false
-  return (
-    'onTransitionRun' in payload ||
-    'onTransitionStart' in payload ||
-    'onTransitionEnd' in payload ||
-    'onTransitionCancel' in payload ||
-    'onAnimationStart' in payload ||
-    'onAnimationIteration' in payload ||
-    'onAnimationEnd' in payload ||
-    'onAnimationCancel' in payload
-  )
+  for (const key in payload) {
+    if (key.charCodeAt(0) === 111 /* 'o' */ && MOTION_EVENT_PROP_SET.has(key)) {
+      return true
+    }
+  }
+  return false
 }
 
-function classifyPristineCreatePayload(
+function extractMotionPatchOnly(payload: Record<string, unknown>): MotionHandlerPatch {
+  const patch: MotionHandlerPatch = {}
+  for (const key of MOTION_EVENT_PROP_KEYS) {
+    if (key in payload) {
+      ;(patch as Record<string, unknown>)[key] = payload[key]
+    }
+  }
+  return patch
+}
+
+function stripCreatePayload(
   payload: Record<string, unknown>,
-  inlineFlags: number,
-): number {
-  if ((inlineFlags & (NucInlineFlag.HasInlineStyle | NucInlineFlag.ExplicitColor)) !== 0) {
-    return 0
-  }
-  // 6-bit exact signature of RN Text.js default props (cross-platform & cross-RN-version safe):
-  // bit 0: accessible === true, bit 1: accessible === false, bit 2: allowFontScaling === true,
-  // bit 3: disabled === false, bit 4: ellipsizeMode === 'tail', bit 5: overflow === 'hidden'.
-  let textSig = 0
+  stripNuc: boolean,
+  hasMotion: boolean,
+): {
+  cleanedPayload: Record<string, unknown>
+  patch: MotionHandlerPatch | undefined
+} {
+  const cleanedPayload: Record<string, unknown> = {}
+  let patch: MotionHandlerPatch | undefined
   for (const key in payload) {
-    if (
-      key === 'className' ||
-      key === NUC_ATTRS_PROP ||
-      key === NUC_VARS_PROP ||
-      key === NUC_INLINE_FLAGS_PROP ||
-      key === NUC_INLINE_KEYS_PROP ||
-      key === NUC_STYLE_CLASS_PROP ||
-      key === NUC_STYLE_VARS_PROP ||
-      key === NUC_STYLE_INLINE_FLAGS_PROP ||
-      key === NUC_STYLE_INLINE_KEYS_PROP
-    ) {
+    if (hasMotion && key.charCodeAt(0) === 111 /* 'o' */ && MOTION_EVENT_PROP_SET.has(key)) {
+      ;(patch ??= {} as MotionHandlerPatch)[key as keyof MotionHandlerPatch] = payload[key] as never
+    } else if (stripNuc && NUC_PAYLOAD_KEY_SET.has(key)) {
       continue
-    }
-    const val = payload[key]
-    if (val === undefined) {
-      continue
-    }
-    if (key === 'accessible' && val === true) {
-      textSig |= 1 << 0
-    } else if (key === 'accessible' && val === false) {
-      textSig |= 1 << 1
-    } else if (key === 'allowFontScaling' && val === true) {
-      textSig |= 1 << 2
-    } else if (key === 'disabled' && val === false) {
-      textSig |= 1 << 3
-    } else if (key === 'ellipsizeMode' && val === 'tail') {
-      textSig |= 1 << 4
-    } else if (key === 'overflow' && val === 'hidden') {
-      textSig |= 1 << 5
     } else {
-      return 0
+      cleanedPayload[key] = payload[key]
     }
   }
-  if (textSig === 0) return NucInlineFlag.PristinePureHostProps
-  return NucInlineFlag.PristineDefaultTextProps | (textSig << NucInlineFlag.PristineTextSigShift)
+  return { cleanedPayload, patch }
 }
 
 function stripMotionPayload(payload: Record<string, unknown>): {
@@ -481,111 +480,117 @@ function stripMotionPayload(payload: Record<string, unknown>): {
   return { cleanedPayload, cleanedKeyCount, patch }
 }
 
-function dispatchNodeMeta(
-  runtime: NucRnRuntime | undefined,
+function dispatchCreateComplexMeta(
+  runtime: NucRnRuntime,
   tag: number,
   surfaceId: number,
   shadowNodeWrapper: unknown,
-  payload: Record<string, unknown> | null | undefined,
-  isUpdate: boolean,
-  prevWrapper?: unknown,
+  payload: Record<string, unknown>,
+  noExplicitInline: boolean,
+  rawPristineFlags: number,
+  hasDerivedStyle: boolean,
+  isSvgRoot: boolean,
 ): void {
-  if (!runtime || !payload) return
-  const noExplicitInline = !hasExplicitInlineMeta(payload)
-  // Fast path for the common createNode case: `className` only (no __nuc* side-channel props).
-  if (
-    !isUpdate &&
-    'className' in payload &&
-    noExplicitInline &&
-    !(NUC_ATTRS_PROP in payload) &&
-    !(NUC_VARS_PROP in payload) &&
-    !(NUC_STYLE_CLASS_PROP in payload) &&
-    !(NUC_STYLE_VARS_PROP in payload)
-  ) {
-    const rawCls = payload.className
-    const className = typeof rawCls === 'string' && rawCls.length > 0 ? rawCls : null
-    const pristineFlags = classifyPristineCreatePayload(payload, 0)
-    const derivedKeys =
-      pristineFlags === 0 ? derivedInlineStyleKeys(payload, false, shadowNodeWrapper) : null
-    const inlineFlags =
-      derivedKeys !== null
-        ? NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
-        : pristineFlags
-    jsRevisionCounter += 1
-    getCachedSetNodeMeta(runtime).call(
-      runtime,
-      tag,
-      surfaceId,
-      jsRevisionCounter,
-      shadowNodeWrapper,
-      className,
-      null,
-      null,
-      inlineFlags,
-      derivedKeys,
-    )
-    return
-  }
-
-  if (!hasAnyMetaKey(payload)) {
-    if (!isUpdate && classifyPristineCreatePayload(payload, 0) !== 0) {
-      if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
-        derivedKeysByWrapper.set(shadowNodeWrapper, new Set<string>())
-      }
-      return
-    }
-    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
-    if (derivedKeys === null) return
-    jsRevisionCounter += 1
-    getCachedSetNodeMeta(runtime).call(
-      runtime,
-      tag,
-      surfaceId,
-      jsRevisionCounter,
-      shadowNodeWrapper,
-      null,
-      null,
-      null,
-      isUpdate ? -1 : NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
-      derivedKeys,
-    )
-    return
-  }
-  const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', isUpdate)
-  const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, isUpdate)
+  const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', false)
+  const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, false)
   const inlineVarsEncoded = combineStringFields(
     payload,
     NUC_VARS_PROP,
     NUC_STYLE_VARS_PROP,
     NUC_ENTRY_SEP,
-    isUpdate,
+    false,
   )
-  let inlineFlags = readFlagsField(payload, isUpdate)
+  let inlineFlags = readFlagsField(payload, false)
   let inlineStyleKeys = combineStringFields(
     payload,
     NUC_INLINE_KEYS_PROP,
     NUC_STYLE_INLINE_KEYS_PROP,
     ',',
-    isUpdate,
+    false,
   )
-  if (noExplicitInline && (isUpdate || classifyPristineCreatePayload(payload, inlineFlags) === 0)) {
-    const derivedKeys = derivedInlineStyleKeys(payload, isUpdate, shadowNodeWrapper, prevWrapper)
-    if (derivedKeys !== null) {
-      inlineStyleKeys = derivedKeys
-      if (!isUpdate) {
+  const pristineFlags =
+    (inlineFlags & (NucInlineFlag.HasInlineStyle | NucInlineFlag.ExplicitColor)) !== 0
+      ? 0
+      : rawPristineFlags
+  if (noExplicitInline && pristineFlags === 0 && !isSvgRoot) {
+    if (hasDerivedStyle) {
+      const derivedKeys = derivedInlineStyleKeys(payload, false, shadowNodeWrapper)
+      if (derivedKeys !== null) {
+        inlineStyleKeys = derivedKeys
         inlineFlags |= NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
       }
+    } else if (shadowNodeWrapper != null && typeof shadowNodeWrapper === 'object') {
+      derivedKeysByWrapper.set(shadowNodeWrapper, EMPTY_KEY_SET)
     }
   }
-  if (!isUpdate) {
-    inlineFlags |= classifyPristineCreatePayload(payload, inlineFlags)
+  inlineFlags |= pristineFlags
+
+  jsRevisionCounter += 1
+  getCachedSetNodeMeta(runtime)(
+    tag,
+    surfaceId,
+    jsRevisionCounter,
+    shadowNodeWrapper,
+    className,
+    attrsEncoded,
+    inlineVarsEncoded,
+    inlineFlags,
+    inlineStyleKeys,
+  )
+}
+
+function dispatchUpdateNodeMeta(
+  runtime: NucRnRuntime | undefined,
+  shadowNodeWrapper: unknown,
+  payload: Record<string, unknown> | null | undefined,
+  prevWrapper: unknown,
+): void {
+  if (!runtime || !payload) return
+  if (!hasAnyMetaKey(payload)) {
+    const derivedKeys = derivedInlineStyleKeys(payload, true, shadowNodeWrapper, prevWrapper)
+    if (derivedKeys === null) return
+    jsRevisionCounter += 1
+    getCachedSetNodeMeta(runtime)(
+      0,
+      0,
+      jsRevisionCounter,
+      shadowNodeWrapper,
+      null,
+      null,
+      null,
+      -1,
+      derivedKeys,
+    )
+    return
+  }
+  const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', true)
+  const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, true)
+  const inlineVarsEncoded = combineStringFields(
+    payload,
+    NUC_VARS_PROP,
+    NUC_STYLE_VARS_PROP,
+    NUC_ENTRY_SEP,
+    true,
+  )
+  const inlineFlags = readFlagsField(payload, true)
+  let inlineStyleKeys = combineStringFields(
+    payload,
+    NUC_INLINE_KEYS_PROP,
+    NUC_STYLE_INLINE_KEYS_PROP,
+    ',',
+    true,
+  )
+  if (!hasExplicitInlineMeta(payload)) {
+    const derivedKeys = derivedInlineStyleKeys(payload, true, shadowNodeWrapper, prevWrapper)
+    if (derivedKeys !== null) {
+      inlineStyleKeys = derivedKeys
+    }
   }
 
   jsRevisionCounter += 1
-  getCachedSetNodeMeta(runtime).call(
-    runtime,
-    tag,
-    surfaceId,
+  getCachedSetNodeMeta(runtime)(
+    0,
+    0,
     jsRevisionCounter,
     shadowNodeWrapper,
     className,
@@ -644,14 +649,22 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
   }
 
   const getRuntime = (): NucRnRuntime | undefined => options?.runtime ?? tryGetNativeRuntime()
+  const stripNucOnCreate = options?.stripNucPropsOnCreate ?? DEFAULT_STRIP_NUC_PROPS_ON_CREATE
 
   // 1. Whitelist `className` and internal `@nucss/rn-lite` attributes in ViewConfigRegistry
-  // without mutating `nativeID`.
+  // without mutating `nativeID`. Cache patched configs per name with invalidation on `register`.
   if (registry && !registryPatched) {
+    const patchedConfigsByName = new Map<string, RnViewConfig>()
     if (typeof registry.get === 'function') {
       const origGet = registry.get
       replaceMethod(registry, 'get', function wrappedGet(this: unknown, name: string) {
-        return patchViewConfig(origGet.call(this, name))
+        const cached = patchedConfigsByName.get(name)
+        if (cached !== undefined) return cached
+        const patched = patchViewConfig(origGet.call(this, name))
+        if (patched !== undefined) {
+          patchedConfigsByName.set(name, patched)
+        }
+        return patched
       })
     }
     if (typeof registry.register === 'function') {
@@ -660,7 +673,14 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         registry,
         'register',
         function wrappedRegister(this: unknown, name: string, cb: () => RnViewConfig) {
-          return origRegister.call(this, name, () => patchViewConfig(cb()) as RnViewConfig)
+          patchedConfigsByName.delete(name)
+          return origRegister.call(this, name, () => {
+            const patched = patchViewConfig(cb()) as RnViewConfig
+            if (patched !== undefined) {
+              patchedConfigsByName.set(name, patched)
+            }
+            return patched
+          })
         },
       )
     }
@@ -691,11 +711,116 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         propsPayload: Record<string, unknown> | null,
         internalInstanceHandle: unknown,
       ) {
-        restoreGlobalFabric?.()
-        const motion = hasMotionPayloadKeys(propsPayload)
-          ? stripMotionPayload(propsPayload!)
-          : undefined
-        const forwardPayload = motion !== undefined ? motion.cleanedPayload : propsPayload
+        if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
+        // RawText leaves carry only `{ text }` and are skipped unconditionally by native commit hooks.
+        if (viewName === 'RCTRawText' || propsPayload == null) {
+          return origCreateNode.call(
+            fixedThis ?? this,
+            tag,
+            viewName,
+            surfaceId,
+            propsPayload,
+            internalInstanceHandle,
+          )
+        }
+
+        // Single-pass payload classification: motion keys, nucss metadata, pristine host/text signature,
+        // SVG root hints, and derived inline style presence without intermediate allocations.
+        let hasClassName = false
+        let hasOtherNucMeta = false
+        let hasExplicitInline = false
+        let hasMotion = false
+        let hasNonNucKey = false
+        let isSvgRoot = false
+        let hasDerivedStyle = false
+        let pristineValid = true
+        let textSig = 0
+
+        for (const key in propsPayload) {
+          const c0 = key.charCodeAt(0)
+          if (c0 === 99 /* 'c' */ && key === 'className') {
+            hasClassName = true
+            continue
+          }
+          if (c0 === 95 /* '_' */ && key.charCodeAt(1) === 95 /* '_' */) {
+            if (
+              key === NUC_INLINE_FLAGS_PROP ||
+              key === NUC_INLINE_KEYS_PROP ||
+              key === NUC_STYLE_INLINE_FLAGS_PROP ||
+              key === NUC_STYLE_INLINE_KEYS_PROP
+            ) {
+              hasExplicitInline = true
+              hasOtherNucMeta = true
+              continue
+            }
+            if (
+              key === NUC_ATTRS_PROP ||
+              key === NUC_VARS_PROP ||
+              key === NUC_STYLE_CLASS_PROP ||
+              key === NUC_STYLE_VARS_PROP
+            ) {
+              hasOtherNucMeta = true
+              continue
+            }
+          }
+          if (c0 === 111 /* 'o' */ && MOTION_EVENT_PROP_SET.has(key)) {
+            hasMotion = true
+            continue
+          }
+          if (c0 === 98 /* 'b' */ && (key === 'bbWidth' || key === 'bbHeight')) {
+            isSvgRoot = true
+          }
+          const val = propsPayload[key]
+          if (val === undefined) {
+            continue
+          }
+          hasNonNucKey = true
+          if (pristineValid) {
+            if (c0 === 97 /* 'a' */) {
+              if (key === 'accessible') {
+                if (val === true) textSig |= 1 << 0
+                else if (val === false) textSig |= 1 << 1
+                else pristineValid = false
+              } else if (key === 'allowFontScaling' && val === true) {
+                textSig |= 1 << 2
+              } else {
+                pristineValid = false
+              }
+            } else if (c0 === 100 /* 'd' */ && key === 'disabled' && val === false) {
+              textSig |= 1 << 3
+            } else if (c0 === 101 /* 'e' */ && key === 'ellipsizeMode' && val === 'tail') {
+              textSig |= 1 << 4
+            } else if (c0 === 111 /* 'o' */ && key === 'overflow' && val === 'hidden') {
+              textSig |= 1 << 5
+            } else {
+              pristineValid = false
+            }
+          }
+          if (!hasDerivedStyle && val !== null && INLINE_STYLE_PROP_KEYS.has(key)) {
+            hasDerivedStyle = true
+          }
+        }
+
+        const hasNucKey = hasClassName || hasOtherNucMeta
+        let forwardPayload: Record<string, unknown> | null = propsPayload
+        let motionPatch: MotionHandlerPatch | undefined
+        if (stripNucOnCreate && (hasNucKey || hasMotion)) {
+          if (!hasNonNucKey) {
+            forwardPayload = null
+            if (hasMotion) {
+              motionPatch = extractMotionPatchOnly(propsPayload)
+            }
+          } else {
+            const stripped = stripCreatePayload(propsPayload, true, hasMotion)
+            forwardPayload = stripped.cleanedPayload
+            motionPatch = stripped.patch
+          }
+        } else if (hasMotion) {
+          const stripped = stripMotionPayload(propsPayload)
+          forwardPayload = stripped.cleanedPayload
+          motionPatch = stripped.patch
+        }
+
         const wrapper = origCreateNode.call(
           fixedThis ?? this,
           tag,
@@ -705,9 +830,77 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           internalInstanceHandle,
         )
         const runtime = getRuntime()
-        dispatchNodeMeta(runtime, tag, surfaceId, wrapper, forwardPayload, false)
-        if (motion !== undefined) {
-          bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motion.patch, false)
+        if (runtime !== undefined) {
+          const pristineFlags = !pristineValid
+            ? 0
+            : textSig === 0
+              ? NucInlineFlag.PristinePureHostProps
+              : NucInlineFlag.PristineDefaultTextProps | (textSig << NucInlineFlag.PristineTextSigShift)
+          if (hasClassName && !hasOtherNucMeta) {
+            const rawCls = propsPayload.className
+            const className = typeof rawCls === 'string' && rawCls.length > 0 ? rawCls : null
+            let derivedKeys: string | null = null
+            if (pristineFlags === 0 && !isSvgRoot) {
+              if (hasDerivedStyle) {
+                derivedKeys = derivedInlineStyleKeys(propsPayload, false, wrapper)
+              } else if (wrapper != null && typeof wrapper === 'object') {
+                derivedKeysByWrapper.set(wrapper, EMPTY_KEY_SET)
+              }
+            }
+            const inlineFlags =
+              derivedKeys !== null
+                ? NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
+                : pristineFlags
+            jsRevisionCounter += 1
+            getCachedSetNodeMeta(runtime)(
+              tag,
+              surfaceId,
+              jsRevisionCounter,
+              wrapper,
+              className,
+              null,
+              null,
+              inlineFlags,
+              derivedKeys,
+            )
+          } else if (!hasClassName && !hasOtherNucMeta) {
+            if (pristineFlags !== 0 || !hasDerivedStyle || isSvgRoot) {
+              if (!isSvgRoot && wrapper != null && typeof wrapper === 'object') {
+                derivedKeysByWrapper.set(wrapper, EMPTY_KEY_SET)
+              }
+            } else {
+              const derivedKeys = derivedInlineStyleKeys(propsPayload, false, wrapper)
+              if (derivedKeys !== null) {
+                jsRevisionCounter += 1
+                getCachedSetNodeMeta(runtime)(
+                  tag,
+                  surfaceId,
+                  jsRevisionCounter,
+                  wrapper,
+                  null,
+                  null,
+                  null,
+                  NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+                  derivedKeys,
+                )
+              }
+            }
+          } else {
+            dispatchCreateComplexMeta(
+              runtime,
+              tag,
+              surfaceId,
+              wrapper,
+              propsPayload,
+              !hasExplicitInline,
+              pristineFlags,
+              hasDerivedStyle,
+              isSvgRoot,
+            )
+          }
+        }
+        if (motionPatch !== undefined) {
+          bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motionPatch, false)
         }
         return wrapper
       }
@@ -721,7 +914,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         shadowNodeWrapper: unknown,
         updatePayload: Record<string, unknown> | null,
       ) {
-        restoreGlobalFabric?.()
+        if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
         const motion = hasMotionPayloadKeys(updatePayload)
           ? stripMotionPayload(updatePayload!)
           : undefined
@@ -738,7 +931,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           shadowNodeWrapper,
           forwardPayload,
         )
-        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, shadowNodeWrapper)
+        dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, shadowNodeWrapper)
         if (motion !== undefined) {
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }
@@ -750,7 +943,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
       fixedThis?: unknown,
     ) =>
       function wrappedCloneNodeWithNewChildrenAndProps(this: unknown, ...args: unknown[]) {
-        restoreGlobalFabric?.()
+        if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
         const payloadIndex = args.length >= 3 ? 2 : 1
         const updatePayload = args[payloadIndex] as Record<string, unknown> | null
         const motion = hasMotionPayloadKeys(updatePayload)
@@ -764,7 +957,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         }
         const nextWrapper = origCloneChildrenProps.apply(fixedThis ?? this, nextArgs)
         const runtime = getRuntime()
-        dispatchNodeMeta(runtime, 0, 0, nextWrapper, forwardPayload, true, args[0])
+        dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, args[0])
         if (motion !== undefined) {
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }
@@ -798,18 +991,17 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         ? makeWrappedCloneNodeWithNewChildrenAndProps(origCloneChildrenProps, fabric)
         : undefined
 
-      let restored = false
       let fabricProxy: RnFabricUIManager | undefined
       restoreGlobalFabric = () => {
-        if (!restored && fabricProxy && g.nativeFabricUIManager === fabricProxy) {
-          restored = true
+        if (fabricProxy && g.nativeFabricUIManager === fabricProxy) {
           g.nativeFabricUIManager = fabric
+          restoreGlobalFabric = undefined
         }
       }
 
       const wrappedRegisterEventHandler = origRegisterEventHandler
         ? function wrappedRegisterEventHandler(...args: unknown[]) {
-            restoreGlobalFabric?.()
+            if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
             return origRegisterEventHandler.apply(fabric, args)
           }
         : undefined

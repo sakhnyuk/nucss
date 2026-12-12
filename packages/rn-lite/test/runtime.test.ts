@@ -609,3 +609,242 @@ describe('elements the JSX runtime did not see (code compiled with another JSX r
     expect([...INLINE_STYLE_PROP_KEYS, ...INLINE_COMPONENT_PROP_KEYS].sort()).toEqual([...new Set(nativeKeys)].sort())
   })
 })
+
+describe('runtime.ts hot-path optimizations', () => {
+  test('RCTRawText bypasses payload scanning and setNodeMeta on create and handles subsequent text updates cleanly', () => {
+    const { runtime, calls, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+
+    let ownKeysCalls = 0
+    const rawTextProps = new Proxy(
+      { text: 'hello' },
+      {
+        ownKeys(t) {
+          ownKeysCalls += 1
+          return Reflect.ownKeys(t)
+        },
+      },
+    )
+    const wrapper = rpi.fabricUIManager!.createNode!(101, 'RCTRawText', 1, rawTextProps, null)
+    expect(ownKeysCalls).toBe(0)
+    expect(calls).toHaveLength(0)
+
+    // Subsequent text updates on the raw text node emit zero metadata calls.
+    rpi.fabricUIManager!.cloneNodeWithNewProps!(wrapper, { text: 'world' })
+    expect(calls).toHaveLength(0)
+  })
+
+  test('caches patched viewConfigs per component name and invalidates cache on ViewConfigRegistry.register', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    let origGetCalls = 0
+    const origGet = rpi.ReactNativeViewConfigRegistry!.get!
+    rpi.ReactNativeViewConfigRegistry!.get = function (name: string) {
+      origGetCalls += 1
+      return origGet.call(this, name)
+    }
+
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+
+    const cfg1 = rpi.ReactNativeViewConfigRegistry!.get!('RCTView')
+    const cfg2 = rpi.ReactNativeViewConfigRegistry!.get!('RCTView')
+    expect(cfg1).toBe(cfg2)
+    expect(origGetCalls).toBe(1)
+    expect(cfg1?.validAttributes?.className).toBe(true)
+
+    // Fast Refresh re-registration invalidates the cached entry and patches the new config.
+    rpi.ReactNativeViewConfigRegistry!.register!('RCTView', () => ({
+      validAttributes: { nativeID: true, customFreshProp: true },
+    }))
+    const cfg3 = rpi.ReactNativeViewConfigRegistry!.get!('RCTView')
+    expect(cfg3).not.toBe(cfg1)
+    expect(cfg3?.validAttributes?.customFreshProp).toBe(true)
+    expect(cfg3?.validAttributes?.className).toBe(true)
+  })
+
+  test('shared EMPTY_KEY_SET is never mutated when a clean node later receives derived inline style updates', () => {
+    const { runtime, calls, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    const w1 = fabric.createNode!(201, 'RCTView', 1, {}, null)
+    const w2 = fabric.createNode!(202, 'RCTView', 1, { testID: 'plain-2' }, null)
+    expect(calls).toHaveLength(0)
+
+    // Adding an inline style to w1 must not leak into w2's tracked key set.
+    fabric.cloneNodeWithNewProps!(w1, { opacity: 0.5 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.inlineStyleKeys).toBe(`${NUC_INLINE_KEYS_DELTA_PREFIX}+opacity`)
+
+    // Adding the same key to w2 still emits `+opacity` (proving EMPTY_KEY_SET stayed empty).
+    fabric.cloneNodeWithNewProps!(w2, { opacity: 0.25 })
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.inlineStyleKeys).toBe(`${NUC_INLINE_KEYS_DELTA_PREFIX}+opacity`)
+  })
+
+  test('single-pass createNode scan preserves pristine <Text> overflow exclusion and complex __nuc* payloads', () => {
+    const { runtime, calls, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    // Pristine RN default <Text> with `overflow: 'hidden'` must NOT derive `overflow` as inline style.
+    fabric.createNode!(
+      301,
+      'RCTText',
+      1,
+      { className: 'text-base', accessible: true, allowFontScaling: true, ellipsizeMode: 'tail', overflow: 'hidden' },
+      null,
+    )
+    expect(calls[0]!.inlineStyleKeys).toBeNull()
+    expect(calls[0]!.inlineFlags & NucInlineFlag.PristineDefaultTextProps).not.toBe(0)
+    expect(calls[0]!.inlineFlags & NucInlineFlag.DerivedInlineKeys).toBe(0)
+
+    // Complex payload with `__nucAttrs` and `style`-derived inline prop without explicit `__nucInlineKeys`.
+    fabric.createNode!(
+      302,
+      'RCTView',
+      1,
+      { className: 'card', [NUC_ATTRS_PROP]: 'data-open\x1etrue', backgroundColor: 0xff0000ff },
+      null,
+    )
+    expect(calls[1]).toMatchObject({
+      className: 'card',
+      attrsEncoded: 'data-open\x1etrue',
+      inlineStyleKeys: 'backgroundColor',
+      inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+    })
+  })
+
+  test('stripNucPropsOnCreate forwards null for pure-nucss payloads and strips className/__nuc* from mixed payloads while preserving full setNodeMeta', () => {
+    const forwarded: Array<Record<string, unknown> | null> = []
+    const { runtime, calls, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    const origCreate = rpi.fabricUIManager!.createNode!
+    rpi.fabricUIManager!.createNode = function (tag, viewName, surfaceId, props, handle) {
+      forwarded.push(props)
+      return origCreate.call(this, tag, viewName, surfaceId, props, handle)
+    }
+
+    installRnLiteRuntime({ privateInterface: rpi, runtime, stripNucPropsOnCreate: true })
+    const fabric = rpi.fabricUIManager!
+
+    // 1. Pure className -> null forwarded to Fabric (hits defaultSharedProps), full meta dispatched.
+    fabric.createNode!(401, 'NucCssView', 1, { className: 'p-4 bg-primary' }, null)
+    expect(forwarded[0]).toBeNull()
+    expect(calls[0]).toMatchObject({
+      tag: 401,
+      className: 'p-4 bg-primary',
+      inlineFlags: NucInlineFlag.PristinePureHostProps,
+      inlineStyleKeys: null,
+    })
+
+    // 2. Pure className + __nucAttrs + __nucVars -> null forwarded, all metadata intact.
+    fabric.createNode!(
+      402,
+      'NucCssView',
+      1,
+      { className: 'card', [NUC_ATTRS_PROP]: 'data-open\x1etrue', [NUC_VARS_PROP]: '--a\x1e1' },
+      null,
+    )
+    expect(forwarded[1]).toBeNull()
+    expect(calls[1]).toMatchObject({
+      tag: 402,
+      className: 'card',
+      attrsEncoded: 'data-open\x1etrue',
+      inlineVarsEncoded: '--a\x1e1',
+      inlineFlags: NucInlineFlag.PristinePureHostProps,
+    })
+
+    // 3. Mixed payload -> only real RN props forwarded; className and __nuc* stripped.
+    fabric.createNode!(
+      403,
+      'NucCssView',
+      1,
+      {
+        className: 'card',
+        testID: 'c1',
+        opacity: 0.5,
+        [NUC_INLINE_KEYS_PROP]: 'opacity',
+        [NUC_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+      },
+      null,
+    )
+    expect(forwarded[2]).toEqual({ testID: 'c1', opacity: 0.5 })
+    expect(calls[2]).toMatchObject({
+      tag: 403,
+      className: 'card',
+      inlineFlags: NucInlineFlag.HasInlineStyle,
+      inlineStyleKeys: 'opacity',
+    })
+
+    // 4. Composite __nucStyle* carrier + real style prop -> carrier keys stripped, style prop kept.
+    fabric.createNode!(
+      404,
+      'RCTScrollContentView',
+      1,
+      { [NUC_STYLE_CLASS_PROP]: 'p-4', paddingBottom: 12 },
+      null,
+    )
+    expect(forwarded[3]).toEqual({ paddingBottom: 12 })
+    expect(calls[3]).toMatchObject({
+      tag: 404,
+      className: 'p-4',
+      inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      inlineStyleKeys: 'paddingBottom',
+    })
+
+    // 5. Plain payload without nucss keys -> passed through unchanged (same object reference).
+    const plain = { testID: 'plain-405' }
+    fabric.createNode!(405, 'RCTView', 1, plain, null)
+    expect(forwarded[4]).toBe(plain)
+  })
+
+  test('restoreGlobalFabric retries until globalThis.nativeFabricUIManager points to fabricProxy', () => {
+    const g = globalThis as Record<string, unknown>
+    const prevFabric = g.nativeFabricUIManager
+    try {
+      const rawFabric = {
+        createNode: (..._args: unknown[]) => ({ id: 'node' }),
+        cloneNodeWithNewProps: (..._args: unknown[]) => ({ id: 'cloned' }),
+        cloneNodeWithNewChildrenAndProps: (..._args: unknown[]) => ({ id: 'cloned-children' }),
+        registerEventHandler: (..._args: unknown[]) => undefined,
+      }
+      g.nativeFabricUIManager = rawFabric
+
+      const { runtime } = createMockRuntime()
+      const registry = {
+        get: () => ({ validAttributes: {} }),
+        register: (_name: string, cb: () => Record<string, unknown>) => cb(),
+      }
+      installRnLiteRuntime({
+        runtime,
+        privateInterface: { ReactNativeViewConfigRegistry: registry },
+      })
+
+      const fabricProxy = g.nativeFabricUIManager as typeof rawFabric
+      expect(fabricProxy).not.toBe(rawFabric)
+
+      // Another instrumentation layer temporarily wraps globalThis.nativeFabricUIManager.
+      const outerWrapper = { wrapped: fabricProxy }
+      g.nativeFabricUIManager = outerWrapper
+
+      // First call while outerWrapper is installed must NOT abandon restoration.
+      fabricProxy.registerEventHandler()
+      expect(g.nativeFabricUIManager).toBe(outerWrapper)
+
+      // Once the outer wrapper restores fabricProxy onto globalThis, the next call restores rawFabric.
+      g.nativeFabricUIManager = fabricProxy
+      fabricProxy.createNode(501, 'RCTView', 1, { className: 'box' }, null)
+      expect(g.nativeFabricUIManager).toBe(rawFabric)
+    } finally {
+      if (prevFabric === undefined) {
+        delete g.nativeFabricUIManager
+      } else {
+        g.nativeFabricUIManager = prevFabric
+      }
+    }
+  })
+})

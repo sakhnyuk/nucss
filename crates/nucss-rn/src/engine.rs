@@ -345,7 +345,7 @@ impl NucRnEngine {
             #[cfg(feature = "full")]
             {
                 if outcome.parent_changed && outcome.old_parent != NO_NODE {
-                    crate::full::rebuild_layout_children(&mut self.tree, outcome.old_parent);
+                    self.full.defer_layout_children(outcome.old_parent);
                     crate::full::invalidate_layout_up(&mut self.tree, outcome.old_parent);
                     if self.tree.node(outcome.old_parent).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(outcome.old_parent);
@@ -353,7 +353,7 @@ impl NucRnEngine {
                 }
                 let cur_p = self.tree.node(idx).parent;
                 if cur_p != NO_NODE {
-                    crate::full::rebuild_layout_children(&mut self.tree, cur_p);
+                    self.full.defer_layout_children(cur_p);
                     crate::full::invalidate_layout_up(&mut self.tree, cur_p);
                     if self.tree.node(cur_p).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(cur_p);
@@ -430,14 +430,14 @@ impl NucRnEngine {
         #[cfg(feature = "full")]
         {
             self.full.bump_layout_prep_gen();
-            crate::full::rebuild_layout_children(&mut self.tree, parent_idx);
+            self.full.defer_layout_children(parent_idx);
             crate::full::invalidate_layout_up(&mut self.tree, parent_idx);
             if self.tree.node(parent_idx).kind == crate::node::ComponentKind::CssView {
                 self.mark_dirty_resolve(parent_idx);
             }
             for &old_p in &outcome.old_parents {
                 if self.tree.node(old_p).flags.has(NodeFlags::ALIVE) {
-                    crate::full::rebuild_layout_children(&mut self.tree, old_p);
+                    self.full.defer_layout_children(old_p);
                     crate::full::invalidate_layout_up(&mut self.tree, old_p);
                     if self.tree.node(old_p).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(old_p);
@@ -511,7 +511,7 @@ impl NucRnEngine {
         {
             self.full.bump_layout_prep_gen();
             if old_parent != NO_NODE && self.tree.node(old_parent).flags.has(NodeFlags::ALIVE) {
-                crate::full::rebuild_layout_children(&mut self.tree, old_parent);
+                self.full.defer_layout_children(old_parent);
                 crate::full::invalidate_layout_up(&mut self.tree, old_parent);
                 if self.tree.node(old_parent).kind == crate::node::ComponentKind::CssView {
                     self.mark_dirty_resolve(old_parent);
@@ -676,7 +676,16 @@ impl NucRnEngine {
 
     /// Incrementally commits pending style updates for `surface_id` (or `NUC_RN_ALL_SURFACES` = `-1`)
     /// and invokes `cb` for every node whose resolved style changed or reset.
-    pub fn commit<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, mut cb: F) -> u32 {
+    pub fn commit<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, cb: F) -> u32 {
+        let emitted = self.commit_styles(surface_id, cb);
+        // Child lists deferred by this commit's mutations and resolves are rebuilt once here, so
+        // they are not held until a Taffy layout that an app without islands never runs.
+        #[cfg(feature = "full")]
+        self.full.flush_layout_children(&mut self.tree);
+        emitted
+    }
+
+    fn commit_styles<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, mut cb: F) -> u32 {
         self.total_commits += 1;
         self.last_commit_visited = 0;
         self.last_commit_emitted = 0;
@@ -938,7 +947,7 @@ impl NucRnEngine {
                 .map_or(0usize, |a| Arc::as_ptr(a) as usize);
 
             #[cfg(feature = "full")]
-            let want_full = crate::full::needs_full_node_data(&self.tree, idx);
+            let want_full = crate::full::wants_full_resolution(&self.tree, idx);
             #[cfg(feature = "full")]
             let parent_has_container = parent_idx != NO_NODE
                 && self.tree.node(parent_idx).full.as_deref().is_some_and(|pf| {

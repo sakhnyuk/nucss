@@ -44,11 +44,14 @@ class NucRnAndroidRuntime : public facebook::jni::HybridClass<NucRnAndroidRuntim
   static void nativeRunMainCallback(facebook::jni::alias_ref<jclass>, jlong fnPtr);
 
   // Zero-copy pull of CssViewState (`motionBytes` strictly before `paintBytes`) from Fabric's
-  // `StateWrapperImpl` on the Android UI thread.
-  static void nativeSyncCssViewState(
+  // `StateWrapperImpl` on the Android UI thread. Returns `CssViewState::initialized`.
+  static jboolean nativeSyncCssViewState(
       facebook::jni::alias_ref<jclass>,
       facebook::jni::alias_ref<jobject> stateWrapperObj,
       facebook::jni::alias_ref<jobject> cssViewObj,
+      jint surfaceId,
+      jint tag,
+      jboolean hasCssPaint,
       jlong lastPaintRev,
       jlong lastMotionRev);
 
