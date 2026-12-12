@@ -1488,11 +1488,27 @@ void testTargetTableLooksUpByView() {
   using nucss::rnlite::TargetRule;
   using nucss::rnlite::TargetTable;
   TargetTable table;
-  table.emplace("NucCssView", TargetRule{.componentName = "NucCssView", .componentKind = NUC_RN_KIND_CSS_VIEW});
-  table.emplace("Paragraph", TargetRule{.componentName = "Paragraph", .componentKind = NUC_RN_KIND_TEXT});
+  table.emplace(
+      "NucCssView",
+      TargetRule{
+          .componentName = "NucCssView",
+          .componentKind = NUC_RN_KIND_CSS_VIEW,
+          .mappings = {},
+      });
+  table.emplace(
+      "Paragraph",
+      TargetRule{
+          .componentName = "Paragraph",
+          .componentKind = NUC_RN_KIND_TEXT,
+          .mappings = {},
+      });
   table.emplace(
       "AndroidHorizontalScrollContentView",
-      TargetRule{.componentName = "AndroidHorizontalScrollContentView", .componentKind = NUC_RN_KIND_VIEW});
+      TargetRule{
+          .componentName = "AndroidHorizontalScrollContentView",
+          .componentKind = NUC_RN_KIND_VIEW,
+          .mappings = {},
+      });
   // Component names arrive as `const char*` from other storage.
   const char names[] = "Paragraph\0NucCssView\0AndroidHorizontalScrollContentView\0RawText";
   const char* paragraph = names;
