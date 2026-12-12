@@ -20,6 +20,7 @@
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
+#include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 
 using facebook::react::CssViewMeasureCache;
@@ -989,6 +990,88 @@ void testPhaseMetricsOptInThreadLocalAndRingAttach() {
   std::printf("[PASS] testPhaseMetricsOptInThreadLocalAndRingAttach\n");
 }
 
+struct FakeProps {
+  int id{0};
+};
+struct FakeNode {
+  int tag{0};
+  std::shared_ptr<const FakeProps> props;
+};
+using FakeMeta = std::shared_ptr<const std::string>;
+using FakePendingMeta = nucss::rnlite::PendingMetaIndex<FakeNode, FakeProps, FakeMeta>;
+
+FakeMeta fakeMeta(const char* text) {
+  return std::make_shared<const std::string>(text);
+}
+
+void testPendingMetaMatchConsumeAndSweep() {
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+
+  // Exact ShadowNode revision wins; the match records both the node and its props for consumption.
+  auto propsA = std::make_shared<const FakeProps>(FakeProps{.id = 1});
+  auto nodeA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA});
+  index.record(10, nodeA, propsA, 1, fakeMeta("a"), sweeps);
+  {
+    FakePendingMeta::ConsumeList consumed;
+    const FakeMeta* m = index.lookup(10, nodeA.get(), propsA, consumed);
+    assert(m != nullptr && **m == "a");
+    assert(consumed.nodes.size() == 1 && consumed.props.size() == 1);
+  }
+
+  // Fabric re-cloned the revision with the same props (State rebase): the props entry matches and
+  // also marks the originally registered node for consumption.
+  auto rebasedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA});
+  {
+    FakePendingMeta::ConsumeList consumed;
+    const FakeMeta* m = index.lookup(10, rebasedA.get(), propsA, consumed);
+    assert(m != nullptr && **m == "a");
+    assert(consumed.nodes.size() == 1 && consumed.nodes[0] == nodeA.get());
+    index.consume(consumed);
+    assert(index.nodeCount() == 0 && index.propsCount() == 0);
+  }
+
+  // New props (`cloneNodeWithNewProps`) never match a stale props entry.
+  index.record(10, nodeA, propsA, 2, fakeMeta("a2"), sweeps);
+  auto propsA2 = std::make_shared<const FakeProps>(FakeProps{.id = 2});
+  auto clonedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = propsA2});
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(10, clonedA.get(), propsA2, consumed) == nullptr);
+    assert(consumed.nodes.empty() && consumed.props.empty());
+  }
+
+  // Discarded concurrent render: an expired revision never matches and is swept after a commit.
+  index.clear();
+  std::vector<std::shared_ptr<const FakeNode>> alive;
+  for (int i = 0; i < 100; ++i) {
+    auto props = std::make_shared<const FakeProps>(FakeProps{.id = 100 + i});
+    auto node = std::make_shared<const FakeNode>(FakeNode{.tag = 100 + i, .props = props});
+    index.record(100 + i, node, props, 3, fakeMeta("x"), sweeps);
+    if (i % 2 == 0) {
+      alive.push_back(node);
+    }
+  }
+  const FakeNode* expiredPtr = nullptr;
+  {
+    auto props = std::make_shared<const FakeProps>(FakeProps{.id = 999});
+    auto node = std::make_shared<const FakeNode>(FakeNode{.tag = 999, .props = props});
+    index.record(999, node, props, 3, fakeMeta("gone"), sweeps);
+    expiredPtr = node.get();
+  }
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(999, expiredPtr, nullptr, consumed) == nullptr);
+    index.consume(consumed);
+  }
+  assert(index.nodeCount() == alive.size());
+  for (const auto& node : alive) {
+    FakePendingMeta::ConsumeList consumed;
+    assert(index.lookup(node->tag, node.get(), node->props, consumed) != nullptr);
+  }
+  std::printf("[PASS] testPendingMetaMatchConsumeAndSweep\n");
+}
+
 } // namespace
 
 int main() {
@@ -1007,6 +1090,7 @@ int main() {
   testHybridFastPathInvariants();
   testMotionStatsOptInAndRunSummary();
   testPhaseMetricsOptInThreadLocalAndRingAttach();
-  std::printf("ALL CssViewUnitTest PASSED (15/15)\n");
+  testPendingMetaMatchConsumeAndSweep();
+  std::printf("ALL CssViewUnitTest PASSED (16/16)\n");
   return 0;
 }

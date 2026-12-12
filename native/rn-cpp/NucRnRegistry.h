@@ -23,6 +23,7 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #ifdef NUC_RN_FULL
 #include "NucRnCssViewLogic.h"
@@ -113,18 +114,8 @@ inline const SharedTagList& emptyChildrenList() {
   return kEmpty;
 }
 
-struct PendingNodeMetaEntry {
-  std::weak_ptr<const facebook::react::ShadowNode> nodeWeak;
-  uint64_t jsRevision{0};
-  SharedNodeMeta meta{emptyNodeMeta()};
-};
-
-struct PendingPropsMetaEntry {
-  std::weak_ptr<const facebook::react::Props> propsWeak;
-  const facebook::react::ShadowNode* nodePtr{nullptr};
-  uint64_t jsRevision{0};
-  SharedNodeMeta meta{emptyNodeMeta()};
-};
+using PendingNodeMetaIndex =
+    PendingMetaIndex<facebook::react::ShadowNode, facebook::react::Props, SharedNodeMeta>;
 
 struct LatestJsMetaEntry {
   std::weak_ptr<const facebook::react::ShadowNode> nodeWeak;
@@ -210,8 +201,7 @@ struct PendingCommitState {
   bool pointerPromotionUpdated{false};
   /* === /rn-targets-states === */
   std::unordered_set<facebook::react::Tag> removedTags;
-  std::vector<const facebook::react::ShadowNode*> consumedPendingMetaPtrs;
-  std::vector<const facebook::react::Props*> consumedPendingMetaPropsPtrs;
+  PendingNodeMetaIndex::ConsumeList consumedPendingMeta;
   std::vector<PendingPreallocPatch> stagedPreallocPatches;
   std::vector<facebook::react::Tag> stagedSvgInvalidations;
   std::vector<EngineUndoOp> undoOps;
@@ -235,8 +225,7 @@ struct MotionEventMaskEntry {
 
 struct SurfaceState {
   std::unordered_map<facebook::react::Tag, CommittedNodeState> committedNodes;
-  std::unordered_map<const facebook::react::ShadowNode*, PendingNodeMetaEntry> pendingMetaByNode;
-  std::unordered_map<const facebook::react::Props*, PendingPropsMetaEntry> pendingMetaByProps;
+  PendingNodeMetaIndex pendingMeta;
   std::unordered_map<facebook::react::Tag, LatestJsMetaEntry> latestJsMetaByTag;
   std::unordered_map<facebook::react::Tag, uint32_t> stateBits;
   std::unordered_set<facebook::react::Tag> activeTags;

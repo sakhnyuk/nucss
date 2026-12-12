@@ -2084,30 +2084,12 @@ void diffWalk(
   const Props::Shared& incomingProps = newNode->getProps();
   SharedNodeMeta effectiveMeta = emptyNodeMeta();
   bool hasPendingMeta = false;
-  auto pmIt = surface.pendingMetaByNode.find(newNode.get());
-  if (pmIt != surface.pendingMetaByNode.end() && !pmIt->second.nodeWeak.expired()) {
-    if (pmIt->second.meta) {
-      effectiveMeta = pmIt->second.meta;
+  if (const SharedNodeMeta* pendingMeta = surface.pendingMeta.lookup(
+          tag, newNode.get(), incomingProps, ctx.pending->consumedPendingMeta)) {
+    if (*pendingMeta) {
+      effectiveMeta = *pendingMeta;
     }
     hasPendingMeta = true;
-    ctx.pending->consumedPendingMetaPtrs.push_back(newNode.get());
-    if (incomingProps) {
-      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
-    }
-  } else if (incomingProps) {
-    auto pmPropsIt = surface.pendingMetaByProps.find(incomingProps.get());
-    if (pmPropsIt != surface.pendingMetaByProps.end() &&
-        !pmPropsIt->second.propsWeak.expired() &&
-        pmPropsIt->second.propsWeak.lock() == incomingProps) {
-      if (pmPropsIt->second.meta) {
-        effectiveMeta = pmPropsIt->second.meta;
-      }
-      hasPendingMeta = true;
-      ctx.pending->consumedPendingMetaPropsPtrs.push_back(incomingProps.get());
-      if (pmPropsIt->second.nodePtr != nullptr) {
-        ctx.pending->consumedPendingMetaPtrs.push_back(pmPropsIt->second.nodePtr);
-      }
-    }
   }
   if (!hasPendingMeta) {
     if (!isNew) {

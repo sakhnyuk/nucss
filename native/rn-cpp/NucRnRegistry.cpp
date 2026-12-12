@@ -817,41 +817,13 @@ void NucRnRegistry::onSetNodeMeta(
   };
 
   if (shadowNode) {
-    // Periodic opportunistic sweep of expired ShadowNode entries (cancelled speculative renders).
-    if (surface.pendingMetaByNode.size() > 256) {
-      surface.pendingMetaSweepIterations += surface.pendingMetaByNode.size();
-      for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
-        if (it->second.nodeWeak.expired()) {
-          it = surface.pendingMetaByNode.erase(it);
-        } else {
-          ++it;
-        }
-      }
-    }
-    if (const auto& props = shadowNode->getProps()) {
-      if (surface.pendingMetaByProps.size() > 256) {
-        surface.pendingMetaSweepIterations += surface.pendingMetaByProps.size();
-        for (auto it = surface.pendingMetaByProps.begin();
-             it != surface.pendingMetaByProps.end();) {
-          if (it->second.propsWeak.expired()) {
-            it = surface.pendingMetaByProps.erase(it);
-          } else {
-            ++it;
-          }
-        }
-      }
-      surface.pendingMetaByProps[props.get()] = PendingPropsMetaEntry{
-          .propsWeak = props,
-          .nodePtr = shadowNode.get(),
-          .jsRevision = jsRevision,
-          .meta = sharedMeta,
-      };
-    }
-    surface.pendingMetaByNode[shadowNode.get()] = PendingNodeMetaEntry{
-        .nodeWeak = shadowNode,
-        .jsRevision = jsRevision,
-        .meta = std::move(sharedMeta),
-    };
+    surface.pendingMeta.record(
+        tag,
+        shadowNode,
+        shadowNode->getProps(),
+        jsRevision,
+        std::move(sharedMeta),
+        surface.pendingMetaSweepIterations);
   }
 }
 
@@ -1210,30 +1182,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
   }
 
   // Consume matched pending B1 metadata entries and sweep expired speculative entries.
-  for (const ShadowNode* ptr : pending->consumedPendingMetaPtrs) {
-    surface.pendingMetaByNode.erase(ptr);
-  }
-  for (const Props* ptr : pending->consumedPendingMetaPropsPtrs) {
-    surface.pendingMetaByProps.erase(ptr);
-  }
-  if (surface.pendingMetaByNode.size() > 64) {
-    for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
-      if (it->second.nodeWeak.expired()) {
-        it = surface.pendingMetaByNode.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
-  if (surface.pendingMetaByProps.size() > 64) {
-    for (auto it = surface.pendingMetaByProps.begin(); it != surface.pendingMetaByProps.end();) {
-      if (it->second.propsWeak.expired()) {
-        it = surface.pendingMetaByProps.erase(it);
-      } else {
-        ++it;
-      }
-    }
-  }
+  surface.pendingMeta.consume(pending->consumedPendingMeta);
 
   // Sweep expired speculative latestJsMetaByTag entries that never committed.
   if (!surface.latestJsMetaByTag.empty()) {
@@ -1272,7 +1221,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
     };
     shrinkMap(surface.committedNodes);
     shrinkMap(surface.latestJsMetaByTag);
-    shrinkMap(surface.pendingMetaByNode);
+    surface.pendingMeta.shrinkNodeBuckets();
   }
 
   // Publish Android preallocation patches and evict stale/unmounted tags under leaf preallocMutex_.
