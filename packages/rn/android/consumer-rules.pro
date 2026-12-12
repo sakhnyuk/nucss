@@ -1,7 +1,8 @@
-# Keep MountingManager.updatePropsSynchronously used by NucRnNativeRuntime
-# so Android preallocated views receive synchronous CSS updates without triggering
-# FabricUIManager's permanent storeSynchronousMountPropsOverride under R8/ProGuard.
+# Keep MountingManager surface lookups used by NucRnNativeRuntime to obtain public
+# SurfaceMountingManager instances and invoke updatePropsSynchronously directly under R8/ProGuard.
 -keepclassmembers class com.facebook.react.fabric.mounting.MountingManager {
+    public com.facebook.react.fabric.mounting.SurfaceMountingManager getSurfaceManager(int);
+    public com.facebook.react.fabric.mounting.SurfaceMountingManager getSurfaceManagerForView(int);
     public void updatePropsSynchronously(int, com.facebook.react.bridge.ReadableMap);
 }
 
@@ -14,7 +15,7 @@
 -keep class com.nucss.rn.NucRnNativeRuntime {
     private com.facebook.jni.HybridData mHybridData;
     public void updateWatchedStatesFromNative(int);
-    public int[] applyPreallocBatchFromNative(int[], com.facebook.react.bridge.ReadableNativeMap);
+    public int[] applyPreallocBatchFromNative(int, int[], com.facebook.react.bridge.ReadableNativeMap);
     public void scheduleMotionFromNative(int, double, long);
     public boolean applyMotionVisualPatchFromNative(int, com.facebook.react.bridge.ReadableNativeMap);
     public java.lang.String inspectNativeId(int, int);

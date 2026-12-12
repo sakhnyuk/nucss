@@ -206,4 +206,18 @@ class RnHostHelpersTests {
     snapshot.forEach { it.run() }
     assertEquals(1, flushes)
   }
+
+  @Test
+  fun preallocSkipOnlyMarksNonPreallocatedCssViewsCreatedWithInitializedState() {
+    // 1. Preallocated CssView: createView runs before shadowTreeWillCommit (`stateInitialized == false`).
+    assertFalse(shouldMarkCreatedWithCommittedProps(isCreate = true, stateInitialized = false))
+
+    // 2. Subsequent UpdateStateMountItem (`props == null` -> `isCreate == false`) must never mark a
+    // preallocated view as skippable, preventing missed prealloc patches when preMountItems ran before mount.
+    assertFalse(shouldMarkCreatedWithCommittedProps(isCreate = false, stateInitialized = true))
+    assertFalse(shouldMarkCreatedWithCommittedProps(isCreate = false, stateInitialized = false))
+
+    // 3. Non-preallocated CssView: createView receives committed props + initialized state (`isCreate && stateInitialized`).
+    assertTrue(shouldMarkCreatedWithCommittedProps(isCreate = true, stateInitialized = true))
+  }
 }

@@ -69,6 +69,19 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   var lastMotionRev: Long = 0L
     internal set
 
+  /**
+   * One-shot flag set when `createView` already received post-commit styled props
+   * (`isCreate && CssViewState.initialized`), allowing `NucPreallocPatcher` to skip a redundant
+   * synchronous `updateProperties` pass without risking missed preallocated views.
+   */
+  internal var createdWithCommittedProps: Boolean = false
+
+  internal fun consumeCreatedWithCommittedProps(): Boolean {
+    if (!createdWithCommittedProps) return false
+    createdWithCommittedProps = false
+    return true
+  }
+
   /** Lazily allocated inline visual property tracker (zero allocation for pure-className native-paint views). */
   internal var inlinePropsOrNull: CssInlinePropsState? = null
   internal val inlineProps: CssInlinePropsState
@@ -494,6 +507,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     hasCssPaint = false
     lastPaintRev = 0L
     lastMotionRev = 0L
+    createdWithCommittedProps = false
     hasBoundsDependentInline = false
     inlineVisualsDirty = false
     needsHostReconcile = false

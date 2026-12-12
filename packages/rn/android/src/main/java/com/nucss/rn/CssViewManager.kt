@@ -449,7 +449,7 @@ class CssViewManager : ReactViewManager() {
     if (cssView != null && stateWrapper != null) {
       val surfaceId =
         (view.context as? ThemedReactContext)?.surfaceId ?: UIManagerHelper.getSurfaceId(view)
-      NucRnNativeRuntime.syncCssViewState(
+      val initialized = NucRnNativeRuntime.syncCssViewState(
         stateWrapper,
         cssView,
         surfaceId,
@@ -458,6 +458,9 @@ class CssViewManager : ReactViewManager() {
         cssView.lastPaintRev,
         cssView.lastMotionRev,
       )
+      if (shouldMarkCreatedWithCommittedProps(isCreate = (props != null), stateInitialized = initialized)) {
+        cssView.createdWithCommittedProps = true
+      }
     }
     return null
   }

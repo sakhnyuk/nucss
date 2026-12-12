@@ -817,6 +817,20 @@ internal class CssPaintOwnershipTracker {
 }
 
 /**
+ * Returns `true` only when `CssViewManager.updateState` is invoked during `ViewManager.createView`
+ * (`isCreate == true`, i.e., `props != null`) AND the attached `CssViewState` already carries
+ * post-commit metadata (`stateInitialized == true`).
+ *
+ * Preallocated views execute `createView` before `shadowTreeWillCommit` with `stateInitialized == false`;
+ * subsequent `UpdateStateMountItem` deliveries pass `props == null` (`isCreate == false`), so
+ * preallocated views are never marked and always receive their synchronous prealloc visual patch.
+ */
+internal fun shouldMarkCreatedWithCommittedProps(
+  isCreate: Boolean,
+  stateInitialized: Boolean,
+): Boolean = isCreate && stateInitialized
+
+/**
  * Whether a `CssViewGroup` should report platform-owned clipping to `CssPaintHost.clipsToBounds`.
  * When `hasCssPaint` is `true`, inline `overflow` flows through `InlineCascade` instead of
  * `BoxStyle.platformClips`, preventing `platformClips` from permanently sticking `true` after

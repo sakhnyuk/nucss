@@ -815,15 +815,30 @@ void NucRnAndroidRuntime::nativeDrainPreallocPatches() {
   static const auto applyBatchMethod =
       NucRnAndroidRuntime::javaClassLocal()
           ->getMethod<local_ref<JArrayInt>(
-              alias_ref<JArrayInt>, alias_ref<ReadableNativeMap::javaobject>)>(
+              jint, alias_ref<JArrayInt>, alias_ref<ReadableNativeMap::javaobject>)>(
               "applyPreallocBatchFromNative");
 
+  struct PreallocGroupKey {
+    SurfaceId surfaceId{0};
+    const folly::dynamic* propsPtr{nullptr};
+    bool operator==(const PreallocGroupKey& o) const noexcept {
+      return surfaceId == o.surfaceId && propsPtr == o.propsPtr;
+    }
+  };
+  struct PreallocGroupKeyHash {
+    size_t operator()(const PreallocGroupKey& k) const noexcept {
+      size_t h = std::hash<SurfaceId>{}(k.surfaceId);
+      h ^= std::hash<const folly::dynamic*>{}(k.propsPtr) + 0x9e3779b9u + (h << 6) + (h >> 2);
+      return h;
+    }
+  };
   struct PreallocGroup {
+    SurfaceId surfaceId{0};
     const folly::dynamic* propsPtr{nullptr};
     std::vector<size_t> itemIndices;
   };
   std::vector<PreallocGroup> groups;
-  std::unordered_map<const folly::dynamic*, size_t> groupByPtr;
+  std::unordered_map<PreallocGroupKey, size_t, PreallocGroupKeyHash> groupByKey;
   groups.reserve(std::min<size_t>(items.size(), 32));
 
   for (size_t i = 0; i < items.size(); ++i) {
@@ -831,9 +846,17 @@ void NucRnAndroidRuntime::nativeDrainPreallocPatches() {
     if (!props || !props->isObject() || props->empty()) {
       continue;
     }
-    auto [it, inserted] = groupByPtr.emplace(props.get(), groups.size());
+    const PreallocGroupKey key{
+        .surfaceId = items[i].surfaceId,
+        .propsPtr = props.get(),
+    };
+    auto [it, inserted] = groupByKey.emplace(key, groups.size());
     if (inserted) {
-      groups.push_back(PreallocGroup{.propsPtr = props.get(), .itemIndices = {i}});
+      groups.push_back(PreallocGroup{
+          .surfaceId = items[i].surfaceId,
+          .propsPtr = props.get(),
+          .itemIndices = {i},
+      });
     } else {
       groups[it->second].itemIndices.push_back(i);
     }
@@ -851,7 +874,8 @@ void NucRnAndroidRuntime::nativeDrainPreallocPatches() {
     }
     folly::dynamic propsCopy = *group.propsPtr;
     auto map = ReadableNativeMap::newObjectCxxArgs(std::move(propsCopy));
-    auto failedIndices = applyBatchMethod(javaObj, jTags, map);
+    auto failedIndices =
+        applyBatchMethod(javaObj, static_cast<jint>(group.surfaceId), jTags, map);
     if (failedIndices) {
       auto pinnedFailed = failedIndices->pin();
       for (size_t f = 0; f < pinnedFailed.size(); ++f) {

@@ -6,17 +6,18 @@ import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.R
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableNativeMap
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.fabric.FabricUIManager
+import com.facebook.react.fabric.mounting.SurfaceMountingManager
 import com.facebook.react.turbomodule.core.CallInvokerHolderImpl
 import com.facebook.react.turbomodule.core.interfaces.BindingsInstallerHolder
 import com.facebook.react.uimanager.StateWrapper
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
 import com.facebook.soloader.SoLoader
+import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,10 +38,18 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
   private var cachedMountingManager: Any? = null
 
   @Volatile
-  private var cachedUpdatePropsSyncMethod: Method? = null
+  private var cachedGetSurfaceManagerMethod: Method? = null
+
+  @Volatile
+  private var cachedGetSurfaceManagerForViewMethod: Method? = null
 
   @Volatile
   private var mountingManagerLookupDone: Boolean = false
+
+  // UI-thread-only single-entry SurfaceMountingManager cache (avoids even a once-per-batch
+  // reflection call on steady-state single-surface mounts and 120fps motion frames).
+  private var lastSurfaceId: Int = -1
+  private var lastSurfaceManagerRef: WeakReference<SurfaceMountingManager>? = null
 
   // Lock-free mirror of NucRnRegistry::sheetWatchedStates() updated when registerStyles runs.
   private val watchedStatesMask = AtomicInteger(0)
@@ -138,18 +147,20 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     nativeUninstall()
     cachedFabricUIManager = null
     cachedMountingManager = null
-    cachedUpdatePropsSyncMethod = null
+    cachedGetSurfaceManagerMethod = null
+    cachedGetSurfaceManagerForViewMethod = null
     mountingManagerLookupDone = false
+    lastSurfaceId = -1
+    lastSurfaceManagerRef = null
   }
 
-  private fun resolveDirectUpdateProps(fabric: FabricUIManager): Pair<Any, Method>? {
+  private fun ensureMountingManagerAccess(fabric: FabricUIManager): Boolean {
     if (mountingManagerLookupDone) {
-      val mm = cachedMountingManager
-      val m = cachedUpdatePropsSyncMethod
-      return if (mm != null && m != null) Pair(mm, m) else null
+      return cachedMountingManager != null
     }
     var mm: Any? = null
-    var method: Method? = null
+    var getSmm: Method? = null
+    var getSmmForView: Method? = null
     try {
       val field =
         FabricUIManager::class.java.declaredFields.firstOrNull { f ->
@@ -159,60 +170,158 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
         field.isAccessible = true
         mm = field.get(fabric)
         if (mm != null) {
-          val m =
-            mm.javaClass.getMethod(
-              "updatePropsSynchronously",
-              Int::class.javaPrimitiveType,
-              ReadableMap::class.java,
-            )
-          m.isAccessible = true
-          method = m
+          getSmm =
+            mm.javaClass.getMethod("getSurfaceManager", Int::class.javaPrimitiveType).apply {
+              isAccessible = true
+            }
+          getSmmForView =
+            mm.javaClass.getMethod("getSurfaceManagerForView", Int::class.javaPrimitiveType).apply {
+              isAccessible = true
+            }
         }
       }
     } catch (_: Throwable) {
       mm = null
-      method = null
+      getSmm = null
+      getSmmForView = null
     }
     cachedMountingManager = mm
-    cachedUpdatePropsSyncMethod = method
+    cachedGetSurfaceManagerMethod = getSmm
+    cachedGetSurfaceManagerForViewMethod = getSmmForView
     mountingManagerLookupDone = true
-    return if (mm != null && method != null) Pair(mm, method) else null
+    return mm != null
+  }
+
+  private fun resolveSurfaceManager(surfaceId: Int): SurfaceMountingManager? {
+    if (surfaceId <= 0) {
+      return null
+    }
+    if (surfaceId == lastSurfaceId) {
+      val cached = lastSurfaceManagerRef?.get()
+      if (cached != null && !cached.isStopped) {
+        return cached
+      }
+    }
+    val mm = cachedMountingManager ?: return null
+    val method = cachedGetSurfaceManagerMethod ?: return null
+    val smm = try {
+      method.invoke(mm, surfaceId) as? SurfaceMountingManager
+    } catch (_: Throwable) {
+      null
+    }
+    if (smm != null && !smm.isStopped) {
+      lastSurfaceId = surfaceId
+      lastSurfaceManagerRef = WeakReference(smm)
+    }
+    return smm
+  }
+
+  private fun resolveSurfaceManagerForView(tag: Int): SurfaceMountingManager? {
+    val cached = lastSurfaceManagerRef?.get()
+    if (cached != null && !cached.isStopped && cached.getViewExists(tag)) {
+      return cached
+    }
+    val mm = cachedMountingManager ?: return null
+    val method = cachedGetSurfaceManagerForViewMethod ?: return null
+    val smm = try {
+      method.invoke(mm, tag) as? SurfaceMountingManager
+    } catch (_: Throwable) {
+      null
+    }
+    if (smm != null && !smm.isStopped) {
+      lastSurfaceId = smm.surfaceId
+      lastSurfaceManagerRef = WeakReference(smm)
+    }
+    return smm
   }
 
   @DoNotStrip
   @Suppress("unused")
-  fun applyPreallocBatchFromNative(tags: IntArray, props: ReadableNativeMap): IntArray? {
+  fun applyPreallocBatchFromNative(
+    surfaceId: Int,
+    tags: IntArray,
+    props: ReadableNativeMap,
+  ): IntArray? {
     if (tags.isEmpty()) {
       return null
     }
     val fabric = resolveFabricUIManager() ?: return IntArray(tags.size) { it }
-    val direct = resolveDirectUpdateProps(fabric)
+    val hasDirectAccess = ensureMountingManagerAccess(fabric)
     var unresolved: IntArray? = null
     var unresolvedCount = 0
-    for (i in tags.indices) {
-      val tag = tags[i]
-      val exists = try {
-        fabric.resolveView(tag) != null
-      } catch (_: Throwable) {
-        false
+
+    if (hasDirectAccess) {
+      val surfaceSmm = resolveSurfaceManager(surfaceId)
+      if (surfaceSmm != null && surfaceSmm.isStopped) {
+        return null
       }
-      if (!exists) {
-        if (unresolved == null) {
-          unresolved = IntArray(tags.size - i)
+      for (i in tags.indices) {
+        val tag = tags[i]
+        val smm = surfaceSmm ?: resolveSurfaceManagerForView(tag)
+        if (smm == null) {
+          if (unresolved == null) {
+            unresolved = IntArray(tags.size - i)
+          }
+          unresolved[unresolvedCount++] = i
+          continue
         }
-        unresolved[unresolvedCount++] = i
-        continue
+        if (smm.isStopped) {
+          continue
+        }
+        if (!smm.getViewExists(tag)) {
+          if (unresolved == null) {
+            unresolved = IntArray(tags.size - i)
+          }
+          unresolved[unresolvedCount++] = i
+          continue
+        }
+        val view = try {
+          smm.getView(tag)
+        } catch (_: Throwable) {
+          null
+        }
+        if (view == null) {
+          if (unresolved == null) {
+            unresolved = IntArray(tags.size - i)
+          }
+          unresolved[unresolvedCount++] = i
+          continue
+        }
+        if (view is CssViewGroup && view.consumeCreatedWithCommittedProps()) {
+          continue
+        }
+        try {
+          smm.updatePropsSynchronously(tag, props)
+        } catch (_: Throwable) {
+          // View may have been unmounted concurrently.
+        }
       }
-      try {
-        if (direct != null) {
-          direct.second.invoke(direct.first, tag, props)
-        } else {
+    } else {
+      for (i in tags.indices) {
+        val tag = tags[i]
+        val view = try {
+          fabric.resolveView(tag)
+        } catch (_: Throwable) {
+          null
+        }
+        if (view == null) {
+          if (unresolved == null) {
+            unresolved = IntArray(tags.size - i)
+          }
+          unresolved[unresolvedCount++] = i
+          continue
+        }
+        if (view is CssViewGroup && view.consumeCreatedWithCommittedProps()) {
+          continue
+        }
+        try {
           fabric.synchronouslyUpdateViewOnUIThread(tag, props)
+        } catch (_: Throwable) {
+          // View may have been unmounted concurrently.
         }
-      } catch (_: Throwable) {
-        // View may have been unmounted concurrently.
       }
     }
+
     if (unresolved == null) {
       return null
     }
@@ -229,17 +338,15 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
   @Suppress("unused")
   fun applyMotionVisualPatchFromNative(tag: Int, props: ReadableNativeMap): Boolean {
     val fabric = resolveFabricUIManager() ?: return false
-    val direct = resolveDirectUpdateProps(fabric) ?: return false
-    val exists = try {
-      fabric.resolveView(tag) != null
-    } catch (_: Throwable) {
-      false
+    if (!ensureMountingManagerAccess(fabric)) {
+      return false
     }
-    if (!exists) {
+    val smm = resolveSurfaceManagerForView(tag) ?: return false
+    if (smm.isStopped || !smm.getViewExists(tag)) {
       return false
     }
     return try {
-      direct.second.invoke(direct.first, tag, props)
+      smm.updatePropsSynchronously(tag, props)
       true
     } catch (_: Throwable) {
       false
