@@ -4,7 +4,6 @@
 // stock React Native `View.js` ARIA / `id` / `tabIndex` prop mapping, and `TextAncestorContext` reset.
 import {
   createContext,
-  createElement,
   forwardRef,
   useContext,
   type ComponentType,
@@ -12,6 +11,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react'
+import * as ReactJSXRuntime from 'react/jsx-runtime'
 import type { ViewProps } from 'react-native'
 import { loadReactNative } from '@nucss/rn-shared/native/environment'
 import { transformNucProps, type CSSVars, type NucExtraProps } from '@nucss/rn-shared/native/props'
@@ -135,8 +135,16 @@ const VIEW_ARIA_KEYS = [
 ] as const
 
 function hasViewAriaMappingProp(props: Record<string, unknown>): boolean {
-  for (let i = 0; i < VIEW_ARIA_KEYS.length; i++) {
-    if (VIEW_ARIA_KEYS[i]! in props) return true
+  // Fast-path scan over own props (typically 2-3 keys on hot cards) while preserving stock RN
+  // `View.js` semantics even for nullish `aria-*` overrides (e.g. `aria-label={null}`).
+  for (const k in props) {
+    if (
+      k === 'id' ||
+      k === 'tabIndex' ||
+      (k.charCodeAt(0) === 97 /* 'a' */ && k.startsWith('aria-') && (VIEW_ARIA_KEYS as readonly string[]).includes(k))
+    ) {
+      return true
+    }
   }
   return false
 }
@@ -249,9 +257,14 @@ export const CssView = forwardRef<unknown, CssViewProps>(function CssView(props,
   const resolved = resolveViewAccessibilityProps(normalized)
   const Host = getNativeCssView()
   const actualView =
-    ref != null ? createElement(Host, { ...resolved, ref }) : createElement(Host, resolved)
+    ref != null
+      ? ReactJSXRuntime.jsx(Host as never, { ...resolved, ref })
+      : ReactJSXRuntime.jsx(Host as never, resolved)
   if (hasTextAncestor) {
-    return createElement(textAncestorCtx.Provider, { value: false }, actualView)
+    return ReactJSXRuntime.jsx(textAncestorCtx.Provider as never, {
+      value: false,
+      children: actualView,
+    })
   }
   return actualView
 })

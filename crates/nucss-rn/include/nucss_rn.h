@@ -905,6 +905,11 @@ typedef struct NucRnIslandResult {
   uint8_t  _pad[3];
 } NucRnIslandResult;
 
+/* Flags on NucRnCssViewMeta::flags */
+#define NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT     (1u << 0) /* Visual props rendered natively via RN ViewProps (empty paint_bytes, no CssPaint) */
+#define NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH (1u << 1) /* Layout delegated natively to Yoga (not Taffy; is_taffy_island_root == 0) */
+#define NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX      (1u << 2) /* Node declared explicit CSS z-index (even 0), forming a stacking context */
+
 /* Caller MUST set struct_size = sizeof(NucRnCssViewMeta) (or 0). */
 typedef struct NucRnCssViewMeta {
   uint32_t struct_size;
@@ -915,7 +920,7 @@ typedef struct NucRnCssViewMeta {
   uint64_t paint_rev;
   uint64_t motion_rev;
   int32_t  z_index;
-  uint32_t _pad;
+  uint32_t flags;
 } NucRnCssViewMeta;
 
 /* Runs Taffy layout (with multi-pass @container convergence and post-layout CssPaint/CssMotion

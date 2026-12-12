@@ -1015,6 +1015,10 @@ impl Default for NucRnIslandResult {
     }
 }
 
+pub const NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT: u32 = 1 << 0;
+pub const NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH: u32 = 1 << 1;
+pub const NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX: u32 = 1 << 2;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NucRnCssViewMeta {
@@ -1026,7 +1030,7 @@ pub struct NucRnCssViewMeta {
     pub paint_rev: u64,
     pub motion_rev: u64,
     pub z_index: i32,
-    pub _pad: u32,
+    pub flags: u32,
 }
 
 impl Default for NucRnCssViewMeta {
@@ -1040,7 +1044,7 @@ impl Default for NucRnCssViewMeta {
             paint_rev: 0,
             motion_rev: 0,
             z_index: 0,
-            _pad: 0,
+            flags: 0,
         }
     }
 }

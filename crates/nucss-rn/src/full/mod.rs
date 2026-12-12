@@ -345,6 +345,14 @@ pub struct FullNodeData {
     pub paint_geom: Option<Geom>,
     pub paint_box_due: bool,
     pub needs_view: bool,
+    /// True when visual properties are rendered natively via RN `ViewProps` (empty `paint_bytes`,
+    /// no `CssPaint` host allocation).
+    pub native_paint: bool,
+    /// True when layout is delegated natively to Yoga (not Taffy; `is_taffy_island_root == false`).
+    pub yoga_passthrough: bool,
+    /// Last committed `is_taffy_island_root` state, used to detect implicit island-root transitions
+    /// (e.g. when a parent flips Taffy -> YogaPassthrough) and force patch emission.
+    pub was_island_root: bool,
 
     // --- Inline React Native style overrides & !important cascade masks ---
     pub inline_layout: Option<Box<NucRnInlineLayout>>,
@@ -403,6 +411,9 @@ impl Default for FullNodeData {
             paint_geom: None,
             paint_box_due: false,
             needs_view: false,
+            native_paint: false,
+            yoga_passthrough: false,
+            was_island_root: false,
             inline_layout: None,
             important_layout_mask: 0,
             important_visual_mask: 0,
@@ -557,15 +568,261 @@ pub fn needs_full_node_data(tree: &Tree, idx: u32) -> bool {
     parent != NO_NODE && parent != ROOT_IDX && tree.node(parent).kind == ComponentKind::CssView
 }
 
-/// Whether `idx` is the root of a Taffy island (`CssView` whose parent is not a `CssView`).
+/// Whether `idx` is the root of a Taffy island: a `CssView` that is NOT in `yoga_passthrough`
+/// mode and whose parent is not a Taffy-laid-out `CssView`.
 #[inline]
 pub fn is_taffy_island_root(tree: &Tree, idx: u32) -> bool {
     let node = tree.node(idx);
     if node.kind != ComponentKind::CssView {
         return false;
     }
+    if node.full.as_deref().is_some_and(|f| f.yoga_passthrough) {
+        return false;
+    }
     let parent = node.parent;
-    parent == NO_NODE || parent == ROOT_IDX || tree.node(parent).kind != ComponentKind::CssView
+    parent == NO_NODE
+        || parent == ROOT_IDX
+        || tree.node(parent).kind != ComponentKind::CssView
+        || tree
+            .node(parent)
+            .full
+            .as_deref()
+            .is_some_and(|pf| pf.yoga_passthrough)
+}
+
+/// Cached Taffy layout computation for per-commit `CommitCache` hits (valid when `calcs` is empty
+/// and the node has no inline layout overrides).
+#[derive(Clone, Debug)]
+pub(crate) struct CachedFullLayout {
+    pub layout_style: taffy::LayoutStyle,
+    pub facts: Facts,
+    pub can_yoga_self: bool,
+}
+
+/// Returns `true` iff every layout declaration in `decls` is faithfully representable by React
+/// Native's Yoga engine (`NucRnStylePatch` + `ViewProps::yogaStyle`) with identical CSS semantics.
+fn can_yoga_passthrough_decls(decls: &[Decl]) -> bool {
+    for d in decls {
+        match d {
+            Decl::Display(v) => {
+                if !matches!(v, schema::Display::Flex | schema::Display::None) {
+                    return false;
+                }
+            }
+            Decl::Position(v) => {
+                if matches!(v, schema::Position::Fixed | schema::Position::Sticky) {
+                    return false;
+                }
+            }
+            Decl::Order(_)
+            | Decl::AspectRatio(_)
+            | Decl::GridTemplateColumns(_)
+            | Decl::GridTemplateRows(_)
+            | Decl::GridColumnStart(_)
+            | Decl::GridColumnEnd(_)
+            | Decl::GridRowStart(_)
+            | Decl::GridRowEnd(_)
+            | Decl::GridAutoFlow(_)
+            | Decl::GridTemplateAreas(_)
+            | Decl::GridAutoRows(_)
+            | Decl::GridAutoColumns(_)
+            | Decl::JustifyItems(_)
+            | Decl::JustifySelf(_)
+            | Decl::ContainerType(_)
+            | Decl::ContainerName(_) => return false,
+            Decl::Overflow(v) | Decl::OverflowY(v) => {
+                if matches!(v, schema::Overflow::Clip) {
+                    return false;
+                }
+            }
+            Decl::Width(dim)
+            | Decl::Height(dim)
+            | Decl::MinWidth(dim)
+            | Decl::MinHeight(dim)
+            | Decl::MaxWidth(dim)
+            | Decl::MaxHeight(dim)
+            | Decl::FlexBasis(dim)
+            | Decl::MarginTop(dim)
+            | Decl::MarginRight(dim)
+            | Decl::MarginBottom(dim)
+            | Decl::MarginLeft(dim)
+            | Decl::Top(dim)
+            | Decl::Right(dim)
+            | Decl::Bottom(dim)
+            | Decl::Left(dim) => {
+                if dim.is_sizing_keyword() {
+                    return false;
+                }
+            }
+            Decl::JustifyContent(v) => {
+                if !matches!(
+                    v,
+                    schema::AlignContent::FlexStart
+                        | schema::AlignContent::Start
+                        | schema::AlignContent::FlexEnd
+                        | schema::AlignContent::End
+                        | schema::AlignContent::Center
+                        | schema::AlignContent::SpaceBetween
+                        | schema::AlignContent::SpaceAround
+                        | schema::AlignContent::SpaceEvenly
+                ) {
+                    return false;
+                }
+            }
+            Decl::AlignItems(v) => {
+                if !matches!(
+                    v,
+                    schema::AlignItems::FlexStart
+                        | schema::AlignItems::Start
+                        | schema::AlignItems::SelfStart
+                        | schema::AlignItems::FlexEnd
+                        | schema::AlignItems::End
+                        | schema::AlignItems::SelfEnd
+                        | schema::AlignItems::Center
+                        | schema::AlignItems::Stretch
+                        | schema::AlignItems::Normal
+                        | schema::AlignItems::Baseline
+                ) {
+                    return false;
+                }
+            }
+            Decl::AlignSelf(v) => {
+                if !matches!(
+                    v,
+                    schema::AlignSelf::Auto
+                        | schema::AlignSelf::FlexStart
+                        | schema::AlignSelf::Start
+                        | schema::AlignSelf::SelfStart
+                        | schema::AlignSelf::FlexEnd
+                        | schema::AlignSelf::End
+                        | schema::AlignSelf::SelfEnd
+                        | schema::AlignSelf::Center
+                        | schema::AlignSelf::Stretch
+                        | schema::AlignSelf::Normal
+                        | schema::AlignSelf::Baseline
+                ) {
+                    return false;
+                }
+            }
+            Decl::AlignContent(v) => {
+                if !matches!(
+                    v,
+                    schema::AlignContent::FlexStart
+                        | schema::AlignContent::Start
+                        | schema::AlignContent::FlexEnd
+                        | schema::AlignContent::End
+                        | schema::AlignContent::Center
+                        | schema::AlignContent::Stretch
+                        | schema::AlignContent::SpaceBetween
+                        | schema::AlignContent::SpaceAround
+                        | schema::AlignContent::SpaceEvenly
+                ) {
+                    return false;
+                }
+            }
+            Decl::Calc(_, c) if c.has_percent() => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Checks whether a `CssView`'s own resolved layout can run directly in Yoga without Taffy.
+#[allow(clippy::too_many_arguments)]
+fn can_yoga_passthrough_self(
+    decls: &[Decl],
+    layout_style: &taffy::LayoutStyle,
+    facts: &Facts,
+    calcs_empty: bool,
+    box_needs: BoxNeeds,
+    container_type: ContainerType,
+    reads_containers: bool,
+    has_layout_motion: bool,
+) -> bool {
+    if !calcs_empty
+        || container_type != ContainerType::Normal
+        || reads_containers
+        || has_layout_motion
+        || facts.order != 0
+        || facts.contents
+        || facts.sticky
+    {
+        return false;
+    }
+    // Box-dependent paint (gradients, masks, clip-path, percentage/elliptical border-radius)
+    // requires post-layout `paint_geom` from `finalize_island_paint_and_motion`.
+    match box_needs {
+        BoxNeeds::Nothing => {}
+        BoxNeeds::Radii => {
+            if paint_motion::has_non_native_radius_decl(decls) {
+                return false;
+            }
+        }
+        BoxNeeds::All => return false,
+    }
+    if !matches!(
+        layout_style.display(),
+        taffy::Display::Flex | taffy::Display::None
+    ) {
+        return false;
+    }
+    if taffy::CoreStyle::box_sizing(layout_style) != taffy::BoxSizing::BorderBox {
+        return false;
+    }
+    if facts.declared_overflow.x != facts.declared_overflow.y
+        || matches!(facts.declared_overflow.x, taffy::Overflow::Clip)
+    {
+        return false;
+    }
+    // CSS `transform`/`filter`/`backdrop-filter`/`contain` establish an OOF containing block
+    // even when `position: static`, which Yoga does not model for `PositionType::Static`.
+    if facts.contains_oof && taffy::CoreStyle::position(layout_style) == taffy::Position::Static {
+        return false;
+    }
+    can_yoga_passthrough_decls(decls)
+}
+
+/// Checks whether a `CssView`'s children can be laid out natively in Yoga without diverging from
+/// CSS Flexbox §4.5 automatic minimum size (`min-width`/`min-height: auto`) or multi-item
+/// shrinking semantics.
+///
+/// Only `display: none`, leaf containers (0 children), and single-`<Text>`-child containers
+/// (where `NucRnCommitHook` injects CSS flex-item defaults `flex-shrink: 1; position: static` on
+/// the `<Text>` child) pass through to Yoga; all multi-child containers remain on Taffy.
+fn can_yoga_passthrough_children(tree: &Tree, idx: u32, display: taffy::Display) -> bool {
+    if display == taffy::Display::None {
+        return true;
+    }
+    let children = &tree.node(idx).children;
+    children.is_empty()
+        || (children.len() == 1 && tree.node(children[0]).kind == ComponentKind::Text)
+}
+
+/// Clears Taffy caches and sets `layout_dirty = true` on `idx`, all its descendants (so leaves
+/// whose changes were skipped during a `YogaPassthrough` period never reuse stale Taffy caches on
+/// a `YogaPassthrough -> Taffy` flip), and its ancestors up through any enclosing Taffy island(s).
+pub fn invalidate_layout_subtree(tree: &mut Tree, idx: u32) {
+    let mut stack = vec![idx];
+    let mut visited = 0usize;
+    let limit = tree.nodes.len();
+    while let Some(cur) = stack.pop() {
+        if cur == NO_NODE || cur == ROOT_IDX || visited > limit {
+            continue;
+        }
+        visited += 1;
+        let kids = {
+            let node = tree.node_mut(cur);
+            if let Some(full) = node.full.as_deref_mut() {
+                full.cache.clear();
+                full.layout_dirty = true;
+            }
+            node.children.clone()
+        };
+        for c in kids {
+            stack.push(c);
+        }
+    }
+    invalidate_layout_up(tree, idx);
 }
 
 /// Clears Taffy caches and sets `layout_dirty = true` on `idx` and its ancestors up through any
@@ -1195,6 +1452,23 @@ impl crate::engine::NucRnEngine {
         reads_container_conditions: bool,
         defer_paint_to_finalize: bool,
     ) {
+        let _ = self.apply_full_layout_inner(
+            idx,
+            &fr,
+            reads_container_conditions,
+            defer_paint_to_finalize,
+            None,
+        );
+    }
+
+    fn apply_full_layout_inner(
+        &mut self,
+        idx: u32,
+        fr: &crate::resolve::FullResolution,
+        reads_container_conditions: bool,
+        defer_paint_to_finalize: bool,
+        cached_layout: Option<&CachedFullLayout>,
+    ) -> (bool, Option<CachedFullLayout>) {
         let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
         let parent_idx = self.tree.node(idx).parent;
         let inline_copy = self
@@ -1204,36 +1478,59 @@ impl crate::engine::NucRnEngine {
             .as_deref()
             .and_then(|f| f.inline_layout.as_deref().copied());
 
-        let parent_is_row = if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
-            self.tree
+        let parent_is_taffy = parent_idx != NO_NODE
+            && parent_idx != ROOT_IDX
+            && self.tree.node(parent_idx).kind == ComponentKind::CssView
+            && !self
+                .tree
                 .node(parent_idx)
                 .full
                 .as_deref()
-                .and_then(|pf| {
-                    if pf.layout_style.display() == taffy::Display::Flex {
-                        Some(matches!(
-                            taffy::FlexboxContainerStyle::flex_direction(&pf.layout_style),
-                            taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
-                        ))
-                    } else {
-                        None
-                    }
-                })
-        } else {
-            None
-        };
+                .is_some_and(|pf| pf.yoga_passthrough);
 
-        let (next_style, next_facts) = compute_island_layout_style(
-            fr.rtl,
-            &fr.decls,
-            &fr.node_lens,
-            &mut self.full.calcs,
-            inline_copy.as_ref(),
-            fr.important_layout_mask,
-            parent_is_row,
-        );
-        let next_calcs = self.full.calcs.take_pending();
-        self.full.calcs.claim(&next_calcs, idx as usize);
+        let (next_style, next_facts, next_calcs, cached_can_yoga_self) = if let Some(cl) =
+            cached_layout
+            && inline_copy.is_none()
+        {
+            (
+                cl.layout_style.clone(),
+                cl.facts,
+                Vec::new(),
+                Some(cl.can_yoga_self),
+            )
+        } else {
+            let parent_is_row = if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
+                self.tree
+                    .node(parent_idx)
+                    .full
+                    .as_deref()
+                    .and_then(|pf| {
+                        if pf.layout_style.display() == taffy::Display::Flex {
+                            Some(matches!(
+                                taffy::FlexboxContainerStyle::flex_direction(&pf.layout_style),
+                                taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
+                            ))
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
+
+            let (style, facts) = compute_island_layout_style(
+                fr.rtl,
+                &fr.decls,
+                &fr.node_lens,
+                &mut self.full.calcs,
+                inline_copy.as_ref(),
+                fr.important_layout_mask,
+                parent_is_row,
+            );
+            let calcs = self.full.calcs.take_pending();
+            self.full.calcs.claim(&calcs, idx as usize);
+            (style, facts, calcs, None)
+        };
 
         let now_s = self.motion.now_s();
         let surface_id = self.tree.node(idx).surface_id;
@@ -1245,7 +1542,20 @@ impl crate::engine::NucRnEngine {
             .as_deref()
             .is_some_and(css_paint::Inherited::interpolates_keywords);
 
-        let (layout_changed, order_or_contents_changed, container_changed, needs_wake) = {
+        let reads_containers = fr.reads_container_units || reads_container_conditions;
+
+        let can_yoga_children = is_css_view
+            && can_yoga_passthrough_children(&self.tree, idx, next_style.display());
+
+        let (
+            layout_changed,
+            order_or_contents_changed,
+            container_changed,
+            needs_wake,
+            yoga_changed,
+            is_yoga_now,
+            new_cached_layout,
+        ) = {
             let full = self
                 .tree
                 .node_mut(idx)
@@ -1276,6 +1586,7 @@ impl crate::engine::NucRnEngine {
                 && !defer_paint_to_finalize
                 && (declared_ref.is_some_and(Declared::transitions_layout) || has_running_layout);
 
+            let calcs_empty = next_calcs.is_empty();
             let effective_style = if run_layout_motion {
                 let m = full
                     .motion
@@ -1427,6 +1738,46 @@ impl crate::engine::NucRnEngine {
                 next_style
             };
 
+            let has_any_motion =
+                run_layout_motion || fr.has_starting || fr.declared_motion.is_some() || full.motion.is_some();
+            let can_yoga_self = if let Some(cached_flag) = cached_can_yoga_self {
+                cached_flag && !has_any_motion
+            } else {
+                can_yoga_passthrough_self(
+                    &fr.decls,
+                    &effective_style,
+                    &next_facts,
+                    calcs_empty,
+                    fr.box_needs,
+                    fr.container_type,
+                    reads_containers,
+                    has_any_motion,
+                )
+            };
+            let next_yoga = is_css_view
+                && !parent_is_taffy
+                && !defer_paint_to_finalize
+                && can_yoga_self
+                && can_yoga_children;
+            let prev_yoga = full.yoga_passthrough;
+            full.yoga_passthrough = next_yoga;
+            let yoga_changed = prev_yoga != next_yoga;
+
+            let new_cached = if cached_layout.is_none()
+                && inline_copy.is_none()
+                && calcs_empty
+                && !run_layout_motion
+                && !defer_paint_to_finalize
+            {
+                Some(CachedFullLayout {
+                    layout_style: effective_style.clone(),
+                    facts: next_facts,
+                    can_yoga_self,
+                })
+            } else {
+                None
+            };
+
             let style_changed = full.layout_style != effective_style;
             full.layout_style = effective_style;
             if !next_hidden {
@@ -1436,8 +1787,10 @@ impl crate::engine::NucRnEngine {
             full.important_layout_mask = fr.important_layout_mask;
             full.important_visual_mask = fr.important_visual_mask;
             full.container_type = fr.container_type;
-            full.container_names = fr.container_names;
-            full.reads_containers = fr.reads_container_units || reads_container_conditions;
+            if full.container_names != fr.container_names {
+                full.container_names = fr.container_names.clone();
+            }
+            full.reads_containers = reads_containers;
 
             if is_css_view {
                 full.paint_box_needs = fr.box_needs;
@@ -1446,14 +1799,14 @@ impl crate::engine::NucRnEngine {
                     // Preserve declarations & motion metadata so `finalize_island_paint_and_motion`
                     // computes final paint and transitions once after `@container` convergence.
                     full.paint_needs_margin = decls_need_margin(&fr.decls);
-                    full.paint_decls = fr.decls;
+                    full.paint_decls = fr.decls.clone();
                     full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
                     full.container_restyled = true;
                     if fr.declared_motion.is_some() || fr.has_starting || full.motion.is_some() {
                         let m = full
                             .motion
                             .get_or_insert_with(|| Box::new(FullNodeMotion::default()));
-                        m.declared = fr.declared_motion;
+                        m.declared = fr.declared_motion.clone();
                         m.hidden = full.facts.hidden;
                         m.anim_used_dark = fr.used_dark;
                         m.anim_rtl = fr.rtl;
@@ -1476,11 +1829,13 @@ impl crate::engine::NucRnEngine {
                     || fr.has_starting
                 {
                     full.paint_needs_margin = decls_need_margin(&fr.decls);
-                    full.paint_decls = fr.decls;
+                    full.paint_decls = fr.decls.clone();
                     full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
                 } else {
                     full.paint_needs_margin = false;
-                    full.paint_decls = Box::new([]);
+                    if !full.paint_decls.is_empty() {
+                        full.paint_decls = Box::new([]);
+                    }
                     full.paint_box_due = false;
                 }
             }
@@ -1489,10 +1844,13 @@ impl crate::engine::NucRnEngine {
                 .as_deref()
                 .is_some_and(FullNodeMotion::needs_wake);
             (
-                style_changed || oc_changed || ct_changed || hidden_changed || oof_changed,
+                style_changed || oc_changed || ct_changed || hidden_changed || oof_changed || yoga_changed,
                 oc_changed,
                 ct_changed,
                 wake_needed,
+                yoga_changed,
+                next_yoga,
+                new_cached,
             )
         };
 
@@ -1511,71 +1869,70 @@ impl crate::engine::NucRnEngine {
             self.mark_container_descendants_dirty(idx);
         }
 
-        if order_or_contents_changed {
+        if order_or_contents_changed || yoga_changed {
             self.full.bump_layout_prep_gen();
             if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
                 rebuild_layout_children(&mut self.tree, parent_idx);
             }
         }
-        if is_css_view {
+        if is_css_view && !is_yoga_now {
             rebuild_layout_children(&mut self.tree, idx);
         }
-        if layout_changed {
+        if yoga_changed && !is_yoga_now {
+            invalidate_layout_subtree(&mut self.tree, idx);
+        } else if layout_changed && (!is_yoga_now || yoga_changed) {
             invalidate_layout_up(&mut self.tree, idx);
         }
+
+        (yoga_changed, new_cached_layout)
     }
 
     /// Applies full-profile resolution output (`LayoutStyle`, `Calcs` handles, `@container`
     /// metadata, pull `CssPaint` wire, pull `CssMotion` wire, and `FormsView` flag) during `commit()`.
-    /// Returns `(needs_view, has_motion)` for `CssView` patch flags.
+    /// Returns `(needs_view, has_motion, yoga_passthrough_changed, cached_layout)`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_full_resolution(
         &mut self,
         idx: u32,
-        fr: crate::resolve::FullResolution,
+        fr: &crate::resolve::FullResolution,
         reads_container_conditions: bool,
         watched_states: u32,
         parent_inherited: &css_paint::Inherited,
         parent_vars: Option<&Vars>,
         parent_em: f32,
         base_lens: &Lens,
-    ) -> (bool, bool) {
+        cached_layout: Option<&CachedFullLayout>,
+    ) -> (bool, bool, bool, Option<CachedFullLayout>) {
         let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
         let has_motion_decl = fr.declared_motion.is_some() || fr.has_starting;
 
-        // Snapshot paint/motion fields before moving `fr` into `apply_full_layout_only`.
-        let visual_props = if is_css_view {
-            fr.visual_props.clone()
-        } else {
-            Vec::new()
-        };
-        let box_needs = fr.box_needs;
-        let node_lens = fr.node_lens;
-        let used_dark = fr.used_dark;
-        let rtl = fr.rtl;
-        let declared_motion = fr.declared_motion.clone();
-        let has_starting = fr.has_starting;
-        let decls_for_anim = if is_css_view
-            && declared_motion
-                .as_ref()
-                .is_some_and(|d| !d.animations.is_empty())
-        {
-            fr.decls.clone()
-        } else {
-            Box::new([])
-        };
-
-        self.apply_full_layout_only(idx, fr, reads_container_conditions, false);
+        let (yoga_changed, new_cached_layout) = self.apply_full_layout_inner(
+            idx,
+            fr,
+            reads_container_conditions,
+            false,
+            cached_layout,
+        );
 
         if is_css_view {
+            let decls_for_anim = if fr
+                .declared_motion
+                .as_ref()
+                .is_some_and(|d| !d.animations.is_empty())
+            {
+                fr.decls.clone()
+            } else {
+                Box::new([])
+            };
             let ctx = paint_motion::CommitPaintCtx {
-                visual_props: &visual_props,
-                box_needs,
-                node_lens,
-                used_dark,
-                rtl,
-                declared_motion,
-                has_starting,
+                decls: &fr.decls,
+                visual_props: &fr.visual_props,
+                box_needs: fr.box_needs,
+                node_lens: fr.node_lens,
+                used_dark: fr.used_dark,
+                rtl: fr.rtl,
+                declared_motion: fr.declared_motion.clone(),
+                has_starting: fr.has_starting,
                 anim_decls: decls_for_anim,
                 watched_states,
                 parent_inherited,
@@ -1591,9 +1948,9 @@ impl crate::engine::NucRnEngine {
                 .as_deref()
                 .is_some_and(|f| f.motion.is_some())
                 || has_motion_decl;
-            (needs_view, has_motion)
+            (needs_view, has_motion, yoga_changed, new_cached_layout)
         } else {
-            (false, false)
+            (false, false, yoga_changed, new_cached_layout)
         }
     }
 }
@@ -1980,8 +2337,8 @@ mod tests {
     fn inline_visual_filters_normal_css_paint_but_keeps_important_css() {
         let mut engine = NucRnEngine::new();
         let bytes = compile_rn_full(
-            ".card { background-color: #0000ff; opacity: 0.5; border-radius: 12px; width: 100px; height: 60px; } \
-             .imp-bg { background-color: #00ff00 !important; opacity: 0.5; border-radius: 12px; width: 100px; height: 60px; }",
+            ".card { background-color: #0000ff; opacity: 0.5; border-radius: 25%; width: 100px; height: 60px; } \
+             .imp-bg { background-color: #00ff00 !important; opacity: 0.5; border-radius: 25%; width: 100px; height: 60px; }",
         );
         engine.set_stylesheet(&bytes).unwrap();
 

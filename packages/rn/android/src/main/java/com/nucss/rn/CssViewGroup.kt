@@ -69,8 +69,10 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   var lastMotionRev: Long = 0L
     internal set
 
-  /** Pure-Kotlin inline visual property tracker for B4 inline `style` + `!important` cascade. */
-  internal val inlineProps = CssInlinePropsState()
+  /** Lazily allocated inline visual property tracker (zero allocation for pure-className native-paint views). */
+  internal var inlinePropsOrNull: CssInlinePropsState? = null
+  internal val inlineProps: CssInlinePropsState
+    get() = inlinePropsOrNull ?: CssInlinePropsState().also { inlinePropsOrNull = it }
   internal var hasBoundsDependentInline: Boolean = false
   internal var inlineVisualsDirty: Boolean = false
   internal var needsHostReconcile: Boolean = false
@@ -90,7 +92,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   internal var inlineOutlineStyleRaw: String? = null
   internal var inlineNativeBackgroundRaw: ReadableMap? = null
   internal var inlineNativeForegroundRaw: ReadableMap? = null
-  internal val nativeFeedbackState = NativeFeedbackState()
+  internal var nativeFeedbackStateOrNull: NativeFeedbackState? = null
+  internal val nativeFeedbackState: NativeFeedbackState
+    get() = nativeFeedbackStateOrNull ?: NativeFeedbackState().also { nativeFeedbackStateOrNull = it }
   private var cssPaintFeedbackDrawable: Drawable? = null
 
   internal var ownerManager: CssViewManager? = null
@@ -101,7 +105,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   private var cssHiddenForAccessibility: Boolean = false
 
   internal val inlineClipsContent: Boolean
-    get() = inlineProps.clipsContent
+    get() = inlinePropsOrNull?.clipsContent == true
 
   // --- Pointer events & `-nuc-hit` coordination ---
 
@@ -237,7 +241,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
     if (hasCssPaint) {
-      if (nativeFeedbackState.activeSlot(hasCssPaint = true) != NativeFeedbackSlot.NONE) {
+      if (nativeFeedbackStateOrNull?.activeSlot(hasCssPaint = true) != null &&
+        nativeFeedbackStateOrNull?.activeSlot(hasCssPaint = true) != NativeFeedbackSlot.NONE
+      ) {
         syncNativeFeedbackInCssPaintMode()
       }
       if (CssPaint.existing(this)?.needsTraits == true) {
@@ -272,7 +278,10 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
         syncInlineVisualsToCssPaint()
       }
       CssPaint.apply(buffer, this)
-      if (enteringCssPaint && nativeFeedbackState.activeSlot(hasCssPaint = true) != NativeFeedbackSlot.NONE) {
+      if (enteringCssPaint &&
+        nativeFeedbackStateOrNull != null &&
+        nativeFeedbackStateOrNull!!.activeSlot(hasCssPaint = true) != NativeFeedbackSlot.NONE
+      ) {
         syncNativeFeedbackInCssPaintMode()
       }
     } else if (hasCssPaint) {
@@ -309,7 +318,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     setTag(R.id.transform, null)
     setTag(R.id.transform_origin, null)
     setTag(R.id.invalidate_transform, null)
-    setTag(R.id.skew_animation_matrix, null)
+    if (skewAnimationMatrixTagId != 0) {
+      setTag(skewAnimationMatrixTagId, null)
+    }
     alpha = 1f
     translationX = 0f
     translationY = 0f
@@ -334,7 +345,8 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   /** Encodes active RN inline visual props into `CssPaint`'s `InlineCascade`. */
   internal fun syncInlineVisualsToCssPaint() {
     if (!hasCssPaint) return
-    if (!inlineProps.hasAnyInlineVisual) {
+    val ip = inlinePropsOrNull
+    if (ip == null || !ip.hasAnyInlineVisual) {
       hasBoundsDependentInline = false
       CssPaint.setInlineSnapshot(this, emptyMap())
       return
@@ -345,7 +357,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     val isRtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
 
     val resolvedMatrix: List<Float>? =
-      if (inlineProps.hasTransform) {
+      if (ip.hasTransform) {
         val rawT = inlineTransformRaw
         if (rawT != null && rawT.size() > 0) {
           try {
@@ -367,7 +379,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
         null
       }
 
-    val snapshot = inlineProps.buildSnapshot(widthDp, heightDp, isRtl, resolvedMatrix)
+    val snapshot = ip.buildSnapshot(widthDp, heightDp, isRtl, resolvedMatrix)
     hasBoundsDependentInline = snapshot.hasBoundsDependentInline
     CssPaint.setInlineSnapshot(this, snapshot.records)
   }
@@ -477,8 +489,8 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     cssHiddenForAccessibility = false
     rnImportantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-    inlineProps.reset()
-    nativeFeedbackState.reset()
+    inlinePropsOrNull?.reset()
+    nativeFeedbackStateOrNull?.reset()
     inlineTransformRaw = null
     inlineTransformOriginRaw = null
     inlineBoxShadowRaw = null
@@ -498,5 +510,10 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   private companion object {
     /** Main-thread-only scratch buffer for `TransformHelper.processTransform` (avoids per-view DoubleArray(16)). */
     val sharedTransformScratch = DoubleArray(16)
+
+    /** `R.id.skew_animation_matrix` was introduced in React Native 0.87+; resolve lazily for 0.82–0.86 compatibility. */
+    val skewAnimationMatrixTagId: Int =
+        runCatching { R.id::class.java.getField("skew_animation_matrix").getInt(null) }
+            .getOrDefault(0)
   }
 }

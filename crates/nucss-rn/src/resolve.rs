@@ -245,6 +245,7 @@ pub struct ResolvedMotionData {
 /// Extra resolution output produced under `--features full` for `CssView` nodes and direct
 /// foreign children of a `CssView` (Taffy island participants).
 #[cfg(feature = "full")]
+#[derive(Clone)]
 pub struct FullResolution {
     pub decls: Box<[Decl]>,
     pub visual_props: Vec<(StyleProp, StyleValue)>,

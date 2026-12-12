@@ -26,7 +26,9 @@ use crate::full::{
 };
 use crate::node::{ComponentKind, NO_NODE, NodeFlags};
 use crate::patch::{
-    NUC_RN_FRAME_FLAG_CONTENTS, NUC_RN_FRAME_FLAG_CSS_VIEW, NUC_RN_FRAME_FLAG_FORMS_VIEW,
+    NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX, NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT,
+    NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, NUC_RN_FRAME_FLAG_CONTENTS,
+    NUC_RN_FRAME_FLAG_CSS_VIEW, NUC_RN_FRAME_FLAG_FORMS_VIEW,
     NUC_RN_FRAME_FLAG_HIDDEN, NUC_RN_FRAME_FLAG_OOF_HOISTED, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY,
     NUC_RN_SPACE_DEFINITE, NUC_RN_SPACE_MAX_CONTENT, NUC_RN_SPACE_MIN_CONTENT, NucRnCssViewMeta,
     NucRnIslandResult, NucRnLayoutFrame, NucRnSize,
@@ -1025,16 +1027,40 @@ impl NucRnEngine {
         let node = self.tree.node(idx);
         let is_css = node.kind == ComponentKind::CssView;
         let is_root = is_taffy_island_root(&self.tree, idx);
-        let (needs_view, layout_dirty, paint_rev, motion_rev, z_index) =
-            node.full.as_deref().map_or((false, false, 0, 0, 0), |f| {
+        let (
+            needs_view,
+            layout_dirty,
+            paint_rev,
+            motion_rev,
+            z_index,
+            has_z_index,
+            native_paint,
+            yoga_passthrough,
+        ) = node.full.as_deref().map_or(
+            (false, false, 0, 0, 0, false, false, false),
+            |f| {
                 (
                     f.needs_view,
                     f.layout_dirty,
                     f.paint_rev,
                     f.motion_rev,
                     f.facts.z_index.unwrap_or(0),
+                    f.facts.z_index.is_some(),
+                    f.native_paint,
+                    f.yoga_passthrough,
                 )
-            });
+            },
+        );
+        let mut flags = 0u32;
+        if native_paint {
+            flags |= NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT;
+        }
+        if yoga_passthrough {
+            flags |= NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH;
+        }
+        if has_z_index {
+            flags |= NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX;
+        }
         Some(NucRnCssViewMeta {
             struct_size: std::mem::size_of::<NucRnCssViewMeta>() as u32,
             is_css_view: u8::from(is_css),
@@ -1044,7 +1070,7 @@ impl NucRnEngine {
             paint_rev,
             motion_rev,
             z_index,
-            _pad: 0,
+            flags,
         })
     }
 }
