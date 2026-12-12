@@ -31,6 +31,7 @@
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
+#include "NucRnTargetRegistry.h"
 
 using facebook::react::CssViewMeasureCache;
 using facebook::react::CssViewMeasureCacheKey;
@@ -1454,6 +1455,32 @@ void testWritableStylePatchCopiesScalarsOnly() {
   std::printf("[PASS] testWritableStylePatchCopiesScalarsOnly\n");
 }
 
+void testTargetTableLooksUpByView() {
+  using nucss::rnlite::TargetRule;
+  using nucss::rnlite::TargetTable;
+  TargetTable table;
+  table.emplace("NucCssView", TargetRule{.componentName = "NucCssView", .componentKind = NUC_RN_KIND_CSS_VIEW});
+  table.emplace("Paragraph", TargetRule{.componentName = "Paragraph", .componentKind = NUC_RN_KIND_TEXT});
+  table.emplace(
+      "AndroidHorizontalScrollContentView",
+      TargetRule{.componentName = "AndroidHorizontalScrollContentView", .componentKind = NUC_RN_KIND_VIEW});
+  // Component names arrive as `const char*` from other storage.
+  const char names[] = "Paragraph\0NucCssView\0AndroidHorizontalScrollContentView\0RawText";
+  const char* paragraph = names;
+  const char* cssView = names + 10;
+  const char* longName = names + 21;
+  const char* rawText = names + 56;
+  assert(table.find(std::string_view(paragraph))->second.componentKind == NUC_RN_KIND_TEXT);
+  assert(table.find(std::string_view(cssView))->second.componentKind == NUC_RN_KIND_CSS_VIEW);
+  assert(table.find(std::string_view(longName)) != table.end());
+  assert(table.find(std::string_view(rawText)) == table.end());
+  assert(table.find(std::string_view("NucCss")) == table.end());
+  // A copy (as a registration snapshot makes) looks up the same way.
+  const TargetTable copy = table;
+  assert(copy.find(std::string_view(cssView))->second.componentKind == NUC_RN_KIND_CSS_VIEW);
+  std::printf("[PASS] testTargetTableLooksUpByView\n");
+}
+
 } // namespace
 
 int main() {
@@ -1481,6 +1508,7 @@ int main() {
   testEngineUndoRollbackRestoresEngineExactly();
   testFlatTagSetMatchesUnorderedSet();
   testWritableStylePatchCopiesScalarsOnly();
-  std::printf("ALL CssViewUnitTest PASSED (24/24)\n");
+  testTargetTableLooksUpByView();
+  std::printf("ALL CssViewUnitTest PASSED (25/25)\n");
   return 0;
 }
