@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1212,6 +1213,28 @@ void testPureMetaInternLooksUpByView() {
   std::printf("[PASS] testPureMetaInternLooksUpByView\n");
 }
 
+void testFingerprintMemoComputesOncePerLeaf() {
+  using nucss::rnlite::CssViewFingerprintMemo;
+  std::vector<CssViewFingerprintMemo> memo(2);
+  int walks = 0;
+  auto walkA = [&] {
+    ++walks;
+    return std::optional<uint64_t>(42);
+  };
+  auto walkDeep = [&] {
+    ++walks;
+    return std::optional<uint64_t>();
+  };
+  assert(memo[0].get(walkA) == std::optional<uint64_t>(42));
+  assert(memo[0].get(walkA) == std::optional<uint64_t>(42));
+  assert(walks == 1);
+  // A subtree past the depth limit has no fingerprint; that result is memoized too.
+  assert(!memo[1].get(walkDeep).has_value());
+  assert(!memo[1].get(walkDeep).has_value());
+  assert(walks == 2);
+  std::printf("[PASS] testFingerprintMemoComputesOncePerLeaf\n");
+}
+
 } // namespace
 
 int main() {
@@ -1234,6 +1257,7 @@ int main() {
   testPendingMetaSharedDefaultPropsNeverCollide();
   testPendingMetaSweepIsAmortized();
   testPureMetaInternLooksUpByView();
-  std::printf("ALL CssViewUnitTest PASSED (19/19)\n");
+  testFingerprintMemoComputesOncePerLeaf();
+  std::printf("ALL CssViewUnitTest PASSED (20/20)\n");
   return 0;
 }

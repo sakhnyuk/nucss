@@ -32,6 +32,7 @@ const char NucCssViewComponentName[] = "NucCssView";
 
 namespace {
 
+using nucss::rnlite::CssViewFingerprintMemo;
 using nucss::rnlite::NucRnPhaseMetrics;
 using nucss::rnlite::NucRnRegistry;
 using nucss::rnlite::NucRnRuntime;
@@ -285,11 +286,14 @@ struct MeasureRunContext {
   LayoutDirection layoutDirection{LayoutDirection::LeftToRight};
   const ShadowNode* islandRoot{nullptr};
   std::vector<std::pair<Tag, std::shared_ptr<const ShadowNode>>> foreignLeaves;
+  // Parallel to `foreignLeaves`.
+  std::vector<CssViewFingerprintMemo> fingerprints;
   bool foreignLeavesCollected{false};
   CssViewMeasureCache* cache{nullptr};
   std::vector<Tag>* reentrantForeignTags{nullptr};
 
-  const std::shared_ptr<const ShadowNode>* findForeignLeaf(Tag tag) {
+  // Returns the index of the foreign leaf `tag` in `foreignLeaves`, or `foreignLeaves.size()`.
+  size_t findForeignLeaf(Tag tag) {
     if (!foreignLeavesCollected) {
       foreignLeavesCollected = true;
       if (islandRoot != nullptr) {
@@ -299,6 +303,7 @@ struct MeasureRunContext {
             foreignLeaves.end(),
             [](const auto& a, const auto& b) noexcept { return a.first < b.first; });
       }
+      fingerprints.resize(foreignLeaves.size());
     }
     const auto it = std::lower_bound(
         foreignLeaves.begin(),
@@ -308,9 +313,9 @@ struct MeasureRunContext {
           return e.first < target;
         });
     if (it != foreignLeaves.end() && it->first == tag && it->second) {
-      return &it->second;
+      return static_cast<size_t>(it - foreignLeaves.begin());
     }
-    return nullptr;
+    return foreignLeaves.size();
   }
 };
 
@@ -332,11 +337,11 @@ NucRnSize measureForeignLeafFn(
   if (run->layoutContext == nullptr) {
     return NucRnSize{0.0f, 0.0f};
   }
-  const auto* childPtr = run->findForeignLeaf(static_cast<Tag>(tag));
-  if (childPtr == nullptr || !(*childPtr)) {
+  const size_t leafIndex = run->findForeignLeaf(static_cast<Tag>(tag));
+  if (leafIndex >= run->foreignLeaves.size()) {
     return NucRnSize{0.0f, 0.0f};
   }
-  const auto& child = *childPtr;
+  const auto& child = run->foreignLeaves[leafIndex].second;
   const auto* layoutable = dynamic_cast<const LayoutableShadowNode*>(child.get());
   if (layoutable == nullptr) {
     return NucRnSize{0.0f, 0.0f};
@@ -351,10 +356,16 @@ NucRnSize measureForeignLeafFn(
   const auto& stateShared = child->getState();
   const uint64_t stateRev = stateShared ? static_cast<uint64_t>(stateShared->getRevision()) : 0ULL;
   const bool phaseOn = NucRnPhaseMetrics::instance().isEnabled();
-  if (phaseOn) {
-    NucRnPhaseMetrics::local().fingerprintWalks++;
+  // The fingerprint only keys the measure cache: without a cache (first mount) it is not computed.
+  std::optional<uint64_t> contentFp;
+  if (run->cache != nullptr && familyShared && propsShared) {
+    contentFp = run->fingerprints[leafIndex].get([&] {
+      if (phaseOn) {
+        NucRnPhaseMetrics::local().fingerprintWalks++;
+      }
+      return computeSubtreeContentFingerprint(*child);
+    });
   }
-  const std::optional<uint64_t> contentFp = computeSubtreeContentFingerprint(*child);
 
   const bool cacheable =
       contentFp.has_value() && run->cache != nullptr && familyShared && propsShared;

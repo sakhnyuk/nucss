@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -521,6 +522,23 @@ class CssViewReentrantTracker final {
 };
 
 // Resolved Taffy axis constraint for `CssViewShadowNode::measureContent`.
+// Content fingerprint of one foreign leaf's subtree, computed at most once per Taffy run. The leaf
+// and its descendants are immutable for the run, so the fingerprint (or its absence past the depth
+// limit) cannot change between probes of the same leaf.
+struct CssViewFingerprintMemo {
+  bool computed{false};
+  std::optional<uint64_t> value;
+
+  template <typename Compute>
+  const std::optional<uint64_t>& get(Compute&& compute) {
+    if (!computed) {
+      value = compute();
+      computed = true;
+    }
+    return value;
+  }
+};
+
 struct CssViewMeasureAxisConstraint {
   float known{std::numeric_limits<float>::quiet_NaN()};
   float avail{std::numeric_limits<float>::quiet_NaN()};
