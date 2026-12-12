@@ -676,7 +676,16 @@ impl NucRnEngine {
 
     /// Incrementally commits pending style updates for `surface_id` (or `NUC_RN_ALL_SURFACES` = `-1`)
     /// and invokes `cb` for every node whose resolved style changed or reset.
-    pub fn commit<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, mut cb: F) -> u32 {
+    pub fn commit<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, cb: F) -> u32 {
+        let emitted = self.commit_styles(surface_id, cb);
+        // Child lists deferred by this commit's mutations and resolves are rebuilt once here, so
+        // they are not held until a Taffy layout that an app without islands never runs.
+        #[cfg(feature = "full")]
+        self.full.flush_layout_children(&mut self.tree);
+        emitted
+    }
+
+    fn commit_styles<F: FnMut(&NucRnStylePatch)>(&mut self, surface_id: i32, mut cb: F) -> u32 {
         self.total_commits += 1;
         self.last_commit_visited = 0;
         self.last_commit_emitted = 0;

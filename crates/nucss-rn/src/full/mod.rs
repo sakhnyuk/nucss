@@ -2676,6 +2676,56 @@ mod tests {
     }
 
     #[test]
+    fn measure_after_uncommitted_removal_sees_rebuilt_layout_children() {
+        // A rollback removes nodes and restores child lists without an engine commit before the
+        // next `measureContent`, whose `MEASURE_ONLY` pass skips island preparation.
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .short { height: 10px; } .tall { height: 25px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "short", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "tall", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 35.0);
+
+        engine.remove_node(1, 3);
+        engine.set_children(1, 1, &[2]);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY).root_height, 10.0);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 10.0);
+    }
+
+    #[test]
+    fn commit_leaves_no_deferred_child_lists_without_islands() {
+        // Only Yoga views and text: no island is ever laid out by Taffy.
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(".a { padding: 4px; }"))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "a", &[], &[]);
+        let kids: Vec<i32> = (2..202).collect();
+        for &t in &kids {
+            engine.upsert_node(1, t, 1, ComponentKind::View as u32, "a", &[], &[]);
+            engine.upsert_node(1, t + 1000, t, ComponentKind::Text as u32, "", &[], &[]);
+            engine.set_children(1, t, &[t + 1000]);
+        }
+        engine.set_children(1, 1, &kids);
+        engine.commit(1, |_| {});
+        for &t in &kids[..100] {
+            engine.remove_node(1, t + 1000);
+            engine.remove_node(1, t);
+        }
+        engine.set_children(1, 1, &kids[100..]);
+        engine.commit(1, |_| {});
+        assert!(engine.full.pending_layout_children.is_empty());
+        assert!(engine.full.pending_layout_children_set.is_empty());
+    }
+
+    #[test]
     fn layout_children_rebuild_work_is_linear_in_children() {
         const K: i32 = 1000;
         let mut engine = NucRnEngine::new();
