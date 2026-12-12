@@ -717,4 +717,88 @@ describe('runtime.ts hot-path optimizations', () => {
       inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
     })
   })
+
+  test('stripNucPropsOnCreate forwards null for pure-nucss payloads and strips className/__nuc* from mixed payloads while preserving full setNodeMeta', () => {
+    const forwarded: Array<Record<string, unknown> | null> = []
+    const { runtime, calls, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    const origCreate = rpi.fabricUIManager!.createNode!
+    rpi.fabricUIManager!.createNode = function (tag, viewName, surfaceId, props, handle) {
+      forwarded.push(props)
+      return origCreate.call(this, tag, viewName, surfaceId, props, handle)
+    }
+
+    installRnLiteRuntime({ privateInterface: rpi, runtime, stripNucPropsOnCreate: true })
+    const fabric = rpi.fabricUIManager!
+
+    // 1. Pure className -> null forwarded to Fabric (hits defaultSharedProps), full meta dispatched.
+    fabric.createNode!(401, 'NucCssView', 1, { className: 'p-4 bg-primary' }, null)
+    expect(forwarded[0]).toBeNull()
+    expect(calls[0]).toMatchObject({
+      tag: 401,
+      className: 'p-4 bg-primary',
+      inlineFlags: NucInlineFlag.PristinePureHostProps,
+      inlineStyleKeys: null,
+    })
+
+    // 2. Pure className + __nucAttrs + __nucVars -> null forwarded, all metadata intact.
+    fabric.createNode!(
+      402,
+      'NucCssView',
+      1,
+      { className: 'card', [NUC_ATTRS_PROP]: 'data-open\x1etrue', [NUC_VARS_PROP]: '--a\x1e1' },
+      null,
+    )
+    expect(forwarded[1]).toBeNull()
+    expect(calls[1]).toMatchObject({
+      tag: 402,
+      className: 'card',
+      attrsEncoded: 'data-open\x1etrue',
+      inlineVarsEncoded: '--a\x1e1',
+      inlineFlags: NucInlineFlag.PristinePureHostProps,
+    })
+
+    // 3. Mixed payload -> only real RN props forwarded; className and __nuc* stripped.
+    fabric.createNode!(
+      403,
+      'NucCssView',
+      1,
+      {
+        className: 'card',
+        testID: 'c1',
+        opacity: 0.5,
+        [NUC_INLINE_KEYS_PROP]: 'opacity',
+        [NUC_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+      },
+      null,
+    )
+    expect(forwarded[2]).toEqual({ testID: 'c1', opacity: 0.5 })
+    expect(calls[2]).toMatchObject({
+      tag: 403,
+      className: 'card',
+      inlineFlags: NucInlineFlag.HasInlineStyle,
+      inlineStyleKeys: 'opacity',
+    })
+
+    // 4. Composite __nucStyle* carrier + real style prop -> carrier keys stripped, style prop kept.
+    fabric.createNode!(
+      404,
+      'RCTScrollContentView',
+      1,
+      { [NUC_STYLE_CLASS_PROP]: 'p-4', paddingBottom: 12 },
+      null,
+    )
+    expect(forwarded[3]).toEqual({ paddingBottom: 12 })
+    expect(calls[3]).toMatchObject({
+      tag: 404,
+      className: 'p-4',
+      inlineFlags: NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys,
+      inlineStyleKeys: 'paddingBottom',
+    })
+
+    // 5. Plain payload without nucss keys -> passed through unchanged (same object reference).
+    const plain = { testID: 'plain-405' }
+    fabric.createNode!(405, 'RCTView', 1, plain, null)
+    expect(forwarded[4]).toBe(plain)
+  })
 })

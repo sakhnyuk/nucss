@@ -117,6 +117,18 @@ const VALID_NUC_STYLE_ATTRIBUTES = [
   NUC_STYLE_INLINE_KEYS_PROP,
 ] as const
 
+const NUC_PAYLOAD_KEY_SET: ReadonlySet<string> = new Set([
+  ...VALID_NUC_ATTRIBUTES,
+  ...VALID_NUC_STYLE_ATTRIBUTES,
+])
+
+/**
+ * Strips `className` and `__nuc*` keys from `createNode` payloads before calling Fabric so
+ * pure-nucss nodes pass `null` and share `ConcreteComponentDescriptor::defaultSharedProps()`.
+ * Requires `(Tag, const Props*)` keying in native `NucRnRegistry::pendingMetaByProps`.
+ */
+const DEFAULT_STRIP_NUC_PROPS_ON_CREATE = false
+
 export interface InstallRuntimeOptions {
   /** Inject a mock private interface directly (for unit tests). */
   privateInterface?: RnPrivateInterface
@@ -124,6 +136,8 @@ export interface InstallRuntimeOptions {
   loader?: ModuleLoader
   /** Inject a runtime sink instead of reading `global.__nucRn` dynamically (for unit tests). */
   runtime?: NucRnRuntime
+  /** Strip `className` and `__nuc*` keys from `createNode` payloads forwarded to Fabric. */
+  stripNucPropsOnCreate?: boolean
 }
 
 let jsRevisionCounter = 0
@@ -415,6 +429,38 @@ function hasMotionPayloadKeys(payload: Record<string, unknown> | null | undefine
   return false
 }
 
+function extractMotionPatchOnly(payload: Record<string, unknown>): MotionHandlerPatch {
+  const patch: MotionHandlerPatch = {}
+  for (const key of MOTION_EVENT_PROP_KEYS) {
+    if (key in payload) {
+      ;(patch as Record<string, unknown>)[key] = payload[key]
+    }
+  }
+  return patch
+}
+
+function stripCreatePayload(
+  payload: Record<string, unknown>,
+  stripNuc: boolean,
+  hasMotion: boolean,
+): {
+  cleanedPayload: Record<string, unknown>
+  patch: MotionHandlerPatch | undefined
+} {
+  const cleanedPayload: Record<string, unknown> = {}
+  let patch: MotionHandlerPatch | undefined
+  for (const key in payload) {
+    if (hasMotion && key.charCodeAt(0) === 111 /* 'o' */ && MOTION_EVENT_PROP_SET.has(key)) {
+      ;(patch ??= {} as MotionHandlerPatch)[key as keyof MotionHandlerPatch] = payload[key] as never
+    } else if (stripNuc && NUC_PAYLOAD_KEY_SET.has(key)) {
+      continue
+    } else {
+      cleanedPayload[key] = payload[key]
+    }
+  }
+  return { cleanedPayload, patch }
+}
+
 function stripMotionPayload(payload: Record<string, unknown>): {
   cleanedPayload: Record<string, unknown>
   cleanedKeyCount: number
@@ -603,6 +649,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
   }
 
   const getRuntime = (): NucRnRuntime | undefined => options?.runtime ?? tryGetNativeRuntime()
+  const stripNucOnCreate = options?.stripNucPropsOnCreate ?? DEFAULT_STRIP_NUC_PROPS_ON_CREATE
 
   // 1. Whitelist `className` and internal `@nucss/rn-lite` attributes in ViewConfigRegistry
   // without mutating `nativeID`. Cache patched configs per name with invalidation on `register`.
@@ -683,6 +730,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         let hasOtherNucMeta = false
         let hasExplicitInline = false
         let hasMotion = false
+        let hasNonNucKey = false
         let isSvgRoot = false
         let hasDerivedStyle = false
         let pristineValid = true
@@ -726,6 +774,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           if (val === undefined) {
             continue
           }
+          hasNonNucKey = true
           if (pristineValid) {
             if (c0 === 97 /* 'a' */) {
               if (key === 'accessible') {
@@ -752,8 +801,26 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           }
         }
 
-        const motion = hasMotion ? stripMotionPayload(propsPayload) : undefined
-        const forwardPayload = motion !== undefined ? motion.cleanedPayload : propsPayload
+        const hasNucKey = hasClassName || hasOtherNucMeta
+        let forwardPayload: Record<string, unknown> | null = propsPayload
+        let motionPatch: MotionHandlerPatch | undefined
+        if (stripNucOnCreate && (hasNucKey || hasMotion)) {
+          if (!hasNonNucKey) {
+            forwardPayload = null
+            if (hasMotion) {
+              motionPatch = extractMotionPatchOnly(propsPayload)
+            }
+          } else {
+            const stripped = stripCreatePayload(propsPayload, true, hasMotion)
+            forwardPayload = stripped.cleanedPayload
+            motionPatch = stripped.patch
+          }
+        } else if (hasMotion) {
+          const stripped = stripMotionPayload(propsPayload)
+          forwardPayload = stripped.cleanedPayload
+          motionPatch = stripped.patch
+        }
+
         const wrapper = origCreateNode.call(
           fixedThis ?? this,
           tag,
@@ -775,7 +842,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
             let derivedKeys: string | null = null
             if (pristineFlags === 0 && !isSvgRoot) {
               if (hasDerivedStyle) {
-                derivedKeys = derivedInlineStyleKeys(forwardPayload, false, wrapper)
+                derivedKeys = derivedInlineStyleKeys(propsPayload, false, wrapper)
               } else if (wrapper != null && typeof wrapper === 'object') {
                 derivedKeysByWrapper.set(wrapper, EMPTY_KEY_SET)
               }
@@ -802,7 +869,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
                 derivedKeysByWrapper.set(wrapper, EMPTY_KEY_SET)
               }
             } else {
-              const derivedKeys = derivedInlineStyleKeys(forwardPayload, false, wrapper)
+              const derivedKeys = derivedInlineStyleKeys(propsPayload, false, wrapper)
               if (derivedKeys !== null) {
                 jsRevisionCounter += 1
                 getCachedSetNodeMeta(runtime)(
@@ -824,7 +891,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
               tag,
               surfaceId,
               wrapper,
-              forwardPayload,
+              propsPayload,
               !hasExplicitInline,
               pristineFlags,
               hasDerivedStyle,
@@ -832,8 +899,8 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
             )
           }
         }
-        if (motion !== undefined) {
-          bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motion.patch, false)
+        if (motionPatch !== undefined) {
+          bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motionPatch, false)
         }
         return wrapper
       }
