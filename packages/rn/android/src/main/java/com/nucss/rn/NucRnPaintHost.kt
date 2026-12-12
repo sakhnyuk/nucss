@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.common.LifecycleState
 import com.nucss.paint.CssPaintHost
 import com.nucss.paint.CssPaintHostAdapter
 import com.nucss.paint.ViewPaint
@@ -62,8 +63,10 @@ internal object NucRnPaintHost {
     override val appContext: Context?
       get() = cachedAppContext ?: reactContextRef?.get()?.applicationContext
 
-    override fun clipsToBounds(view: View): Boolean =
-      (view as? CssViewGroup)?.inlineClipsContent == true
+    override fun clipsToBounds(view: View): Boolean {
+      val cssView = view as? CssViewGroup ?: return false
+      return shouldReportPlatformClipsToBounds(cssView.hasCssPaint, cssView.inlineClipsContent)
+    }
 
     override fun onPaintSynced(view: View, paint: ViewPaint) {
       val cssView = view as? CssViewGroup ?: return
@@ -97,19 +100,24 @@ internal object NucRnPaintHost {
       // Detach any prior listener without invoking its `onDestroy`, because `MotionLifecycleGate`
       // has already marked `watching = true` for this replacement attachment.
       detachLifecycleListener(notifyDestroy = false)
-      beforeAttach()
+      val relay = RnLifecycleRelay(
+        alreadyResumed = ctx.lifecycleState == LifecycleState.RESUMED,
+        beforeAttach = beforeAttach,
+        onStart = onStart,
+        onStop = onStop,
+      )
       val listener =
         object : LifecycleEventListener {
           override fun onHostResume() {
-            onStart()
+            relay.onHostResume()
           }
 
           override fun onHostPause() {
-            onStop()
+            relay.onHostPause()
           }
 
           override fun onHostDestroy() {
-            onStop()
+            relay.onHostDestroy()
             val shouldNotifyDestroy = activeLifecycleListener === this
             if (shouldNotifyDestroy) {
               activeLifecycleListener = null
@@ -129,8 +137,9 @@ internal object NucRnPaintHost {
       activeLifecycleListener = listener
       activeLifecycleOnDestroy = onDestroy
       activeLifecycleContextRef = WeakReference(ctx)
-      // `ReactContext.addLifecycleEventListener` posts `onHostResume()` on the UI queue thread
-      // automatically when the host Activity is already in `LifecycleState.RESUMED`.
+      // `ReactContext.addLifecycleEventListener` posts `onHostResume()` asynchronously when
+      // already `RESUMED`; `RnLifecycleRelay` calls `onStart()` synchronously so a previously
+      // paused schedule resumes immediately, and absorbs that duplicate async resume callback.
       ctx.addLifecycleEventListener(listener)
       return true
     }

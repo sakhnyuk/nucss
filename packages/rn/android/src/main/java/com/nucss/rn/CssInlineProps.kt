@@ -222,6 +222,8 @@ class CssInlinePropsState {
         "sepia" -> CssFilterOp.SEPIA
         else -> null
       }
+
+    val EMPTY_SNAPSHOT = Snapshot(emptyMap(), false)
   }
 
   data class Snapshot(
@@ -261,6 +263,36 @@ class CssInlinePropsState {
       overflowCode == CssOverflow.HIDDEN.code ||
         overflowCode == CssOverflow.SCROLL.code ||
         overflowCode == CssOverflow.CLIP.code
+
+  /**
+   * O(1) allocation-free check for whether any inline visual property is currently set.
+   * Lets `CssViewGroup.syncInlineVisualsToCssPaint()` skip `HashMap` and array allocations
+   * on views with no inline visual styles (the common case).
+   */
+  val hasAnyInlineVisual: Boolean
+    get() {
+      if (backgroundColorSet ||
+        (opacitySet && opacity != 1f) ||
+        borderStyleCode != null ||
+        (overflowCode != null && overflowCode != CssOverflow.VISIBLE.code) ||
+        !boxShadows.isNullOrEmpty() ||
+        outlineWidth != null ||
+        outlineColorArgb != null ||
+        outlineOffset != null ||
+        hasTransform ||
+        !filters.isNullOrEmpty() ||
+        (mixBlendModeCode != null && mixBlendModeCode != CssBlendMode.NORMAL.code)
+      ) {
+        return true
+      }
+      for (i in 0 until EDGE_COUNT) {
+        if (borderWidths[i] != null || borderColors[i] != null) return true
+      }
+      for (i in 0 until RADIUS_COUNT) {
+        if (borderRadii[i] != null) return true
+      }
+      return false
+    }
 
   fun reset() {
     backgroundColorSet = false
@@ -318,6 +350,9 @@ class CssInlinePropsState {
     isRtl: Boolean,
     resolvedTransformMatrix3d: List<Float>? = null,
   ): Snapshot {
+    if (!hasAnyInlineVisual) {
+      return EMPTY_SNAPSHOT
+    }
     val out = HashMap<Int, StyleValue>()
     var boundsDependent = false
 
@@ -507,5 +542,116 @@ class CssInlinePropsState {
     }
 
     return Snapshot(out, boundsDependent)
+  }
+}
+
+/**
+ * Whether a `CssViewGroup` should report platform-owned clipping to `CssPaintHost.clipsToBounds`.
+ * When `hasCssPaint` is `true`, inline `overflow` flows through `InlineCascade` instead of
+ * `BoxStyle.platformClips`, preventing `platformClips` from permanently sticking `true` after
+ * inline `overflow: 'hidden'` is later removed.
+ */
+internal fun shouldReportPlatformClipsToBounds(
+  hasCssPaint: Boolean,
+  inlineClipsContent: Boolean,
+): Boolean = !hasCssPaint && inlineClipsContent
+
+/**
+ * Bridges React Native's `LifecycleEventListener` to `MotionLifecycleGate`: when the host
+ * Activity is already `RESUMED` at attachment time, invokes `onStart()` synchronously (resuming
+ * any schedule previously paused by an earlier host pause/destroy, without delaying frame 1 for
+ * RN's asynchronously posted `onHostResume()`), while swallowing that redundant async
+ * `onHostResume()` so `onStart()` does not fire twice.
+ */
+internal class RnLifecycleRelay(
+  alreadyResumed: Boolean,
+  beforeAttach: () -> Unit,
+  private val onStart: () -> Unit,
+  private val onStop: () -> Unit,
+) {
+  var pausedByHost: Boolean = !alreadyResumed
+    private set
+
+  init {
+    if (alreadyResumed) {
+      onStart()
+    } else {
+      beforeAttach()
+    }
+  }
+
+  fun onHostResume() {
+    if (!pausedByHost) return
+    pausedByHost = false
+    onStart()
+  }
+
+  fun onHostPause() {
+    if (pausedByHost) return
+    pausedByHost = true
+    onStop()
+  }
+
+  fun onHostDestroy() {
+    if (!pausedByHost) {
+      pausedByHost = true
+      onStop()
+    }
+  }
+}
+
+/**
+ * Coordinates `Application.onConfigurationChanged` (`NucAndroidEnvironmentObserver`) and per-view
+ * `CssViewGroup.onConfigurationChanged` bursts so `CssPaint.traitsChanged()` (which invalidates
+ * `Colors.cache` once) runs strictly once per configuration change and never reads stale colors.
+ *
+ * UI-thread only.
+ */
+internal class ConfigTraitsCoalescer(
+  private val postFlush: (Runnable) -> Unit,
+  private val cancelFlush: (Runnable) -> Unit,
+  private val onFlush: () -> Unit,
+) {
+  private var pending = false
+  private var hasLastUiMode = false
+  private var lastUiMode = 0
+  private var flushedFromObserverInCurrentPass = false
+
+  private val flushRunnable = Runnable {
+    flushedFromObserverInCurrentPass = false
+    if (!pending) return@Runnable
+    pending = false
+    onFlush()
+  }
+
+  private val clearObserverFlagRunnable = Runnable {
+    flushedFromObserverInCurrentPass = false
+  }
+
+  /** Called by `NucAndroidEnvironmentObserver.onConfigurationChanged` on the UI thread. */
+  fun onObserverConfigChanged(uiModeNightMask: Int) {
+    if (pending) {
+      pending = false
+      cancelFlush(flushRunnable)
+    }
+    hasLastUiMode = true
+    lastUiMode = uiModeNightMask
+    flushedFromObserverInCurrentPass = true
+    cancelFlush(clearObserverFlagRunnable)
+    postFlush(clearObserverFlagRunnable)
+    onFlush()
+  }
+
+  /** Called by `CssViewGroup.onConfigurationChanged` on the UI thread when `paint.needsTraits`. */
+  fun onViewConfigChanged(uiModeNightMask: Int, observerActive: Boolean) {
+    if (observerActive && flushedFromObserverInCurrentPass && hasLastUiMode && lastUiMode == uiModeNightMask) {
+      return
+    }
+    hasLastUiMode = true
+    lastUiMode = uiModeNightMask
+    if (!pending) {
+      pending = true
+      postFlush(flushRunnable)
+    }
   }
 }

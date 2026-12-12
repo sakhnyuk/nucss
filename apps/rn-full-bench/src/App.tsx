@@ -1,17 +1,19 @@
 import './global.css';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { documentElement, setColorScheme } from '@nucss/rn';
+import { parseBench1000LaunchConfig } from '../../rn-bench-shared/bench1000Runner';
 import { ScreenGridLayout } from './screens/ScreenGridLayout';
 import { ScreenContainerQueries } from './screens/ScreenContainerQueries';
 import { ScreenCssPaint } from './screens/ScreenCssPaint';
 import { ScreenCssMotion } from './screens/ScreenCssMotion';
 import { ScreenInterop } from './screens/ScreenInterop';
 import { ScreenBench } from './screens/ScreenBench';
+import { ScreenBench1000 } from './screens/ScreenBench1000';
 
-type TabKey = 'grid' | 'cq' | 'paint' | 'motion' | 'interop' | 'bench';
+type TabKey = 'grid' | 'cq' | 'paint' | 'motion' | 'interop' | 'bench' | 'bench1000';
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: 'grid', label: 'Grid & Block' },
@@ -20,21 +22,36 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: 'motion', label: 'CssMotion' },
   { key: 'interop', label: 'Interop' },
   { key: 'bench', label: 'Bench' },
+  { key: 'bench1000', label: 'Bench 1000' },
 ];
 
-export default function App() {
+export default function App(initialProps: Record<string, unknown> = {}) {
+  const launchConfig = useMemo(() => parseBench1000LaunchConfig(initialProps), [initialProps]);
   const [tab, setTab] = useState<TabKey>('grid');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
 
   useEffect(() => {
+    if (launchConfig.autoRun) return;
     documentElement.setAttribute('data-theme', theme);
     documentElement.classList.toggle('dark', theme === 'dark');
     setColorScheme(theme);
-  }, [theme]);
+  }, [launchConfig.autoRun, theme]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
+
+  if (launchConfig.autoRun) {
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>
+          <SafeAreaView className="b1k-root">
+            <ScreenBench1000 launchConfig={launchConfig} />
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </GestureHandlerRootView>
+    );
+  }
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -70,6 +87,7 @@ export default function App() {
           {tab === 'motion' && <ScreenCssMotion />}
           {tab === 'interop' && <ScreenInterop />}
           {tab === 'bench' && <ScreenBench theme={theme} onToggleTheme={toggleTheme} />}
+          {tab === 'bench1000' && <ScreenBench1000 launchConfig={launchConfig} />}
         </SafeAreaView>
       </SafeAreaProvider>
     </GestureHandlerRootView>

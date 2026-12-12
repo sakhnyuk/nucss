@@ -137,4 +137,73 @@ extension CssPaint {
             return (x, y, max(width - widths[1] - x, 0), max(height - widths[2] - y, 0))
         }
     }
+
+    /// Clip strategy for `LayersPainter`: either a single clip on the shared `container` layer
+    /// (avoiding N per-layer `CAShapeLayer` masks) or per-layer clipping on each `host` layer.
+    enum LayersClipDecision: Equatable {
+        /// Clip each layer on its own `host` (required for masks, blended layers that must blend
+        /// against `background-color` below `container`, `background-clip: text`, or mixed clip boxes).
+        case perLayer
+        /// Hardware rectangle clip (`masksToBounds = true`, `cornerRadius = 0`) on `container`.
+        case containerRect
+        /// Hardware rounded-rectangle clip (`cornerRadius + maskedCorners + masksToBounds`) on `container`.
+        /// `cornerBits` uses bit 0..3 = top-left, top-right, bottom-right, bottom-left.
+        case containerRoundedRect(radius: CGFloat, cornerBits: UInt8)
+        /// Single `CAShapeLayer` path mask on `container` for shared inset or non-uniform radii.
+        case containerMask(clip: UInt8)
+
+        /// Returns `(fittedRadius, cornerBits)` when every non-zero corner in `radii` shares the same
+        /// circular radius (`r.x == r.y`), or `nil` for all-zero, elliptical, or mixed radii.
+        static func uniformNonZeroCornerClip(
+            radii: [CornerRadius],
+            width: Double,
+            height: Double
+        ) -> (radius: CGFloat, cornerBits: UInt8)? {
+            guard width > 0, height > 0 else { return nil }
+            var first: CornerRadius?
+            var bits: UInt8 = 0
+            for (i, r) in radii.enumerated() where i < 4 {
+                if r.isZero { continue }
+                if r.x != r.y { return nil }
+                if let f = first {
+                    if r != f { return nil }
+                } else {
+                    first = r
+                }
+                bits |= UInt8(1 << i)
+            }
+            guard first != nil else { return nil }
+            let fitted = BoxGeometry.fittedUniformRadius(radii, width: width, height: height)
+            return (fitted, bits)
+        }
+
+        /// Decides whether `LayersPainter` can apply a single clip on `container` or must fall back
+        /// to per-layer clipping.
+        static func decide(
+            isMask: Bool,
+            layerClips: [UInt8],
+            anyBlend: Bool,
+            sharedClipMatchesContainerBounds: Bool,
+            sharedClipRadii: [CornerRadius],
+            width: Double,
+            height: Double
+        ) -> LayersClipDecision {
+            guard !isMask, !anyBlend, let firstClip = layerClips.first else {
+                return .perLayer
+            }
+            guard firstClip != CssLayerClip.text.rawValue,
+                  layerClips.allSatisfy({ $0 == firstClip }) else {
+                return .perLayer
+            }
+            if sharedClipMatchesContainerBounds {
+                if sharedClipRadii.allSatisfy(\.isZero) {
+                    return .containerRect
+                }
+                if let uniform = uniformNonZeroCornerClip(radii: sharedClipRadii, width: width, height: height) {
+                    return .containerRoundedRect(radius: uniform.radius, cornerBits: uniform.cornerBits)
+                }
+            }
+            return .containerMask(clip: firstClip)
+        }
+    }
 }

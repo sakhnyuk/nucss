@@ -6,6 +6,6 @@
     "preserveSymlinks": true,
     "types": ["react-native", "@nucss/rn-lite/css"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "index.js"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "../rn-bench-shared/**/*.ts", "index.js"],
   "exclude": ["**/node_modules", "**/Pods"]
 }

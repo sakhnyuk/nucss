@@ -375,7 +375,10 @@ creates every node at one pixel per point ([NitroUI](NITRO-UI.md), gap 1).
 iPhone 16 Pro Max simulator (iOS 27.0), Release, Apple M4 Pro, 60 Hz. The time of one `nuc_motion_tick`, layout
 and frame delivery to UIKit included, ms, the range of four runs. To print it, launch the app with
 `-NitroCssMotionStats YES`: at the end of each run of frames the log gets the ticks, the gaps between frames, the
-painted views a tick resized and the sets of background or mask layers drawn again.
+painted views a tick resized and the sets of background or mask layers drawn again. On `@nucss/rn` (React Native
+Fabric), launching with `-NucRnMotionStats YES` logs the analogous per-run summary (`onFrame_us` breakdown across
+motion tick, commit hook, measure, layout, and mount plus resize/redraw/reconcile counters), and iOS `CADisplayLink`
+requests an 80–120 Hz range on ProMotion displays (`CAFrameRateRangeMake(80, 120, 120)`).
 
 | Scene | tick p50 | tick p95 | tick max |
 |---|---|---|---|

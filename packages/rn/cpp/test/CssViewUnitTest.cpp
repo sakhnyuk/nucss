@@ -16,6 +16,7 @@
 
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
+#include "NucRnMotionStats.h"
 
 using facebook::react::CssViewMeasureCache;
 using facebook::react::CssViewMeasureCacheKey;
@@ -67,6 +68,44 @@ void testPixelSnappingZeroGaps() {
     assert(approxEq(parent.snappedLeft + child.relX, child.snappedLeft, 1e-5f));
   }
   std::printf("[PASS] testPixelSnappingZeroGaps\n");
+}
+
+void testPixelSnappingBitExactSizeAndChildRelUnder3xTranslation() {
+  // Exact Wallet card geometry at 3x: width 370pt, aspect-ratio 1.586 -> height 233.29129pt (~700px).
+  // Previously, `(bottomPx / 3.0f) - (topPx / 3.0f)` flipped IEEE-754 float bits depending on
+  // `topPx % 3`, causing exact-equality checks (`LayoutMetrics::operator==`, `CGSizeEqualToSize`)
+  // to fire spurious view resizes and gradient redraws on every frame of a margin-top transition.
+  const float scale = 3.0f;
+  const float cardW = 370.0f;
+  const float cardH = 370.0f / 1.586f; // 233.29129pt (699.874px -> 700px @ 3x)
+  const float childLocalX = 20.0f;
+  const float childLocalY = 64.5f;
+  const float childW = 44.0f;
+  const float childH = 32.333333f;
+
+  const auto firstCard = nucss::rnlite::snapCssViewFrameDouble(
+      0.0, 0.0, 0.0, 0.0, 16.0f, 478.0f, cardW, cardH, scale);
+  const auto firstChild = nucss::rnlite::snapCssViewFrameDouble(
+      firstCard.absXD, firstCard.absYD, firstCard.snappedLeftPx, firstCard.snappedTopPx,
+      childLocalX, childLocalY, childW, childH, scale);
+
+  for (int stepPx = 1; stepPx <= 600; ++stepPx) {
+    const float y = static_cast<float>(478.0 + static_cast<double>(stepPx) / 3.0);
+    const auto card = nucss::rnlite::snapCssViewFrameDouble(
+        0.0, 0.0, 0.0, 0.0, 16.0f, y, cardW, cardH, scale);
+    const auto child = nucss::rnlite::snapCssViewFrameDouble(
+        card.absXD, card.absYD, card.snappedLeftPx, card.snappedTopPx,
+        childLocalX, childLocalY, childW, childH, scale);
+
+    // Exact bit-for-bit float equality (what `LayoutMetrics::operator==` and `CGSizeEqualToSize` check).
+    assert(card.snappedW == firstCard.snappedW);
+    assert(card.snappedH == firstCard.snappedH);
+    assert(child.relX == firstChild.relX);
+    assert(child.relY == firstChild.relY);
+    assert(child.snappedW == firstChild.snappedW);
+    assert(child.snappedH == firstChild.snappedH);
+  }
+  std::printf("[PASS] testPixelSnappingBitExactSizeAndChildRelUnder3xTranslation\n");
 }
 
 void testContentBoxBorderBoxAllCombinationsAndFlexBasisMinor() {
@@ -558,10 +597,288 @@ void testInlineFlexShorthandWithHintAndSubtreeResetReapply() {
   std::printf("[PASS] testInlineFlexShorthandWithHintAndSubtreeResetReapply\n");
 }
 
+void testMotionStatsOptInAndRunSummary() {
+  auto& stats = nucss::rnlite::NucRnMotionStats::instance();
+  stats.setEnabled(false);
+  stats.resetForTest();
+
+  // Disabled path: completely inert and returns no summary.
+  assert(!stats.isEnabled());
+  stats.beginRun(10, 20);
+  stats.beginFrame(1000.0);
+  stats.recordTickUs(100.0);
+  stats.endFrame(500.0);
+  assert(!stats.inRun());
+  assert(!stats.inFrame());
+  assert(stats.finishRun(15, 25).empty());
+
+  // Enabled path: records run lifecycle, frame intervals, percentiles, and counters.
+  stats.setEnabled(true);
+  stats.resetForTest();
+  stats.beginRun(10, 20);
+  assert(stats.inRun());
+  assert(!stats.inFrame());
+
+  // Frame 0: t = 1000.0 ms (no dt yet)
+  stats.beginFrame(1000.0);
+  assert(stats.inFrame());
+  stats.recordTickUs(120.0);
+  stats.recordCommitHook(300.0, 100.0, 150.0, 50.0, 1, true);
+  stats.recordMeasure(400.0, 350.0);
+  stats.recordForeignLeafMeasure();
+  stats.recordLayout(700.0, 600.0, 90.0);
+  stats.recordForeignLeafReLayout();
+  stats.recordStateUpdate(true);
+  stats.recordLayoutMetricUpdate();
+  stats.recordReconcileHostLayer();
+  stats.recordCommitSurfaceUs(1800.0);
+  stats.endFrame(2000.0);
+  assert(!stats.inFrame());
+
+  // Frame 1: t = 1008.3 ms (dt = 8.3 ms -> on-budget for 120 Hz)
+  stats.beginFrame(1008.3);
+  stats.recordTickUs(100.0);
+  stats.recordCommitHook(200.0, 80.0, 90.0, 30.0, 0, false);
+  stats.recordMeasure(300.0, 250.0);
+  stats.recordLayout(500.0, 420.0, 70.0);
+  stats.recordStateUpdate(false);
+  stats.recordCommitSurfaceUs(1200.0);
+  stats.endFrame(1400.0);
+
+  // Frame 2: t = 1028.3 ms (dt = 20.0 ms -> dropped120 AND dropped60)
+  stats.beginFrame(1028.3);
+  stats.recordTickUs(250.0);
+  stats.recordCommitHook(500.0, 200.0, 220.0, 80.0, 2, true);
+  stats.recordLayout(900.0, 800.0, 80.0);
+  stats.recordCommitSurfaceUs(1000.0); // less than commitHook+layout -> mountUs clamps to 0
+  stats.endFrame(2500.0);
+
+  nucss::rnlite::MotionRunSummary summary{};
+  assert(stats.finishRunSummary(13, 27, summary));
+  assert(!stats.inRun());
+  assert(summary.runIndex == 1);
+  assert(summary.frames == 3);
+  assert(approxEq(static_cast<float>(summary.durationMs), 28.3f));
+  assert(summary.dropped120 == 1);
+  assert(summary.dropped60 == 1);
+  assert(approxEq(static_cast<float>(summary.dtMs.p50), 8.3f));
+  assert(approxEq(static_cast<float>(summary.dtMs.max), 20.0f));
+  assert(approxEq(static_cast<float>(summary.onFrameUs.p50), 2000.0f));
+  assert(approxEq(static_cast<float>(summary.onFrameUs.max), 2500.0f));
+  // Frame 0 mountUs = 1800 - (300 + 400 + 700) = 400
+  // Frame 1 mountUs = 1200 - (200 + 300 + 500) = 200
+  // Frame 2 mountUs = max(0, 1000 - (500 + 0 + 900)) = 0
+  assert(approxEq(static_cast<float>(summary.mountUs.p50), 200.0f));
+  assert(approxEq(static_cast<float>(summary.mountUs.max), 400.0f));
+  assert(summary.propsCloned == 3);
+  assert(summary.commitOsLogs == 2);
+  assert(summary.measureCalls == 2);
+  assert(summary.layoutCalls == 3);
+  assert(summary.foreignLeafMeasures == 1);
+  assert(summary.foreignLeafReLayouts == 1);
+  assert(summary.stateUpdates == 2);
+  assert(summary.paintApplies == 1);
+  assert(summary.layoutMetricUpdates == 1);
+  assert(summary.reconcileHostLayerCalls == 1);
+  assert(summary.paintResizedViews == 3);
+  assert(summary.paintRedrawnLayers == 7);
+
+  const std::string line = nucss::rnlite::NucRnMotionStats::formatSummary(summary);
+  assert(line.find("[nucss-rn-stats] run=#1 frames=3") != std::string::npos);
+  assert(line.find("cloned=3 oslog=2") != std::string::npos);
+  assert(line.find("resized=3 redrawn=7") != std::string::npos);
+
+  stats.setEnabled(false);
+  stats.resetForTest();
+  std::printf("[PASS] testMotionStatsOptInAndRunSummary\n");
+}
+
+void testPixelSnappingFractionalScalesNegativeAndZeroGap() {
+  using nucss::rnlite::cssViewFloatBits;
+  using nucss::rnlite::snapCssViewFrameDouble;
+
+  const float scales[] = {2.0f, 2.625f, 2.8125f, 3.0f, 3.5f};
+  for (float scale : scales) {
+    const double dScale = static_cast<double>(scale);
+    // Adjacent fractional siblings (including negative start offsets like negative margin-top
+    // card stacks) must share exact snapped edges (zero 1px gaps or overlaps) despite kHalfPixelBias.
+    const double startY = -120.43;
+    const float heights[] = {33.333333f, 77.7f, 233.2913f, 19.8f, 41.25f};
+    double curY = startY;
+    double prevBottomPx = 0.0;
+    float prevBottom = 0.0f;
+    bool havePrev = false;
+    for (float h : heights) {
+      const auto f = snapCssViewFrameDouble(
+          0.0, 0.0, 0.0, 0.0, -14.2f, static_cast<float>(curY), 111.111f, h, scale);
+      assert(f.snappedW >= 0.0f && f.snappedH >= 0.0f);
+      if (havePrev) {
+        assert(f.snappedTopPx == prevBottomPx);
+        assert(cssViewFloatBits(f.snappedTop) == cssViewFloatBits(prevBottom));
+      }
+      prevBottomPx = f.snappedTopPx + std::round(static_cast<double>(f.snappedH) * dScale);
+      prevBottom = f.snappedBottom;
+      havePrev = true;
+      curY += static_cast<double>(h);
+    }
+
+    // Integer-pixel translation across negative and positive coordinates must keep snapped
+    // dimensions and child relative offsets bit-exact.
+    const float cardW = 370.0f;
+    const float cardH = 233.2913f;
+    const float childLocalY = 18.0f;
+    const float childH = 19.6f;
+    uint32_t expectedCardHBits = 0;
+    uint32_t expectedChildRelYBits = 0;
+    uint32_t expectedChildHBits = 0;
+    bool seeded = false;
+    for (int px = -600; px <= 900; px += 7) {
+      const double cardAbsY = static_cast<double>(px) / dScale;
+      const auto card = snapCssViewFrameDouble(
+          0.0, 0.0, 0.0, 0.0, 16.0f, static_cast<float>(cardAbsY), cardW, cardH, scale);
+      const auto child = snapCssViewFrameDouble(
+          card.absXD,
+          card.absYD,
+          card.snappedLeftPx,
+          card.snappedTopPx,
+          20.0f,
+          childLocalY,
+          120.0f,
+          childH,
+          scale);
+      const uint32_t cardHBits = cssViewFloatBits(card.snappedH);
+      const uint32_t childRelYBits = cssViewFloatBits(child.relY);
+      const uint32_t childHBits = cssViewFloatBits(child.snappedH);
+      if (!seeded) {
+        expectedCardHBits = cardHBits;
+        expectedChildRelYBits = childRelYBits;
+        expectedChildHBits = childHBits;
+        seeded = true;
+      } else {
+        assert(cardHBits == expectedCardHBits);
+        assert(childRelYBits == expectedChildRelYBits);
+        assert(childHBits == expectedChildHBits);
+      }
+    }
+  }
+  std::printf("[PASS] testPixelSnappingFractionalScalesNegativeAndZeroGap\n");
+}
+
+void testForeignLeafUpdateDecision() {
+  using nucss::rnlite::decideForeignLeafUpdate;
+  using nucss::rnlite::ForeignLeafLayoutSnapshot;
+  using nucss::rnlite::ForeignLeafUpdateAction;
+
+  ForeignLeafLayoutSnapshot base{
+      .isLayoutClean = true,
+      .isDisplayNone = false,
+      .originX = 20.0f,
+      .originY = 18.0f,
+      .width = 140.0f,
+      .height = 24.0f,
+      .pointScaleFactor = 3.0f,
+      .fontSizeMultiplier = 1.0f,
+      .layoutDirection = 1,
+  };
+
+  // Exact match -> ReuseUnchanged
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::ReuseUnchanged);
+
+  // Move-only (Y or X changed, size & env unchanged, clean) -> MoveOriginOnly
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 118.3333f, 140.0f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::MoveOriginOnly);
+  assert(
+      decideForeignLeafUpdate(base, false, 44.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::MoveOriginOnly);
+
+  // Size changed -> FullRelayout
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.3333f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.0f, 24.3333f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+
+  // Dirty leaf -> FullRelayout even if size/origin match
+  auto dirty = base;
+  dirty.isLayoutClean = false;
+  assert(
+      decideForeignLeafUpdate(dirty, false, 20.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+
+  // Scale / font scale / direction mismatch -> FullRelayout
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.0f, 24.0f, 2.625f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.25f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+  assert(
+      decideForeignLeafUpdate(base, false, 20.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.0f, 2) ==
+      ForeignLeafUpdateAction::FullRelayout);
+
+  // Hidden transitions & reuse
+  assert(
+      decideForeignLeafUpdate(base, true, 20.0f, 18.0f, 0.0f, 0.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+  ForeignLeafLayoutSnapshot hiddenSnap = base;
+  hiddenSnap.isDisplayNone = true;
+  hiddenSnap.width = 0.0f;
+  hiddenSnap.height = 0.0f;
+  assert(
+      decideForeignLeafUpdate(hiddenSnap, true, 20.0f, 18.0f, 0.0f, 0.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::ReuseUnchanged);
+  assert(
+      decideForeignLeafUpdate(hiddenSnap, true, 20.0f, 50.0f, 0.0f, 0.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+  assert(
+      decideForeignLeafUpdate(hiddenSnap, false, 20.0f, 18.0f, 140.0f, 24.0f, 3.0f, 1.0f, 1) ==
+      ForeignLeafUpdateAction::FullRelayout);
+
+  std::printf("[PASS] testForeignLeafUpdateDecision\n");
+}
+
+void testPendingLayoutDirtyQueueConcurrentGenerationSafety() {
+  nucss::rnlite::PendingLayoutDirtyQueue q;
+  const uint64_t g10a = q.mark(10);
+  const uint64_t g20 = q.mark(20);
+  assert(g10a == 1 && g20 == 2);
+
+  // Commit A snapshots both tags at generations 1 and 2.
+  const std::vector<std::pair<int32_t, uint64_t>> commitA = {{10, g10a}, {20, g20}};
+
+  // A newer motion tick arrives for tag 10 while commit A is still in flight.
+  const uint64_t g10b = q.mark(10);
+  assert(g10b == 3);
+
+  // Commit A finalizes: tag 20 clears (gen matches), tag 10 MUST remain at gen 3!
+  q.clearIfGenMatches(commitA);
+  assert(q.tags.find(20) == q.tags.end());
+  auto it10 = q.tags.find(10);
+  assert(it10 != q.tags.end() && it10->second == g10b);
+
+  // Commit B snapshots and finalizes tag 10 at gen 3 -> clears cleanly.
+  q.clearIfGenMatches({{10, g10b}});
+  assert(q.tags.empty());
+
+  // Unmount cleanup via eraseTag drops pending tag unconditionally.
+  q.mark(30);
+  assert(q.tags.size() == 1);
+  q.eraseTag(30);
+  assert(q.tags.empty());
+
+  std::printf("[PASS] testPendingLayoutDirtyQueueConcurrentGenerationSafety\n");
+}
+
 } // namespace
 
 int main() {
   testPixelSnappingZeroGaps();
+  testPixelSnappingBitExactSizeAndChildRelUnder3xTranslation();
+  testPixelSnappingFractionalScalesNegativeAndZeroGap();
   testContentBoxBorderBoxAllCombinationsAndFlexBasisMinor();
   testYogaFlexShorthandSemantics();
   testMeasureCacheCrossCommitAndAbaSafety();
@@ -569,6 +886,9 @@ int main() {
   testB2ReentrancyAndMaj1TrackerConvergenceResetAndUnmount();
   testNestedAutoSizedForeignContainerZeroCollapseConvergence();
   testInlineFlexShorthandWithHintAndSubtreeResetReapply();
-  std::printf("ALL CssViewUnitTest PASSED (8/8)\n");
+  testForeignLeafUpdateDecision();
+  testPendingLayoutDirtyQueueConcurrentGenerationSafety();
+  testMotionStatsOptInAndRunSummary();
+  std::printf("ALL CssViewUnitTest PASSED (13/13)\n");
   return 0;
 }

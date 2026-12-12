@@ -567,6 +567,13 @@ extension CssPaint {
         }
     }
 
+    /// Paints CSS `background-image` or `mask-image` layer stacks into `container`.
+    ///
+    /// When all non-mask, non-blended background layers share a single non-text clip box, applies
+    /// one clip on `container` (preferring hardware `cornerRadius + masksToBounds` for uniform
+    /// circular radii, or a single `CAShapeLayer` mask otherwise) instead of N per-layer masks.
+    /// Masks, blended layers (whose `compositingFilter` must blend with `background-color` below
+    /// `container`), `background-clip: text`, and mixed clip boxes fall back to per-layer clipping.
     @MainActor
     final class LayersPainter {
         let container = CALayer()
@@ -589,6 +596,15 @@ extension CssPaint {
             container.name = mask ? "css.mask.layers" : "css.box.layers"
         }
 
+        private static func caCornerMask(_ bits: UInt8) -> CACornerMask {
+            var mask: CACornerMask = []
+            if (bits & (1 << 0)) != 0 { mask.insert(.layerMinXMinYCorner) }
+            if (bits & (1 << 1)) != 0 { mask.insert(.layerMaxXMinYCorner) }
+            if (bits & (1 << 2)) != 0 { mask.insert(.layerMaxXMaxYCorner) }
+            if (bits & (1 << 3)) != 0 { mask.insert(.layerMinXMaxYCorner) }
+            return mask
+        }
+
         /// Draws `layers` for a view of `boxes`, colors under `traits`. `glyphs` makes the mask of a
         /// text's glyphs (`clip: text`); `nil` off a text.
         /// `view`: the view the layers are drawn for, drawn again when an image it waits for arrives.
@@ -609,30 +625,89 @@ extension CssPaint {
             value = layers
             let g = boxes.geometry
             container.frame = CGRect(x: 0, y: 0, width: g.width, height: g.height)
+
+            let anyBlend = !isMask && layers.contains { BlendNames.name(UInt16($0.blend)) != nil }
+            let layerClips = layers.map(\.clip)
+            let firstClip = layerClips.first
+            let sharedBox = firstClip.flatMap { $0 != CssLayerClip.text.rawValue ? boxes.box($0) : nil }
+            let clipDecision = LayersClipDecision.decide(
+                isMask: isMask,
+                layerClips: layerClips,
+                anyBlend: anyBlend,
+                sharedClipMatchesContainerBounds: sharedBox?.rect == container.bounds,
+                sharedClipRadii: sharedBox?.radii ?? [],
+                width: g.width,
+                height: g.height
+            )
+
+            let clippedAtContainer: Bool
+            switch clipDecision {
+            case .containerRect:
+                container.mask = nil
+                container.cornerRadius = 0
+                container.masksToBounds = true
+                clippedAtContainer = true
+            case .containerRoundedRect(let radius, let cornerBits):
+                container.mask = nil
+                container.cornerRadius = radius
+                container.maskedCorners = Self.caCornerMask(cornerBits)
+                container.cornerCurve = boxes.continuous ? .continuous : .circular
+                container.masksToBounds = true
+                clippedAtContainer = true
+            case .containerMask(let clip):
+                let mask = CAShapeLayer()
+                mask.path = boxes.path(clip)
+                mask.frame = container.bounds
+                container.cornerRadius = 0
+                container.masksToBounds = false
+                container.mask = mask
+                clippedAtContainer = true
+            case .perLayer:
+                container.mask = nil
+                container.cornerRadius = 0
+                container.masksToBounds = false
+                clippedAtContainer = false
+            }
+
             var hosts: [CALayer] = []
             for (index, layer) in layers.enumerated().reversed() {
                 let host = CALayer()
                 host.name = "css.layer"
                 host.frame = container.bounds
-                if layer.clip == CssLayerClip.text.rawValue && !isMask {
-                    // `background-clip: text` needs the glyphs of the text as a mask, which isn't
-                    // drawn yet: the layer draws nothing, as off a text.
-                    guard let glyphs else {
-                        report("background-clip: text draws nothing here", diagnose)
-                        continue
-                    }
-                    host.mask = glyphs()
-                } else {
-                    let box = boxes.box(layer.clip)
-                    let mask = CAShapeLayer()
-                    mask.path = boxes.path(layer.clip)
-                    mask.frame = host.bounds
-                    // A rectangle needs no mask: the host clips its bounds there.
-                    if box.radii.allSatisfy(\.isZero) {
-                        host.frame = box.rect
-                        host.masksToBounds = true
+                let filter: String? = isMask
+                    ? (index == layers.count - 1 ? nil : BlendNames.composite(layer.composite))
+                    : BlendNames.name(UInt16(layer.blend))
+                if !clippedAtContainer {
+                    if layer.clip == CssLayerClip.text.rawValue && !isMask {
+                        // `background-clip: text` needs the glyphs of the text as a mask, which isn't
+                        // drawn yet: the layer draws nothing, as off a text.
+                        guard let glyphs else {
+                            report("background-clip: text draws nothing here", diagnose)
+                            continue
+                        }
+                        host.mask = glyphs()
                     } else {
-                        host.mask = mask
+                        let box = boxes.box(layer.clip)
+                        // A rectangle needs no mask: the host clips its bounds there.
+                        if box.radii.allSatisfy(\.isZero) {
+                            host.frame = box.rect
+                            host.masksToBounds = true
+                        } else if !isMask && filter == nil,
+                                  let uniform = LayersClipDecision.uniformNonZeroCornerClip(
+                                      radii: box.radii,
+                                      width: Double(box.rect.width),
+                                      height: Double(box.rect.height)) {
+                            host.frame = box.rect
+                            host.cornerRadius = uniform.radius
+                            host.maskedCorners = Self.caCornerMask(uniform.cornerBits)
+                            host.cornerCurve = boxes.continuous ? .continuous : .circular
+                            host.masksToBounds = true
+                        } else {
+                            let mask = CAShapeLayer()
+                            mask.path = boxes.path(layer.clip)
+                            mask.frame = host.bounds
+                            host.mask = mask
+                        }
                     }
                 }
                 let tiles = CALayer()
@@ -643,12 +718,7 @@ extension CssPaint {
                 if let tile = makeTile(layer, traits: traits, scale: scale, view: view, diagnose: diagnose) {
                     place(tile, layer, over: area, in: tiles, diagnose: diagnose)
                 }
-                if isMask {
-                    // The bottom layer composes with nothing.
-                    host.compositingFilter = index == layers.count - 1 ? nil : BlendNames.composite(layer.composite)
-                } else {
-                    host.compositingFilter = BlendNames.name(UInt16(layer.blend))
-                }
+                host.compositingFilter = filter
                 hosts.append(host)
             }
             container.sublayers = hosts

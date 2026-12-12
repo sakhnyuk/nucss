@@ -48,14 +48,26 @@ inline float cssViewSanitizeNonNeg(float v) noexcept {
   return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
 }
 
-inline float cssViewRoundToPixel(float v, float scale) noexcept {
-  if (!(scale > 0.0f) || !std::isfinite(scale)) {
-    return std::round(v);
+inline double cssViewRoundToPixelIndex(double v, double scale) noexcept {
+  // Small positive bias breaks ties consistently at half-pixel boundaries so f32 accumulation
+  // noise (e.g. `1434.49999` vs `1434.50001` at 3x) never flips a box height by +-1 physical pixel.
+  constexpr double kHalfPixelBias = 1e-4;
+  if (!(scale > 0.0) || !std::isfinite(scale)) {
+    return std::round(v + kHalfPixelBias);
   }
-  return std::round(v * scale) / scale;
+  return std::round(v * scale + kHalfPixelBias);
+}
+
+inline float cssViewRoundToPixel(float v, float scale) noexcept {
+  const double dScale = (scale > 0.0f && std::isfinite(scale)) ? static_cast<double>(scale) : 1.0;
+  return static_cast<float>(cssViewRoundToPixelIndex(static_cast<double>(v), dScale) / dScale);
 }
 
 struct SnappedCssViewFrame {
+  double absXD{0.0};
+  double absYD{0.0};
+  double snappedLeftPx{0.0};
+  double snappedTopPx{0.0};
   float absX{0.0f};
   float absY{0.0f};
   float snappedLeft{0.0f};
@@ -68,8 +80,55 @@ struct SnappedCssViewFrame {
   float snappedH{0.0f};
 };
 
-// Edge-based physical pixel snapping (`1 / pointScaleFactor`) relative to the parent's snapped
-// absolute origin so adjacent siblings share exact pixel boundaries with zero 1-pixel gaps.
+// Edge-based physical pixel snapping (`1 / pointScaleFactor`) computed in integer physical pixel
+// coordinates using double precision before dividing by `scale`.
+//
+// Computing `(rightPx - leftPx) / scale` and `(leftPx - parentSnappedLeftPx) / scale` instead of
+// subtracting pre-divided floats guarantees:
+//   1. Zero 1-pixel gaps between adjacent fractional siblings (exact shared pixel edge).
+//   2. Bit-for-bit invariant `snappedW`, `snappedH`, `relX`, and `relY` under any integer-pixel
+//      translation on non-power-of-two scales like 3x (eliminating IEEE-754 `(b/3.0f) - (a/3.0f)`
+//      ULP jitter that previously caused spurious view resizes and gradient redraws).
+inline SnappedCssViewFrame snapCssViewFrameDouble(
+    double parentAbsX,
+    double parentAbsY,
+    double parentSnappedLeftPx,
+    double parentSnappedTopPx,
+    float localX,
+    float localY,
+    float localW,
+    float localH,
+    float scale) noexcept {
+  SnappedCssViewFrame out{};
+  const double dScale = (scale > 0.0f && std::isfinite(scale)) ? static_cast<double>(scale) : 1.0;
+  const double w = static_cast<double>(cssViewSanitizeNonNeg(localW));
+  const double h = static_cast<double>(cssViewSanitizeNonNeg(localH));
+  const double absX = parentAbsX + static_cast<double>(localX);
+  const double absY = parentAbsY + static_cast<double>(localY);
+  const double leftPx = cssViewRoundToPixelIndex(absX, dScale);
+  const double topPx = cssViewRoundToPixelIndex(absY, dScale);
+  const double rightPx = cssViewRoundToPixelIndex(absX + w, dScale);
+  const double bottomPx = cssViewRoundToPixelIndex(absY + h, dScale);
+  const double widthPx = std::max(0.0, rightPx - leftPx);
+  const double heightPx = std::max(0.0, bottomPx - topPx);
+
+  out.absXD = absX;
+  out.absYD = absY;
+  out.snappedLeftPx = leftPx;
+  out.snappedTopPx = topPx;
+  out.absX = static_cast<float>(absX);
+  out.absY = static_cast<float>(absY);
+  out.snappedLeft = static_cast<float>(leftPx / dScale);
+  out.snappedTop = static_cast<float>(topPx / dScale);
+  out.snappedRight = static_cast<float>(rightPx / dScale);
+  out.snappedBottom = static_cast<float>(bottomPx / dScale);
+  out.relX = static_cast<float>((leftPx - parentSnappedLeftPx) / dScale);
+  out.relY = static_cast<float>((topPx - parentSnappedTopPx) / dScale);
+  out.snappedW = static_cast<float>(widthPx / dScale);
+  out.snappedH = static_cast<float>(heightPx / dScale);
+  return out;
+}
+
 inline SnappedCssViewFrame snapCssViewFrame(
     float parentAbsX,
     float parentAbsY,
@@ -80,18 +139,17 @@ inline SnappedCssViewFrame snapCssViewFrame(
     float localW,
     float localH,
     float scale) noexcept {
-  SnappedCssViewFrame out{};
-  out.absX = parentAbsX + localX;
-  out.absY = parentAbsY + localY;
-  out.snappedLeft = cssViewRoundToPixel(out.absX, scale);
-  out.snappedTop = cssViewRoundToPixel(out.absY, scale);
-  out.snappedRight = cssViewRoundToPixel(out.absX + cssViewSanitizeNonNeg(localW), scale);
-  out.snappedBottom = cssViewRoundToPixel(out.absY + cssViewSanitizeNonNeg(localH), scale);
-  out.relX = out.snappedLeft - parentSnappedAbsX;
-  out.relY = out.snappedTop - parentSnappedAbsY;
-  out.snappedW = std::max(0.0f, out.snappedRight - out.snappedLeft);
-  out.snappedH = std::max(0.0f, out.snappedBottom - out.snappedTop);
-  return out;
+  const double dScale = (scale > 0.0f && std::isfinite(scale)) ? static_cast<double>(scale) : 1.0;
+  return snapCssViewFrameDouble(
+      static_cast<double>(parentAbsX),
+      static_cast<double>(parentAbsY),
+      std::round(static_cast<double>(parentSnappedAbsX) * dScale),
+      std::round(static_cast<double>(parentSnappedAbsY) * dScale),
+      localX,
+      localY,
+      localW,
+      localH,
+      scale);
 }
 
 // B1: Measurement invalidation predicate evaluated inside `CssViewShadowNode`'s clone constructor
@@ -544,5 +602,92 @@ inline void collectSubtreeTags(
     }
   }
 }
+
+// Decision for updating a direct foreign leaf (e.g. `<Paragraph>`, `<Image>`, `<RNSVGSvgView>`)
+// during `CssViewShadowNode::applyChildrenFrames`.
+enum class ForeignLeafUpdateAction : uint8_t {
+  ReuseUnchanged = 0,
+  MoveOriginOnly = 1,
+  FullRelayout = 2,
+};
+
+struct ForeignLeafLayoutSnapshot {
+  bool isLayoutClean{false};
+  bool isDisplayNone{false};
+  float originX{0.0f};
+  float originY{0.0f};
+  float width{0.0f};
+  float height{0.0f};
+  float pointScaleFactor{1.0f};
+  float fontSizeMultiplier{1.0f};
+  uint8_t layoutDirection{0};
+};
+
+inline ForeignLeafUpdateAction decideForeignLeafUpdate(
+    const ForeignLeafLayoutSnapshot& existing,
+    bool targetHidden,
+    float targetRelX,
+    float targetRelY,
+    float targetSnappedW,
+    float targetSnappedH,
+    float targetScale,
+    float targetFontScale,
+    uint8_t targetDirection) noexcept {
+  auto nearEq = [](float a, float b) noexcept { return std::abs(a - b) < 1e-4f; };
+  const bool envMatches =
+      nearEq(existing.pointScaleFactor, targetScale) &&
+      nearEq(existing.fontSizeMultiplier, targetFontScale) &&
+      (existing.layoutDirection == targetDirection);
+  if (!envMatches) {
+    return ForeignLeafUpdateAction::FullRelayout;
+  }
+  const bool originMatches =
+      nearEq(existing.originX, targetRelX) && nearEq(existing.originY, targetRelY);
+  if (targetHidden) {
+    const bool hiddenMatches = existing.isDisplayNone &&
+        nearEq(existing.width, 0.0f) && nearEq(existing.height, 0.0f);
+    if (hiddenMatches && originMatches) {
+      return ForeignLeafUpdateAction::ReuseUnchanged;
+    }
+    return ForeignLeafUpdateAction::FullRelayout;
+  }
+  const bool sizeMatches = existing.isLayoutClean &&
+      !existing.isDisplayNone &&
+      nearEq(existing.width, targetSnappedW) &&
+      nearEq(existing.height, targetSnappedH);
+  if (!sizeMatches) {
+    return ForeignLeafUpdateAction::FullRelayout;
+  }
+  return originMatches
+      ? ForeignLeafUpdateAction::ReuseUnchanged
+      : ForeignLeafUpdateAction::MoveOriginOnly;
+}
+
+// Per-tag monotonic generation queue for `CssView` layout-only motion ticks.
+// Prevents a finalized commit from clearing a newer motion tick that arrived while that commit
+// was in flight.
+struct PendingLayoutDirtyQueue {
+  uint64_t nextGen{0};
+  std::unordered_map<int32_t, uint64_t> tags;
+
+  uint64_t mark(int32_t tag) {
+    const uint64_t gen = ++nextGen;
+    tags[tag] = gen;
+    return gen;
+  }
+
+  void eraseTag(int32_t tag) {
+    tags.erase(tag);
+  }
+
+  void clearIfGenMatches(const std::vector<std::pair<int32_t, uint64_t>>& emitted) {
+    for (const auto& [tag, emittedGen] : emitted) {
+      auto it = tags.find(tag);
+      if (it != tags.end() && it->second == emittedGen) {
+        tags.erase(it);
+      }
+    }
+  }
+};
 
 } // namespace nucss::rnlite

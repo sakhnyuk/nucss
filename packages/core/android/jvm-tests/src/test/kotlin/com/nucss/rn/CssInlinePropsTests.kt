@@ -225,4 +225,49 @@ class CssInlinePropsTests {
     assertEquals(NativeFeedbackSlot.NONE, feedback.activeSlot(hasCssPaint = false))
     assertEquals(NativeFeedbackSlot.NONE, feedback.activeSlot(hasCssPaint = true))
   }
+
+  @Test
+  fun hasAnyInlineVisualFastPathTracksEveryVisualFieldAndReturnsEmptySnapshotWhenClean() {
+    val state = CssInlinePropsState()
+    assertFalse(state.hasAnyInlineVisual)
+    val empty = state.buildSnapshot(100f, 100f, isRtl = false)
+    assertTrue(empty === CssInlinePropsState.EMPTY_SNAPSHOT)
+    assertTrue(empty.records.isEmpty())
+    assertFalse(empty.hasBoundsDependentInline)
+
+    // Default/no-op values stay on the fast path.
+    state.opacitySet = true
+    state.opacity = 1f
+    state.overflowCode = CssOverflow.VISIBLE.code
+    state.mixBlendModeCode = CssBlendMode.NORMAL.code
+    assertFalse(state.hasAnyInlineVisual)
+    assertTrue(state.buildSnapshot(100f, 100f, isRtl = false) === CssInlinePropsState.EMPTY_SNAPSHOT)
+
+    // Every non-trivial visual field flips hasAnyInlineVisual to true and clears on reset().
+    val mutators: List<(CssInlinePropsState) -> Unit> = listOf(
+      { it.backgroundColorSet = true },
+      { it.opacitySet = true; it.opacity = 0.5f },
+      { it.borderStyleCode = CssLineStyle.SOLID.code },
+      { it.overflowCode = CssOverflow.HIDDEN.code },
+      { it.boxShadows = listOf(InlineBoxShadow(0f, 2f, 4f, 0f, false, 0xFF000000.toInt())) },
+      { it.outlineWidth = 2f },
+      { it.outlineColorArgb = 0xFF000000.toInt() },
+      { it.outlineOffset = 1f },
+      { it.hasTransform = true },
+      { it.filters = listOf(InlineFilter.Amount(CssFilterOp.BLUR, 4f)) },
+      { it.mixBlendModeCode = CssBlendMode.MULTIPLY.code },
+      { it.borderWidths[CssInlinePropsState.EDGE_TOP] = 1f },
+      { it.borderColors[CssInlinePropsState.EDGE_LEFT] = 0xFF112233.toInt() },
+      { it.borderRadii[CssInlinePropsState.RADIUS_BOTTOM_RIGHT] = InlineLength(8f, false) },
+    )
+    for (mutate in mutators) {
+      state.reset()
+      assertFalse(state.hasAnyInlineVisual)
+      mutate(state)
+      assertTrue(state.hasAnyInlineVisual)
+    }
+    state.reset()
+    assertFalse(state.hasAnyInlineVisual)
+    assertTrue(state.buildSnapshot(100f, 100f, isRtl = false) === CssInlinePropsState.EMPTY_SNAPSHOT)
+  }
 }

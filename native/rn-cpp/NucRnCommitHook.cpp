@@ -22,6 +22,7 @@
 #include <react/renderer/mounting/ShadowTree.h>
 
 #include "NucRnMotion.h"
+#include "NucRnMotionStats.h"
 #include "NucRnPropsFastPath.h"
 #include "NucRnRegistry.h"
 #include "NucRnRuntime.h"
@@ -2593,6 +2594,10 @@ std::shared_ptr<const ShadowNode> applyClones(
   const bool isChanged = (changedIt != changedPatches.end());
   const bool isReapply = (reapplyTags.find(tag) != reapplyTags.end());
   const bool isNew = (newNodeTags.find(tag) != newNodeTags.end());
+#ifdef NUC_RN_FULL
+  const bool isDirtyIslandRoot =
+      (dirtyIslandRootTags.find(tag) != dirtyIslandRootTags.end());
+#endif
   // Never clone RootView's RootProps via CSS (e.g. Tailwind's `* { box-sizing: border-box }`):
   // on RN 0.82–0.86 RootProps(context, sourceProps, rawProps) resets layoutConstraints &
   // layoutContext (viewport size + pointScaleFactor) to empty defaults.
@@ -2652,10 +2657,11 @@ std::shared_ptr<const ShadowNode> applyClones(
                         (patchPtr->display == NUC_RN_DISPLAY_CONTENTS))
                      : curSt.isContents);
             const bool islandDirty =
-                (meta.layout_dirty != 0u) ||
-                (dirtyIslandRootTags.find(tag) != dirtyIslandRootTags.end()) ||
-                (cssViewIsIslandRoot && havePatch &&
-                 ((patchPtr->changed_layout_mask | patchPtr->reset_layout_mask) != 0u));
+                cssViewIsIslandRoot &&
+                ((meta.layout_dirty != 0u) ||
+                 isDirtyIslandRoot ||
+                 (havePatch &&
+                  ((patchPtr->changed_layout_mask | patchPtr->reset_layout_mask) != 0u)));
 
             const bool needPaint = (meta.paint_rev > curSt.paintRev);
             const bool needMotion = (meta.motion_rev > curSt.motionRev);
@@ -3414,6 +3420,21 @@ std::shared_ptr<const ShadowNode> applyClones(
       }
     }
   }
+#ifdef NUC_RN_FULL
+  else if (!isRootView && isDirtyIslandRoot && isFullEngineEnabled()) {
+    if (const auto* cssNode = dynamic_cast<const CssViewShadowNode*>(node.get())) {
+      const CssViewState& curSt = cssNode->getStateData();
+      if (curSt.isIslandRoot) {
+        CssViewState nextSt = curSt;
+        nextSt.layoutVersion = curSt.layoutVersion + 1;
+        if (!nextSt.measureCache) {
+          nextSt.measureCache = std::make_shared<CssViewMeasureCache>();
+        }
+        newState = cssNode->makeNextState(std::move(nextSt));
+      }
+    }
+  }
+#endif
 
   if (!newProps && !newChildren && !newState) {
     return node;
@@ -3670,7 +3691,16 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         const uint64_t layoutDelta =
             owned.patch.changed_layout_mask | owned.patch.reset_layout_mask;
         if (st->componentKind == NUC_RN_KIND_CSS_VIEW) {
-          if (layoutDelta != 0u) {
+          bool cssLayoutDirty = (layoutDelta != 0u);
+          if (!cssLayoutDirty) {
+            NucRnCssViewMeta meta{};
+            meta.struct_size = sizeof(NucRnCssViewMeta);
+            if (nuc_rn_get_css_view_meta(eng, surfaceId, ptag, &meta) > 0 &&
+                meta.layout_dirty != 0u) {
+              cssLayoutDirty = true;
+            }
+          }
+          if (cssLayoutDirty) {
             const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, ptag);
             if (rootTag > 0) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
@@ -3691,6 +3721,16 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           }
         }
       }
+      for (const auto& [ltag, gen] : surface.pendingLayoutDirtyTags.tags) {
+        if (pending->removedTags.find(ltag) != pending->removedTags.end()) {
+          continue;
+        }
+        pending->emittedLayoutDirtyTags.emplace_back(ltag, gen);
+        const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, ltag);
+        if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+          diffCtx.dirtyIslandRootTags.insert(rootTag);
+        }
+      }
       for (Tag rtag : diffCtx.reapplyTags) {
         if (pending->removedTags.find(rtag) != pending->removedTags.end()) {
           continue;
@@ -3702,15 +3742,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           if (nuc_rn_get_css_view_meta(eng, surfaceId, rtag, &meta) > 0 &&
               meta.layout_dirty != 0u) {
             const Tag rootTag = findEnclosingIslandRootTag(surface, *pending, rtag);
-            if (rootTag > 0) {
+            if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
             }
           }
-        }
-      }
-      for (Tag rootTag : diffCtx.dirtyIslandRootTags) {
-        if (pending->removedTags.find(rootTag) == pending->removedTags.end()) {
-          diffCtx.reapplyTags.insert(rootTag);
         }
       }
     }
@@ -3720,7 +3755,11 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     pending->newNodeTags = diffCtx.newNodeTags;
 
     // Phase 3: Early exit when nothing changed and nothing needs re-apply.
-    if (changedPatches.empty() && diffCtx.reapplyTags.empty()) {
+    if (changedPatches.empty() && diffCtx.reapplyTags.empty()
+#ifdef NUC_RN_FULL
+        && diffCtx.dirtyIslandRootTags.empty()
+#endif
+    ) {
       const double t3 = nowUs();
       const uint32_t totalNodes =
           static_cast<uint32_t>(surface.committedNodes.size() + diffCtx.newNodeTags.size());
@@ -3793,6 +3832,11 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       for (Tag tag : diffCtx.reapplyTags) {
         markAncestors(tag);
       }
+#ifdef NUC_RN_FULL
+      for (Tag rootTag : diffCtx.dirtyIslandRootTags) {
+        markAncestors(rootTag);
+      }
+#endif
       dirtyPathTags.insert(newRootShadowNode->getTag());
 
       CloneStats cloneStats;
@@ -3860,7 +3904,12 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
-      if (commitIndex <= 10 || cloneStats.propsCloned > 0) {
+#ifndef NDEBUG
+      const bool emittedCommitLog = (commitIndex <= 10 || cloneStats.propsCloned > 0);
+#else
+      const bool emittedCommitLog = (commitIndex <= 10);
+#endif
+      if (emittedCommitLog) {
         char buf[320];
         std::snprintf(
             buf,
@@ -3879,6 +3928,15 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
             sample.cloneUs,
             sample.totalUs);
         deferredLog = buf;
+      }
+      if (NucRnMotionStats::instance().isEnabled()) {
+        NucRnMotionStats::instance().recordCommitHook(
+            sample.totalUs,
+            sample.diffWalkUs,
+            sample.engineUs,
+            sample.cloneUs,
+            sample.propsCloned,
+            emittedCommitLog);
       }
     }
   }

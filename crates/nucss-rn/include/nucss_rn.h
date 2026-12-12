@@ -708,7 +708,8 @@ typedef enum NucRnMotionEventKind {
 #define NUC_RN_MOTION_FRAME_VISUAL_ONLY    (1u << 0) /* Direct UI-thread update (no Yoga) */
 #define NUC_RN_MOTION_FRAME_LAYOUT         (1u << 1) /* Needs ShadowTree::commit (layout or text) */
 #define NUC_RN_MOTION_FRAME_FINAL_SYNC     (1u << 2) /* Motion settled/ended: commit final ShadowTree state */
-#define NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT (1u << 3) /* Full profile: CssView discrete transition flipped paint_bytes/paint_rev; pull via nuc_rn_get_paint_bytes() */
+#define NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT  (1u << 3) /* Full profile: CssView discrete transition flipped paint_bytes/paint_rev; pull via nuc_rn_get_paint_bytes() */
+#define NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT (1u << 4) /* Full profile: CssView layout transition stepped layout_style; relayout island root without props/paint reapply */
 
 /* Flags for nuc_rn_node_reset_motion() */
 #define NUC_RN_RESET_MOTION_SUBTREE     (1u << 0)

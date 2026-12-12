@@ -1,5 +1,6 @@
 package com.nucss.rn
 
+import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
 import android.view.ActionMode
@@ -32,9 +33,9 @@ class NucStateObserver(
   private val nativeRuntime: NucRnNativeRuntime,
 ) : LifecycleEventListener {
 
-  private data class PointerEntry(
+  private class PointerEntry(
     val surfaceId: Int,
-    val tags: Set<Int>,
+    val tags: IntArray,
     val downX: Float,
     val downY: Float,
     var cancelled: Boolean = false,
@@ -47,8 +48,9 @@ class NucStateObserver(
     val focusListener: ViewTreeObserver.OnGlobalFocusChangeListener,
     val touchSlopSq: Float,
     val pointers: HashMap<Int, PointerEntry> = HashMap(),
+    val activeSurfaces: HashSet<Int> = HashSet(),
     var hoveredSurfaceId: Int = -1,
-    var hoveredTags: Set<Int> = emptySet(),
+    var hoveredTags: IntArray = EMPTY_INT_ARRAY,
   )
 
   private var started = false
@@ -186,20 +188,25 @@ class NucStateObserver(
     if (att.hoveredSurfaceId > 0) {
       val prevHoverSid = att.hoveredSurfaceId
       att.hoveredSurfaceId = -1
-      att.hoveredTags = emptySet()
+      att.hoveredTags = EMPTY_INT_ARRAY
       nativeRuntime.clearHoverSurface(prevHoverSid)
     }
-    if (att.pointers.isEmpty()) {
+    if (att.pointers.isEmpty() && att.activeSurfaces.isEmpty()) {
       return
     }
-    val affectedSurfaces = HashSet<Int>()
-    for (entry in att.pointers.values) {
-      if (entry.surfaceId > 0) {
-        affectedSurfaces.add(entry.surfaceId)
-      }
-    }
     att.pointers.clear()
-    for (sid in affectedSurfaces) {
+    if (att.activeSurfaces.isEmpty()) {
+      return
+    }
+    if (att.activeSurfaces.size == 1) {
+      val sid = att.activeSurfaces.first()
+      att.activeSurfaces.clear()
+      nativeRuntime.clearActiveSurface(sid)
+      return
+    }
+    val affected = att.activeSurfaces.toIntArray()
+    att.activeSurfaces.clear()
+    for (sid in affected) {
       nativeRuntime.clearActiveSurface(sid)
     }
   }
@@ -235,7 +242,7 @@ class NucStateObserver(
     return -1
   }
 
-  private fun hitTestPointer(decor: ViewGroup, x: Float, y: Float): Pair<Int, Set<Int>>? {
+  private fun hitTestPointer(decor: ViewGroup, x: Float, y: Float): Pair<Int, IntArray>? {
     val targets = try {
       TouchTargetHelper.findTargetPathAndCoordinatesForTouch(x, y, decor, tmpCoords)
     } catch (_: Throwable) {
@@ -246,14 +253,31 @@ class NucStateObserver(
     }
 
     var surfaceId = -1
+    var cachedCtx: Context? = null
+    var cachedSid = -1
     val tagSet = LinkedHashSet<Int>(targets.size + 8)
     var deepestReactView: View? = null
 
-    for (target in targets) {
+    fun surfaceIdFast(v: View): Int {
+      if (v is ReactRoot) {
+        return v.getRootViewTag()
+      }
+      val ctx = v.context
+      if (ctx === cachedCtx) {
+        return cachedSid
+      }
+      val sid = safeSurfaceId(v)
+      cachedCtx = ctx
+      cachedSid = sid
+      return sid
+    }
+
+    for (i in 0 until targets.size) {
+      val target = targets[i]
       val v = target.getView()
       val id = target.getViewId()
       if (v != null) {
-        val sid = safeSurfaceId(v)
+        val sid = surfaceIdFast(v)
         if (sid > 0) {
           if (surfaceId <= 0) {
             surfaceId = sid
@@ -272,7 +296,7 @@ class NucStateObserver(
 
     var cur: View? = deepestReactView
     while (cur != null) {
-      val sid = safeSurfaceId(cur)
+      val sid = surfaceIdFast(cur)
       if (sid > 0) {
         if (surfaceId <= 0) {
           surfaceId = sid
@@ -290,21 +314,39 @@ class NucStateObserver(
     if (surfaceId <= 0 || tagSet.isEmpty()) {
       return null
     }
-    return surfaceId to tagSet
+    return surfaceId to tagSet.toIntArray()
   }
 
   private fun syncSurfaceActiveUnion(att: WindowAttachment, surfaceId: Int) {
     if (surfaceId <= 0) return
-    val union = LinkedHashSet<Int>()
+    var activeCount = 0
+    var singleEntry: PointerEntry? = null
     for (entry in att.pointers.values) {
       if (!entry.cancelled && entry.surfaceId == surfaceId) {
-        union.addAll(entry.tags)
+        activeCount++
+        singleEntry = entry
       }
     }
-    if (union.isEmpty()) {
-      nativeRuntime.clearActiveSurface(surfaceId)
-    } else {
-      nativeRuntime.setActiveTags(surfaceId, union.toIntArray())
+    when (activeCount) {
+      0 -> {
+        if (att.activeSurfaces.remove(surfaceId)) {
+          nativeRuntime.clearActiveSurface(surfaceId)
+        }
+      }
+      1 -> {
+        att.activeSurfaces.add(surfaceId)
+        nativeRuntime.setActiveTags(surfaceId, singleEntry!!.tags)
+      }
+      else -> {
+        val union = LinkedHashSet<Int>()
+        for (entry in att.pointers.values) {
+          if (!entry.cancelled && entry.surfaceId == surfaceId) {
+            for (tag in entry.tags) union.add(tag)
+          }
+        }
+        att.activeSurfaces.add(surfaceId)
+        nativeRuntime.setActiveTags(surfaceId, union.toIntArray())
+      }
     }
   }
 
@@ -385,7 +427,7 @@ class NucStateObserver(
       if (att.hoveredSurfaceId > 0) {
         val prevSid = att.hoveredSurfaceId
         att.hoveredSurfaceId = -1
-        att.hoveredTags = emptySet()
+        att.hoveredTags = EMPTY_INT_ARRAY
         nativeRuntime.clearHoverSurface(prevSid)
       }
       return
@@ -400,13 +442,13 @@ class NucStateObserver(
           if (att.hoveredSurfaceId > 0) {
             val prevSid = att.hoveredSurfaceId
             att.hoveredSurfaceId = -1
-            att.hoveredTags = emptySet()
+            att.hoveredTags = EMPTY_INT_ARRAY
             nativeRuntime.clearHoverSurface(prevSid)
           }
           return
         }
         val (surfaceId, tags) = hit
-        if (surfaceId == att.hoveredSurfaceId && tags == att.hoveredTags) {
+        if (surfaceId == att.hoveredSurfaceId && tags.contentEquals(att.hoveredTags)) {
           return
         }
         if (att.hoveredSurfaceId > 0 && att.hoveredSurfaceId != surfaceId) {
@@ -414,14 +456,14 @@ class NucStateObserver(
         }
         att.hoveredSurfaceId = surfaceId
         att.hoveredTags = tags
-        nativeRuntime.setHoverTags(surfaceId, tags.toIntArray())
+        nativeRuntime.setHoverTags(surfaceId, tags)
       }
 
       MotionEvent.ACTION_HOVER_EXIT -> {
         if (att.hoveredSurfaceId > 0) {
           val prevSid = att.hoveredSurfaceId
           att.hoveredSurfaceId = -1
-          att.hoveredTags = emptySet()
+          att.hoveredTags = EMPTY_INT_ARRAY
           nativeRuntime.clearHoverSurface(prevSid)
         }
       }
@@ -511,5 +553,6 @@ class NucStateObserver(
 
   companion object {
     private const val TAG = "NucssRn"
+    private val EMPTY_INT_ARRAY = IntArray(0)
   }
 }

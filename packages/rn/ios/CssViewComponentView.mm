@@ -25,6 +25,7 @@
 #include "CssViewComponentDescriptor.h"
 #include "CssViewShadowNode.h"
 #include "CssViewState.h"
+#include "NucRnMotionStats.h"
 
 #if __has_include(<NucssRn/NucssRn-Swift.h>)
 #import <NucssRn/NucssRn-Swift.h>
@@ -665,6 +666,7 @@ void encodeInlineVisualsFromViewProps(
   }
 
   const CssViewState &data = _state->getData();
+  bool appliedPaint = false;
 
   // Order is critical: deliver `motion` BEFORE `paint` so `CssPaint` captures on-screen
   // presentation values for announced transitions before the paint batch mutates model layers.
@@ -691,6 +693,7 @@ void encodeInlineVisualsFromViewProps(
       _cssHitMode = [NucRnCssPaintBridge applyPaint:self
                                               bytes:data.paintBytes->data()
                                              length:static_cast<NSInteger>(data.paintBytes->size())];
+      appliedPaint = true;
       [self _nucSyncBackfaceVisibilityFromProps];
     } else if (_hasCssPaint) {
       // M-1: Transition YES -> NO: reset `CssPaint` (including `inline` and `layer.backgroundColor`),
@@ -723,26 +726,46 @@ void encodeInlineVisualsFromViewProps(
       [super invalidateLayer];
     }
   }
+  if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {
+    nucss::rnlite::NucRnMotionStats::instance().recordStateUpdate(appliedPaint);
+  }
 }
 
 - (void)updateLayoutMetrics:(const LayoutMetrics &)layoutMetrics
            oldLayoutMetrics:(const LayoutMetrics &)oldLayoutMetrics
 {
+  const bool statsOn = nucss::rnlite::NucRnMotionStats::instance().isEnabled();
+  if (statsOn) {
+    nucss::rnlite::NucRnMotionStats::instance().recordLayoutMetricUpdate();
+  }
   _inSuperUpdate = YES;
   [super updateLayoutMetrics:layoutMetrics oldLayoutMetrics:oldLayoutMetrics];
   _inSuperUpdate = NO;
 
   if (_hasCssPaint) {
-    [NucRnCssPaintBridge reconcileHostLayer:self];
-    if (!CGSizeEqualToSize(self.bounds.size, _lastLaidOutSize)) {
-      _lastLaidOutSize = self.bounds.size;
+    const CGSize curSize = self.bounds.size;
+    const bool sizeChanged =
+        (std::fabs(static_cast<double>(curSize.width) - static_cast<double>(_lastLaidOutSize.width)) > 1e-3) ||
+        (std::fabs(static_cast<double>(curSize.height) - static_cast<double>(_lastLaidOutSize.height)) > 1e-3);
+    const bool directionChanged =
+        (layoutMetrics.layoutDirection != oldLayoutMetrics.layoutDirection);
+    if (sizeChanged) {
+      _lastLaidOutSize = curSize;
       if (_hasBoundsDependentInline) {
         [self _nucSyncInlineVisualsToCssPaint];
       }
       [NucRnCssPaintBridge resized:self];
+      if (statsOn) {
+        nucss::rnlite::NucRnMotionStats::instance().recordReconcileHostLayer();
+      }
+      [NucRnCssPaintBridge reconcileHostLayer:self];
+      [self _nucSyncBackfaceVisibilityFromProps];
+    } else if (directionChanged) {
+      if (statsOn) {
+        nucss::rnlite::NucRnMotionStats::instance().recordReconcileHostLayer();
+      }
       [NucRnCssPaintBridge reconcileHostLayer:self];
     }
-    [self _nucSyncBackfaceVisibilityFromProps];
   }
 }
 

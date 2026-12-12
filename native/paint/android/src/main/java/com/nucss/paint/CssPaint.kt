@@ -1,5 +1,6 @@
 package com.nucss.paint
 import android.graphics.Color
+import android.graphics.Matrix
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -27,7 +28,7 @@ object CssPaint {
   /** Paints for NitroUI's own view classes (our `CssViewGroup` / `CssTextView` keep a direct field). */
   private val otherPaints = WeakHashMap<View, ViewPaint>()
   /** Views whose painted values or active motion depend on theme / configuration traits. */
-  private val dynamicPaints = WeakHashMap<View, ViewPaint>()
+  private val dynamicPaints = DynamicPaintTracker<View, ViewPaint>()
   /** Reusable single-slot cursor on the main thread (re-entrant calls allocate their own). */
   private var pooledCursor: ByteCursor? = null
   private val emptyBuffer: ByteBuffer = ByteBuffer.allocate(0).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -44,10 +45,11 @@ object CssPaint {
     }
 
   private fun trackDynamic(view: View, paint: ViewPaint) {
-    if (!paint.inDynamic && paint.needsTraits) {
-      paint.inDynamic = true
-      dynamicPaints[view] = paint
-    }
+    paint.inDynamic = dynamicPaints.sync(view, paint, paint.needsTraits, paint.inDynamic)
+  }
+
+  internal fun untrackDynamicIfIdle(view: View, paint: ViewPaint) {
+    paint.inDynamic = dynamicPaints.untrackIfIdle(view, paint.needsTraits, paint.inDynamic)
   }
 
   /** Applies a batch of records to a view directly from the wire buffer. */
@@ -218,7 +220,7 @@ object CssPaint {
   /** The configuration changed (light / dark): colors are resolved again. */
   fun traitsChanged() {
     Colors.invalidate()
-    for ((view, paint) in dynamicPaints.entries.toList()) {
+    for ((view, paint) in dynamicPaints.snapshot()) {
       paint.traitsChanged(view)
       paint.showMotion(view)
     }
@@ -290,6 +292,8 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
     get() = motion != null || placeholder != null || filter.isTraitDependent || box?.needsTraits == true || text?.needsTraits == true
   /** The transform is the view's animation matrix (a skew or a perspective: not hit-tested by Android). */
   private var platformMatrix: Boolean = false
+  /** Lazily allocated reusable Matrix for skew/perspective transforms (avoids per-frame Matrix allocation). */
+  private var animMatrix: Matrix? = null
   /** The transform is the view's translation, rotation and scale (pivot at its top left): Android hit-tests it. */
   private var viewProperties: Boolean = false
   /** `opacity` (`null`: the view's own alpha). */
@@ -373,11 +377,7 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
     shown = NOTHING
     scratch = NOTHING
     MotionClock.wake(this, Wake.NEVER)
-    attachListener?.let { listener ->
-      view.removeOnAttachStateChangeListener(listener)
-      attachListener = null
-    }
-    watchesAttach = false
+    detachAttachListener(view)
     owner = null
     inDynamic = false
     clearInline()
@@ -675,19 +675,35 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
    */
   private fun applyTransform(view: View) {
     val base = transform ?: Transforms.ViewTransform().also { transform = it }
-    val t = if (shown.isEmpty()) base else base.with(shown)
-    if (t.isEmpty) {
+    val hasShown = shown.isNotEmpty()
+    val empty = if (!hasShown) {
+      base.isEmpty
+    } else {
+      val tr = shown[SID.TRANSLATE] ?: base.translate
+      val ro = shown[SID.ROTATE] ?: base.rotate
+      val sc = shown[SID.SCALE] ?: base.scale
+      val tf = shown[SID.TRANSFORM] ?: base.transform
+      val orig = TransformMath.effectiveOrigin(base.origin, shown)
+      tr == StyleValue.Null && ro == StyleValue.Null && sc == StyleValue.Null && tf == StyleValue.Null && orig.isEmpty()
+    }
+    if (empty) {
       clearMatrix(view)
       clearProperties(view)
       return
     }
     val density = view.resources.displayMetrics.density
-    val matrix = t.androidMatrix(view.width / density, view.height / density, density)
-    val parts = if (matrix == null) ViewTransformParts.IDENTITY else ViewTransformParts.of(matrix)
-    if (parts != null) {
+    val scratch = Transforms.uiScratch
+    val nonIdentity = Transforms.composeIntoScratch(base, shown, view.width / density, view.height / density, density)
+    if (!nonIdentity) {
       clearMatrix(view)
       viewProperties = true
-      parts.applyTo(view)
+      ViewTransformParts.IDENTITY.applyTo(view)
+      return
+    }
+    if (TransformMath.decompose2D(scratch.mat9, scratch.parts)) {
+      clearMatrix(view)
+      viewProperties = true
+      ViewTransformParts.applyPartsTo(view, scratch.parts)
       return
     }
     clearProperties(view)
@@ -697,13 +713,16 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
     }
     CssPaint.report("a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out")
     platformMatrix = true
-    view.animationMatrix = matrix
+    val m = animMatrix ?: Matrix().also { animMatrix = it }
+    m.setValues(scratch.mat9)
+    view.animationMatrix = m
   }
 
   private fun clearMatrix(view: View) {
     if (!platformMatrix) return
     if (Build.VERSION.SDK_INT >= 29) view.animationMatrix = null
     platformMatrix = false
+    animMatrix = null
   }
 
   private fun clearProperties(view: View) {
@@ -774,8 +793,17 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
     if (m.isEmpty) {
       motion = null
       if (shown.isEmpty()) shown = NOTHING
+      detachAttachListener(view)
+      CssPaint.untrackDynamicIfIdle(view, this)
     }
     return wake
+  }
+
+  private fun detachAttachListener(view: View) {
+    if (!watchesAttach) return
+    attachListener?.let { view.removeOnAttachStateChangeListener(it) }
+    attachListener = null
+    watchesAttach = false
   }
 
   /** Draws the styles in motion at `values`; what is no longer in it goes back to its model value. */

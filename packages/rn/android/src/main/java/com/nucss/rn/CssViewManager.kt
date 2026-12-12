@@ -38,11 +38,20 @@ class CssViewManager : ReactViewManager() {
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup {
     return CssViewGroup(context).also { view ->
-      view.restoreInlineToReactViewCallback = { v -> restoreInlinePropsToReactView(v) }
-      view.detachBaseLayoutListenerCallback = { v -> v.removeOnLayoutChangeListener(this) }
-      view.clearSuperNativeBackgroundCallback = { v -> super.setNativeBackground(v, null) }
-      view.clearSuperNativeForegroundCallback = { v -> super.setNativeForeground(v, null) }
+      view.ownerManager = this
     }
+  }
+
+  internal fun detachBaseLayoutListener(view: CssViewGroup) {
+    view.removeOnLayoutChangeListener(this)
+  }
+
+  internal fun clearSuperNativeBackground(view: CssViewGroup) {
+    super.setNativeBackground(view, null)
+  }
+
+  internal fun clearSuperNativeForeground(view: CssViewGroup) {
+    super.setNativeForeground(view, null)
   }
 
   /**
@@ -102,6 +111,21 @@ class CssViewManager : ReactViewManager() {
               props.getInt(ViewProps.SHADOW_COLOR, Color.BLACK)
             }
           }
+        if (cssView.hasCssPaint) {
+          cssView.needsHostReconcile = true
+        }
+      }
+      if (cssView.hasCssPaint &&
+        !cssView.needsHostReconcile &&
+        (props.hasKey("renderToHardwareTextureAndroid") ||
+          props.hasKey("needsOffscreenAlphaCompositing") ||
+          props.hasKey("scaleX") ||
+          props.hasKey("scaleY") ||
+          props.hasKey("rotation") ||
+          props.hasKey("translateX") ||
+          props.hasKey("translateY"))
+      ) {
+        cssView.needsHostReconcile = true
       }
     }
     super.updateProperties(viewToUpdate, props)
@@ -385,7 +409,10 @@ class CssViewManager : ReactViewManager() {
         cssView.inlineVisualsDirty = false
         cssView.syncInlineVisualsToCssPaint()
       }
-      CssPaint.reconcileHostView(cssView)
+      if (cssView.needsHostReconcile) {
+        cssView.needsHostReconcile = false
+        CssPaint.reconcileHostView(cssView)
+      }
       return
     }
     super.onAfterUpdateTransaction(view)
@@ -433,7 +460,7 @@ class CssViewManager : ReactViewManager() {
    * Replays tracked inline RN visual props onto `ReactViewManager` / `BackgroundStyleApplicator`
    * when CSS paint transitions `YES -> NO`.
    */
-  private fun restoreInlinePropsToReactView(view: CssViewGroup) {
+  internal fun restoreInlinePropsToReactView(view: CssViewGroup) {
     val ip = view.inlineProps
     if (ip.backgroundColorSet) {
       super.setBackgroundColor(view, ip.backgroundColorArgb)

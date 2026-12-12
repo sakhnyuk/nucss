@@ -12,7 +12,7 @@ pub mod paint_motion;
 use std::sync::Arc;
 
 use css_layout::{Calcs, Facts};
-use css_match::Sheet;
+use css_match::{FxHashMap, Sheet};
 use css_motion::{Declared, Record, Transitions, animations::Animations};
 use css_paint::{BoxNeeds, Geom, StyleValue};
 use css_schema::{self as schema, ContainerType, Style as Decl, StyleProp};
@@ -315,6 +315,8 @@ pub struct FullNodeData {
     pub has_custom_layout_children: bool,
     pub facts: Facts,
     pub layout_dirty: bool,
+    /// `FullEngineState::layout_prep_gen` snapshot when `prepare_island_nodes` last ran on this root.
+    pub prepared_gen: u64,
     /// True once this node has completed at least one non-`MEASURE_ONLY` `layout_island` pass.
     pub has_mounted_layout: bool,
     /// True once this node has received at least one non-hidden Taffy layout style (so mount
@@ -331,6 +333,9 @@ pub struct FullNodeData {
 
     // --- Paint wire (CssView only) ---
     pub paint_box_needs: BoxNeeds,
+    /// True only when `paint_decls` references `clip-path: margin-box` so margin changes can
+    /// invalidate paint geometry without recomputing gradients/shadows on every `margin` tick.
+    pub paint_needs_margin: bool,
     pub paint_decls: Box<[Decl]>,
     pub paint_lens: Lens,
     pub paint_list: Vec<(StyleProp, StyleValue)>,
@@ -379,6 +384,7 @@ impl Default for FullNodeData {
                 },
             },
             layout_dirty: true,
+            prepared_gen: 0,
             has_mounted_layout: false,
             has_layout_styled: false,
             container_restyled: false,
@@ -387,6 +393,7 @@ impl Default for FullNodeData {
             container_box: None,
             reads_containers: false,
             paint_box_needs: BoxNeeds::Nothing,
+            paint_needs_margin: false,
             paint_decls: Box::new([]),
             paint_lens: Lens::new(css_values::ROOT_FONT_SIZE, &css_values::Env::default()),
             paint_list: Vec::new(),
@@ -423,6 +430,17 @@ pub struct FullEngineState {
     pub next_animation_id: u32,
     /// Live `CssView` node indices with pending discrete transition holds.
     pub holding_nodes: Vec<u32>,
+    /// Monotonic generation bumped on any tree topology, component kind, `order`, or `contents`
+    /// change so steady-state animation ticks skip redundant `prepare_island_nodes` walks.
+    pub layout_prep_gen: u64,
+    /// Counter of post-layout paint finalizations (used by regression tests to verify zero
+    /// spurious recomputation during layout-only transitions).
+    #[cfg(test)]
+    pub paint_recompute_count: u64,
+    /// Last non-zero `point_scale` passed to `layout_island` per surface so `layout_motion`
+    /// pixel-grid stepping always matches each surface's host display scale even before JS
+    /// `setEnvironment` (cleared on `set_environment` scale changes and surface removal).
+    pub surface_point_scales: FxHashMap<i32, f32>,
 }
 
 impl Default for FullEngineState {
@@ -442,7 +460,35 @@ impl FullEngineState {
             style_conditions: Vec::new(),
             next_animation_id: 0,
             holding_nodes: Vec::new(),
+            layout_prep_gen: 1,
+            #[cfg(test)]
+            paint_recompute_count: 0,
+            surface_point_scales: FxHashMap::default(),
         }
+    }
+
+    #[inline]
+    pub fn set_surface_point_scale(&mut self, surface_id: i32, point_scale: f32) {
+        if point_scale.is_finite() && point_scale > 0.0 {
+            self.surface_point_scales.insert(surface_id, point_scale);
+        }
+    }
+
+    #[inline]
+    pub fn effective_point_scale(&self, surface_id: i32, env_scale: f32) -> f32 {
+        if let Some(&s) = self.surface_point_scales.get(&surface_id)
+            && s.is_finite()
+            && s > 0.0
+        {
+            s
+        } else {
+            env_scale
+        }
+    }
+
+    #[inline]
+    pub fn bump_layout_prep_gen(&mut self) {
+        self.layout_prep_gen = self.layout_prep_gen.wrapping_add(1).max(1);
     }
 
     pub fn on_stylesheet_changed(&mut self, sheet: &Sheet) {
@@ -548,6 +594,17 @@ pub fn invalidate_layout_up(tree: &mut Tree, idx: u32) {
     }
 }
 
+/// Returns true iff any declaration references `clip-path: margin-box`, the only `css-paint`
+/// feature that reads `Geom::margin`.
+fn decls_need_margin(decls: &[Decl]) -> bool {
+    decls.iter().any(|d| {
+        matches!(
+            d,
+            Decl::ClipPath(Some(c)) if c.reference == schema::GeometryBox::MarginBox
+        )
+    })
+}
+
 /// Rebuilds the cached `layout_children` of a `CssView` node if any direct child has non-zero
 /// CSS `order` or is a `display: contents` `CssView`. When neither applies, marks
 /// `has_custom_layout_children = false` so layout reads `node.children` directly with zero copy.
@@ -555,13 +612,18 @@ pub fn rebuild_layout_children(tree: &mut Tree, idx: u32) {
     if tree.node(idx).kind != ComponentKind::CssView {
         return;
     }
-    let direct_kids = tree.node(idx).children.clone();
-    let needs_custom = direct_kids.iter().any(|&c| {
+    let child_len = tree.node(idx).children.len();
+    let mut needs_custom = false;
+    for i in 0..child_len {
+        let c = tree.node(idx).children[i];
         let cn = tree.node(c);
-        cn.full.as_deref().is_some_and(|f| {
+        if cn.full.as_deref().is_some_and(|f| {
             f.facts.order != 0 || (cn.kind == ComponentKind::CssView && f.facts.contents)
-        })
-    });
+        }) {
+            needs_custom = true;
+            break;
+        }
+    }
     if !needs_custom {
         if let Some(full) = tree.node_mut(idx).full.as_deref_mut() {
             full.has_custom_layout_children = false;
@@ -586,7 +648,7 @@ pub fn rebuild_layout_children(tree: &mut Tree, idx: u32) {
         }
     }
 
-    let mut flat = Vec::with_capacity(direct_kids.len());
+    let mut flat = Vec::with_capacity(child_len);
     collect_flat(tree, idx, &mut flat, 0);
     css_layout::sort_by_order(&mut flat, |c| {
         tree.node(c).full.as_deref().map_or(0, |f| f.facts.order)
@@ -1174,7 +1236,8 @@ impl crate::engine::NucRnEngine {
         self.full.calcs.claim(&next_calcs, idx as usize);
 
         let now_s = self.motion.now_s();
-        let scale = self.env.scale;
+        let surface_id = self.tree.node(idx).surface_id;
+        let scale = self.full.effective_point_scale(surface_id, self.env.scale);
         let keywords = self
             .tree
             .node(idx)
@@ -1382,6 +1445,7 @@ impl crate::engine::NucRnEngine {
                 if defer_paint_to_finalize {
                     // Preserve declarations & motion metadata so `finalize_island_paint_and_motion`
                     // computes final paint and transitions once after `@container` convergence.
+                    full.paint_needs_margin = decls_need_margin(&fr.decls);
                     full.paint_decls = fr.decls;
                     full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
                     full.container_restyled = true;
@@ -1411,9 +1475,11 @@ impl crate::engine::NucRnEngine {
                     || fr.declared_motion.is_some()
                     || fr.has_starting
                 {
+                    full.paint_needs_margin = decls_need_margin(&fr.decls);
                     full.paint_decls = fr.decls;
                     full.paint_box_due = fr.box_needs != BoxNeeds::Nothing;
                 } else {
+                    full.paint_needs_margin = false;
                     full.paint_decls = Box::new([]);
                     full.paint_box_due = false;
                 }
@@ -1445,8 +1511,11 @@ impl crate::engine::NucRnEngine {
             self.mark_container_descendants_dirty(idx);
         }
 
-        if order_or_contents_changed && parent_idx != NO_NODE && parent_idx != ROOT_IDX {
-            rebuild_layout_children(&mut self.tree, parent_idx);
+        if order_or_contents_changed {
+            self.full.bump_layout_prep_gen();
+            if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
+                rebuild_layout_children(&mut self.tree, parent_idx);
+            }
         }
         if is_css_view {
             rebuild_layout_children(&mut self.tree, idx);
@@ -1990,5 +2059,159 @@ mod tests {
                 .any(|(p, _)| *p == StyleProp::BackgroundColor),
             "!important CSS background-color must remain in paint_list over inline backgroundColor"
         );
+    }
+
+    #[test]
+    fn margin_transition_skips_paint_recompute_except_clip_path_margin_box_and_emits_layout_flag() {
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".root { display: flex; flex-direction: column; width: 320px; } \
+             .card { width: 300px; height: 180px; border-radius: 18px; \
+                     background-image: linear-gradient(135deg, #111 0%, #555 50%, #999 100%); \
+                     margin-top: -80px; transition: margin-top 400ms linear; } \
+             .card[data-open] { margin-top: 14px; } \
+             .clipped { width: 100px; height: 60px; clip-path: inset(0px) margin-box; \
+                        margin-top: 0px; transition: margin-top 400ms linear; } \
+             .clipped[data-open] { margin-top: 24px; }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+        engine.set_now_ms(1000.0);
+
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "root", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "clipped", &[], &[]);
+        engine.commit(1, |_| {});
+
+        let layout_pass = |eng: &mut NucRnEngine| {
+            eng.layout_island(
+                1,
+                1,
+                320.0,
+                f32::NAN,
+                320.0,
+                800.0,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_DEFINITE,
+                3.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize::default(),
+                |_| {},
+            )
+            .expect("layout_island");
+        };
+
+        layout_pass(&mut engine);
+        let idx2 = engine.tree.get_idx(1, 2).unwrap();
+        let idx3 = engine.tree.get_idx(1, 3).unwrap();
+        assert!(!engine.tree.node(idx2).full.as_deref().unwrap().paint_needs_margin);
+        assert!(engine.tree.node(idx3).full.as_deref().unwrap().paint_needs_margin);
+
+        let rev2_initial = engine.get_paint_bytes(1, 2).unwrap().1;
+        let rev3_initial = engine.get_paint_bytes(1, 3).unwrap().1;
+
+        // Trigger margin-top transition on `.card` ONLY -> zero paint recomputations during ticks,
+        // and `motion_tick` emits `NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT` (not `CSS_VIEW_PAINT`).
+        engine.set_now_ms(1100.0);
+        engine.upsert_node(
+            1,
+            2,
+            1,
+            ComponentKind::CssView as u32,
+            "card",
+            &[("data-open", "1")],
+            &[],
+        );
+        engine.commit(1, |_| {});
+        layout_pass(&mut engine);
+
+        let recomputes_before_ticks = engine.full.paint_recompute_count;
+        let prep_gen_before = engine.full.layout_prep_gen;
+
+        for step in 1..=5 {
+            let mut flags_seen = Vec::new();
+            engine.motion_tick(
+                1100.0 + f64::from(step) * 50.0,
+                |p, fl| flags_seen.push((p.tag, fl)),
+                |_| {},
+            );
+            assert_eq!(
+                flags_seen,
+                vec![(2, NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT)],
+                "layout-only tick must emit CSS_VIEW_LAYOUT without CSS_VIEW_PAINT"
+            );
+            layout_pass(&mut engine);
+        }
+        assert_eq!(
+            engine.full.paint_recompute_count, recomputes_before_ticks,
+            "gradient card must not recompute paint during margin-top transition"
+        );
+        assert_eq!(
+            engine.get_paint_bytes(1, 2).unwrap().1,
+            rev2_initial,
+            "gradient card paint_rev must stay unchanged during margin-top transition"
+        );
+        assert_eq!(
+            engine.full.layout_prep_gen, prep_gen_before,
+            "layout_prep_gen must stay unchanged during layout motion ticks"
+        );
+
+        // Now trigger margin-top transition on `.clipped` (`clip-path: inset(0px) margin-box`) ->
+        // `paint_needs_margin` is true so paint MUST recompute and update `paint_rev`!
+        engine.set_now_ms(2000.0);
+        engine.upsert_node(
+            1,
+            3,
+            1,
+            ComponentKind::CssView as u32,
+            "clipped",
+            &[("data-open", "1")],
+            &[],
+        );
+        engine.commit(1, |_| {});
+        layout_pass(&mut engine);
+        engine.motion_tick(2200.0, |_, _| {}, |_| {});
+        layout_pass(&mut engine);
+
+        assert!(
+            engine.get_paint_bytes(1, 3).unwrap().1 > rev3_initial,
+            "clip-path: margin-box must recompute and bump paint_rev when margin changes"
+        );
+    }
+
+    #[test]
+    fn surface_point_scale_is_per_surface_and_resets_on_env_scale_change() {
+        let mut engine = NucRnEngine::new();
+        let mut env = NucRnEnvironment {
+            scale: 2.0,
+            ..NucRnEnvironment::default()
+        };
+        engine.set_environment(env);
+
+        engine.full.set_surface_point_scale(1, 3.0);
+        engine.full.set_surface_point_scale(2, 2.625);
+        assert_eq!(engine.full.effective_point_scale(1, engine.env.scale), 3.0);
+        assert_eq!(engine.full.effective_point_scale(2, engine.env.scale), 2.625);
+        assert_eq!(engine.full.effective_point_scale(3, engine.env.scale), 2.0);
+
+        engine.remove_surface(1);
+        assert_eq!(engine.full.effective_point_scale(1, engine.env.scale), 2.0);
+        assert_eq!(engine.full.effective_point_scale(2, engine.env.scale), 2.625);
+
+        // Changing env.scale clears cached surface scales so stale values never mask new env.scale.
+        env.scale = 3.5;
+        engine.set_environment(env);
+        assert_eq!(engine.full.effective_point_scale(2, engine.env.scale), 3.5);
+    }
+
+    #[test]
+    fn reparent_bumps_layout_prep_gen() {
+        let mut engine = NucRnEngine::new();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "", &[], &[]);
+        let before = engine.full.layout_prep_gen;
+        // Reparent node 3 from parent 1 to parent 2.
+        engine.upsert_node(1, 3, 2, ComponentKind::CssView as u32, "", &[], &[]);
+        assert!(engine.full.layout_prep_gen > before);
     }
 }

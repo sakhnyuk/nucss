@@ -82,4 +82,73 @@ class BoxSpecAndGateTests {
     assertFalse(gate.record("b", 200L))
     assertTrue(gate.record("b", 320L))
   }
+
+  @Test
+  fun childClipCacheInvalidatesOnGeometryAndClearChanges() {
+    val cache = ChildClipCache()
+    val r0 = CornerRadius(12.0, 12.0)
+    val r1 = CornerRadius(12.0, 12.0)
+    val r2 = CornerRadius(16.0, 10.0)
+    val r3 = CornerRadius(8.0, 8.0)
+
+    assertFalse(cache.valid)
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+
+    cache.update(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3)
+    assertTrue(cache.valid)
+    assertTrue(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+
+    // Any change to size, density, corner-shape, border widths, or corner radii invalidates.
+    assertFalse(cache.matches(301, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 201, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 3.0f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, true, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 0.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.5, 3.0, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.5, 4.0, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.5, r0, r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, CornerRadius(14.0, 12.0), r1, r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, CornerRadius(12.0, 14.0), r2, r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, CornerRadius(16.0, 12.0), r3))
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, CornerRadius(6.0, 8.0)))
+
+    // Clearing (e.g. overflow removed or platform restored) invalidates until rebuilt.
+    cache.clear()
+    assertFalse(cache.valid)
+    assertFalse(cache.matches(300, 200, 2.5f, false, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+
+    cache.update(300, 200, 2.5f, true, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3)
+    assertTrue(cache.matches(300, 200, 2.5f, true, 1.0, 2.0, 3.0, 4.0, r0, r1, r2, r3))
+  }
+
+  @Test
+  fun dynamicPaintTrackerEvictsIdleAndRetracksNewAnimation() {
+    val tracker = DynamicPaintTracker<Any, String>()
+    val view = Any()
+    var inDynamic = false
+
+    // 1. Finite motion starts -> tracked in dynamicPaints.
+    inDynamic = tracker.sync(view, "paint", needsTraits = true, inDynamic = inDynamic)
+    assertTrue(inDynamic)
+    assertTrue(tracker.contains(view))
+    assertEquals(1, tracker.size)
+
+    // 2. While static trait-dependent styles are also present, untrackIfIdle keeps the view tracked.
+    inDynamic = tracker.untrackIfIdle(view, needsTraits = true, inDynamic = inDynamic)
+    assertTrue(inDynamic)
+    assertTrue(tracker.contains(view))
+
+    // 3. Finite motion finishes and no static trait-dependent styles remain -> evicted on idle.
+    inDynamic = tracker.untrackIfIdle(view, needsTraits = false, inDynamic = inDynamic)
+    assertFalse(inDynamic)
+    assertFalse(tracker.contains(view))
+    assertEquals(0, tracker.size)
+
+    // 4. A new animation starts later on the same view -> cleanly re-registered and not lost.
+    inDynamic = tracker.sync(view, "paint", needsTraits = true, inDynamic = inDynamic)
+    assertTrue(inDynamic)
+    assertTrue(tracker.contains(view))
+    assertEquals(1, tracker.size)
+    assertEquals(listOf("paint"), tracker.snapshot().map { it.value })
+  }
 }

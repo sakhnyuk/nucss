@@ -798,3 +798,119 @@
   transform: translateX(140px);
 }
 /* === /rn-motion === */
+
+/* === 1000-Card Benchmark (parity with bench/src/gallery/css/12-bench.css) === */
+:root {
+  --b1k-screen-bg: #ffffff;
+  --b1k-card-bg: #f0f0f3;
+  --b1k-title-color: #000000;
+  --b1k-sub-color: #8b8d98;
+  --b1k-avatar-bg: #5b8def;
+  --b1k-badge-bg: #e5484d;
+}
+
+:root[data-theme="dark"] {
+  --b1k-screen-bg: #0f172a;
+  --b1k-card-bg: #1e293b;
+  --b1k-title-color: #f8fafc;
+  --b1k-sub-color: #94a3b8;
+  --b1k-avatar-bg: #38bdf8;
+  --b1k-badge-bg: #fb7185;
+}
+
+.b1k-root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  background-color: var(--b1k-screen-bg);
+}
+
+.b1k-scroll {
+  flex: 1;
+}
+
+.b1k-header {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px;
+  gap: 8px;
+}
+
+.b1k-status {
+  color: var(--b1k-sub-color);
+  font-size: 12px;
+}
+
+.b1k-wrap {
+  width: 100%;
+}
+
+.b1k-wrap-resized {
+  width: 300px;
+}
+
+.b1k-list {
+  --b1k-pad: 12px;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 8px;
+}
+
+.b1k-list-wide {
+  padding-left: 28px;
+  padding-right: 28px;
+}
+
+.b1k-list-padded {
+  --b1k-pad: 20px;
+}
+
+.b1k-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: var(--b1k-pad);
+  background-color: var(--b1k-card-bg);
+  border-radius: 12px;
+}
+
+.b1k-card-bump {
+  padding: 20px;
+}
+
+.b1k-avatar {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  background-color: var(--b1k-avatar-bg);
+  border-radius: 20px;
+}
+
+.b1k-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.b1k-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--b1k-title-color);
+}
+
+.b1k-sub {
+  font-size: 13px;
+  color: var(--b1k-sub-color);
+}
+
+.b1k-badge {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  background-color: var(--b1k-badge-bg);
+  border-radius: 12px;
+}

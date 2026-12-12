@@ -280,12 +280,34 @@ void NucRnAndroidRuntime::configurePlatformCallbacks() {
       },
       ownerId_);
 
+  {
+    std::lock_guard<std::mutex> lock(state_->motionScheduleMutex);
+    state_->lastMotionMode = NUC_RN_WAKE_OFF;
+    state_->lastMotionSeq = 0;
+  }
+
   NucRnRuntime::setPlatformMotionScheduler(
       [weakJava = std::move(weakJavaForSched), weakState = std::move(weakStateForSched)](
           uint8_t mode, double delayMs, uint64_t seq) {
         auto st = weakState.lock();
         if (!st || st->destroyed.load(std::memory_order_acquire)) {
           return;
+        }
+        {
+          // `NucChoreographerDriver.doFrame()` self-reposts while in `MODE_EVERY_FRAME`;
+          // skip redundant `EVERY_FRAME -> EVERY_FRAME` JNI hops on every vsync while still
+          // forwarding all mode transitions (`OFF`, `ONCE`, or `OFF/ONCE -> EVERY_FRAME`).
+          std::lock_guard<std::mutex> lock(st->motionScheduleMutex);
+          if (seq < st->lastMotionSeq) {
+            return;
+          }
+          if (mode == NUC_RN_WAKE_EVERY_FRAME &&
+              st->lastMotionMode == NUC_RN_WAKE_EVERY_FRAME) {
+            st->lastMotionSeq = seq;
+            return;
+          }
+          st->lastMotionMode = mode;
+          st->lastMotionSeq = seq;
         }
         ThreadScope::WithClassLoader([&]() {
           auto javaObj = weakJava.lockLocal();
@@ -533,6 +555,11 @@ void NucRnAndroidRuntime::nativeClearHoverSurface(jint surfaceId) {
 void NucRnAndroidRuntime::nativeUninstall() {
   state_->destroyed.store(true, std::memory_order_release);
   state_->jsiInstalled.store(false, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(state_->motionScheduleMutex);
+    state_->lastMotionMode = NUC_RN_WAKE_OFF;
+    state_->lastMotionSeq = 0;
+  }
   NucRnRuntime::clearPlatformHooksIfOwner(ownerId_);
   NucRnRuntime::uninstall();
 }

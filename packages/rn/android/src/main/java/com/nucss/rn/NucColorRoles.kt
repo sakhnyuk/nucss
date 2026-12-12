@@ -5,6 +5,8 @@ import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
@@ -15,16 +17,46 @@ import com.nucss.paint.Colors
 import com.nucss.paint.CssPaint
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /**
  * Resolves Android Material 3 Color Roles (`0..=25` matching `crates/css-schema/src/style.rs` &
- * `com.nucss.paint.MaterialRoles`) using the shared `com.nucss.paint.Colors` engine.
+ * `com.nucss.paint.MaterialRoles`) using the shared `com.nucss.paint.Colors` engine, and coalesces
+ * configuration-change trait refreshes so `Colors.invalidate()` + `CssPaint.traitsChanged()` run
+ * strictly once per configuration change.
  */
 internal object NucColorRoles {
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val activeObservers = AtomicInteger(0)
+  private val traitsCoalescer = ConfigTraitsCoalescer(
+    postFlush = { mainHandler.post(it) },
+    cancelFlush = { mainHandler.removeCallbacks(it) },
+    onFlush = { CssPaint.traitsChanged() },
+  )
+
   fun resolveRoles(context: Context, dark: Boolean): IntArray {
     val appCtx = context.applicationContext ?: context
     return Colors.traits(appCtx, dark).roles
+  }
+
+  fun onObserverStarted() {
+    activeObservers.incrementAndGet()
+  }
+
+  fun onObserverStopped() {
+    activeObservers.updateAndGet { if (it > 0) it - 1 else 0 }
+  }
+
+  fun onObserverConfigurationChanged(newConfig: Configuration) {
+    traitsCoalescer.onObserverConfigChanged(newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK)
+  }
+
+  fun onViewConfigurationChanged(newConfig: Configuration) {
+    traitsCoalescer.onViewConfigChanged(
+      uiModeNightMask = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+      observerActive = activeObservers.get() > 0,
+    )
   }
 }
 
@@ -56,6 +88,7 @@ internal class NucAndroidEnvironmentObserver(
       UiThreadUtil.runOnUiThread { attachToCurrentActivity() }
       return
     }
+    NucColorRoles.onObserverStarted()
     syncColorRoles()
     try {
       reactContext.applicationContext.registerComponentCallbacks(this)
@@ -68,6 +101,7 @@ internal class NucAndroidEnvironmentObserver(
 
   fun stop() {
     if (!started.compareAndSet(true, false)) return
+    NucColorRoles.onObserverStopped()
     try {
       reactContext.applicationContext.unregisterComponentCallbacks(this)
     } catch (_: Throwable) {
@@ -198,8 +232,8 @@ internal class NucAndroidEnvironmentObserver(
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {
-    UiThreadUtil.runOnUiThread {
-      CssPaint.traitsChanged()
+    val run = {
+      NucColorRoles.onObserverConfigurationChanged(newConfig)
       syncColorRoles()
       val decorView = decorViewRef?.get()
       if (decorView != null && started.get()) {
@@ -207,6 +241,11 @@ internal class NucAndroidEnvironmentObserver(
       } else {
         attachToCurrentActivity()
       }
+    }
+    if (UiThreadUtil.isOnUiThread()) {
+      run()
+    } else {
+      UiThreadUtil.runOnUiThread(run)
     }
   }
 

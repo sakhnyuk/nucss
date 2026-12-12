@@ -1,0 +1,10 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "preserveSymlinks": true,
+    "types": ["react-native"]
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "../rn-bench-shared/**/*.ts", "index.js"],
+  "exclude": ["**/node_modules", "**/Pods"]
+}

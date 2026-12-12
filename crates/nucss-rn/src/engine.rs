@@ -146,6 +146,11 @@ impl NucRnEngine {
         let old_env = self.env;
         self.env = env;
 
+        #[cfg(feature = "full")]
+        if old_env.scale.to_bits() != env.scale.to_bits() {
+            self.full.surface_point_scales.clear();
+        }
+
         let old_vals = to_values_env(&old_env);
         let new_vals = to_values_env(&env);
         let old_ev = env_vars(&old_vals);
@@ -389,6 +394,10 @@ impl NucRnEngine {
             self.mark_dirty_resolve(idx);
         }
 
+        #[cfg(feature = "full")]
+        if outcome.is_new || outcome.kind_changed || outcome.parent_changed {
+            self.full.bump_layout_prep_gen();
+        }
         // Update cached `watched_states` eagerly so `node_watched_states` is accurate even before commit.
         if (outcome.is_new || outcome.kind_changed || outcome.classes_changed)
             && self.sheet.is_some()
@@ -408,6 +417,7 @@ impl NucRnEngine {
         let kids = self.tree.node(parent_idx).children.clone();
         #[cfg(feature = "full")]
         {
+            self.full.bump_layout_prep_gen();
             crate::full::rebuild_layout_children(&mut self.tree, parent_idx);
             crate::full::invalidate_layout_up(&mut self.tree, parent_idx);
             for &old_p in &outcome.old_parents {
@@ -480,9 +490,12 @@ impl NucRnEngine {
             self.motion.on_remove_node(idx);
         }
         #[cfg(feature = "full")]
-        if old_parent != NO_NODE && self.tree.node(old_parent).flags.has(NodeFlags::ALIVE) {
-            crate::full::rebuild_layout_children(&mut self.tree, old_parent);
-            crate::full::invalidate_layout_up(&mut self.tree, old_parent);
+        {
+            self.full.bump_layout_prep_gen();
+            if old_parent != NO_NODE && self.tree.node(old_parent).flags.has(NodeFlags::ALIVE) {
+                crate::full::rebuild_layout_children(&mut self.tree, old_parent);
+                crate::full::invalidate_layout_up(&mut self.tree, old_parent);
+            }
         }
         if freed {
             self.match_cache_needs_reset = true;
@@ -501,8 +514,11 @@ impl NucRnEngine {
             .cloned()
             .unwrap_or_default();
         #[cfg(feature = "full")]
-        for &idx in &surface_indices {
-            self.full.release_node(idx, self.tree.node_mut(idx));
+        {
+            self.full.surface_point_scales.remove(&surface_id);
+            for &idx in &surface_indices {
+                self.full.release_node(idx, self.tree.node_mut(idx));
+            }
         }
         let (removed, freed) = self.tree.remove_surface(surface_id);
         self.motion.on_remove_surface(surface_id, &surface_indices);
@@ -1446,7 +1462,7 @@ impl NucRnEngine {
         let (mut emitted, mut sched) =
             self.motion.tick(&mut self.tree, now_ms, &mut frame_cb, &mut event_cb);
         #[cfg(feature = "full")]
-        for idx in flipped_css_views {
+        for (idx, frame_flags) in flipped_css_views {
             let node = self.tree.node(idx);
             let mut patch = node
                 .resolved
@@ -1458,7 +1474,7 @@ impl NucRnEngine {
             if node.full.as_deref().is_some_and(|f| f.needs_view) {
                 patch.flags |= crate::patch::NUC_RN_PATCH_FLAG_FORMS_VIEW;
             }
-            frame_cb(&patch, crate::patch::NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT);
+            frame_cb(&patch, frame_flags);
             emitted += 1;
         }
         #[cfg(feature = "full")]

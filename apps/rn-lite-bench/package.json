@@ -11,6 +11,7 @@
   "dependencies": {
     "@callstack/liquid-glass": "^0.8.2",
     "@nucss/rn-lite": "file:../../packages/rn-lite",
+    "@nucss/rn-shared": "file:../../packages/rn-shared",
     "@nucss/tailwind": "file:../../packages/tailwind",
     "lucide-react-native": "^1.89.0",
     "react": "19.3.0",
@@ -19,6 +20,9 @@
     "react-native-safe-area-context": "^5.5.2",
     "react-native-svg": "^15.16.2",
     "tailwindcss": "4.3.5"
+  },
+  "overrides": {
+    "@nucss/rn-shared": "file:../../packages/rn-shared"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

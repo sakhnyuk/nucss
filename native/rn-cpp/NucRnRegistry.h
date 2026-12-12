@@ -222,6 +222,7 @@ struct PendingCommitState {
   // (zero loss on rollback).
   std::vector<std::pair<facebook::react::Tag, uint64_t>> stagedMotionAcks;
   std::unordered_set<facebook::react::Tag> inlineLayoutChangedTags;
+  std::vector<std::pair<facebook::react::Tag, uint64_t>> emittedLayoutDirtyTags;
 #endif
 };
 
@@ -255,6 +256,10 @@ struct SurfaceState {
   uint64_t engineEpoch{0};
   bool needsEngineCommit{false};
 #ifdef NUC_RN_FULL
+  // CssView tags whose layout transition stepped in Rust and need enclosing island relayout
+  // without props cloning or inner-node state updates (per-tag monotonic generation prevents
+  // a finalized commit from clearing a newer concurrent motion tick).
+  PendingLayoutDirtyQueue pendingLayoutDirtyTags;
   // Maj-1: Bounded per-island re-entrant convergence tracker (resets on input change / convergence
   // and cleans up on node removal).
   CssViewReentrantTracker reentrantTracker;

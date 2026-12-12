@@ -66,3 +66,135 @@ class BoxSpec(
     return r
   }
 }
+
+/**
+ * Zero-allocation geometry stamp for `BoxStyle.updateChildClip`: stores the last built inner-clip
+ * parameters as primitives so steady-state updates skip `BoxPaths.innerShape` + `Path` allocation.
+ */
+internal class ChildClipCache {
+  var valid: Boolean = false
+    private set
+  private var width = 0
+  private var height = 0
+  private var density = 0f
+  private var squircle = false
+  private var w0 = 0.0
+  private var w1 = 0.0
+  private var w2 = 0.0
+  private var w3 = 0.0
+  private var r0x = 0.0
+  private var r0y = 0.0
+  private var r1x = 0.0
+  private var r1y = 0.0
+  private var r2x = 0.0
+  private var r2y = 0.0
+  private var r3x = 0.0
+  private var r3y = 0.0
+
+  fun matches(
+    width: Int,
+    height: Int,
+    density: Float,
+    squircle: Boolean,
+    w0: Double,
+    w1: Double,
+    w2: Double,
+    w3: Double,
+    r0: CornerRadius,
+    r1: CornerRadius,
+    r2: CornerRadius,
+    r3: CornerRadius,
+  ): Boolean =
+    valid &&
+      this.width == width &&
+      this.height == height &&
+      this.density == density &&
+      this.squircle == squircle &&
+      this.w0 == w0 &&
+      this.w1 == w1 &&
+      this.w2 == w2 &&
+      this.w3 == w3 &&
+      this.r0x == r0.x &&
+      this.r0y == r0.y &&
+      this.r1x == r1.x &&
+      this.r1y == r1.y &&
+      this.r2x == r2.x &&
+      this.r2y == r2.y &&
+      this.r3x == r3.x &&
+      this.r3y == r3.y
+
+  fun update(
+    width: Int,
+    height: Int,
+    density: Float,
+    squircle: Boolean,
+    w0: Double,
+    w1: Double,
+    w2: Double,
+    w3: Double,
+    r0: CornerRadius,
+    r1: CornerRadius,
+    r2: CornerRadius,
+    r3: CornerRadius,
+  ) {
+    this.width = width
+    this.height = height
+    this.density = density
+    this.squircle = squircle
+    this.w0 = w0
+    this.w1 = w1
+    this.w2 = w2
+    this.w3 = w3
+    this.r0x = r0.x
+    this.r0y = r0.y
+    this.r1x = r1.x
+    this.r1y = r1.y
+    this.r2x = r2.x
+    this.r2y = r2.y
+    this.r3x = r3.x
+    this.r3y = r3.y
+    this.valid = true
+  }
+
+  fun clear() {
+    valid = false
+  }
+}
+
+/**
+ * Maintains the set of paint records that currently need theme/configuration trait updates
+ * (`CssPaint.dynamicPaints`), supporting idle eviction when a finite motion completes and
+ * re-registration when a new animation or trait-dependent style activates.
+ */
+internal class DynamicPaintTracker<K : Any, V : Any> {
+  private val entries = java.util.WeakHashMap<K, V>()
+
+  val size: Int get() = entries.size
+
+  fun contains(key: K): Boolean = entries.containsKey(key)
+
+  fun snapshot(): List<Map.Entry<K, V>> = entries.entries.toList()
+
+  /** Synchronizes membership for [key] given [needsTraits] and cached [inDynamic]; returns the updated `inDynamic` flag. */
+  fun sync(key: K, value: V, needsTraits: Boolean, inDynamic: Boolean): Boolean {
+    if (needsTraits) {
+      if (!inDynamic) entries[key] = value
+      return true
+    }
+    if (inDynamic) entries.remove(key)
+    return false
+  }
+
+  /** Removes [key] when currently tracked and no longer needing traits; returns the updated `inDynamic` flag. */
+  fun untrackIfIdle(key: K, needsTraits: Boolean, inDynamic: Boolean): Boolean {
+    if (inDynamic && !needsTraits) {
+      entries.remove(key)
+      return false
+    }
+    return inDynamic
+  }
+
+  fun remove(key: K) {
+    entries.remove(key)
+  }
+}

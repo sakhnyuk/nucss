@@ -282,6 +282,21 @@ such a trace of a mount.
 The engine's tests that depend on the platform run on a device with
 `scripts/engine-tests-android.sh <serial> [test target …]`.
 
+## React Native Fabric 1000-card benchmark
+
+Three standalone React Native Release apps (`apps/rn-full-bench` for `@nucss/rn`, `apps/rn-lite-bench` for
+`@nucss/rn-lite`, and `apps/rn-stock-bench` for a stock `StyleSheet` baseline with no `@nucss/*` packages) share a
+pure-TypeScript runner under `apps/rn-bench-shared/` and match the 1,000-card tree of `bench/`:
+
+```sh
+scripts/rn-bench-1000.sh android <adb serial> [--targets full,lite,stock] [--rounds 3] [--nitro-ref <json>]
+scripts/rn-bench-1000.sh ios <udid> [--simulator] [--targets full,lite,stock] [--rounds 3] [--nitro-ref <json>]
+```
+
+Each target writes a JSON result (`jsCommitMs`, double-rAF `wallMs`, native commit-hook breakdown, and per-case frame
+metrics) that `scripts/rn-bench-1000-report.ts` aggregates alongside whole-run Android `gfxinfo` latency and an optional
+NitroUI reference run.
+
 ## Limits
 
 | Limit | What to use instead |

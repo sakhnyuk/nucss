@@ -84,9 +84,10 @@ interface CssPaintHostAdapter {
 
   /**
    * Registers host lifecycle callbacks so infinite animations pause in the background.
-   * When an observer can be attached, the adapter MUST invoke [beforeAttach] immediately before attaching the
-   * observer (so a synchronous `onStart` delivery from an already-started host resumes cleanly) and return `true`.
-   * When no lifecycle host is available, return `false` without invoking [beforeAttach].
+   * When an observer can be attached, the adapter invokes [beforeAttach] immediately before attaching the
+   * observer (or invokes [onStart] directly when the host is already started/resumed and absorbs the
+   * initial async resume callback) and returns `true`.
+   * When no lifecycle host is available, returns `false` without invoking [beforeAttach] or [onStart].
    */
   fun observeLifecycle(
     beforeAttach: () -> Unit,
