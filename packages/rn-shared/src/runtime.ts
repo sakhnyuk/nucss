@@ -995,8 +995,8 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
       restoreGlobalFabric = () => {
         if (fabricProxy && g.nativeFabricUIManager === fabricProxy) {
           g.nativeFabricUIManager = fabric
+          restoreGlobalFabric = undefined
         }
-        restoreGlobalFabric = undefined
       }
 
       const wrappedRegisterEventHandler = origRegisterEventHandler

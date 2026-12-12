@@ -801,4 +801,50 @@ describe('runtime.ts hot-path optimizations', () => {
     fabric.createNode!(405, 'RCTView', 1, plain, null)
     expect(forwarded[4]).toBe(plain)
   })
+
+  test('restoreGlobalFabric retries until globalThis.nativeFabricUIManager points to fabricProxy', () => {
+    const g = globalThis as Record<string, unknown>
+    const prevFabric = g.nativeFabricUIManager
+    try {
+      const rawFabric = {
+        createNode: (..._args: unknown[]) => ({ id: 'node' }),
+        cloneNodeWithNewProps: (..._args: unknown[]) => ({ id: 'cloned' }),
+        cloneNodeWithNewChildrenAndProps: (..._args: unknown[]) => ({ id: 'cloned-children' }),
+        registerEventHandler: (..._args: unknown[]) => undefined,
+      }
+      g.nativeFabricUIManager = rawFabric
+
+      const { runtime } = createMockRuntime()
+      const registry = {
+        get: () => ({ validAttributes: {} }),
+        register: (_name: string, cb: () => Record<string, unknown>) => cb(),
+      }
+      installRnLiteRuntime({
+        runtime,
+        privateInterface: { ReactNativeViewConfigRegistry: registry },
+      })
+
+      const fabricProxy = g.nativeFabricUIManager as typeof rawFabric
+      expect(fabricProxy).not.toBe(rawFabric)
+
+      // Another instrumentation layer temporarily wraps globalThis.nativeFabricUIManager.
+      const outerWrapper = { wrapped: fabricProxy }
+      g.nativeFabricUIManager = outerWrapper
+
+      // First call while outerWrapper is installed must NOT abandon restoration.
+      fabricProxy.registerEventHandler()
+      expect(g.nativeFabricUIManager).toBe(outerWrapper)
+
+      // Once the outer wrapper restores fabricProxy onto globalThis, the next call restores rawFabric.
+      g.nativeFabricUIManager = fabricProxy
+      fabricProxy.createNode(501, 'RCTView', 1, { className: 'box' }, null)
+      expect(g.nativeFabricUIManager).toBe(rawFabric)
+    } finally {
+      if (prevFabric === undefined) {
+        delete g.nativeFabricUIManager
+      } else {
+        g.nativeFabricUIManager = prevFabric
+      }
+    }
+  })
 })
