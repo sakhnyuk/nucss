@@ -1476,14 +1476,14 @@ struct DiffContext {
   bool disableSkip{false};
   const TargetTable* targetTable{nullptr};
   PendingCommitState* pending{nullptr};
-  std::unordered_set<Tag> seenTags;
-  std::unordered_set<Tag> reapplyTags;
-  std::unordered_set<Tag> newNodeTags;
-  std::unordered_set<Tag> exactPristineNewTags;
-  std::unordered_set<Tag> preallocatableNewTags;
+  FlatTagSet seenTags;
+  FlatTagSet reapplyTags;
+  FlatTagSet newNodeTags;
+  FlatTagSet exactPristineNewTags;
+  FlatTagSet preallocatableNewTags;
   std::vector<std::shared_ptr<const ShadowNode>> removedRoots;
 #ifdef NUC_RN_FULL
-  std::unordered_set<Tag> dirtyIslandRootTags;
+  FlatTagSet dirtyIslandRootTags;
 #endif
 };
 
@@ -2435,7 +2435,7 @@ void removeSubtreeStaged(
     SurfaceState& surface,
     SurfaceId surfaceId,
     const std::shared_ptr<const ShadowNode>& node,
-    const std::unordered_set<Tag>& seenTags,
+    const FlatTagSet& seenTags,
     PendingCommitState& pending,
     bool& treeChanged) {
   if (!node) {
@@ -2446,7 +2446,7 @@ void removeSubtreeStaged(
     return;
   }
   const Tag tag = node->getTag();
-  if (seenTags.find(tag) != seenTags.end()) {
+  if (seenTags.contains(tag)) {
     return;
   }
   // Iterate children in reverse so Rust detach_from_parent pops from the back in O(1).
@@ -2552,21 +2552,21 @@ std::shared_ptr<const ShadowNode> applyClones(
     const std::shared_ptr<const ShadowNode>& node,
     SurfaceId surfaceId,
     uint64_t commitIndex,
-    const std::unordered_set<Tag>& dirtyPathTags,
+    const FlatTagSet& dirtyPathTags,
     const std::unordered_map<Tag, OwnedStylePatch>& changedPatches,
-    const std::unordered_set<Tag>& reapplyTags,
-    const std::unordered_set<Tag>& newNodeTags,
-    const std::unordered_set<Tag>& exactPristineNewTags,
-    const std::unordered_set<Tag>& preallocatableNewTags,
+    const FlatTagSet& reapplyTags,
+    const FlatTagSet& newNodeTags,
+    const FlatTagSet& exactPristineNewTags,
+    const FlatTagSet& preallocatableNewTags,
 #ifdef NUC_RN_FULL
-    const std::unordered_set<Tag>& dirtyIslandRootTags,
+    const FlatTagSet& dirtyIslandRootTags,
 #endif
     CloneStats& stats) {
   if (!node) {
     return node;
   }
   const Tag tag = node->getTag();
-  if (dirtyPathTags.find(tag) == dirtyPathTags.end()) {
+  if (!dirtyPathTags.contains(tag)) {
     return node;
   }
 
@@ -2574,7 +2574,7 @@ std::shared_ptr<const ShadowNode> applyClones(
   const auto& children = node->getChildren();
   for (size_t i = 0; i < children.size(); ++i) {
     const auto& child = children[i];
-    if (dirtyPathTags.find(child->getTag()) == dirtyPathTags.end()) {
+    if (!dirtyPathTags.contains(child->getTag())) {
       continue;
     }
     auto clonedChild = applyClones(
@@ -2608,11 +2608,11 @@ std::shared_ptr<const ShadowNode> applyClones(
   State::Shared newState;
   auto changedIt = changedPatches.find(tag);
   const bool isChanged = (changedIt != changedPatches.end());
-  const bool isReapply = (reapplyTags.find(tag) != reapplyTags.end());
-  const bool isNew = (newNodeTags.find(tag) != newNodeTags.end());
+  const bool isReapply = reapplyTags.contains(tag);
+  const bool isNew = newNodeTags.contains(tag);
 #ifdef NUC_RN_FULL
   const bool isDirtyIslandRoot =
-      (dirtyIslandRootTags.find(tag) != dirtyIslandRootTags.end());
+      dirtyIslandRootTags.contains(tag);
 #endif
   // Never clone RootView's RootProps via CSS (e.g. Tailwind's `* { box-sizing: border-box }`):
   // on RN 0.82–0.86 RootProps(context, sourceProps, rawProps) resets layoutConstraints &
@@ -3044,7 +3044,7 @@ std::shared_ptr<const ShadowNode> applyClones(
 
       if (shouldUpdate) {
         uint8_t pristinePropsKind = 0;
-        if (isNew && exactPristineNewTags.find(tag) != exactPristineNewTags.end()) {
+        if (isNew && exactPristineNewTags.contains(tag)) {
           if ((stagedMeta.inlineFlags & kInlineFlagPristinePure) != 0) {
             pristinePropsKind = 1;
           } else if ((stagedMeta.inlineFlags & kInlineFlagPristineDefaultText) != 0) {
@@ -3471,7 +3471,7 @@ std::shared_ptr<const ShadowNode> applyClones(
           // layout/wrap props (`numberOfLines`, `ellipsizeMode`, `textAlign`, `selectable`) need
           // prealloc rawProps sync, avoiding redundant folly::dynamic + JNI calls on plain <Text>.
           if (stats.needsPreallocPatch &&
-              preallocatableNewTags.find(tag) != preallocatableNewTags.end()) {
+              preallocatableNewTags.contains(tag)) {
             const uint64_t preallocLayout = nextAppliedLayout & kBorderWidthSidesMask;
             constexpr uint64_t kAndroidPreallocParagraphTextMask =
                 NUC_RN_TEXT_LINE_CLAMP | NUC_RN_TEXT_TEXT_WRAP_MODE |
@@ -3839,7 +3839,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       }
       for (Tag t : surface.pointerBoxNonePromotedTags) {
         if (nextPromoted.find(t) == nextPromoted.end() &&
-            pending->removedTags.find(t) == pending->removedTags.end()) {
+            !pending->removedTags.contains(t)) {
           diffCtx.reapplyTags.insert(t);
         }
       }
@@ -3851,7 +3851,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     // Re-evaluate surviving tags from any rolled-back speculative commit (including tags whose
     // CSS properties were completely cleared where nuc_rn_get_resolved returns 0).
     for (Tag abortedTag : surface.pendingReapplyTags) {
-      if (pending->removedTags.find(abortedTag) != pending->removedTags.end()) {
+      if (pending->removedTags.contains(abortedTag)) {
         continue;
       }
       if (changedPatches.find(abortedTag) == changedPatches.end()) {
@@ -3863,7 +3863,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     if (isFullEngineEnabled()) {
       NucRnEngine* eng = reg.engineLocked();
       for (const auto& [ptag, owned] : changedPatches) {
-        if (pending->removedTags.find(ptag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(ptag)) {
           continue;
         }
         const auto* st = findNodeState(surface, *pending, ptag);
@@ -3905,17 +3905,17 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         }
       }
       for (const auto& [ltag, gen] : surface.pendingLayoutDirtyTags.tags) {
-        if (pending->removedTags.find(ltag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(ltag)) {
           continue;
         }
         pending->emittedLayoutDirtyTags.emplace_back(ltag, gen);
         const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, ltag);
-        if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+        if (rootTag > 0 && !pending->removedTags.contains(rootTag)) {
           diffCtx.dirtyIslandRootTags.insert(rootTag);
         }
       }
       for (Tag rtag : diffCtx.reapplyTags) {
-        if (pending->removedTags.find(rtag) != pending->removedTags.end()) {
+        if (pending->removedTags.contains(rtag)) {
           continue;
         }
         const auto* st = findNodeState(surface, *pending, rtag);
@@ -3926,7 +3926,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
               (meta.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) == 0u &&
               meta.layout_dirty != 0u) {
             const Tag rootTag = findEnclosingIslandRootTag(eng, surfaceId, surface, *pending, rtag);
-            if (rootTag > 0 && pending->removedTags.find(rootTag) == pending->removedTags.end()) {
+            if (rootTag > 0 && !pending->removedTags.contains(rootTag)) {
               diffCtx.dirtyIslandRootTags.insert(rootTag);
             }
           }
@@ -3936,7 +3936,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 #endif
     const double t2 = nowUs();
 
-    pending->newNodeTags = diffCtx.newNodeTags;
+    pending->newNodeTags = std::move(diffCtx.newNodeTags);
 
     // Phase 3: Early exit when nothing changed and nothing needs re-apply.
     if (changedPatches.empty() && diffCtx.reapplyTags.empty()
@@ -3946,7 +3946,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     ) {
       const double t3 = nowUs();
       const uint32_t totalNodes =
-          static_cast<uint32_t>(surface.committedNodes.size() + diffCtx.newNodeTags.size());
+          static_cast<uint32_t>(surface.committedNodes.size() + pending->newNodeTags.size());
 
       CommitMetricsSample sample{};
       sample.commitIndex = commitIndex;
@@ -3962,7 +3962,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = 0.0;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = (oldRootShadowNode != nullptr && diffCtx.skippedSubtrees > 0);
-      fillCommitCountSample(sample, surface, *pending, diffCtx.newNodeTags.size());
+      fillCommitCountSample(sample, surface, *pending, pending->newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       pending->resultRoot = resultRoot;
@@ -3990,7 +3990,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     } else {
       // Build dirtyPathTags: only nodes on ancestor chains from changed/reapply tags to root.
       const size_t approxChanged = changedPatches.size() + diffCtx.reapplyTags.size();
-      std::unordered_set<Tag> dirtyPathTags;
+      FlatTagSet dirtyPathTags;
       if (approxChanged >= 64) {
         dirtyPathTags.reserve(approxChanged + 64);
         pending->stagedNodes.reserve(
@@ -4043,7 +4043,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           dirtyPathTags,
           changedPatches,
           diffCtx.reapplyTags,
-          diffCtx.newNodeTags,
+          pending->newNodeTags,
           diffCtx.exactPristineNewTags,
           diffCtx.preallocatableNewTags,
 #ifdef NUC_RN_FULL
@@ -4053,7 +4053,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       const double t3 = nowUs();
       const uint32_t totalNodes =
-          static_cast<uint32_t>(surface.committedNodes.size() + diffCtx.newNodeTags.size());
+          static_cast<uint32_t>(surface.committedNodes.size() + pending->newNodeTags.size());
 
       CommitMetricsSample sample{};
       sample.commitIndex = commitIndex;
@@ -4069,7 +4069,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = t3 - t2;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = false;
-      fillCommitCountSample(sample, surface, *pending, diffCtx.newNodeTags.size());
+      fillCommitCountSample(sample, surface, *pending, pending->newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       for (const auto& [tag, _] : changedPatches) {

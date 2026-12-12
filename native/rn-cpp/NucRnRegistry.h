@@ -24,6 +24,7 @@
 
 #include "nucss_rn.h"
 #include "NucRnEngineUndo.h"
+#include "NucRnFlatTagSet.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
@@ -177,28 +178,28 @@ struct PendingCommitState {
   bool awaitingDidCommit{false};
   std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
-  std::unordered_set<facebook::react::Tag> newNodeTags;
-  std::unordered_set<facebook::react::Tag> upsertedTags;
-  std::unordered_set<facebook::react::Tag> childrenChangedTags;
+  FlatTagSet newNodeTags;
+  FlatTagSet upsertedTags;
+  FlatTagSet childrenChangedTags;
   /* === rn-targets-states === */
   std::unordered_map<facebook::react::Tag, uint32_t> jsxStateChanges;
   std::unordered_set<facebook::react::Tag> stagedPointerAutoOverrideTags;
   std::unordered_set<facebook::react::Tag> stagedPointerBoxNonePromotedTags;
   bool pointerPromotionUpdated{false};
   /* === /rn-targets-states === */
-  std::unordered_set<facebook::react::Tag> removedTags;
+  FlatTagSet removedTags;
   PendingNodeMetaIndex::ConsumeList consumedPendingMeta;
   std::vector<PendingPreallocPatch> stagedPreallocPatches;
   std::vector<facebook::react::Tag> stagedSvgInvalidations;
   std::vector<EngineUndoOp> undoOps;
-  std::unordered_set<facebook::react::Tag> emittedPatchTags;
+  FlatTagSet emittedPatchTags;
   uint64_t motionTxnId{0};
 #ifdef NUC_RN_FULL
   // CssView motion revisions copied into CssViewState during shadowTreeWillCommit or layout();
   // acknowledged in finalizePendingCommitLocked once the speculative commit wins Fabric
   // (zero loss on rollback).
   std::vector<std::pair<facebook::react::Tag, uint64_t>> stagedMotionAcks;
-  std::unordered_set<facebook::react::Tag> inlineLayoutChangedTags;
+  FlatTagSet inlineLayoutChangedTags;
   std::vector<std::pair<facebook::react::Tag, uint64_t>> emittedLayoutDirtyTags;
 #endif
 };
@@ -412,7 +413,7 @@ class NucRnRegistry {
   void publishPreallocPatchesLocked(
       facebook::react::SurfaceId surfaceId,
       std::vector<PendingPreallocPatch>&& patches,
-      const std::unordered_set<facebook::react::Tag>& evictedTags);
+      const FlatTagSet& evictedTags);
   bool hasPendingPreallocPatches() const noexcept {
     return hasPendingPrealloc_.load(std::memory_order_acquire);
   }

@@ -962,7 +962,7 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
 #ifdef NUC_RN_FULL
   if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
     for (Tag ilTag : commit.inlineLayoutChangedTags) {
-      if (commit.upsertedTags.find(ilTag) != commit.upsertedTags.end()) {
+      if (commit.upsertedTags.contains(ilTag)) {
         continue; // already synced by upsertNodeInEngineLocked
       }
       auto it = commit.stagedNodes.find(ilTag);
@@ -1098,7 +1098,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
 
   // Build evicted prealloc set: removed tags + ALL updated non-new tags (Fabric emits
   // UpdatePropsMountItem for them, so any earlier queued prealloc patch is stale).
-  std::unordered_set<Tag> evictedPreallocTags = pending->removedTags;
+  FlatTagSet evictedPreallocTags = pending->removedTags;
 
   // Commit staged nodes and clear consumed/matching speculative entries from latestJsMetaByTag
   // (committedNodes is the authoritative store once committed, avoiding 2x mirror churn).
@@ -1106,7 +1106,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
   // before N2 finalized) are intentionally kept alive until they commit or expire.
   const bool hadLatestJsMeta = !surface.latestJsMetaByTag.empty();
   for (auto& [tag, state] : pending->stagedNodes) {
-    if (pending->newNodeTags.find(tag) == pending->newNodeTags.end()) {
+    if (!pending->newNodeTags.contains(tag)) {
       evictedPreallocTags.insert(tag);
     }
     state.lastUpdatedCommit = pending->commitIndex;
@@ -1673,7 +1673,7 @@ void NucRnRegistry::onSurfaceUnmounted(SurfaceId surfaceId) {
 void NucRnRegistry::publishPreallocPatchesLocked(
     SurfaceId surfaceId,
     std::vector<PendingPreallocPatch>&& patches,
-    const std::unordered_set<Tag>& evictedTags) {
+    const FlatTagSet& evictedTags) {
   std::lock_guard<std::mutex> pLock(preallocMutex_);
   if (!evictedTags.empty()) {
     auto sIt = pendingPreallocBySurface_.find(surfaceId);

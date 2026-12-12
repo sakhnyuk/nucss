@@ -15,16 +15,19 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
 #include "NucRnEngineUndo.h"
+#include "NucRnFlatTagSet.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
@@ -1367,6 +1370,59 @@ void testEngineUndoRollbackRestoresEngineExactly() {
   std::printf("[PASS] testEngineUndoRollbackRestoresEngineExactly\n");
 }
 
+void testFlatTagSetMatchesUnorderedSet() {
+  using nucss::rnlite::FlatTagSet;
+  FlatTagSet set;
+  assert(set.empty() && set.begin() == set.end() && !set.contains(0));
+  assert(set.insert(0).second);
+  assert(!set.insert(0).second);
+  assert(set.insert(-7).second);
+  assert(set.insert(INT32_MAX).second && set.insert(INT32_MIN).second);
+  assert(set.size() == 4 && set.contains(0) && set.contains(-7) && set.contains(INT32_MIN));
+  assert(!set.contains(1));
+
+  // Grows through several rehashes; sequential and strided tags (Fabric allocates both).
+  for (int32_t t = 2; t < 4000; t += 2) {
+    assert(set.insert(t).second);
+  }
+  for (int32_t t = 1 << 16; t < (1 << 16) + 1024 * 4096; t += 4096) {
+    assert(set.insert(t).second);
+  }
+  std::unordered_set<int32_t> seen;
+  for (int32_t t : set) {
+    assert(seen.insert(t).second);
+  }
+  assert(seen.size() == set.size());
+
+  // `clear` keeps the table and reuses it.
+  const size_t cap = set.capacity();
+  set.clear();
+  assert(set.empty() && set.begin() == set.end() && !set.contains(2) && set.capacity() == cap);
+  assert(set.insert(2).second && set.size() == 1 && set.contains(2));
+
+  // Differential: 10 000 random operations against `std::unordered_set`.
+  std::mt19937 rng(12345);
+  std::uniform_int_distribution<int32_t> dist(-5000, 20000);
+  FlatTagSet flat;
+  flat.reserve(64);
+  std::unordered_set<int32_t> ref;
+  for (int i = 0; i < 10000; ++i) {
+    const int32_t t = dist(rng);
+    assert(flat.insert(t).second == ref.insert(t).second);
+    const int32_t probe = dist(rng);
+    assert(flat.contains(probe) == (ref.count(probe) != 0));
+  }
+  assert(flat.size() == ref.size());
+  std::unordered_set<int32_t> iterated(flat.begin(), flat.end());
+  assert(iterated == ref);
+
+  // A copy is independent.
+  FlatTagSet copy = flat;
+  copy.insert(999999);
+  assert(!flat.contains(999999) && copy.size() == flat.size() + 1);
+  std::printf("[PASS] testFlatTagSetMatchesUnorderedSet\n");
+}
+
 } // namespace
 
 int main() {
@@ -1392,6 +1448,7 @@ int main() {
   testFingerprintMemoComputesOncePerLeaf();
   testInlineLayoutExtractionSkipNeedsPristineNewNode();
   testEngineUndoRollbackRestoresEngineExactly();
-  std::printf("ALL CssViewUnitTest PASSED (22/22)\n");
+  testFlatTagSetMatchesUnorderedSet();
+  std::printf("ALL CssViewUnitTest PASSED (23/23)\n");
   return 0;
 }
