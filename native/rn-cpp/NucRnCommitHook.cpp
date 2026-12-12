@@ -2196,7 +2196,14 @@ void diffWalk(
     bool inlineLayoutChanged = false;
     bool nextHasInlineLayout = false;
     NucRnInlineLayout nextInlineLayout{};
-    if (isFullEngineEnabled()) {
+    const bool skipExtraction = canSkipInlineLayoutExtraction(
+        isNew,
+        hasPendingMeta,
+        (effectiveMeta->inlineFlags & kInlineFlagPristinePure) != 0,
+        effectiveMeta->inlineMasks.layoutMask,
+        effectiveMeta->inlineMasks.visualMask,
+        staged.hasInlineLayout);
+    if (isFullEngineEnabled() && !skipExtraction) {
       bool parentIsCssView = false;
       if (parentTag > 0) {
         const auto* pSt = findNodeState(surface, *ctx.pending, parentTag);

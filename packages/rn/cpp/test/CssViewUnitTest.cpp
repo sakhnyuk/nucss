@@ -1235,6 +1235,25 @@ void testFingerprintMemoComputesOncePerLeaf() {
   std::printf("[PASS] testFingerprintMemoComputesOncePerLeaf\n");
 }
 
+void testInlineLayoutExtractionSkipNeedsPristineNewNode() {
+  using nucss::rnlite::canSkipInlineLayoutExtraction;
+  // New node created with only nucss metadata, matched to that payload's metadata.
+  assert(canSkipInlineLayoutExtraction(true, true, true, 0, 0, false));
+  // `<CssView style={{ padding: 4 }}>` without `__nucInlineKeys`: masks are empty but the create
+  // payload carried `style`, so it is not pristine and its Yoga style must be read.
+  assert(!canSkipInlineLayoutExtraction(true, true, false, 0, 0, false));
+  // Metadata inherited from a JS revision other than this node's (no pending match).
+  assert(!canSkipInlineLayoutExtraction(true, false, true, 0, 0, false));
+  // An existing node: its props may have changed since create.
+  assert(!canSkipInlineLayoutExtraction(false, true, true, 0, 0, false));
+  // A node with inline layout to clear (`hasInlineLayout: true -> false`).
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 0, 0, true));
+  // Inline layout or visual keys present.
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 1, 0, false));
+  assert(!canSkipInlineLayoutExtraction(true, true, true, 0, 1, false));
+  std::printf("[PASS] testInlineLayoutExtractionSkipNeedsPristineNewNode\n");
+}
+
 } // namespace
 
 int main() {
@@ -1258,6 +1277,7 @@ int main() {
   testPendingMetaSweepIsAmortized();
   testPureMetaInternLooksUpByView();
   testFingerprintMemoComputesOncePerLeaf();
-  std::printf("ALL CssViewUnitTest PASSED (20/20)\n");
+  testInlineLayoutExtractionSkipNeedsPristineNewNode();
+  std::printf("ALL CssViewUnitTest PASSED (21/21)\n");
   return 0;
 }

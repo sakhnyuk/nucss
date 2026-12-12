@@ -522,6 +522,22 @@ class CssViewReentrantTracker final {
 };
 
 // Resolved Taffy axis constraint for `CssViewShadowNode::measureContent`.
+// Whether a commit can skip extracting inline layout from a node's props. Inline layout comes from
+// `__nucInlineKeys` masks and from any non-default `yogaStyle` or visual prop, so empty masks alone
+// prove nothing. Only a new node matched to the metadata of its own create payload, which carried
+// nothing but nucss metadata (`PristinePure`), is known to hold default props, and only while it has
+// no inline layout to clear.
+inline bool canSkipInlineLayoutExtraction(
+    bool isNew,
+    bool hasPendingMeta,
+    bool pristinePure,
+    uint64_t inlineLayoutMask,
+    uint64_t inlineVisualMask,
+    bool hasInlineLayout) noexcept {
+  return isNew && hasPendingMeta && pristinePure && inlineLayoutMask == 0 && inlineVisualMask == 0 &&
+      !hasInlineLayout;
+}
+
 // Content fingerprint of one foreign leaf's subtree, computed at most once per Taffy run. The leaf
 // and its descendants are immutable for the run, so the fingerprint (or its absence past the depth
 // limit) cannot change between probes of the same leaf.
