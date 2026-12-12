@@ -457,6 +457,22 @@ struct IslandApplyContext {
   const std::unordered_map<Tag, PostLayoutStateUpdate>* stateUpdatesByTag{nullptr};
 };
 
+template <typename MetricsT>
+constexpr void setLayoutMetricsFontSizeMultiplier(MetricsT& m, Float v) noexcept {
+  if constexpr (requires { m.fontSizeMultiplier; }) {
+    m.fontSizeMultiplier = v;
+  }
+}
+
+template <typename MetricsT>
+constexpr float getLayoutMetricsFontSizeMultiplier(const MetricsT& m, Float fallback) noexcept {
+  if constexpr (requires { m.fontSizeMultiplier; }) {
+    return static_cast<float>(m.fontSizeMultiplier);
+  } else {
+    return static_cast<float>(fallback);
+  }
+}
+
 void populateCssViewLayoutMetrics(
     LayoutMetrics& metrics,
     const NucRnLayoutFrame& f,
@@ -484,7 +500,7 @@ void populateCssViewLayoutMetrics(
       : DisplayType::Flex;
   metrics.layoutDirection = ctx.layoutDirection;
   metrics.pointScaleFactor = ctx.scale;
-  metrics.fontSizeMultiplier = ctx.layoutContext->fontSizeMultiplier;
+  setLayoutMetricsFontSizeMultiplier(metrics, ctx.layoutContext->fontSizeMultiplier);
 }
 
 bool computeUpdatedCssViewState(
@@ -549,7 +565,8 @@ nucss::rnlite::ForeignLeafUpdateAction classifyForeignLeafUpdate(
       .width = static_cast<float>(m.frame.size.width),
       .height = static_cast<float>(m.frame.size.height),
       .pointScaleFactor = static_cast<float>(m.pointScaleFactor),
-      .fontSizeMultiplier = static_cast<float>(m.fontSizeMultiplier),
+      .fontSizeMultiplier =
+          getLayoutMetricsFontSizeMultiplier(m, ctx.layoutContext->fontSizeMultiplier),
       .layoutDirection = static_cast<uint8_t>(m.layoutDirection),
   };
   return nucss::rnlite::decideForeignLeafUpdate(
@@ -763,7 +780,7 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
           };
           childMetrics.displayType = DisplayType::None;
           childMetrics.pointScaleFactor = ctx.scale;
-          childMetrics.fontSizeMultiplier = ctx.layoutContext->fontSizeMultiplier;
+          setLayoutMetricsFontSizeMultiplier(childMetrics, ctx.layoutContext->fontSizeMultiplier);
           childMetrics.layoutDirection = ctx.layoutDirection;
           layoutableChild->setLayoutMetrics(childMetrics);
         } else if (leafAction == nucss::rnlite::ForeignLeafUpdateAction::MoveOriginOnly) {
