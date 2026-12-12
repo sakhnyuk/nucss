@@ -11,6 +11,7 @@ import com.nucss.paint.SID
 import com.nucss.paint.Shadow
 import com.nucss.paint.StyleValue
 import com.nucss.paint.Transform3Function
+import java.lang.reflect.Method
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.max
@@ -264,6 +265,13 @@ class CssInlinePropsState {
       }
 
     val EMPTY_SNAPSHOT = Snapshot(emptyMap(), false)
+
+    val IDENTITY_MATRIX_3D: List<Float> = listOf(
+      1f, 0f, 0f, 0f,
+      0f, 1f, 0f, 0f,
+      0f, 0f, 1f, 0f,
+      0f, 0f, 0f, 1f,
+    )
   }
 
   data class Snapshot(
@@ -784,7 +792,6 @@ internal class CssPaintOwnershipTracker {
     private set
   var inlinePropsOrNull: CssInlinePropsState? = null
     private set
-  var hasRawTransform: Boolean = false
 
   fun onVisualPropUpdate(mutate: (CssInlinePropsState) -> Unit) {
     if (!shouldTrackInlineVisualProp(hasCssPaint)) return
@@ -813,7 +820,6 @@ internal class CssPaintOwnershipTracker {
   fun resetForRecycle() {
     hasCssPaint = false
     inlinePropsOrNull = null
-    hasRawTransform = false
   }
 }
 
@@ -850,20 +856,20 @@ internal class CssViewCreateScope {
 }
 
 /**
- * One-time reflective capability probe used to verify whether `SurfaceMountingManager` exposes
- * `updatePropsSynchronously(int, ReadableMap)` (present on RN 0.86+; absent on older RN 0.82-0.85,
- * which fall back to `FabricUIManager.synchronouslyUpdateViewOnUIThread`).
+ * One-time reflective lookup for `SurfaceMountingManager.updatePropsSynchronously(int, ReadableMap)`
+ * (added in RN 0.83; absent in RN 0.82, which falls back to
+ * `FabricUIManager.synchronouslyUpdateViewOnUIThread`). Using `Method` keeps Kotlin bytecode
+ * compile-compatible with RN 0.82 (`minSdk 24`, no `MethodHandle`).
  */
-internal fun hasPublicMethod(
+internal fun findPublicMethod(
   clazz: Class<*>,
   methodName: String,
   vararg paramTypes: Class<*>,
-): Boolean =
+): Method? =
   try {
-    clazz.getMethod(methodName, *paramTypes)
-    true
+    clazz.getMethod(methodName, *paramTypes).apply { isAccessible = true }
   } catch (_: Throwable) {
-    false
+    null
   }
 
 /**

@@ -55,10 +55,12 @@ namespace {
 using namespace facebook;
 using namespace facebook::jni;
 using namespace facebook::react;
+using nucss::rnlite::InlineStyleMasks;
 using nucss::rnlite::NucRnMotion;
 using nucss::rnlite::NucRnRegistry;
 using nucss::rnlite::NucRnRuntime;
 using nucss::rnlite::PendingPreallocPatch;
+using nucss::rnlite::SurfaceState;
 using nucss::rnlite::VisualFrameUpdate;
 using nucss::rnlite::buildMotionVisualDynamic;
 
@@ -194,10 +196,17 @@ inline std::optional<uint8_t> mapFilterAmountOpCode(FilterType t) noexcept {
   }
 }
 
-Props::Shared findBaselinePropsInSurface(const SurfaceState& surf, Tag tag) {
+struct BaselineSnapshot {
+  Props::Shared baselineProps;
+  InlineStyleMasks inlineMasks{};
+};
+
+BaselineSnapshot findBaselineInSurface(const SurfaceState& surf, Tag tag) {
   // On RN 0.82-0.86 (`shadowTreeDidCommit` absent), Fabric mounts views and invokes
   // `createView`/`updateState` BEFORE `shadowTreeDidMount` calls `finalizePendingCommitLocked`,
-  // so the freshest `baselineProps` live in the newest `inFlightCommits` entry until finalized.
+  // so the freshest `baselineProps` and `inlineMasks` live in the newest `inFlightCommits` entry
+  // until finalized. Searching in reverse picks the latest staged entry for `tag` if a concurrent
+  // speculative commit is also in flight, and falls back to `committedNodes` once finalized.
   for (auto it = surf.inFlightCommits.rbegin(); it != surf.inFlightCommits.rend(); ++it) {
     const auto& pending = *it;
     if (!pending) {
@@ -205,35 +214,46 @@ Props::Shared findBaselinePropsInSurface(const SurfaceState& surf, Tag tag) {
     }
     auto sIt = pending->stagedNodes.find(tag);
     if (sIt != pending->stagedNodes.end()) {
-      return sIt->second.baselineProps;
+      BaselineSnapshot snap;
+      snap.baselineProps = sIt->second.baselineProps;
+      if (sIt->second.meta) {
+        snap.inlineMasks = sIt->second.meta->inlineMasks;
+      }
+      return snap;
     }
   }
   auto nIt = surf.committedNodes.find(tag);
   if (nIt != surf.committedNodes.end()) {
-    return nIt->second.baselineProps;
+    BaselineSnapshot snap;
+    snap.baselineProps = nIt->second.baselineProps;
+    if (nIt->second.meta) {
+      snap.inlineMasks = nIt->second.meta->inlineMasks;
+    }
+    return snap;
   }
-  return nullptr;
+  return {};
 }
 
-Props::Shared findCommittedBaselineProps(SurfaceId surfaceId, Tag tag) {
+BaselineSnapshot findCommittedBaseline(SurfaceId surfaceId, Tag tag) {
   if (tag <= 0) {
-    return nullptr;
+    return {};
   }
   auto& reg = NucRnRegistry::instance();
   std::lock_guard<std::mutex> lock(reg.mutex());
   if (surfaceId > 0) {
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt != reg.surfaces_.end()) {
-      return findBaselinePropsInSurface(sIt->second, tag);
+      return findBaselineInSurface(sIt->second, tag);
     }
-    return nullptr;
+    return {};
   }
   for (const auto& [sid, surf] : reg.surfaces_) {
-    if (auto found = findBaselinePropsInSurface(surf, tag)) {
+    auto found = findBaselineInSurface(surf, tag);
+    if (found.baselineProps) {
       return found;
     }
   }
-  return nullptr;
+  return {};
 }
 
 inline bool hasNonNullRawProp(const folly::dynamic* raw, const char* key) noexcept {
@@ -244,9 +264,14 @@ inline bool hasNonNullRawProp(const folly::dynamic* raw, const char* key) noexce
   return it != raw->items().end() && !it->second.isNull();
 }
 
-void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>& out) {
+void encodeInlineBaselineFromViewProps(
+    const ViewProps& vp,
+    const InlineStyleMasks& masks,
+    std::vector<uint8_t>& out) {
   out.clear();
 
+  const uint64_t vm = masks.visualMask;
+  const uint64_t lm = masks.layoutMask;
   const folly::dynamic* raw = nullptr;
 #ifdef RN_SERIALIZABLE_STATE
   if (vp.rawProps.isObject()) {
@@ -254,11 +279,14 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   }
 #endif
 
-  if (static_cast<bool>(vp.backgroundColor) || hasNonNullRawProp(raw, "backgroundColor")) {
+  if ((vm & NUC_RN_VISUAL_BACKGROUND_COLOR) != 0 ||
+      static_cast<bool>(vp.backgroundColor) ||
+      hasNonNullRawProp(raw, "backgroundColor")) {
     pushU8(out, kBaselineTagBackgroundColor);
     pushI32(out, sharedColorToArgb(vp.backgroundColor));
   }
-  if (std::isfinite(vp.opacity) && (vp.opacity != 1.0f || hasNonNullRawProp(raw, "opacity"))) {
+  if (std::isfinite(vp.opacity) &&
+      ((vm & NUC_RN_VISUAL_OPACITY) != 0 || vp.opacity != 1.0f || hasNonNullRawProp(raw, "opacity"))) {
     pushU8(out, kBaselineTagOpacity);
     pushF32(out, static_cast<float>(vp.opacity));
   }
@@ -288,25 +316,69 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  auto pushBorderColor = [&](uint8_t slot, const std::optional<SharedColor>& opt, const char* rawKey) {
-    if ((opt.has_value() && static_cast<bool>(*opt)) || hasNonNullRawProp(raw, rawKey)) {
+  constexpr uint64_t kAllBorderColorBits =
+      NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+      NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  uint64_t coveredBorderColorBits = 0;
+  bool anyBorderColorEmitted = false;
+  auto pushBorderColor =
+      [&](uint8_t slot, const std::optional<SharedColor>& opt, const char* rawKey, uint64_t covers) {
+        if (opt.has_value() || hasNonNullRawProp(raw, rawKey)) {
+          pushU8(out, kBaselineTagBorderColor);
+          pushU8(out, slot);
+          pushI32(out, opt.has_value() ? sharedColorToArgb(*opt) : 0);
+          coveredBorderColorBits |= covers;
+          anyBorderColorEmitted = true;
+        }
+      };
+  constexpr uint64_t kHorizontalBorderColorBits =
+      NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  constexpr uint64_t kVerticalBorderColorBits =
+      NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_BOTTOM_COLOR;
+  pushBorderColor(0, vp.borderColors.all, "borderColor", kAllBorderColorBits);
+  pushBorderColor(1, vp.borderColors.left, "borderLeftColor", NUC_RN_VISUAL_BORDER_LEFT_COLOR);
+  pushBorderColor(2, vp.borderColors.right, "borderRightColor", NUC_RN_VISUAL_BORDER_RIGHT_COLOR);
+  pushBorderColor(3, vp.borderColors.top, "borderTopColor", NUC_RN_VISUAL_BORDER_TOP_COLOR);
+  pushBorderColor(4, vp.borderColors.bottom, "borderBottomColor", NUC_RN_VISUAL_BORDER_BOTTOM_COLOR);
+  pushBorderColor(5, vp.borderColors.start, "borderStartColor", kHorizontalBorderColorBits);
+  pushBorderColor(6, vp.borderColors.end, "borderEndColor", kHorizontalBorderColorBits);
+  pushBorderColor(7, vp.borderColors.horizontal, "borderHorizontalColor", kHorizontalBorderColorBits);
+  pushBorderColor(8, vp.borderColors.vertical, "borderVerticalColor", kVerticalBorderColorBits);
+  pushBorderColor(9, vp.borderColors.block, "borderBlockColor", kVerticalBorderColorBits);
+  pushBorderColor(10, vp.borderColors.blockStart, "borderBlockStartColor", kVerticalBorderColorBits);
+  pushBorderColor(11, vp.borderColors.blockEnd, "borderBlockEndColor", kVerticalBorderColorBits);
+
+  // If `inlineMasks` records transparent inline border color(s) that were neither present as
+  // `std::optional` values nor in the latest `DeltaRawProps`, emit explicit transparent (`0`).
+  const uint64_t missingBorderColorBits = (vm & kAllBorderColorBits) & ~coveredBorderColorBits;
+  if (missingBorderColorBits != 0) {
+    if (!anyBorderColorEmitted && missingBorderColorBits == kAllBorderColorBits) {
       pushU8(out, kBaselineTagBorderColor);
-      pushU8(out, slot);
-      pushI32(out, opt.has_value() ? sharedColorToArgb(*opt) : 0);
+      pushU8(out, 0u);
+      pushI32(out, 0);
+    } else {
+      if ((missingBorderColorBits & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) {
+        pushU8(out, kBaselineTagBorderColor);
+        pushU8(out, 1u);
+        pushI32(out, 0);
+      }
+      if ((missingBorderColorBits & NUC_RN_VISUAL_BORDER_RIGHT_COLOR) != 0) {
+        pushU8(out, kBaselineTagBorderColor);
+        pushU8(out, 2u);
+        pushI32(out, 0);
+      }
+      if ((missingBorderColorBits & NUC_RN_VISUAL_BORDER_TOP_COLOR) != 0) {
+        pushU8(out, kBaselineTagBorderColor);
+        pushU8(out, 3u);
+        pushI32(out, 0);
+      }
+      if ((missingBorderColorBits & NUC_RN_VISUAL_BORDER_BOTTOM_COLOR) != 0) {
+        pushU8(out, kBaselineTagBorderColor);
+        pushU8(out, 4u);
+        pushI32(out, 0);
+      }
     }
-  };
-  pushBorderColor(0, vp.borderColors.all, "borderColor");
-  pushBorderColor(1, vp.borderColors.left, "borderLeftColor");
-  pushBorderColor(2, vp.borderColors.right, "borderRightColor");
-  pushBorderColor(3, vp.borderColors.top, "borderTopColor");
-  pushBorderColor(4, vp.borderColors.bottom, "borderBottomColor");
-  pushBorderColor(5, vp.borderColors.start, "borderStartColor");
-  pushBorderColor(6, vp.borderColors.end, "borderEndColor");
-  pushBorderColor(7, vp.borderColors.horizontal, "borderHorizontalColor");
-  pushBorderColor(8, vp.borderColors.vertical, "borderVerticalColor");
-  pushBorderColor(9, vp.borderColors.block, "borderBlockColor");
-  pushBorderColor(10, vp.borderColors.blockStart, "borderBlockStartColor");
-  pushBorderColor(11, vp.borderColors.blockEnd, "borderBlockEndColor");
+  }
 
   const std::optional<BorderStyle> borderStyle =
       vp.borderStyles.all ? vp.borderStyles.all
@@ -324,7 +396,7 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   if (borderStyle.has_value()) {
     pushU8(out, kBaselineTagBorderStyle);
     pushU8(out, mapBorderStyleCode(*borderStyle));
-  } else if (hasNonNullRawProp(raw, "borderStyle")) {
+  } else if ((vm & NUC_RN_VISUAL_BORDER_STYLE) != 0 || hasNonNullRawProp(raw, "borderStyle")) {
     pushU8(out, kBaselineTagBorderStyle);
     pushU8(out, mapBorderStyleCode(BorderStyle::Solid));
   }
@@ -356,7 +428,9 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   pushBorderRadius(11, vp.borderRadii.startEnd);
   pushBorderRadius(12, vp.borderRadii.startStart);
 
-  if (ys.overflow() != yg::Overflow::Visible || hasNonNullRawProp(raw, "overflow")) {
+  if (ys.overflow() != yg::Overflow::Visible ||
+      (lm & NUC_RN_LAYOUT_OVERFLOW) != 0 ||
+      hasNonNullRawProp(raw, "overflow")) {
     uint8_t ovCode = 0u; // CssOverflow.VISIBLE
     if (ys.overflow() == yg::Overflow::Scroll) {
       ovCode = 3u;
@@ -384,7 +458,8 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  const bool hasExplicitOutlineWidth = hasNonNullRawProp(raw, "outlineWidth");
+  const bool hasExplicitOutlineWidth =
+      (vm & NUC_RN_VISUAL_OUTLINE_WIDTH) != 0 || hasNonNullRawProp(raw, "outlineWidth");
   if (std::isfinite(vp.outlineWidth) &&
       (vp.outlineWidth > 0.0f || (vp.outlineWidth >= 0.0f && hasExplicitOutlineWidth))) {
     pushU8(out, kBaselineTagOutlineWidth);
@@ -392,16 +467,21 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   }
   if (vp.outlineStyle != OutlineStyle::Solid ||
       (std::isfinite(vp.outlineWidth) && vp.outlineWidth > 0.0f) ||
+      (vm & NUC_RN_VISUAL_OUTLINE_STYLE) != 0 ||
       hasNonNullRawProp(raw, "outlineStyle")) {
     pushU8(out, kBaselineTagOutlineStyle);
     pushU8(out, mapOutlineStyleCode(vp.outlineStyle));
   }
-  if (static_cast<bool>(vp.outlineColor) || hasNonNullRawProp(raw, "outlineColor")) {
+  if (static_cast<bool>(vp.outlineColor) ||
+      (vm & NUC_RN_VISUAL_OUTLINE_COLOR) != 0 ||
+      hasNonNullRawProp(raw, "outlineColor")) {
     pushU8(out, kBaselineTagOutlineColor);
     pushI32(out, sharedColorToArgb(vp.outlineColor));
   }
   if (std::isfinite(vp.outlineOffset) &&
-      (vp.outlineOffset != 0.0f || hasNonNullRawProp(raw, "outlineOffset"))) {
+      (vp.outlineOffset != 0.0f ||
+       (vm & NUC_RN_VISUAL_OUTLINE_OFFSET) != 0 ||
+       hasNonNullRawProp(raw, "outlineOffset"))) {
     pushU8(out, kBaselineTagOutlineOffset);
     pushF32(out, static_cast<float>(vp.outlineOffset));
   }
@@ -440,12 +520,15 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  if (vp.mixBlendMode != BlendMode::Normal || hasNonNullRawProp(raw, "mixBlendMode")) {
+  if (vp.mixBlendMode != BlendMode::Normal ||
+      (vm & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0 ||
+      hasNonNullRawProp(raw, "mixBlendMode")) {
     pushU8(out, kBaselineTagMixBlendMode);
     pushU8(out, mapBlendModeCode(vp.mixBlendMode));
   }
 
   if (vp.backfaceVisibility == BackfaceVisibility::Hidden ||
+      (vm & NUC_RN_VISUAL_BACKFACE_VISIBILITY) != 0 ||
       hasNonNullRawProp(raw, "backfaceVisibility")) {
     pushU8(out, kBaselineTagBackfaceVisibility);
     pushU8(out, vp.backfaceVisibility == BackfaceVisibility::Hidden ? 1u : 0u);
@@ -462,7 +545,10 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     pushI32(out, sharedColorToArgb(vp.shadowColor));
   }
 
-  if (!vp.transform.operations.empty() || vp.transform != Transform{}) {
+  if (!vp.transform.operations.empty() ||
+      vp.transform != Transform{} ||
+      (vm & NUC_RN_VISUAL_TRANSFORM) != 0 ||
+      hasNonNullRawProp(raw, "transform")) {
     pushU8(out, kBaselineTagHasTransform);
   }
 }
@@ -612,11 +698,11 @@ jboolean NucRnAndroidRuntime::nativeSyncCssViewState(
     // Only on `NO -> YES` CssPaint entry: encode true author inline visuals from C++
     // `baselineProps` so `CssViewManager` never allocates or leaks CSS visuals in `NativePaint`.
     if (hasCssPaint == JNI_FALSE && data.paintBytes && !data.paintBytes->empty()) {
-      Props::Shared baseline =
-          findCommittedBaselineProps(static_cast<SurfaceId>(surfaceId), static_cast<Tag>(tag));
-      if (baseline) {
-        if (const auto* baseView = dynamic_cast<const ViewProps*>(baseline.get())) {
-          encodeInlineBaselineFromViewProps(*baseView, baselineBytes);
+      BaselineSnapshot baseline =
+          findCommittedBaseline(static_cast<SurfaceId>(surfaceId), static_cast<Tag>(tag));
+      if (baseline.baselineProps) {
+        if (const auto* baseView = dynamic_cast<const ViewProps*>(baseline.baselineProps.get())) {
+          encodeInlineBaselineFromViewProps(*baseView, baseline.inlineMasks, baselineBytes);
           if (!baselineBytes.empty()) {
             baselineBuf = JByteBuffer::wrapBytes(baselineBytes.data(), baselineBytes.size());
           }

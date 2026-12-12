@@ -433,11 +433,9 @@ class CssInlinePropsTests {
       ip.backgroundColorSet = true
       ip.backgroundColorArgb = 0xFF123456.toInt()
     }
-    ownership.hasRawTransform = true
     ownership.resetForRecycle()
     assertFalse(ownership.hasCssPaint)
     assertNull(ownership.inlinePropsOrNull)
-    assertFalse(ownership.hasRawTransform)
   }
 
   @Test
@@ -599,9 +597,8 @@ class CssInlinePropsTests {
   }
 
   @Test
-  fun enterCssPaintReliesOnBaselineTransformWithoutDuplicatingRawTransform() {
+  fun enterCssPaintReliesOnBaselineTransformAndSupportsExplicitEmptyTransformIdentity() {
     val ownership = CssPaintOwnershipTracker()
-    ownership.hasRawTransform = true
 
     // Baseline buffer carries backgroundColor only (no TAG_HAS_TRANSFORM) -> hasTransform stays false.
     val bgOnlyBaseline = BaselineBufferBuilder()
@@ -612,12 +609,13 @@ class CssInlinePropsTests {
     assertNotNull(ip1)
     assertFalse(ip1!!.hasTransform)
 
-    // Exit and re-enter with empty baseline -> inlineProps stays null even if hasRawTransform was set.
+    // Exit and re-enter with empty baseline -> inlineProps stays null.
     ownership.onExitCssPaint()
     ownership.onEnterCssPaint(baselineInlineBuffer = null)
     assertNull(ownership.inlinePropsOrNull)
 
-    // Exit and re-enter with TAG_HAS_TRANSFORM in baseline -> hasTransform is hydrated true.
+    // Exit and re-enter with TAG_HAS_TRANSFORM (e.g. `style={{ transform: [] }}`) -> hasTransform
+    // hydrates true and resolves to IDENTITY_MATRIX_3D to override CSS transform.
     ownership.onExitCssPaint()
     val tfBaseline = BaselineBufferBuilder()
       .u8(InlineBaselineCodec.TAG_HAS_TRANSFORM)
@@ -626,5 +624,10 @@ class CssInlinePropsTests {
     val ip2 = ownership.inlinePropsOrNull
     assertNotNull(ip2)
     assertTrue(ip2!!.hasTransform)
+    val snap = ip2.buildSnapshot(100f, 50f, isRtl = false, resolvedTransformMatrix3d = CssInlinePropsState.IDENTITY_MATRIX_3D)
+    assertEquals(
+      StyleValue.Transform3(listOf(Transform3Function(CssTransform3Op.MATRIX3D, CssInlinePropsState.IDENTITY_MATRIX_3D))),
+      snap.records[SID.TRANSFORM],
+    )
   }
 }

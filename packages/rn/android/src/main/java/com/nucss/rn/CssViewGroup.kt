@@ -393,10 +393,11 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
             )
             List(16) { i -> sharedTransformScratch[i].toFloat() }
           } catch (_: Throwable) {
-            null
+            CssInlinePropsState.IDENTITY_MATRIX_3D
           }
         } else {
-          null
+          // Explicit `style={{ transform: [] }}` overrides CSS `transform` with identity.
+          CssInlinePropsState.IDENTITY_MATRIX_3D
         }
       } else {
         null

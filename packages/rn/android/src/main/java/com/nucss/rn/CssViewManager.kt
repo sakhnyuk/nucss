@@ -295,7 +295,7 @@ class CssViewManager : ReactViewManager() {
     if (cssView != null) {
       cssView.inlineTransformRaw = matrix
       if (cssView.hasCssPaint) {
-        cssView.inlineProps.hasTransform = (matrix != null && matrix.size() > 0)
+        cssView.inlineProps.hasTransform = (matrix != null)
         cssView.inlineVisualsDirty = true
         return
       }
@@ -471,10 +471,12 @@ class CssViewManager : ReactViewManager() {
         cssView.lastPaintRev,
         cssView.lastMotionRev,
       )
-      cssView.createdWithCommittedProps = createScope.computeCreatedWithCommittedProps(
-        hasInitialProps = (props != null),
-        stateInitialized = initialized,
-      )
+      if (createScope.inCreateView) {
+        cssView.createdWithCommittedProps = createScope.computeCreatedWithCommittedProps(
+          hasInitialProps = (props != null),
+          stateInitialized = initialized,
+        )
+      }
     }
     return null
   }

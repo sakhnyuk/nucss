@@ -47,8 +47,12 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
   @Volatile
   private var mountingManagerLookupDone: Boolean = false
 
+  // Cached `SurfaceMountingManager.updatePropsSynchronously(int, ReadableMap)` (introduced in
+  // RN 0.83). Resolved reflectively so this file compiles cleanly against RN 0.82 (`peerDependencies:
+  // >=0.82.0`) and falls back to `FabricUIManager.synchronouslyUpdateViewOnUIThread` on RN 0.82
+  // while skipping `SynchronousMountItem` / `ReactMarker` overhead on RN 0.83+.
   @Volatile
-  private var smmHasUpdatePropsSynchronously: Boolean = false
+  private var cachedSmmUpdatePropsMethod: Method? = null
 
   // UI-thread-only single-entry SurfaceMountingManager cache (avoids even a once-per-batch
   // reflection call on steady-state single-surface mounts and 120fps motion frames).
@@ -154,7 +158,7 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     cachedGetSurfaceManagerMethod = null
     cachedGetSurfaceManagerForViewMethod = null
     mountingManagerLookupDone = false
-    smmHasUpdatePropsSynchronously = false
+    cachedSmmUpdatePropsMethod = null
     lastSurfaceId = -1
     lastSurfaceManagerRef = null
   }
@@ -193,14 +197,17 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     cachedMountingManager = mm
     cachedGetSurfaceManagerMethod = getSmm
     cachedGetSurfaceManagerForViewMethod = getSmmForView
-    smmHasUpdatePropsSynchronously =
-      mm != null &&
-      hasPublicMethod(
-        SurfaceMountingManager::class.java,
-        "updatePropsSynchronously",
-        Int::class.javaPrimitiveType!!,
-        ReadableMap::class.java,
-      )
+    cachedSmmUpdatePropsMethod =
+      if (mm != null) {
+        findPublicMethod(
+          SurfaceMountingManager::class.java,
+          "updatePropsSynchronously",
+          Int::class.javaPrimitiveType!!,
+          ReadableMap::class.java,
+        )
+      } else {
+        null
+      }
     mountingManagerLookupDone = true
     return mm != null
   }
@@ -211,8 +218,9 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     tag: Int,
     props: ReadableNativeMap,
   ) {
-    if (smmHasUpdatePropsSynchronously) {
-      smm.updatePropsSynchronously(tag, props)
+    val updateMethod = cachedSmmUpdatePropsMethod
+    if (updateMethod != null) {
+      updateMethod.invoke(smm, tag, props)
     } else {
       fabric.synchronouslyUpdateViewOnUIThread(tag, props)
     }
