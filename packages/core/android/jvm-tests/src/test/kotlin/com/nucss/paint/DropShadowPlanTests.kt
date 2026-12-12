@@ -122,4 +122,64 @@ class DropShadowPlanTests {
     assertTrue(DropShadowPlan.shouldBakeAnalytical(gateReady = false, sdkInt = 26, hardwareAccelerated = true))
     assertTrue(DropShadowPlan.shouldBakeAnalytical(gateReady = false, sdkInt = 34, hardwareAccelerated = false))
   }
+
+  @Test
+  fun willNotDrawTransitionClearsOnActiveAndAlwaysRestoresOwnedFlagOnDisable() {
+    // Wrapper ViewGroup with no background/foreground starts with WILL_NOT_DRAW = true.
+    val enable = DropShadowPlan.willNotDrawTransition(
+      active = true,
+      hostWillNotDraw = true,
+      wasCleared = false,
+    )
+    assertTrue(enable.clearFlag)
+    assertFalse(enable.restoreFlag)
+    assertTrue(enable.nextCleared)
+
+    // Re-configuring while already active and already cleared is a no-op that preserves ownership.
+    val steady = DropShadowPlan.willNotDrawTransition(
+      active = true,
+      hostWillNotDraw = false,
+      wasCleared = enable.nextCleared,
+    )
+    assertFalse(steady.clearFlag)
+    assertFalse(steady.restoreFlag)
+    assertTrue(steady.nextCleared)
+
+    // Disabling always restores WILL_NOT_DRAW whenever this drawer cleared it (View.setFlags keeps
+    // PFLAG_SKIP_DRAW cleared while a background/foreground drawable exists, and re-enables draw
+    // skipping once drawables are removed on recycle).
+    val disableOwned = DropShadowPlan.willNotDrawTransition(
+      active = false,
+      hostWillNotDraw = false,
+      wasCleared = steady.nextCleared,
+    )
+    assertFalse(disableOwned.clearFlag)
+    assertTrue(disableOwned.restoreFlag)
+    assertFalse(disableOwned.nextCleared)
+
+    // Repeated disable after restore is a no-op.
+    val disableAgain = DropShadowPlan.willNotDrawTransition(
+      active = false,
+      hostWillNotDraw = true,
+      wasCleared = disableOwned.nextCleared,
+    )
+    assertFalse(disableAgain.clearFlag)
+    assertFalse(disableAgain.restoreFlag)
+    assertFalse(disableAgain.nextCleared)
+
+    // Host that already had WILL_NOT_DRAW = false before shadow was enabled is never flipped to true.
+    val neverOwned = DropShadowPlan.willNotDrawTransition(
+      active = true,
+      hostWillNotDraw = false,
+      wasCleared = false,
+    )
+    assertFalse(neverOwned.clearFlag)
+    assertFalse(neverOwned.nextCleared)
+    val disableNeverOwned = DropShadowPlan.willNotDrawTransition(
+      active = false,
+      hostWillNotDraw = false,
+      wasCleared = neverOwned.nextCleared,
+    )
+    assertFalse(disableNeverOwned.restoreFlag)
+  }
 }

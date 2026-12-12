@@ -20,6 +20,7 @@
 
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotion.h"
+#include "NucRnMotionStats.h"
 #include "NucRnRegistry.h"
 #include "NucRnRuntime.h"
 #include "nucss_rn.h"
@@ -41,6 +42,12 @@ using nucss::rnlite::NucRnRuntime;
 // skips measurement caching while non-reentrant sibling leaves still populate the cache.
 thread_local bool tlInLayoutIsland = false;
 thread_local bool* tlLeafReentrantFlag = nullptr;
+thread_local uint32_t tlStatsLayoutDepth = 0;
+
+struct StatsLayoutDepthScope {
+  StatsLayoutDepthScope() noexcept { ++tlStatsLayoutDepth; }
+  ~StatsLayoutDepthScope() noexcept { --tlStatsLayoutDepth; }
+};
 
 struct LayoutIslandScope {
   bool prevInIsland;
@@ -194,15 +201,11 @@ void readInlineYogaInsets(
   outVert = padTop + padBottom + bdrTop + bdrBottom;
 }
 
-void collectIslandNodes(
+void collectIslandForeignLeaves(
     const ShadowNode& node,
     bool isRoot,
-    std::unordered_map<Tag, std::shared_ptr<const ShadowNode>>& foreignLeaves,
-    std::unordered_map<Tag, const CssViewShadowNode*>* cssNodes) {
+    std::vector<std::pair<Tag, std::shared_ptr<const ShadowNode>>>& outForeignLeaves) {
   if (const auto* css = dynamic_cast<const CssViewShadowNode*>(&node)) {
-    if (cssNodes != nullptr) {
-      cssNodes->emplace(css->getTag(), css);
-    }
     for (const auto& child : css->getChildren()) {
       if (!child) {
         continue;
@@ -212,9 +215,9 @@ void collectIslandNodes(
         continue;
       }
       if (dynamic_cast<const CssViewShadowNode*>(child.get()) != nullptr) {
-        collectIslandNodes(*child, /*isRoot=*/false, foreignLeaves, cssNodes);
+        collectIslandForeignLeaves(*child, /*isRoot=*/false, outForeignLeaves);
       } else {
-        foreignLeaves.emplace(child->getTag(), child);
+        outForeignLeaves.emplace_back(child->getTag(), child);
       }
     }
   } else if (!isRoot) {
@@ -222,12 +225,88 @@ void collectIslandNodes(
   }
 }
 
+void collectIslandCssNodes(
+    const ShadowNode& node,
+    std::vector<std::pair<Tag, const CssViewShadowNode*>>& outCssNodes) {
+  if (const auto* css = dynamic_cast<const CssViewShadowNode*>(&node)) {
+    outCssNodes.emplace_back(css->getTag(), css);
+    for (const auto& child : css->getChildren()) {
+      if (!child) {
+        continue;
+      }
+      const char* name = child->getComponentName();
+      if (name != nullptr && std::strcmp(name, "RawText") == 0) {
+        continue;
+      }
+      if (dynamic_cast<const CssViewShadowNode*>(child.get()) != nullptr) {
+        collectIslandCssNodes(*child, outCssNodes);
+      }
+    }
+  }
+}
+
+const NucRnLayoutFrame* findLayoutFrameByTag(
+    const std::vector<NucRnLayoutFrame>& sortedFrames,
+    Tag tag) noexcept {
+  const auto it = std::lower_bound(
+      sortedFrames.begin(),
+      sortedFrames.end(),
+      static_cast<int32_t>(tag),
+      [](const NucRnLayoutFrame& f, int32_t target) noexcept { return f.tag < target; });
+  if (it != sortedFrames.end() && it->tag == static_cast<int32_t>(tag)) {
+    return &(*it);
+  }
+  return nullptr;
+}
+
+const CssViewShadowNode* findCssNodeByTag(
+    const std::vector<std::pair<Tag, const CssViewShadowNode*>>& sortedCssNodes,
+    Tag tag) noexcept {
+  const auto it = std::lower_bound(
+      sortedCssNodes.begin(),
+      sortedCssNodes.end(),
+      tag,
+      [](const std::pair<Tag, const CssViewShadowNode*>& e, Tag target) noexcept {
+        return e.first < target;
+      });
+  if (it != sortedCssNodes.end() && it->first == tag) {
+    return it->second;
+  }
+  return nullptr;
+}
+
 struct MeasureRunContext {
   const LayoutContext* layoutContext{nullptr};
   LayoutDirection layoutDirection{LayoutDirection::LeftToRight};
-  const std::unordered_map<Tag, std::shared_ptr<const ShadowNode>>* foreignLeaves{nullptr};
+  const ShadowNode* islandRoot{nullptr};
+  std::vector<std::pair<Tag, std::shared_ptr<const ShadowNode>>> foreignLeaves;
+  bool foreignLeavesCollected{false};
   CssViewMeasureCache* cache{nullptr};
   std::vector<Tag>* reentrantForeignTags{nullptr};
+
+  const std::shared_ptr<const ShadowNode>* findForeignLeaf(Tag tag) {
+    if (!foreignLeavesCollected) {
+      foreignLeavesCollected = true;
+      if (islandRoot != nullptr) {
+        collectIslandForeignLeaves(*islandRoot, /*isRoot=*/true, foreignLeaves);
+        std::sort(
+            foreignLeaves.begin(),
+            foreignLeaves.end(),
+            [](const auto& a, const auto& b) noexcept { return a.first < b.first; });
+      }
+    }
+    const auto it = std::lower_bound(
+        foreignLeaves.begin(),
+        foreignLeaves.end(),
+        tag,
+        [](const std::pair<Tag, std::shared_ptr<const ShadowNode>>& e, Tag target) noexcept {
+          return e.first < target;
+        });
+    if (it != foreignLeaves.end() && it->first == tag && it->second) {
+      return &it->second;
+    }
+    return nullptr;
+  }
 };
 
 // Strictly non-reentrant host callback invoked by Rust Taffy for direct foreign leaves.
@@ -245,14 +324,14 @@ NucRnSize measureForeignLeafFn(
     return NucRnSize{0.0f, 0.0f};
   }
   auto* run = static_cast<MeasureRunContext*>(ctx);
-  if (run->foreignLeaves == nullptr || run->layoutContext == nullptr) {
+  if (run->layoutContext == nullptr) {
     return NucRnSize{0.0f, 0.0f};
   }
-  auto it = run->foreignLeaves->find(static_cast<Tag>(tag));
-  if (it == run->foreignLeaves->end() || !it->second) {
+  const auto* childPtr = run->findForeignLeaf(static_cast<Tag>(tag));
+  if (childPtr == nullptr || !(*childPtr)) {
     return NucRnSize{0.0f, 0.0f};
   }
-  const auto& child = it->second;
+  const auto& child = *childPtr;
   const auto* layoutable = dynamic_cast<const LayoutableShadowNode*>(child.get());
   if (layoutable == nullptr) {
     return NucRnSize{0.0f, 0.0f};
@@ -325,6 +404,9 @@ NucRnSize measureForeignLeafFn(
   bool leafReentrant = false;
   bool* prevLeafFlag = tlLeafReentrantFlag;
   tlLeafReentrantFlag = &leafReentrant;
+  if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {
+    nucss::rnlite::NucRnMotionStats::instance().recordForeignLeafMeasure();
+  }
   const Size measured = layoutable->measure(*run->layoutContext, constraints);
   tlLeafReentrantFlag = prevLeafFlag;
 
@@ -371,7 +453,7 @@ struct IslandApplyContext {
   const LayoutContext* layoutContext{nullptr};
   LayoutDirection layoutDirection{LayoutDirection::LeftToRight};
   float scale{1.0f};
-  const std::unordered_map<Tag, NucRnLayoutFrame>* framesByTag{nullptr};
+  const std::vector<NucRnLayoutFrame>* sortedFrames{nullptr};
   const std::unordered_map<Tag, PostLayoutStateUpdate>* stateUpdatesByTag{nullptr};
 };
 
@@ -447,51 +529,70 @@ bool computeUpdatedCssViewState(
   return true;
 }
 
-inline bool floatNear(float a, float b) noexcept {
-  return std::abs(a - b) < 1e-4f;
-}
-
-bool foreignLeafMetricsMatch(
-    const LayoutableShadowNode& existing,
+nucss::rnlite::ForeignLeafUpdateAction classifyForeignLeafUpdate(
+    const LayoutableShadowNode* existing,
     bool isHidden,
     float relX,
     float relY,
     float snappedW,
     float snappedH,
     const IslandApplyContext& ctx) noexcept {
-  const LayoutMetrics m = existing.getLayoutMetrics();
-  if (!floatNear(m.pointScaleFactor, ctx.scale) ||
-      !floatNear(m.fontSizeMultiplier, ctx.layoutContext->fontSizeMultiplier) ||
-      m.layoutDirection != ctx.layoutDirection) {
-    return false;
+  if (existing == nullptr) {
+    return nucss::rnlite::ForeignLeafUpdateAction::FullRelayout;
   }
-  if (isHidden) {
-    return m.displayType == DisplayType::None &&
-        floatNear(m.frame.origin.x, relX) &&
-        floatNear(m.frame.origin.y, relY) &&
-        floatNear(m.frame.size.width, 0.0f) &&
-        floatNear(m.frame.size.height, 0.0f);
-  }
-  return existing.getIsLayoutClean() &&
-      m.displayType != DisplayType::None &&
-      floatNear(m.frame.origin.x, relX) &&
-      floatNear(m.frame.origin.y, relY) &&
-      floatNear(m.frame.size.width, snappedW) &&
-      floatNear(m.frame.size.height, snappedH);
+  const LayoutMetrics m = existing->getLayoutMetrics();
+  const nucss::rnlite::ForeignLeafLayoutSnapshot snap{
+      .isLayoutClean = existing->getIsLayoutClean(),
+      .isDisplayNone = (m.displayType == DisplayType::None),
+      .originX = static_cast<float>(m.frame.origin.x),
+      .originY = static_cast<float>(m.frame.origin.y),
+      .width = static_cast<float>(m.frame.size.width),
+      .height = static_cast<float>(m.frame.size.height),
+      .pointScaleFactor = static_cast<float>(m.pointScaleFactor),
+      .fontSizeMultiplier = static_cast<float>(m.fontSizeMultiplier),
+      .layoutDirection = static_cast<uint8_t>(m.layoutDirection),
+  };
+  return nucss::rnlite::decideForeignLeafUpdate(
+      snap,
+      isHidden,
+      relX,
+      relY,
+      snappedW,
+      snappedH,
+      ctx.scale,
+      static_cast<float>(ctx.layoutContext->fontSizeMultiplier),
+      static_cast<uint8_t>(ctx.layoutDirection));
 }
 
 std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChildrenFrames(
     const std::vector<std::shared_ptr<const ShadowNode>>& children,
-    float parentAbsX,
-    float parentAbsY,
-    float parentSnappedAbsX,
-    float parentSnappedAbsY,
+    double parentAbsX,
+    double parentAbsY,
+    double parentSnappedLeftPx,
+    double parentSnappedTopPx,
     const IslandApplyContext& ctx,
     EdgeInsets& outOverflowBounds,
     bool& outAnyChanged) {
   outAnyChanged = false;
-  auto newChildren = std::make_shared<std::vector<std::shared_ptr<const ShadowNode>>>();
-  newChildren->reserve(children.size());
+  std::shared_ptr<std::vector<std::shared_ptr<const ShadowNode>>> newChildren;
+
+  auto pushUpdated = [&](size_t idx, std::shared_ptr<const ShadowNode> updated) {
+    if (!newChildren) {
+      newChildren = std::make_shared<std::vector<std::shared_ptr<const ShadowNode>>>();
+      newChildren->reserve(children.size());
+      for (size_t j = 0; j < idx; ++j) {
+        newChildren->push_back(children[j]);
+      }
+    }
+    newChildren->push_back(std::move(updated));
+    outAnyChanged = true;
+  };
+
+  auto pushUnchanged = [&](const std::shared_ptr<const ShadowNode>& child) {
+    if (newChildren) {
+      newChildren->push_back(child);
+    }
+  };
 
   float minChildX = 0.0f;
   float minChildY = 0.0f;
@@ -519,38 +620,39 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
     }
   };
 
-  for (const auto& child : children) {
+  for (size_t idx = 0; idx < children.size(); ++idx) {
+    const auto& child = children[idx];
     if (!child) {
-      newChildren->push_back(child);
+      pushUnchanged(child);
       continue;
     }
     const char* compName = child->getComponentName();
     if (compName != nullptr && std::strcmp(compName, "RawText") == 0) {
-      newChildren->push_back(child);
+      pushUnchanged(child);
       continue;
     }
 
-    auto fIt = ctx.framesByTag->find(child->getTag());
-    if (fIt == ctx.framesByTag->end()) {
-      newChildren->push_back(child);
+    const NucRnLayoutFrame* fPtr = findLayoutFrameByTag(*ctx.sortedFrames, child->getTag());
+    if (fPtr == nullptr) {
+      pushUnchanged(child);
       continue;
     }
-    const NucRnLayoutFrame& f = fIt->second;
+    const NucRnLayoutFrame& f = *fPtr;
 
-    const auto snapped = nucss::rnlite::snapCssViewFrame(
+    const auto snapped = nucss::rnlite::snapCssViewFrameDouble(
         parentAbsX,
         parentAbsY,
-        parentSnappedAbsX,
-        parentSnappedAbsY,
+        parentSnappedLeftPx,
+        parentSnappedTopPx,
         f.x,
         f.y,
         f.width,
         f.height,
         ctx.scale);
-    const float absX = snapped.absX;
-    const float absY = snapped.absY;
-    const float snappedLeft = snapped.snappedLeft;
-    const float snappedTop = snapped.snappedTop;
+    const double absX = snapped.absXD;
+    const double absY = snapped.absYD;
+    const double snappedLeftPx = snapped.snappedLeftPx;
+    const double snappedTopPx = snapped.snappedTopPx;
     const float relX = snapped.relX;
     const float relY = snapped.relY;
     const float snappedW = snapped.snappedW;
@@ -560,14 +662,16 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
     if ((f.flags & NUC_RN_FRAME_FLAG_CSS_VIEW) != 0u) {
       const auto* cssChild = dynamic_cast<const CssViewShadowNode*>(child.get());
       if (cssChild == nullptr) {
-        newChildren->push_back(child);
+        pushUnchanged(child);
         continue;
       }
 
       const PostLayoutStateUpdate* upd = nullptr;
-      auto uIt = ctx.stateUpdatesByTag->find(child->getTag());
-      if (uIt != ctx.stateUpdatesByTag->end()) {
-        upd = &uIt->second;
+      if (!ctx.stateUpdatesByTag->empty()) {
+        auto uIt = ctx.stateUpdatesByTag->find(child->getTag());
+        if (uIt != ctx.stateUpdatesByTag->end()) {
+          upd = &uIt->second;
+        }
       }
 
       CssViewState nextState{};
@@ -583,8 +687,8 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
             grandChildren,
             absX,
             absY,
-            snappedLeft,
-            snappedTop,
+            snappedLeftPx,
+            snappedTopPx,
             ctx,
             childOverflowBounds,
             grandChanged);
@@ -605,7 +709,7 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
         if (!isHidden) {
           accumulateBounds(relX, relY, snappedW, snappedH, targetMetrics.overflowInset);
         }
-        newChildren->push_back(child);
+        pushUnchanged(child);
         continue;
       }
 
@@ -628,23 +732,23 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
       if (!isHidden) {
         accumulateBounds(relX, relY, snappedW, snappedH, targetMetrics.overflowInset);
       }
-      outAnyChanged = true;
-      newChildren->push_back(std::move(clonedNode));
+      pushUpdated(idx, std::move(clonedNode));
     } else {
       // Direct foreign leaf (e.g. <Paragraph>, <Image>, <LiquidGlassView>, <RNSVGSvgView>, <Switch>):
-      // Skip clone + `layoutTree()` if the leaf is already cleanly laid out at the exact snapped
-      // frame, origin, and display state (M4). Otherwise clone, run Yoga `layoutTree` at the exact
-      // snapped border-box size, and set ONLY `frame.origin` (+ `displayType = None` when hidden).
-      // NEVER re-apply `f.padding_*` or `f.border_*` — Yoga already received the leaf's real
-      // padding/border via `NucRnStylePatch`.
+      // 1. If clean and both size + origin match -> reuse ShadowNode directly (zero clone).
+      // 2. If clean and size/scale/font/dir match (move-only!) -> clone and update ONLY
+      //    `frame.origin`, skipping Yoga `layoutTree()` completely.
+      // 3. Otherwise clone, run Yoga `layoutTree` at the exact snapped border-box size, and set
+      //    ONLY `frame.origin` (+ `displayType = None` when hidden).
       const auto* existingLayoutable = dynamic_cast<const LayoutableShadowNode*>(child.get());
-      if (existingLayoutable != nullptr &&
-          foreignLeafMetricsMatch(*existingLayoutable, isHidden, relX, relY, snappedW, snappedH, ctx)) {
+      const auto leafAction = classifyForeignLeafUpdate(
+          existingLayoutable, isHidden, relX, relY, snappedW, snappedH, ctx);
+      if (leafAction == nucss::rnlite::ForeignLeafUpdateAction::ReuseUnchanged) {
         if (!isHidden) {
           accumulateBounds(
               relX, relY, snappedW, snappedH, existingLayoutable->getLayoutMetrics().overflowInset);
         }
-        newChildren->push_back(child);
+        pushUnchanged(child);
         continue;
       }
 
@@ -662,8 +766,16 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
           childMetrics.fontSizeMultiplier = ctx.layoutContext->fontSizeMultiplier;
           childMetrics.layoutDirection = ctx.layoutDirection;
           layoutableChild->setLayoutMetrics(childMetrics);
+        } else if (leafAction == nucss::rnlite::ForeignLeafUpdateAction::MoveOriginOnly) {
+          LayoutMetrics childMetrics = existingLayoutable->getLayoutMetrics();
+          childMetrics.frame.origin = Point{.x = relX, .y = relY};
+          layoutableChild->setLayoutMetrics(childMetrics);
+          leafOI = childMetrics.overflowInset;
         } else {
           const Size exactSize{.width = snappedW, .height = snappedH};
+          if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {
+            nucss::rnlite::NucRnMotionStats::instance().recordForeignLeafReLayout();
+          }
           layoutableChild->layoutTree(
               *ctx.layoutContext,
               LayoutConstraints{
@@ -683,8 +795,7 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
       if (!isHidden) {
         accumulateBounds(relX, relY, snappedW, snappedH, leafOI);
       }
-      outAnyChanged = true;
-      newChildren->push_back(std::move(clonedNode));
+      pushUpdated(idx, std::move(clonedNode));
     }
   }
 
@@ -915,6 +1026,10 @@ Size CssViewShadowNode::measureContent(
     };
   }
 
+  const bool statsOn = nucss::rnlite::NucRnMotionStats::instance().isEnabled();
+  const double measureStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+  double measureRustUs = 0.0;
+
   float inlineHorizInset = 0.0f;
   float inlineVertInset = 0.0f;
   readInlineYogaInsets(getConcreteProps().yogaStyle, inlineHorizInset, inlineVertInset);
@@ -934,14 +1049,11 @@ Size CssViewShadowNode::measureContent(
   const float availH = heightConstraint.avail;
   const uint8_t availHMode = heightConstraint.availMode;
 
-  std::unordered_map<Tag, std::shared_ptr<const ShadowNode>> foreignLeaves;
-  collectIslandNodes(*this, /*isRoot=*/true, foreignLeaves, nullptr);
-
   std::vector<Tag> measureReentrantForeignTags;
   MeasureRunContext measureCtx{};
   measureCtx.layoutContext = &layoutContext;
   measureCtx.layoutDirection = layoutConstraints.layoutDirection;
-  measureCtx.foreignLeaves = &foreignLeaves;
+  measureCtx.islandRoot = this;
   measureCtx.cache = st.measureCache.get();
   measureCtx.reentrantForeignTags = &measureReentrantForeignTags;
 
@@ -957,6 +1069,7 @@ Size CssViewShadowNode::measureContent(
     NucRnEngine* eng = reg.engineLocked();
     {
       LayoutIslandScope scope;
+      const double rustStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       rc = nuc_rn_layout_island(
           eng,
           getSurfaceId(),
@@ -974,6 +1087,9 @@ Size CssViewShadowNode::measureContent(
           nullptr,
           nullptr,
           &result);
+      if (statsOn) {
+        measureRustUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - rustStartUs;
+      }
     }
     // Invalidate Taffy's cache for any foreign leaf that hit re-entrancy during `measureContent`
     // so the subsequent `layout()` pass re-measures it, observes `reentrantForeignTags`, and
@@ -981,6 +1097,13 @@ Size CssViewShadowNode::measureContent(
     for (Tag foreignTag : measureReentrantForeignTags) {
       nuc_rn_mark_layout_dirty(eng, getSurfaceId(), foreignTag);
     }
+  }
+
+  if (statsOn) {
+    nucss::rnlite::NucRnMotionStats::instance().recordMeasure(
+        nucss::rnlite::NucRnMotionStats::steadyNowUs() - measureStartUs,
+        measureRustUs,
+        tlStatsLayoutDepth > 0);
   }
 
   if (rc != 0) {
@@ -1026,6 +1149,13 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     return;
   }
 
+  const bool statsOn = nucss::rnlite::NucRnMotionStats::instance().isEnabled();
+  const bool statsNested = (tlStatsLayoutDepth > 0);
+  StatsLayoutDepthScope statsDepthScope;
+  const double layoutStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+  double layoutRustUs = 0.0;
+  double applyFramesUs = 0.0;
+
   // Lazily ensure island root owns a persistent cross-commit measure cache.
   std::shared_ptr<CssViewMeasureCache> activeCache = st.measureCache;
   if (!activeCache) {
@@ -1052,21 +1182,18 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
       std::abs(lastLayoutCache_.fontSizeMultiplier - layoutContext.fontSizeMultiplier) < 1e-4f &&
       lastLayoutCache_.layoutDirection == myMetrics.layoutDirection;
 
-  std::unordered_map<Tag, std::shared_ptr<const ShadowNode>> foreignLeaves;
-  std::unordered_map<Tag, const CssViewShadowNode*> cssNodesByTag;
-  collectIslandNodes(*this, /*isRoot=*/true, foreignLeaves, &cssNodesByTag);
-
   std::vector<Tag> reentrantForeignTags;
   MeasureRunContext measureCtx{};
   measureCtx.layoutContext = &layoutContext;
   measureCtx.layoutDirection = myMetrics.layoutDirection;
-  measureCtx.foreignLeaves = &foreignLeaves;
+  measureCtx.islandRoot = this;
   measureCtx.cache = activeCache.get();
   measureCtx.reentrantForeignTags = &reentrantForeignTags;
 
   std::vector<NucRnLayoutFrame> rawFrames;
-  rawFrames.reserve(cssNodesByTag.size() + foreignLeaves.size());
+  rawFrames.reserve(64);
 
+  std::vector<std::pair<Tag, const CssViewShadowNode*>> sortedCssNodes;
   std::unordered_map<Tag, PostLayoutStateUpdate> stateUpdatesByTag;
   NucRnIslandResult result{};
   result.struct_size = sizeof(NucRnIslandResult);
@@ -1094,6 +1221,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
     if (!skippedClean) {
       LayoutIslandScope scope;
+      const double rustStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       rc = nuc_rn_layout_island(
           eng,
           getSurfaceId(),
@@ -1111,6 +1239,9 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
           &collectLayoutFrameCb,
           &rawFrames,
           &result);
+      if (statsOn) {
+        layoutRustUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - rustStartUs;
+      }
 
       if (rc == 0) {
         auto sIt = reg.surfaces_.find(getSurfaceId());
@@ -1130,15 +1261,31 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
         // M1: Stage motion acks on the active `PendingCommitState` so speculative commit rollbacks
         // never drop motion records; fall back to immediate ack only when laying out without an
         // in-flight speculative commit (e.g. native-driven resize).
+        bool anyCssPaintOrMotion = false;
         for (const auto& f : rawFrames) {
-          if ((f.flags & NUC_RN_FRAME_FLAG_CSS_VIEW) == 0u) {
+          if ((f.flags & NUC_RN_FRAME_FLAG_CSS_VIEW) != 0u &&
+              (f.paint_rev > 0u || f.motion_rev > 0u)) {
+            anyCssPaintOrMotion = true;
+            break;
+          }
+        }
+        if (anyCssPaintOrMotion) {
+          collectIslandCssNodes(*this, sortedCssNodes);
+          std::sort(
+              sortedCssNodes.begin(),
+              sortedCssNodes.end(),
+              [](const auto& a, const auto& b) noexcept { return a.first < b.first; });
+        }
+        for (const auto& f : rawFrames) {
+          if ((f.flags & NUC_RN_FRAME_FLAG_CSS_VIEW) == 0u ||
+              (f.paint_rev == 0u && f.motion_rev == 0u)) {
             continue;
           }
-          auto nIt = cssNodesByTag.find(static_cast<Tag>(f.tag));
-          if (nIt == cssNodesByTag.end() || nIt->second == nullptr) {
+          const CssViewShadowNode* cssNode = findCssNodeByTag(sortedCssNodes, static_cast<Tag>(f.tag));
+          if (cssNode == nullptr) {
             continue;
           }
-          const CssViewState& curSt = nIt->second->getStateData();
+          const CssViewState& curSt = cssNode->getStateData();
           const bool needPaint = (f.paint_rev > curSt.paintRev);
           const bool needMotion = (f.motion_rev > curSt.motionRev);
           if (!needPaint && !needMotion) {
@@ -1246,27 +1393,30 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     return;
   }
 
-  std::unordered_map<Tag, NucRnLayoutFrame> framesByTag;
-  framesByTag.reserve(rawFrames.size());
-  for (const auto& f : rawFrames) {
-    framesByTag.insert_or_assign(static_cast<Tag>(f.tag), f);
-  }
+  std::sort(
+      rawFrames.begin(),
+      rawFrames.end(),
+      [](const NucRnLayoutFrame& a, const NucRnLayoutFrame& b) noexcept {
+        return a.tag < b.tag;
+      });
 
   IslandApplyContext applyCtx{};
   applyCtx.layoutContext = &layoutContext;
   applyCtx.layoutDirection = myMetrics.layoutDirection;
   applyCtx.scale = scale;
-  applyCtx.framesByTag = &framesByTag;
+  applyCtx.sortedFrames = &rawFrames;
   applyCtx.stateUpdatesByTag = &stateUpdatesByTag;
 
   // Apply post-layout state and metrics to the island root itself.
-  auto rootFrameIt = framesByTag.find(getTag());
-  if (rootFrameIt != framesByTag.end()) {
-    const NucRnLayoutFrame& rf = rootFrameIt->second;
+  const NucRnLayoutFrame* rootFramePtr = findLayoutFrameByTag(rawFrames, getTag());
+  if (rootFramePtr != nullptr) {
+    const NucRnLayoutFrame& rf = *rootFramePtr;
     const PostLayoutStateUpdate* rootUpd = nullptr;
-    auto ruIt = stateUpdatesByTag.find(getTag());
-    if (ruIt != stateUpdatesByTag.end()) {
-      rootUpd = &ruIt->second;
+    if (!stateUpdatesByTag.empty()) {
+      auto ruIt = stateUpdatesByTag.find(getTag());
+      if (ruIt != stateUpdatesByTag.end()) {
+        rootUpd = &ruIt->second;
+      }
     }
 
     CssViewState nextRootState{};
@@ -1278,18 +1428,22 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
     EdgeInsets rootOverflowBounds{};
     if (!children_.get()->empty()) {
+      const double applyStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       bool anyChildChanged = false;
       auto nextChildren = applyChildrenFrames(
           *children_,
-          /*parentAbsX=*/0.0f,
-          /*parentAbsY=*/0.0f,
-          /*parentSnappedAbsX=*/0.0f,
-          /*parentSnappedAbsY=*/0.0f,
+          /*parentAbsX=*/0.0,
+          /*parentAbsY=*/0.0,
+          /*parentSnappedLeftPx=*/0.0,
+          /*parentSnappedTopPx=*/0.0,
           applyCtx,
           rootOverflowBounds,
           anyChildChanged);
       if (anyChildChanged && nextChildren) {
         children_ = std::move(nextChildren);
+      }
+      if (statsOn) {
+        applyFramesUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - applyStartUs;
       }
     }
 
@@ -1336,6 +1490,14 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
   if (hasMotionSchedule) {
     nucss::rnlite::NucRnMotion::instance().updateSchedule(motionSchedule, motionScheduleSeq);
+  }
+
+  if (statsOn) {
+    nucss::rnlite::NucRnMotionStats::instance().recordLayout(
+        nucss::rnlite::NucRnMotionStats::steadyNowUs() - layoutStartUs,
+        layoutRustUs,
+        applyFramesUs,
+        statsNested);
   }
 
   // Strictly outside `registryMutex_` and outside `ShadowTree::tryCommit`: schedule a follow-up

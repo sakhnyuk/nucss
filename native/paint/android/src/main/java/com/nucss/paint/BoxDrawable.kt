@@ -284,9 +284,21 @@ class BoxDrawable(platform: Drawable?) : DrawableWrapper(platform) {
       val list = layers ?: ArrayList<LayerDraw>(builtLayers.size).also { layers = it }
       list.addAll(builtLayers)
       blends = list.any { it.blends }
+      var totalTileCount = 0
+      for (i in 0 until list.size) {
+        totalTileCount += list[i].tileCount
+      }
       val hasImage = s.layers.any { it.image is LayerImage.Image }
-      val multiRepeating = s.layers.size >= 2 && s.layers.any { it.repeating }
-      cacheBackgroundKey = if (hasBox && !hasImage && (blends || multiRepeating)) {
+      val hasRepeating = s.layers.any { it.repeating }
+      cacheBackgroundKey = if (shouldCacheBackgroundStack(
+          hasBox = hasBox,
+          hasImage = hasImage,
+          blends = blends,
+          layerCount = s.layers.size,
+          hasRepeatingGradient = hasRepeating,
+          totalTileCount = totalTileCount,
+        )
+      ) {
         BackgroundLayerKey.of(w, h, d, s.widths, s.radii, c, s.background, s.layers, s.layerStops)
           .takeIf { it.fitsBudget(GradientCache.budgetBytes) }
       } else {

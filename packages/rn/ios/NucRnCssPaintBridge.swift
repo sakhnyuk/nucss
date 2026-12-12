@@ -195,6 +195,18 @@ public final class NucRnCssPaintBridge: NSObject {
         CssPaint.traitsChanged(view)
     }
 
+    /// Cumulative count of painted views resized since launch (active when `-NucRnMotionStats YES`
+    /// or `-NitroCssMotionStats YES` is set).
+    @objc public static func motionStatsResized() -> Int {
+        MotionStats.resized
+    }
+
+    /// Cumulative count of background/mask layer redraws since launch (active when
+    /// `-NucRnMotionStats YES` or `-NitroCssMotionStats YES` is set).
+    @objc public static func motionStatsRedrawn() -> Int {
+        MotionStats.redrawn
+    }
+
     /// Fully clears all `CssPaint` layers, masks, transforms, hit/visibility state, and in-flight
     /// transitions/keyframes on `view` so recycled component views (e.g. `FlashList`) start clean.
     @objc public static func reset(_ view: UIView) {

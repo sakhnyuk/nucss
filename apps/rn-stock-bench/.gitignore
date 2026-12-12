@@ -1,0 +1,12 @@
+package-lock.json
+ios/Pods/
+ios/Podfile.lock
+ios/RnStockBench.xcworkspace/
+ios/build/
+ios/.xcode.env.local
+android/.gradle/
+android/app/.cxx/
+android/app/build/
+android/build/
+android/local.properties
+.metro-health-check*

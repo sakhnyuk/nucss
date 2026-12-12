@@ -266,14 +266,18 @@ class LayerDraw(
   private val paint = Paint()
   /** Repeating conic plan, when this layer draws one; AGSL RuntimeShader (API 33+) or cached tile / wedges fallback. */
   private val conicPlan: GradientPlan.Wedges? = plan as? GradientPlan.Wedges
-  private val conicShader: Shader? = conicPlan?.let { ConicRepeatShader.create(it, scale) }
+  private var conicShader: Shader? = null
+  private var conicShaderResolved = false
   private var conicBitmap: Bitmap? = null
   private var conicBitmapResolved = false
   private var conicWedges: List<Pair<Path, Int>>? = null
   private val wedgePaint = Paint(Paint.ANTI_ALIAS_FLAG).also { it.style = Paint.Style.FILL }
+  private val tileRect: RectF? = if (imageBitmap != null) RectF(0f, 0f, tileWidth, tileHeight) else null
   private val drawn: Boolean
   /** Whether this layer blends with the ones under it (the painter isolates the background then). */
   val blends: Boolean
+  /** Total tile instances drawn by this layer (`countX * countY`). */
+  val tileCount: Int = if (countX > 0 && countY > 0) countX * countY else 0
 
   init {
     paint.style = Paint.Style.FILL
@@ -299,10 +303,7 @@ class LayerDraw(
         paint.color = plan.color
         true
       }
-      is GradientPlan.Wedges -> {
-        if (conicShader != null) paint.shader = conicShader
-        true
-      }
+      is GradientPlan.Wedges -> true
       else -> {
         paint.shader = shader(plan, scale)
         true
@@ -345,7 +346,7 @@ class LayerDraw(
         canvas.translate(x, y)
         when {
           image != null -> image.draw(canvas)
-          imageBitmap != null -> canvas.drawBitmap(imageBitmap, null, RectF(0f, 0f, tileWidth, tileHeight), bitmapPaint)
+          imageBitmap != null -> canvas.drawBitmap(imageBitmap, null, tileRect!!, bitmapPaint)
           conicPlan != null -> drawConic(canvas, conicPlan, skipConicTileCache)
           else -> canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
         }
@@ -357,9 +358,20 @@ class LayerDraw(
 
   /** Draws a repeating conic tile: AGSL RuntimeShader on API 33+ hardware canvases, else cached tile bitmap, else wedges. */
   private fun drawConic(canvas: Canvas, plan: GradientPlan.Wedges, skipTileCache: Boolean) {
-    if (conicShader != null && canvas.isHardwareAccelerated && !ConicRepeatShader.forceBitmap()) {
-      canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
-      return
+    if (canvas.isHardwareAccelerated && !ConicRepeatShader.forceBitmap()) {
+      val shader = if (conicShaderResolved) {
+        conicShader
+      } else {
+        conicShaderResolved = true
+        ConicRepeatShader.create(plan, scale).also {
+          conicShader = it
+          if (it != null) paint.shader = it
+        }
+      }
+      if (shader != null) {
+        canvas.drawRect(0f, 0f, tileWidth, tileHeight, paint)
+        return
+      }
     }
     if (!skipTileCache) {
       val cached = if (conicBitmapResolved) {

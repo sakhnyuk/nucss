@@ -202,7 +202,7 @@ class RepeatingGradientTests {
     assertTrue(base.fitsBudget(phoneBudget))
     assertFalse(base.fitsCache)
 
-    // Tablet Wallet card (1536x968 = 5.95 MB) fits tablet budget / 4 (6.14 MB), while full-screen (1080x2408 = 10.4 MB) does not fit phone budget / 4.
+    // Large tablet surface (1536x968 = 5.95 MB) fits tablet budget / 4 (6.14 MB), while full-screen (1080x2408 = 10.4 MB) does not fit phone budget / 4.
     val tabletCard = BackgroundLayerKey.of(1536, 968, 2.0f, listOf(0.0, 0.0, 0.0, 0.0), List(4) { CornerRadius(18.0) }, false, null, listOf(layer), stops)
     assertTrue(tabletCard.fitsBudget(tabletBudget))
     assertFalse(tabletCard.fitsBudget(phoneBudget))
@@ -223,5 +223,79 @@ class RepeatingGradientTests {
     assertEquals(24_576_000, gradientCacheBudget(1600, 2560))
     assertEquals(GRADIENT_CACHE_MAX_BYTES, gradientCacheBudget(2000, 3000))
     assertEquals(GRADIENT_CACHE_BYTES / 4, gradientCacheMaxEntryBytes(GRADIENT_CACHE_BYTES))
+  }
+
+  @Test
+  fun shouldCacheBackgroundStackCoversMultiTileMultiLayerRepeatingAndBlends() {
+    // 1. Multi-tile repeating stack (>= BACKGROUND_CACHE_TILE_THRESHOLD total tiles) caches under GradientCache + CacheStabilityGate.
+    assertTrue(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = false,
+        blends = false,
+        layerCount = 11,
+        hasRepeatingGradient = false,
+        totalTileCount = 62,
+      ),
+    )
+
+    // 2. Dense multi-layer gradient stack (>= BACKGROUND_CACHE_LAYER_THRESHOLD layers) caches.
+    assertTrue(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = false,
+        blends = false,
+        layerCount = 4,
+        hasRepeatingGradient = false,
+        totalTileCount = 4,
+      ),
+    )
+
+    // 3. Multi-layer repeating-gradient stacks cache into a single bitmap so mobile GPUs blit
+    // one texture per scroll/transform frame instead of re-evaluating repeating shaders every frame.
+    assertTrue(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = false,
+        blends = false,
+        layerCount = 3,
+        hasRepeatingGradient = true,
+        totalTileCount = 3,
+      ),
+    )
+
+    // 4. Blended stacks always cache, while external url() image stacks never cache.
+    assertTrue(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = false,
+        blends = true,
+        layerCount = 2,
+        hasRepeatingGradient = false,
+        totalTileCount = 2,
+      ),
+    )
+    assertFalse(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = true,
+        blends = false,
+        layerCount = 11,
+        hasRepeatingGradient = true,
+        totalTileCount = 62,
+      ),
+    )
+
+    // 5. Simple 1-2 layer non-repeating gradient without blends stays live on GPU.
+    assertFalse(
+      shouldCacheBackgroundStack(
+        hasBox = true,
+        hasImage = false,
+        blends = false,
+        layerCount = 2,
+        hasRepeatingGradient = false,
+        totalTileCount = 2,
+      ),
+    )
   }
 }

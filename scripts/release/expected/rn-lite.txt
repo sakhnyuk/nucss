@@ -30,6 +30,7 @@ cpp/NucRnJsi.cpp
 cpp/NucRnJsi.h
 cpp/NucRnMotion.cpp
 cpp/NucRnMotion.h
+cpp/NucRnMotionStats.h
 cpp/NucRnPropsFastPath.cpp
 cpp/NucRnPropsFastPath.h
 cpp/NucRnRegistry.cpp

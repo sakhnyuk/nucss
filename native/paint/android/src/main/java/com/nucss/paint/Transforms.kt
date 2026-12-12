@@ -73,23 +73,52 @@ object Transforms {
      * The view's matrix (CSS Transforms 2 §6: `translate · rotate · scale · transform` around the
      * origin) for a view of `width` × `height` dp, as an Android matrix in pixels from the view's
      * top left; `null` for the identity.
+     *
+     * UI-thread-only and non-reentrant (reuses [Transforms.uiScratch]).
      */
     fun androidMatrix(width: Float, height: Float, density: Float): Matrix? {
       if (isIdentity) return null
-      val m = listOf(translate, rotate, scale, transform).map(TransformMath::matrix).reduce { a, b -> a * b }
-      val ox = (origin.getOrNull(0) ?: (width / 2)).toDouble()
-      val oy = (origin.getOrNull(1) ?: (height / 2)).toDouble()
-      val oz = (origin.getOrNull(2) ?: 0f).toDouble()
-      val d = density.toDouble()
-      // In dp around the origin, then in pixels: S · T(o) · M · T(-o) · S⁻¹.
-      val px =
-        Mat4.scale(d, d, 1.0) * Mat4.translate(ox, oy, oz) * m * Mat4.translate(-ox, -oy, -oz) *
-          Mat4.scale(1 / d, 1 / d, 1.0)
-      if (px.isIdentity) return null
-      val v = px.m
-      // The plane z = 0: x, y and w rows, without the z column.
-      val values = intArrayOf(0, 1, 3, 4, 5, 7, 12, 13, 15).map { v[it].toFloat() }.toFloatArray()
-      return Matrix().apply { setValues(values) }
+      val scratch = uiScratch
+      if (!TransformMath.composeViewMatrix9(translate, rotate, scale, transform, origin, width, height, density, scratch)) {
+        return null
+      }
+      return Matrix().apply { setValues(scratch.mat9) }
     }
+  }
+
+  /** Main-thread-only reusable scratch buffers for zero-allocation frame transforms. */
+  internal val uiScratch = TransformMath.Scratch()
+
+  /**
+   * Composes `base` overlaid with `shown` (without allocating a temporary [ViewTransform] or
+   * [Matrix]) into [uiScratch]. Returns `false` if the effective transform is identity.
+   */
+  internal fun composeIntoScratch(
+    base: ViewTransform,
+    shown: Map<Int, StyleValue>,
+    widthDp: Float,
+    heightDp: Float,
+    density: Float,
+  ): Boolean {
+    val tr: StyleValue
+    val ro: StyleValue
+    val sc: StyleValue
+    val tf: StyleValue
+    val orig: List<Float>
+    if (shown.isEmpty()) {
+      if (base.isEmpty) return false
+      tr = base.translate
+      ro = base.rotate
+      sc = base.scale
+      tf = base.transform
+      orig = base.origin
+    } else {
+      tr = shown[SID.TRANSLATE] ?: base.translate
+      ro = shown[SID.ROTATE] ?: base.rotate
+      sc = shown[SID.SCALE] ?: base.scale
+      tf = shown[SID.TRANSFORM] ?: base.transform
+      orig = TransformMath.effectiveOrigin(base.origin, shown)
+    }
+    return TransformMath.composeViewMatrix9(tr, ro, sc, tf, orig, widthDp, heightDp, density, uiScratch)
   }
 }

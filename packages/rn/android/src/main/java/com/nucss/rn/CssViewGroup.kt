@@ -73,6 +73,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   internal val inlineProps = CssInlinePropsState()
   internal var hasBoundsDependentInline: Boolean = false
   internal var inlineVisualsDirty: Boolean = false
+  internal var needsHostReconcile: Boolean = false
 
   // Raw RN prop snapshots kept for clean `YES -> NO` restoration back to `ReactViewManager`.
   internal var inlineTransformRaw: ReadableArray? = null
@@ -92,16 +93,12 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   internal val nativeFeedbackState = NativeFeedbackState()
   private var cssPaintFeedbackDrawable: Drawable? = null
 
-  internal var restoreInlineToReactViewCallback: ((CssViewGroup) -> Unit)? = null
-  internal var detachBaseLayoutListenerCallback: ((CssViewGroup) -> Unit)? = null
-  internal var clearSuperNativeBackgroundCallback: ((CssViewGroup) -> Unit)? = null
-  internal var clearSuperNativeForegroundCallback: ((CssViewGroup) -> Unit)? = null
+  internal var ownerManager: CssViewManager? = null
 
   private var rnPointerEvents: PointerEvents = PointerEvents.AUTO
   private var cssClipsContent: Boolean = false
   private var rnImportantForAccessibility: Int = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
   private var cssHiddenForAccessibility: Boolean = false
-  private val transformScratch = DoubleArray(16)
 
   internal val inlineClipsContent: Boolean
     get() = inlineProps.clipsContent
@@ -243,11 +240,8 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       if (nativeFeedbackState.activeSlot(hasCssPaint = true) != NativeFeedbackSlot.NONE) {
         syncNativeFeedbackInCssPaintMode()
       }
-      // `NucColorRoles` already dispatches one global `CssPaint.traitsChanged()` per configuration
-      // change; fall back to a per-view refresh only so standalone views stay O(N) instead of O(N^2).
-      CssPaint.existing(this)?.let { paint ->
-        paint.traitsChanged(this)
-        paint.showMotion(this)
+      if (CssPaint.existing(this)?.needsTraits == true) {
+        NucColorRoles.onViewConfigurationChanged(newConfig)
       }
     }
   }
@@ -293,7 +287,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       cssClipsContent = false
       childClip = null
       setCssHiddenForAccessibility(false)
-      restoreInlineToReactViewCallback?.invoke(this)
+      ownerManager?.restoreInlinePropsToReactView(this)
     }
   }
 
@@ -302,12 +296,12 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
    * (must run strictly BEFORE `hasCssPaint = true`).
    */
   private fun prepareForCssPaintHandoff() {
-    detachBaseLayoutListenerCallback?.invoke(this)
+    ownerManager?.detachBaseLayoutListener(this)
     // Clear `ReactViewGroup.nativeBackgroundMap` / `nativeForegroundMap` before resetting
     // `BackgroundStyleApplicator` so `super.onConfigurationChanged` never re-applies
     // `BackgroundStyleApplicator.setFeedbackUnderlay` on top of `BoxDrawable`.
-    clearSuperNativeBackgroundCallback?.invoke(this)
-    clearSuperNativeForegroundCallback?.invoke(this)
+    ownerManager?.clearSuperNativeBackground(this)
+    ownerManager?.clearSuperNativeForeground(this)
     BackgroundStyleApplicator.reset(this)
     super.overflow = "visible"
     setTag(R.id.filter, null)
@@ -340,6 +334,11 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   /** Encodes active RN inline visual props into `CssPaint`'s `InlineCascade`. */
   internal fun syncInlineVisualsToCssPaint() {
     if (!hasCssPaint) return
+    if (!inlineProps.hasAnyInlineVisual) {
+      hasBoundsDependentInline = false
+      CssPaint.setInlineSnapshot(this, emptyMap())
+      return
+    }
     val density = resources.displayMetrics.density.let { if (it > 0f) it else 1f }
     val widthDp = width / density
     val heightDp = height / density
@@ -352,12 +351,12 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
           try {
             TransformHelper.processTransform(
               rawT,
-              transformScratch,
+              sharedTransformScratch,
               widthDp,
               heightDp,
               inlineTransformOriginRaw,
             )
-            List(16) { i -> transformScratch[i].toFloat() }
+            List(16) { i -> sharedTransformScratch[i].toFloat() }
           } catch (_: Throwable) {
             null
           }
@@ -460,13 +459,14 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       CssPaint.reset(this)
     }
     clearCssPaintFeedbackDrawable()
-    clearSuperNativeBackgroundCallback?.invoke(this)
-    clearSuperNativeForegroundCallback?.invoke(this)
+    ownerManager?.clearSuperNativeBackground(this)
+    ownerManager?.clearSuperNativeForeground(this)
     hasCssPaint = false
     lastPaintRev = 0L
     lastMotionRev = 0L
     hasBoundsDependentInline = false
     inlineVisualsDirty = false
+    needsHostReconcile = false
     cssHitMode = 0
     cssClipsContent = false
     childClip = null
@@ -493,5 +493,10 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     inlineOutlineStyleRaw = null
     inlineNativeBackgroundRaw = null
     inlineNativeForegroundRaw = null
+  }
+
+  private companion object {
+    /** Main-thread-only scratch buffer for `TransformHelper.processTransform` (avoids per-view DoubleArray(16)). */
+    val sharedTransformScratch = DoubleArray(16)
   }
 }

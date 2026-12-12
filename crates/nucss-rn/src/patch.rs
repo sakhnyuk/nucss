@@ -329,6 +329,7 @@ pub const NUC_RN_MOTION_FRAME_VISUAL_ONLY: u32 = 1 << 0;
 pub const NUC_RN_MOTION_FRAME_LAYOUT: u32 = 1 << 1;
 pub const NUC_RN_MOTION_FRAME_FINAL_SYNC: u32 = 1 << 2;
 pub const NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT: u32 = 1 << 3;
+pub const NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT: u32 = 1 << 4;
 
 /* ---- Reset motion flags ---- */
 pub const NUC_RN_RESET_MOTION_SUBTREE: u32 = 1 << 0;

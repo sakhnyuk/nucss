@@ -302,9 +302,23 @@ fn push_motion_records(full: &mut FullNodeData, new_records: Vec<Record>) {
 }
 
 /// Builds a `css_paint::Geom` from a laid-out `FullNodeData` and physical `point_scale`.
+///
+/// Only populates `Geom::margin` when the node's paint declarations reference `clip-path: margin-box`
+/// (or active `@keyframes` could animate `clip-path`), preventing layout-only `margin` transitions
+/// from invalidating `paint_geom` and recomputing gradients/shadows on every frame.
 pub(crate) fn geom_of_full(full: &FullNodeData, point_scale: f32) -> Geom {
     let l = &full.layout;
     let ov = full.layout_style.overflow();
+    let needs_margin = full.paint_needs_margin
+        || full
+            .motion
+            .as_deref()
+            .is_some_and(|m| !m.animations.is_empty());
+    let margin = if needs_margin {
+        [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left]
+    } else {
+        [0.0; 4]
+    };
     Geom {
         size: (l.size.width, l.size.height),
         border: [l.border.top, l.border.right, l.border.bottom, l.border.left],
@@ -314,7 +328,7 @@ pub(crate) fn geom_of_full(full: &FullNodeData, point_scale: f32) -> Geom {
             l.padding.bottom,
             l.padding.left,
         ],
-        margin: [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left],
+        margin,
         clips: !matches!(ov.x, taffy::Overflow::Visible)
             || !matches!(ov.y, taffy::Overflow::Visible),
         scale: point_scale,
@@ -856,8 +870,7 @@ impl NucRnEngine {
             if !alive || kind != ComponentKind::CssView {
                 continue;
             }
-            let kids = self.tree.node(idx).children.clone();
-            stack.extend_from_slice(&kids);
+            stack.extend_from_slice(&self.tree.node(idx).children);
 
             let (
                 needs_work,
@@ -896,6 +909,10 @@ impl NucRnEngine {
             };
             if !needs_work {
                 continue;
+            }
+            #[cfg(test)]
+            {
+                self.full.paint_recompute_count += 1;
             }
 
             let parent_inh_arc = if parent_idx != NO_NODE {
@@ -1405,8 +1422,12 @@ impl NucRnEngine {
     /// Advances due discrete transitions, frame-stepped layout transitions, and scheduled CSS
     /// motion events on `CssView` nodes at `now_ms`, updating `paint_bytes`/`paint_rev` or
     /// `layout_style` + `layout_dirty` when values change and invoking `event_cb` for due
-    /// transition/animation events. Returns the node indices whose host commit is needed.
-    pub(crate) fn full_motion_tick<EF>(&mut self, now_ms: f64, event_cb: &mut EF) -> Vec<u32>
+    /// transition/animation events. Returns `(node_idx, frame_flags)` pairs whose host commit is needed.
+    pub(crate) fn full_motion_tick<EF>(
+        &mut self,
+        now_ms: f64,
+        event_cb: &mut EF,
+    ) -> Vec<(u32, u32)>
     where
         EF: FnMut(&NucRnMotionEvent),
     {
@@ -1414,7 +1435,6 @@ impl NucRnEngine {
             return Vec::new();
         }
         let now_s = now_ms / 1000.0;
-        let scale = self.env.scale;
         let nodes = self.full.holding_nodes.clone();
         let mut dirty_views = Vec::new();
         for idx in nodes {
@@ -1426,6 +1446,7 @@ impl NucRnEngine {
                 let n = self.tree.node(idx);
                 (n.surface_id, n.tag)
             };
+            let scale = self.full.effective_point_scale(surface_id, self.env.scale);
             let (needs_wake_after, paint_updated, layout_updated, fired_events) = {
                 let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() else {
                     continue;
@@ -1536,8 +1557,15 @@ impl NucRnEngine {
                 };
                 event_cb(&ev);
             }
-            if paint_updated || layout_updated {
-                dirty_views.push(idx);
+            let mut frame_flags = 0u32;
+            if paint_updated {
+                frame_flags |= NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT;
+            }
+            if layout_updated {
+                frame_flags |= NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT;
+            }
+            if frame_flags != 0 {
+                dirty_views.push((idx, frame_flags));
             }
         }
         dirty_views

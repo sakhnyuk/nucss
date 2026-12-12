@@ -21,6 +21,39 @@ fun gradientCacheMaxEntryBytes(budgetBytes: Int = GRADIENT_CACHE_BYTES): Int = b
 /** Maximum stops per period supported by the AGSL repeating-conic RuntimeShader. */
 const val MAX_AGSL_STOPS = 32
 
+/** Minimum total tile draws across all background layers to trigger composite bitmap caching under `GradientCache` + `CacheStabilityGate`. */
+const val BACKGROUND_CACHE_TILE_THRESHOLD = 8
+
+/** Minimum background-image layer count to trigger composite bitmap caching under `GradientCache` + `CacheStabilityGate`. */
+const val BACKGROUND_CACHE_LAYER_THRESHOLD = 4
+
+/**
+ * Whether a gradient-only background stack (with no external `url()` images) should be baked into
+ * `GradientCache` once its [CacheStabilityGate] settles.
+ *
+ * - Always caches blended stacks (`background-blend-mode` avoids per-frame `saveLayer`).
+ * - Caches multi-tile (`totalTileCount >= 8`, repeating tiled layers) and dense multi-layer
+ *   (`layerCount >= 4`) stacks under the shared LRU budget.
+ * - Caches multi-layer repeating-gradient stacks (`layerCount >= 2 && hasRepeatingGradient`),
+ *   including repeating-conic stacks so mobile GPUs blit one cached bitmap per scroll/transform
+ *   frame instead of executing a full-box repeating-conic fragment shader every frame.
+ */
+fun shouldCacheBackgroundStack(
+  hasBox: Boolean,
+  hasImage: Boolean,
+  blends: Boolean,
+  layerCount: Int,
+  hasRepeatingGradient: Boolean,
+  totalTileCount: Int,
+): Boolean {
+  if (!hasBox || hasImage || layerCount <= 0) return false
+  if (blends) return true
+  if (totalTileCount >= BACKGROUND_CACHE_TILE_THRESHOLD) return true
+  if (layerCount >= BACKGROUND_CACHE_LAYER_THRESHOLD) return true
+  if (layerCount >= 2 && hasRepeatingGradient) return true
+  return false
+}
+
 /**
  * One period of a repeating conic gradient: start position (`first`) and `period` length in turns,
  * the densified stop ramp normalized to `0…1` within that period, and the span-weighted premultiplied

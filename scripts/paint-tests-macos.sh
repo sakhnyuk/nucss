@@ -18,12 +18,12 @@ PKG="$ROOT/target/paint-tests/pkg"
 
 rm -rf "$PKG/Sources" "$PKG/Tests"
 mkdir -p "$PKG/Sources/NitroCss" "$PKG/Tests/T"
-for f in Codes ColorMath WireValues FontMatch InlineCascade; do
+for f in Codes ColorMath WireValues FontMatch InlineCascade BoxGeometry; do
   ln -s "$PAINT_SRC/$f.swift" "$PKG/Sources/NitroCss/$f.swift"
 done
 ln -s "$ROOT/packages/core/ios/Accessibility/AccessibilitySpec.swift" "$PKG/Sources/NitroCss/AccessibilitySpec.swift"
 echo 'enum CssPaint {}' > "$PKG/Sources/NitroCss/CssPaint.swift"
-for f in TestEncoder ColorMathTests WireValuesTests FontMatchTests AccessibilityTests InlineCascadeTests; do
+for f in TestEncoder ColorMathTests WireValuesTests FontMatchTests AccessibilityTests InlineCascadeTests LayersClipTests; do
   ln -s "$PAINT_TESTS/$f.swift" "$PKG/Tests/T/$f.swift"
 done
 cat > "$PKG/Package.swift" <<'EOF'

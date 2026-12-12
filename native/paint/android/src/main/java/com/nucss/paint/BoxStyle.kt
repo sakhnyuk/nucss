@@ -41,6 +41,7 @@
 
 package com.nucss.paint
 import android.graphics.Color
+import android.graphics.Path
 import android.view.View
 import com.nucss.paint.BoxGeometry as Geometry
 
@@ -472,6 +473,8 @@ class BoxStyle {
 
   /** Our container whose children are clipped to the padding box (`CssContainerView.childClip`); `null`: none. */
   private var clipping: CssContainerView? = null
+  private var cachedClipPath: Path? = null
+  private var clipCache: ChildClipCache? = null
 
   /**
    * Our `View` clips its children to the padding box with the inner radii (CSS Overflow 3 §3), not to the outer edge
@@ -480,14 +483,34 @@ class BoxStyle {
   private fun updateChildClip(view: View) {
     val group = view as? CssContainerView
     val clips = clipsContent == true && (hasNonZeroWidth() || anyRadius)
-    if (group == null || !clips || view.width <= 0 || view.height <= 0) {
+    val w = view.width
+    val h = view.height
+    if (group == null || !clips || w <= 0 || h <= 0) {
       clipping?.childClip = null
       clipping = null
+      cachedClipPath = null
+      clipCache?.clear()
       return
     }
     val d = view.resources.displayMetrics.density
-    val g = Geometry(view.width / d.toDouble(), view.height / d.toDouble(), widthsList(), shownRadiiList())
-    group.childClip = AndroidPathSink.path(BoxPaths.innerShape(g, squircle), d)
+    val w0 = widths[0]
+    val w1 = widths[1]
+    val w2 = widths[2]
+    val w3 = widths[3]
+    val r0 = shownRadius(0)
+    val r1 = shownRadius(1)
+    val r2 = shownRadius(2)
+    val r3 = shownRadius(3)
+    if (clipping === group && group.childClip === cachedClipPath &&
+      clipCache?.matches(w, h, d, squircle, w0, w1, w2, w3, r0, r1, r2, r3) == true
+    ) {
+      return
+    }
+    val g = Geometry(w / d.toDouble(), h / d.toDouble(), widthsList(), shownRadiiList())
+    val path = AndroidPathSink.path(BoxPaths.innerShape(g, squircle), d)
+    (clipCache ?: ChildClipCache().also { clipCache = it }).update(w, h, d, squircle, w0, w1, w2, w3, r0, r1, r2, r3)
+    cachedClipPath = path
+    group.childClip = path
     clipping = group
   }
 
@@ -730,6 +753,8 @@ class BoxStyle {
     removeMask(view)
     clipping?.childClip = null
     clipping = null
+    cachedClipPath = null
+    clipCache?.clear()
     cornerRadius = if (radiiTouched) 0f else null
     clipsContent = platformClips
     restored = true

@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "NucRnMotionStats.h"
 #include "NucRnRuntime.h"
 #include "nucss_rn.h"
 
@@ -269,6 +270,10 @@ API_AVAILABLE(ios(13.4))
 {
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NucRnMotionStats"]) {
+      nucss::rnlite::NucRnMotionStats::instance().setEnabled(true);
+    }
+
     os_log_t logHandle = os_log_create("com.nucss.rn", "fabric");
 
     nucss::rnlite::NucRnRuntime::setPlatformLogger([logHandle](const std::string &line) {

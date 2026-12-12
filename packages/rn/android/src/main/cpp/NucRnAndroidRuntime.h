@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 
 #include <ReactCommon/BindingsInstallerHolder.h>
 #include <ReactCommon/CallInvokerHolder.h>
@@ -23,6 +24,10 @@ struct AndroidRuntimeState {
   std::atomic<bool> jsiInstalled{false};
   std::atomic<bool> destroyed{false};
   std::weak_ptr<facebook::react::UIManager> uiManager;
+  // Leaf mutex guarding JNI motion-schedule deduplication (never held across JNI calls).
+  std::mutex motionScheduleMutex;
+  uint8_t lastMotionMode{0};
+  uint64_t lastMotionSeq{0};
 };
 
 class NucRnAndroidRuntime : public facebook::jni::HybridClass<NucRnAndroidRuntime> {

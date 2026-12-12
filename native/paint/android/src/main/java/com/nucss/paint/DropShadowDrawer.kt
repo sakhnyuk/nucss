@@ -118,6 +118,7 @@ class DropShadowDrawer(private val host: ViewGroup) {
     private set
 
   private var suppress = false
+  private var clearedWillNotDraw = false
   private var dynamicNode: Any? = null
   private val shadowGate = CacheStabilityGate<DropShadowKey>()
   private val settle = Runnable { if (active && host.isAttachedToWindow) host.invalidate() }
@@ -135,7 +136,21 @@ class DropShadowDrawer(private val host: ViewGroup) {
     private set
 
   fun configure(x: Float, y: Float, b: Float, c: Int, on: Boolean) {
-    if (active == on && offsetX == x && offsetY == y && blur == b && color == c) return
+    val wnd = DropShadowPlan.willNotDrawTransition(
+      active = on,
+      hostWillNotDraw = host.willNotDraw(),
+      wasCleared = clearedWillNotDraw,
+    )
+    clearedWillNotDraw = wnd.nextCleared
+    if (wnd.clearFlag) {
+      host.setWillNotDraw(false)
+    } else if (wnd.restoreFlag) {
+      host.setWillNotDraw(true)
+    }
+    if (active == on && offsetX == x && offsetY == y && blur == b && color == c) {
+      if (wnd.clearFlag) host.invalidate()
+      return
+    }
     offsetX = x
     offsetY = y
     blur = b

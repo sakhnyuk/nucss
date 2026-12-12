@@ -2,18 +2,62 @@
 
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
+#import <os/log.h>
 
 #import <React/RCTComponentViewProtocol.h>
 #import <React/RCTViewComponentView.h>
 #include <react/renderer/components/text/ParagraphProps.h>
 #include <react/renderer/components/view/ViewProps.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 #include <typeinfo>
 
+#include "NucRnMotionStats.h"
 #include "NucRnPropsFastPath.h"
 
+#if __has_include(<NucssRn/NucssRn-Swift.h>)
+#import <NucssRn/NucssRn-Swift.h>
+#elif __has_include("NucssRn-Swift.h")
+#import "NucssRn-Swift.h"
+#else
+@interface NucRnCssPaintBridge : NSObject
++ (NSInteger)motionStatsResized;
++ (NSInteger)motionStatsRedrawn;
+@end
+#endif
+
 namespace {
+
+void emitMotionStatsSummary(const std::string &summary) {
+  if (summary.empty()) {
+    return;
+  }
+  static os_log_t sStatsLog = os_log_create("com.nucss.rn", "motion-stats");
+  os_log(sStatsLog, "%{public}s", summary.c_str());
+}
+
+NSInteger resolveMaxScreenFramesPerSecond() {
+  NSInteger fallbackMax = 0;
+  for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+    if (![scene isKindOfClass:[UIWindowScene class]]) {
+      continue;
+    }
+    UIWindowScene *windowScene = (UIWindowScene *)scene;
+    const NSInteger fps = windowScene.screen.maximumFramesPerSecond;
+    if (windowScene.activationState == UISceneActivationStateForegroundActive && fps > 0) {
+      return MAX(fps, (NSInteger)60);
+    }
+    if (fps > fallbackMax) {
+      fallbackMax = fps;
+    }
+  }
+  if (fallbackMax > 0) {
+    return MAX(fallbackMax, (NSInteger)60);
+  }
+  return MAX([UIScreen mainScreen].maximumFramesPerSecond, (NSInteger)60);
+}
 
 RCTViewComponentView *findComponentViewByTagRecursive(UIView *root, NSInteger targetTag) {
   if (root == nil) {
@@ -62,6 +106,7 @@ RCTViewComponentView *findMountedComponentViewWithTag(NSInteger targetTag) {
   uint8_t _desiredMode;
   double _desiredDelayMs;
   uint64_t _lastAppliedSeq;
+  double _lastFrameTargetMs;
   BOOL _inBackground;
 }
 
@@ -85,6 +130,10 @@ RCTViewComponentView *findMountedComponentViewWithTag(NSInteger targetTag) {
     _desiredMode = NUC_RN_WAKE_OFF;
     _desiredDelayMs = 0.0;
     _lastAppliedSeq = 0;
+    _lastFrameTargetMs = 0.0;
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:@"NucRnMotionStats"]) {
+      nucss::rnlite::NucRnMotionStats::instance().setEnabled(true);
+    }
     if ([NSThread isMainThread]) {
       _inBackground =
           ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
@@ -127,6 +176,13 @@ RCTViewComponentView *findMountedComponentViewWithTag(NSInteger targetTag) {
   if (_displayLink != nil) {
     [_displayLink invalidate];
     _displayLink = nil;
+    auto &stats = nucss::rnlite::NucRnMotionStats::instance();
+    if (stats.isEnabled() && stats.inRun() && !stats.inFrame()) {
+      std::string summary = stats.finishRun(
+          static_cast<int64_t>([NucRnCssPaintBridge motionStatsResized]),
+          static_cast<int64_t>([NucRnCssPaintBridge motionStatsRedrawn]));
+      emitMotionStatsSummary(summary);
+    }
   }
 }
 
@@ -164,7 +220,11 @@ RCTViewComponentView *findMountedComponentViewWithTag(NSInteger targetTag) {
       CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self
                                                         selector:@selector(handleDisplayLink:)];
       if (@available(iOS 15.0, *)) {
-        link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+        const float maxFps = static_cast<float>(resolveMaxScreenFramesPerSecond());
+        // Keep ProMotion in the 80–120 Hz adaptive band during slow easing tails instead of
+        // letting Core Animation step down to 60 Hz mid-transition.
+        const float minFps = (maxFps >= 120.0f) ? 80.0f : maxFps;
+        link.preferredFrameRateRange = CAFrameRateRangeMake(minFps, maxFps, maxFps);
       }
       [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
       _displayLink = link;
@@ -236,12 +296,39 @@ RCTViewComponentView *findMountedComponentViewWithTag(NSInteger targetTag) {
 
 - (void)handleDisplayLink:(CADisplayLink *)link
 {
-  (void)link;
   if (_inBackground) {
     [self stopAllTimersOnMain];
     return;
   }
-  nucss::rnlite::NucRnMotion::instance().onFrame(nucss::rnlite::NucRnMotion::nowMs());
+  const double nowMs = nucss::rnlite::NucRnMotion::nowMs();
+  const CFTimeInterval mediaNow = CACurrentMediaTime();
+  const double leadMs = (link != nil && link.targetTimestamp > mediaNow)
+      ? std::min((link.targetTimestamp - mediaNow) * 1000.0, 16.67)
+      : 0.0;
+  const double frameTargetMs = std::max(_lastFrameTargetMs, nowMs + leadMs);
+  _lastFrameTargetMs = frameTargetMs;
+
+  auto &stats = nucss::rnlite::NucRnMotionStats::instance();
+  if (!stats.isEnabled()) {
+    nucss::rnlite::NucRnMotion::instance().onFrame(frameTargetMs);
+    return;
+  }
+  if (!stats.inRun()) {
+    stats.beginRun(
+        static_cast<int64_t>([NucRnCssPaintBridge motionStatsResized]),
+        static_cast<int64_t>([NucRnCssPaintBridge motionStatsRedrawn]));
+  }
+  stats.beginFrame(link.timestamp * 1000.0);
+  const double startUs = nucss::rnlite::NucRnMotionStats::steadyNowUs();
+  nucss::rnlite::NucRnMotion::instance().onFrame(frameTargetMs);
+  const double elapsedUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - startUs;
+  stats.endFrame(elapsedUs);
+  if (_displayLink == nil) {
+    std::string summary = stats.finishRun(
+        static_cast<int64_t>([NucRnCssPaintBridge motionStatsResized]),
+        static_cast<int64_t>([NucRnCssPaintBridge motionStatsRedrawn]));
+    emitMotionStatsSummary(summary);
+  }
 }
 
 - (void)handleDidEnterBackground:(NSNotification *)notification

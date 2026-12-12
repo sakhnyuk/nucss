@@ -641,10 +641,7 @@ fn prepare_island_nodes(tree: &mut Tree, root_idx: u32) {
         }
         if is_css {
             rebuild_layout_children(tree, idx);
-            let kids = tree.node(idx).children.clone();
-            for c in kids {
-                stack.push(c);
-            }
+            stack.extend_from_slice(&tree.node(idx).children);
         }
     }
 }
@@ -687,7 +684,7 @@ fn emit_island_frames<F: FnMut(&NucRnLayoutFrame)>(
             .as_deref()
             .is_some_and(|f| f.facts.contents);
 
-    let (layout, flags, z_index, paint_rev, motion_rev, hoisted) = {
+    let (layout, flags, z_index, paint_rev, motion_rev, has_hoisted) = {
         let full = tree.node_mut(idx).full.as_deref_mut();
         if let Some(f) = full {
             f.layout_dirty = false;
@@ -717,10 +714,10 @@ fn emit_island_frames<F: FnMut(&NucRnLayoutFrame)>(
                 f.facts.z_index.unwrap_or(0),
                 f.paint_rev,
                 f.motion_rev,
-                f.hoisted.clone(),
+                !f.hoisted.is_empty(),
             )
         } else {
-            (Layout::new(), 0u32, 0, 0, 0, Vec::new())
+            (Layout::new(), 0u32, 0, 0, 0, false)
         }
     };
 
@@ -742,8 +739,12 @@ fn emit_island_frames<F: FnMut(&NucRnLayoutFrame)>(
     };
 
     let abs = (node_ctx.parent_abs.0 + x, node_ctx.parent_abs.1 + y);
-    for h in hoisted {
-        run_ctx.bases.insert(h, abs);
+    if has_hoisted
+        && let Some(f) = tree.node(idx).full.as_deref()
+    {
+        for &h in &f.hoisted {
+            run_ctx.bases.insert(h, abs);
+        }
     }
 
     let (content_width, content_height) = css_layout::container_content_box(&layout);
@@ -773,13 +774,14 @@ fn emit_island_frames<F: FnMut(&NucRnLayoutFrame)>(
     (run_ctx.cb)(&frame);
 
     if is_css {
-        let kids = tree.node(idx).children.clone();
+        let child_len = tree.node(idx).children.len();
         let next_host_size = if is_contents {
             node_ctx.host_size
         } else {
             layout.size
         };
-        for c in kids {
+        for i in 0..child_len {
+            let c = tree.node(idx).children[i];
             emit_island_frames(
                 tree,
                 c,
@@ -833,8 +835,18 @@ impl NucRnEngine {
         }
 
         let measure_only = (flags & NUC_RN_LAYOUT_FLAG_MEASURE_ONLY) != 0;
-        if !measure_only || self.tree.node(root_idx).full.is_none() {
+        let prep_gen = self.full.layout_prep_gen;
+        let needs_prep = self
+            .tree
+            .node(root_idx)
+            .full
+            .as_deref()
+            .is_none_or(|f| f.prepared_gen != prep_gen);
+        if needs_prep && (!measure_only || self.tree.node(root_idx).full.is_none()) {
             prepare_island_nodes(&mut self.tree, root_idx);
+            if let Some(f) = self.tree.node_mut(root_idx).full.as_deref_mut() {
+                f.prepared_gen = prep_gen;
+            }
         }
 
         let root_known = Size {
@@ -951,6 +963,7 @@ impl NucRnEngine {
             .map_or_else(Layout::new, |f| f.layout);
 
         let scale = if point_scale.is_finite() && point_scale > 0.0 {
+            self.full.set_surface_point_scale(surface_id, point_scale);
             point_scale
         } else if self.env.scale.is_finite() && self.env.scale > 0.0 {
             self.env.scale

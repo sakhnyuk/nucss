@@ -72,6 +72,32 @@ object DropShadowPlan {
    */
   fun shouldBakeAnalytical(gateReady: Boolean, sdkInt: Int, hardwareAccelerated: Boolean): Boolean =
     gateReady || sdkInt < 31 || !hardwareAccelerated
+
+  /**
+   * State transition for `View.setWillNotDraw` ownership around [DropShadowDrawer]: Android `ViewGroup`
+   * leaves `WILL_NOT_DRAW = true` whenever it has no background or foreground drawable, which skips
+   * `View.draw(Canvas)` (and therefore `DropShadowDrawer.drawBefore`) completely.
+   */
+  data class WillNotDrawTransition(
+    val clearFlag: Boolean,
+    val restoreFlag: Boolean,
+    val nextCleared: Boolean,
+  )
+
+  fun willNotDrawTransition(
+    active: Boolean,
+    hostWillNotDraw: Boolean,
+    wasCleared: Boolean,
+  ): WillNotDrawTransition =
+    if (active) {
+      if (hostWillNotDraw) {
+        WillNotDrawTransition(clearFlag = true, restoreFlag = false, nextCleared = true)
+      } else {
+        WillNotDrawTransition(clearFlag = false, restoreFlag = false, nextCleared = wasCleared)
+      }
+    } else {
+      WillNotDrawTransition(clearFlag = false, restoreFlag = wasCleared, nextCleared = false)
+    }
 }
 
 /**

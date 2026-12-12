@@ -6,6 +6,7 @@
 #include <cmath>
 #include <unordered_set>
 
+#include "NucRnMotionStats.h"
 #include "NucRnPropsFastPath.h"
 #include "NucRnRuntime.h"
 #include "NucRnTargetRegistry.h"
@@ -254,6 +255,8 @@ void NucRnMotion::onFrame(double nowMsVal) {
 
     const auto targetTable = NucRnTargetRegistry::instance().snapshot();
 
+    const bool statsOn = NucRnMotionStats::instance().isEnabled();
+    const double tickStartUs = statsOn ? NucRnMotionStats::steadyNowUs() : 0.0;
     {
       auto& reg = NucRnRegistry::instance();
       std::lock_guard<std::mutex> lock(reg.mutex());
@@ -332,18 +335,31 @@ void NucRnMotion::onFrame(double nowMsVal) {
         const bool isCssViewPaint =
             ((frameFlags & NUC_RN_MOTION_FRAME_CSS_VIEW_PAINT) != 0) &&
             ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u);
+        const bool isCssViewLayout =
+            ((frameFlags & NUC_RN_MOTION_FRAME_CSS_VIEW_LAYOUT) != 0) &&
+            ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u);
         const bool isCssViewNode = (nodeState.componentKind == NUC_RN_KIND_CSS_VIEW);
 #else
         constexpr bool isCssViewPaint = false;
+        constexpr bool isCssViewLayout = false;
         constexpr bool isCssViewNode = false;
 #endif
         const bool hasLayoutOrText =
             (effChangedLayout | effResetLayout | effChangedText | effResetText) != 0;
         const bool hasVisual = (effChangedVisual | effResetVisual) != 0;
 
-        if (!hasLayoutOrText && !hasVisual && !isFinalSync && !isCssViewPaint) {
+        if (!hasLayoutOrText && !hasVisual && !isFinalSync && !isCssViewPaint && !isCssViewLayout) {
           continue;
         }
+
+#ifdef NUC_RN_FULL
+        if (isCssViewNode && isCssViewLayout && !isCssViewPaint && !isFinalSync) {
+          surface.pendingLayoutDirtyTags.mark(tag);
+          commitSurfaces.insert(surfaceId);
+          layoutCount++;
+          continue;
+        }
+#endif
 
         const TargetRule* rule =
             targetTable != nullptr
@@ -403,6 +419,9 @@ void NucRnMotion::onFrame(double nowMsVal) {
         finalSyncs_.fetch_add(finalSyncCount, std::memory_order_relaxed);
       }
     }
+    if (statsOn) {
+      NucRnMotionStats::instance().recordTickUs(NucRnMotionStats::steadyNowUs() - tickStartUs);
+    }
 
     // Strictly OUTSIDE registryMutex_ and all other locks:
     updateSchedule(nextSchedule, tickScheduleSeq);
@@ -434,8 +453,15 @@ void NucRnMotion::onFrame(double nowMsVal) {
       }
     }
 
-    for (SurfaceId sid : commitSurfaces) {
-      NucRnRuntime::commitSurface(sid);
+    if (!commitSurfaces.empty()) {
+      const double commitStartUs = statsOn ? NucRnMotionStats::steadyNowUs() : 0.0;
+      for (SurfaceId sid : commitSurfaces) {
+        NucRnRuntime::commitSurface(sid);
+      }
+      if (statsOn) {
+        NucRnMotionStats::instance().recordCommitSurfaceUs(
+            NucRnMotionStats::steadyNowUs() - commitStartUs);
+      }
     }
 
     if (!events.empty()) {

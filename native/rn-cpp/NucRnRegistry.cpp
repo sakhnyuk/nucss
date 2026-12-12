@@ -974,6 +974,8 @@ void NucRnRegistry::rollbackCommitEngineOpsLocked(
   for (const auto& [ackTag, _rev] : commit.stagedMotionAcks) {
     surface.pendingReapplyTags.insert(ackTag);
   }
+  // emittedLayoutDirtyTags are only cleared by clearIfGenMatches() on finalize,
+  // so a rolled-back commit already leaves them pending in pendingLayoutDirtyTags.
 #endif
   commit.activeInEngine = false;
   surface.needsEngineCommit = true;
@@ -1071,6 +1073,7 @@ void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState
         for (const auto& [ackTag, _rev] : entry->stagedMotionAcks) {
           surface.pendingReapplyTags.insert(ackTag);
         }
+        // emittedLayoutDirtyTags remain in pendingLayoutDirtyTags until finalized.
 #endif
       }
       it = surface.inFlightCommits.erase(it);
@@ -1180,6 +1183,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
     /* === /rn-targets-states === */
     surface.pendingReapplyTags.erase(removedTag);
 #ifdef NUC_RN_FULL
+    surface.pendingLayoutDirtyTags.eraseTag(removedTag);
     surface.reentrantTracker.onNodeRemoved(removedTag);
 #endif
     if (surface.motionEventMasks.erase(removedTag) > 0 && outRemovedMotionTags != nullptr) {
@@ -1198,6 +1202,9 @@ void NucRnRegistry::finalizePendingCommitLocked(
     for (const auto& [tag, _] : pending->stagedNodes) {
       surface.pendingReapplyTags.erase(tag);
     }
+#ifdef NUC_RN_FULL
+    surface.pendingLayoutDirtyTags.clearIfGenMatches(pending->emittedLayoutDirtyTags);
+#endif
   }
 
   // Consume matched pending B1 metadata entries and sweep expired speculative entries.
