@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include <react/debug/react_native_assert.h>
 #include <react/renderer/components/view/HostPlatformViewTraitsInitializer.h>
 #include <react/renderer/core/LayoutableShadowNode.h>
 #include <react/renderer/core/ShadowNodeFragment.h>
@@ -911,6 +912,25 @@ CssViewShadowNode::CssViewShadowNode(
       srcSt.yogaPassthrough,
       dstSt.yogaPassthrough);
 
+  if (!fragment.props && !fragment.state) {
+    // Props and state are the source's, so `initialize()` would reproduce the source's traits.
+    // Only the base constructor overwrote some of them (`Hidden`, `orderIndex_`) from props
+    // alone; restore those instead of re-deriving everything. Yoga clones every child this way
+    // on each layout pass.
+    if (src.getTraits().check(ShadowNodeTraits::Trait::Hidden)) {
+      traits_.set(ShadowNodeTraits::Trait::Hidden);
+    } else {
+      traits_.unset(ShadowNodeTraits::Trait::Hidden);
+    }
+    orderIndex_ = src.getOrderIndex();
+#ifdef REACT_NATIVE_DEBUG
+    const auto restoredTraits = traits_.get();
+    const int restoredOrderIndex = orderIndex_;
+    initialize(false);
+    react_native_assert(traits_.get() == restoredTraits && orderIndex_ == restoredOrderIndex);
+#endif
+    return;
+  }
   const bool dynamicPassthroughFlip =
       srcSt.initialized && !srcSt.yogaPassthrough && dstSt.yogaPassthrough;
   initialize(dynamicPassthroughFlip);
