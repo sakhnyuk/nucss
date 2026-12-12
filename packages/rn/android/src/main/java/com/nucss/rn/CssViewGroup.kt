@@ -265,16 +265,31 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
 
   @DoNotStrip
   @Suppress("unused")
-  fun onNativePaintState(rev: Long, buffer: ByteBuffer?) {
+  fun onNativePaintState(rev: Long, buffer: ByteBuffer?, baselineInline: ByteBuffer?) {
     lastPaintRev = rev
     if (buffer != null && buffer.hasRemaining()) {
       val enteringCssPaint = !hasCssPaint
       if (enteringCssPaint) {
         // Transition `NO -> YES`: strip RN drawables/effects cleanly before `CssPaint` captures
-        // baselines, then populate `InlineCascade` before applying the CSS batch so normal vs
-        // `!important` CSS resolves accurately.
+        // baselines, hydrate author inline visuals from C++ `baselineProps` (excluding any prior
+        // `NativePaint` CSS values), and populate `InlineCascade` before applying the CSS batch.
         prepareForCssPaintHandoff()
         hasCssPaint = true
+        val hasRawTransform = inlineTransformRaw != null && inlineTransformRaw!!.size() > 0
+        if (baselineInline != null && baselineInline.hasRemaining()) {
+          val ip = inlineProps
+          ip.hydrateFromBaselineBuffer(baselineInline)
+          if (hasRawTransform) {
+            ip.hasTransform = true
+          }
+        } else if (hasRawTransform) {
+          val ip = inlineProps
+          ip.reset()
+          ip.hasTransform = true
+        } else {
+          inlinePropsOrNull?.reset()
+          inlinePropsOrNull = null
+        }
         syncInlineVisualsToCssPaint()
       }
       CssPaint.apply(buffer, this)
@@ -286,8 +301,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       }
     } else if (hasCssPaint) {
       // Transition `YES -> NO`: fully reset `CssPaint` (including `InlineCascade` and `ViewMotion`),
-      // remove any `CssPaint`-mode feedback ripple, hand ownership back to `ReactViewManager`, and
-      // replay any active inline RN visual props.
+      // remove any `CssPaint`-mode feedback ripple, hand ownership back to `ReactViewManager`,
+      // replay active inline RN visual props, and release `inlinePropsOrNull` so no `NativePaint`
+      // CSS values linger if the view later re-enters `CssPaint`.
       CssPaint.reset(this)
       clearCssPaintFeedbackDrawable()
       hasCssPaint = false
@@ -296,7 +312,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       cssClipsContent = false
       childClip = null
       setCssHiddenForAccessibility(false)
-      ownerManager?.restoreInlinePropsToReactView(this)
+      val toRestore = inlinePropsOrNull
+      inlinePropsOrNull = null
+      ownerManager?.restoreInlinePropsToReactView(this, toRestore)
     }
   }
 
@@ -489,7 +507,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     cssHiddenForAccessibility = false
     rnImportantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-    inlinePropsOrNull?.reset()
+    inlinePropsOrNull = null
     nativeFeedbackStateOrNull?.reset()
     inlineTransformRaw = null
     inlineTransformOriginRaw = null

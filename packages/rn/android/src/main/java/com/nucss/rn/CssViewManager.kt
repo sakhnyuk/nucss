@@ -14,6 +14,7 @@ import com.facebook.react.uimanager.LengthPercentageType
 import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.StateWrapper
 import com.facebook.react.uimanager.ThemedReactContext
+import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.ViewProps
 import com.facebook.react.uimanager.style.BorderRadiusProp
 import com.facebook.react.uimanager.style.BorderStyle
@@ -57,94 +58,87 @@ class CssViewManager : ReactViewManager() {
   /**
    * Pre-inspects `props` to distinguish explicit `'transparent'` (`0`) / explicit `1f` from `null`
    * (prop removed) before `BaseViewManager`'s primitive `@ReactProp` defaults flatten them.
+   *
+   * Skips completely while `!cssView.hasCssPaint` (`NativePaint` mode): zero `props.hasKey` lookups,
+   * zero `CssInlinePropsState` allocations, and zero CSS-visual leakage into inline override state.
    */
   override fun updateProperties(viewToUpdate: ReactViewGroup, props: ReactStylesDiffMap) {
     val cssView = viewToUpdate as? CssViewGroup
-    if (cssView != null) {
-      if (props.hasKey(ViewProps.BACKGROUND_COLOR)) {
-        if (props.isNull(ViewProps.BACKGROUND_COLOR)) {
-          cssView.inlinePropsOrNull?.let { ip ->
-            ip.backgroundColorSet = false
-            ip.backgroundColorArgb = 0
-          }
+    if (cssView == null || !shouldTrackInlineVisualProp(cssView.hasCssPaint)) {
+      super.updateProperties(viewToUpdate, props)
+      return
+    }
+    if (props.hasKey(ViewProps.BACKGROUND_COLOR)) {
+      if (props.isNull(ViewProps.BACKGROUND_COLOR)) {
+        cssView.inlinePropsOrNull?.let { ip ->
+          ip.backgroundColorSet = false
+          ip.backgroundColorArgb = 0
+        }
+      } else {
+        val ip = cssView.inlineProps
+        ip.backgroundColorSet = true
+        ip.backgroundColorArgb = try {
+          ColorPropConverter.getColor(
+            props.getDynamic(ViewProps.BACKGROUND_COLOR),
+            cssView.context,
+            Color.TRANSPARENT,
+          )
+        } catch (_: Throwable) {
+          props.getInt(ViewProps.BACKGROUND_COLOR, Color.TRANSPARENT)
+        }
+      }
+      cssView.inlineVisualsDirty = true
+    }
+    if (props.hasKey(ViewProps.OPACITY)) {
+      if (props.isNull(ViewProps.OPACITY)) {
+        cssView.inlinePropsOrNull?.let { ip ->
+          ip.opacitySet = false
+          ip.opacity = 1f
+        }
+      } else {
+        val ip = cssView.inlineProps
+        ip.opacitySet = true
+        ip.opacity = props.getFloat(ViewProps.OPACITY, 1f)
+      }
+      cssView.inlineVisualsDirty = true
+    }
+    if (props.hasKey(ViewProps.OUTLINE_WIDTH)) {
+      cssView.inlineProps.outlineWidth =
+        if (props.isNull(ViewProps.OUTLINE_WIDTH)) null else props.getFloat(ViewProps.OUTLINE_WIDTH, 0f)
+      cssView.inlineVisualsDirty = true
+    }
+    if (props.hasKey(ViewProps.OUTLINE_OFFSET)) {
+      cssView.inlineProps.outlineOffset =
+        if (props.isNull(ViewProps.OUTLINE_OFFSET)) null else props.getFloat(ViewProps.OUTLINE_OFFSET, 0f)
+      cssView.inlineVisualsDirty = true
+    }
+    if (props.hasKey(ViewProps.ELEVATION)) {
+      cssView.inlineProps.elevation =
+        if (props.isNull(ViewProps.ELEVATION)) null else props.getFloat(ViewProps.ELEVATION, 0f)
+    }
+    if (props.hasKey(ViewProps.SHADOW_COLOR)) {
+      cssView.inlineProps.shadowColorArgb =
+        if (props.isNull(ViewProps.SHADOW_COLOR)) {
+          null
         } else {
-          // Record presence without allocating `DynamicFromMap`; `setBackgroundColor` receives
-          // the already-resolved ARGB `Int` during `super.updateProperties` (or if `hasCssPaint`
-          // is active, resolve lazily here only when needed).
-          val ip = cssView.inlineProps
-          ip.backgroundColorSet = true
-          if (cssView.hasCssPaint) {
-            ip.backgroundColorArgb = try {
-              ColorPropConverter.getColor(
-                props.getDynamic(ViewProps.BACKGROUND_COLOR),
-                cssView.context,
-                Color.TRANSPARENT,
-              )
-            } catch (_: Throwable) {
-              props.getInt(ViewProps.BACKGROUND_COLOR, Color.TRANSPARENT)
-            }
+          try {
+            ColorPropConverter.getColor(props.getDynamic(ViewProps.SHADOW_COLOR), cssView.context, Color.BLACK)
+          } catch (_: Throwable) {
+            props.getInt(ViewProps.SHADOW_COLOR, Color.BLACK)
           }
         }
-        if (cssView.hasCssPaint) {
-          cssView.inlineVisualsDirty = true
-        }
-      }
-      if (props.hasKey(ViewProps.OPACITY)) {
-        if (props.isNull(ViewProps.OPACITY)) {
-          cssView.inlinePropsOrNull?.let { ip ->
-            ip.opacitySet = false
-            ip.opacity = 1f
-          }
-        } else {
-          val ip = cssView.inlineProps
-          ip.opacitySet = true
-          ip.opacity = props.getFloat(ViewProps.OPACITY, 1f)
-        }
-        if (cssView.hasCssPaint) {
-          cssView.inlineVisualsDirty = true
-        }
-      }
-      if (props.hasKey(ViewProps.OUTLINE_WIDTH)) {
-        cssView.inlineProps.outlineWidth =
-          if (props.isNull(ViewProps.OUTLINE_WIDTH)) null else props.getFloat(ViewProps.OUTLINE_WIDTH, 0f)
-        cssView.inlineVisualsDirty = true
-      }
-      if (props.hasKey(ViewProps.OUTLINE_OFFSET)) {
-        cssView.inlineProps.outlineOffset =
-          if (props.isNull(ViewProps.OUTLINE_OFFSET)) null else props.getFloat(ViewProps.OUTLINE_OFFSET, 0f)
-        cssView.inlineVisualsDirty = true
-      }
-      if (props.hasKey(ViewProps.ELEVATION)) {
-        cssView.inlineProps.elevation =
-          if (props.isNull(ViewProps.ELEVATION)) null else props.getFloat(ViewProps.ELEVATION, 0f)
-      }
-      if (props.hasKey(ViewProps.SHADOW_COLOR)) {
-        cssView.inlineProps.shadowColorArgb =
-          if (props.isNull(ViewProps.SHADOW_COLOR)) {
-            null
-          } else {
-            try {
-              ColorPropConverter.getColor(props.getDynamic(ViewProps.SHADOW_COLOR), cssView.context, Color.BLACK)
-            } catch (_: Throwable) {
-              props.getInt(ViewProps.SHADOW_COLOR, Color.BLACK)
-            }
-          }
-        if (cssView.hasCssPaint) {
-          cssView.needsHostReconcile = true
-        }
-      }
-      if (cssView.hasCssPaint &&
-        !cssView.needsHostReconcile &&
-        (props.hasKey("renderToHardwareTextureAndroid") ||
-          props.hasKey("needsOffscreenAlphaCompositing") ||
-          props.hasKey("scaleX") ||
-          props.hasKey("scaleY") ||
-          props.hasKey("rotation") ||
-          props.hasKey("translateX") ||
-          props.hasKey("translateY"))
-      ) {
-        cssView.needsHostReconcile = true
-      }
+      cssView.needsHostReconcile = true
+    }
+    if (!cssView.needsHostReconcile &&
+      (props.hasKey("renderToHardwareTextureAndroid") ||
+        props.hasKey("needsOffscreenAlphaCompositing") ||
+        props.hasKey("scaleX") ||
+        props.hasKey("scaleY") ||
+        props.hasKey("rotation") ||
+        props.hasKey("translateX") ||
+        props.hasKey("translateY"))
+    ) {
+      cssView.needsHostReconcile = true
     }
     super.updateProperties(viewToUpdate, props)
   }
@@ -153,18 +147,11 @@ class CssViewManager : ReactViewManager() {
 
   override fun setBackgroundColor(view: ReactViewGroup, backgroundColor: Int) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
-      if (cssView.hasCssPaint) {
-        // `backgroundColorSet` / `backgroundColorArgb` already captured with exact null distinction
-        // in `updateProperties`; skip `BackgroundStyleApplicator` while `CssPaint` owns background.
-        cssView.inlineVisualsDirty = true
-        return
-      }
-      cssView.inlinePropsOrNull?.let { ip ->
-        if (ip.backgroundColorSet) {
-          ip.backgroundColorArgb = backgroundColor
-        }
-      }
+    if (cssView != null && cssView.hasCssPaint) {
+      // `backgroundColorSet` / `backgroundColorArgb` already captured with exact null distinction
+      // in `updateProperties`; skip `BackgroundStyleApplicator` while `CssPaint` owns background.
+      cssView.inlineVisualsDirty = true
+      return
     }
     super.setBackgroundColor(view, backgroundColor)
   }
@@ -180,49 +167,49 @@ class CssViewManager : ReactViewManager() {
 
   override fun setBorderWidth(view: ReactViewGroup, index: Int, width: Float) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       val slot = borderWidthIndexToSlot(index)
       if (slot >= 0) {
         cssView.inlineProps.borderWidths[slot] = if (width.isNaN()) null else width
         cssView.inlineVisualsDirty = true
       }
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setBorderWidth(view, index, width)
   }
 
   override fun setBorderColor(view: ReactViewGroup, index: Int, color: Int?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       val slot = borderColorIndexToSlot(index)
       if (slot >= 0) {
         cssView.inlineProps.borderColors[slot] = color
         cssView.inlineVisualsDirty = true
       }
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setBorderColor(view, index, color)
   }
 
   override fun setBorderRadius(view: ReactViewGroup, index: Int, rawBorderRadius: Dynamic) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       if (index in 0 until CssInlinePropsState.RADIUS_COUNT) {
         cssView.inlineProps.borderRadii[index] = parseInlineLength(rawBorderRadius)
         cssView.inlineVisualsDirty = true
       }
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setBorderRadius(view, index, rawBorderRadius)
   }
 
   override fun setBorderStyle(view: ReactViewGroup, borderStyle: String?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineBorderStyleRaw = borderStyle
       cssView.inlineProps.borderStyleCode = CssInlinePropsState.parseBorderStyleCode(borderStyle)
       cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setBorderStyle(view, borderStyle)
   }
@@ -231,9 +218,11 @@ class CssViewManager : ReactViewManager() {
     val cssView = view as? CssViewGroup
     if (cssView != null) {
       cssView.inlineBoxShadowRaw = shadows
-      cssView.inlineProps.boxShadows = parseInlineBoxShadows(shadows, view)
-      cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      if (cssView.hasCssPaint) {
+        cssView.inlineProps.boxShadows = parseInlineBoxShadows(shadows, view)
+        cssView.inlineVisualsDirty = true
+        return
+      }
     }
     super.setBoxShadow(view, shadows)
   }
@@ -249,21 +238,21 @@ class CssViewManager : ReactViewManager() {
 
   override fun setOutlineStyle(view: ReactViewGroup, outlineStyle: String?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineOutlineStyleRaw = outlineStyle
       cssView.inlineProps.outlineStyleCode = CssInlinePropsState.parseOutlineStyleCode(outlineStyle)
       cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setOutlineStyle(view, outlineStyle)
   }
 
   override fun setOutlineColor(view: ReactViewGroup, color: Int?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineProps.outlineColorArgb = color
       cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setOutlineColor(view, color)
   }
@@ -279,11 +268,11 @@ class CssViewManager : ReactViewManager() {
 
   override fun setOverflow(view: ReactViewGroup, overflow: String?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineOverflowRaw = overflow
       cssView.inlineProps.overflowCode = CssInlinePropsState.parseOverflowCode(overflow)
       cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setOverflow(view, overflow)
   }
@@ -292,9 +281,11 @@ class CssViewManager : ReactViewManager() {
     val cssView = view as? CssViewGroup
     if (cssView != null) {
       cssView.inlineTransformRaw = matrix
-      cssView.inlineProps.hasTransform = (matrix != null && matrix.size() > 0)
-      cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      if (cssView.hasCssPaint) {
+        cssView.inlineProps.hasTransform = (matrix != null && matrix.size() > 0)
+        cssView.inlineVisualsDirty = true
+        return
+      }
     }
     super.setTransform(view, matrix)
   }
@@ -303,8 +294,10 @@ class CssViewManager : ReactViewManager() {
     val cssView = view as? CssViewGroup
     if (cssView != null) {
       cssView.inlineTransformOriginRaw = transformOrigin
-      cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      if (cssView.hasCssPaint) {
+        cssView.inlineVisualsDirty = true
+        return
+      }
     }
     super.setTransformOrigin(view, transformOrigin)
   }
@@ -313,29 +306,31 @@ class CssViewManager : ReactViewManager() {
     val cssView = view as? CssViewGroup
     if (cssView != null) {
       cssView.inlineFilterRaw = filter
-      cssView.inlineProps.filters = parseInlineFilters(filter)
-      cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      if (cssView.hasCssPaint) {
+        cssView.inlineProps.filters = parseInlineFilters(filter)
+        cssView.inlineVisualsDirty = true
+        return
+      }
     }
     super.setFilter(view, filter)
   }
 
   override fun setMixBlendMode(view: ReactViewGroup, mixBlendMode: String?) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineMixBlendModeRaw = mixBlendMode
       cssView.inlineProps.mixBlendModeCode = CssInlinePropsState.parseMixBlendModeCode(mixBlendMode)
       cssView.inlineVisualsDirty = true
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setMixBlendMode(view, mixBlendMode)
   }
 
   override fun setBackfaceVisibility(view: ReactViewGroup, backfaceVisibility: String) {
     val cssView = view as? CssViewGroup
-    if (cssView != null) {
+    if (cssView != null && cssView.hasCssPaint) {
       cssView.inlineProps.backfaceVisible = (backfaceVisibility == "visible")
-      if (cssView.hasCssPaint) return
+      return
     }
     super.setBackfaceVisibility(view, backfaceVisibility)
   }
@@ -452,9 +447,14 @@ class CssViewManager : ReactViewManager() {
   ): Any? {
     val cssView = view as? CssViewGroup
     if (cssView != null && stateWrapper != null) {
+      val surfaceId =
+        (view.context as? ThemedReactContext)?.surfaceId ?: UIManagerHelper.getSurfaceId(view)
       NucRnNativeRuntime.syncCssViewState(
         stateWrapper,
         cssView,
+        surfaceId,
+        view.id,
+        cssView.hasCssPaint,
         cssView.lastPaintRev,
         cssView.lastMotionRev,
       )
@@ -485,11 +485,20 @@ class CssViewManager : ReactViewManager() {
    * Replays tracked inline RN visual props onto `ReactViewManager` / `BackgroundStyleApplicator`
    * when CSS paint transitions `YES -> NO`.
    */
-  internal fun restoreInlinePropsToReactView(view: CssViewGroup) {
-    val ip = view.inlinePropsOrNull
+  internal fun restoreInlinePropsToReactView(view: CssViewGroup, ip: CssInlinePropsState?) {
     if (ip == null) {
       super.setOpacity(view, 1f)
       super.setBackfaceVisibility(view, "visible")
+      view.inlineBackgroundImageRaw?.let { super.setBackgroundImage(view, it) }
+      view.inlineBackgroundSizeRaw?.let { super.setBackgroundSize(view, it) }
+      view.inlineBackgroundPositionRaw?.let { super.setBackgroundPosition(view, it) }
+      view.inlineBackgroundRepeatRaw?.let { super.setBackgroundRepeat(view, it) }
+      view.inlineNativeBackgroundRaw?.let { super.setNativeBackground(view, it) }
+      view.inlineNativeForegroundRaw?.let { super.setNativeForeground(view, it) }
+      view.inlineBoxShadowRaw?.let { super.setBoxShadow(view, it) }
+      view.inlineFilterRaw?.let { super.setFilter(view, it) }
+      view.inlineTransformRaw?.let { super.setTransform(view, it) }
+      view.inlineTransformOriginRaw?.let { super.setTransformOrigin(view, it) }
       super.onAfterUpdateTransaction(view)
       return
     }
@@ -517,7 +526,9 @@ class CssViewManager : ReactViewManager() {
         BackgroundStyleApplicator.setBorderColor(view, BORDER_COLOR_EDGES[colorIdx], c)
       }
     }
-    view.inlineBorderStyleRaw?.let { s ->
+    val borderStyleStr =
+      ip.borderStyleCode?.let { CssInlinePropsState.lineStyleCodeToString(it) } ?: view.inlineBorderStyleRaw
+    borderStyleStr?.let { s ->
       BackgroundStyleApplicator.setBorderStyle(view, BorderStyle.fromString(s))
     }
     val radiusProps = BorderRadiusProp.entries
@@ -530,10 +541,14 @@ class CssViewManager : ReactViewManager() {
       BackgroundStyleApplicator.setBorderRadius(view, radiusProps[i], lp)
     }
 
-    view.inlineOverflowRaw?.let { super.setOverflow(view, it) }
+    val overflowStr =
+      ip.overflowCode?.let { CssInlinePropsState.overflowCodeToString(it) } ?: view.inlineOverflowRaw
+    overflowStr?.let { super.setOverflow(view, it) }
     view.inlineBoxShadowRaw?.let { super.setBoxShadow(view, it) }
     ip.outlineWidth?.let { super.setOutlineWidth(view, it) }
-    view.inlineOutlineStyleRaw?.let { super.setOutlineStyle(view, it) }
+    val outlineStyleStr =
+      ip.outlineStyleCode?.let { CssInlinePropsState.lineStyleCodeToString(it) } ?: view.inlineOutlineStyleRaw
+    outlineStyleStr?.let { super.setOutlineStyle(view, it) }
     ip.outlineColorArgb?.let { super.setOutlineColor(view, it) }
     ip.outlineOffset?.let { super.setOutlineOffset(view, it) }
     view.inlineBackgroundImageRaw?.let { super.setBackgroundImage(view, it) }
@@ -542,7 +557,9 @@ class CssViewManager : ReactViewManager() {
     view.inlineBackgroundRepeatRaw?.let { super.setBackgroundRepeat(view, it) }
     view.inlineNativeBackgroundRaw?.let { super.setNativeBackground(view, it) }
     view.inlineNativeForegroundRaw?.let { super.setNativeForeground(view, it) }
-    view.inlineMixBlendModeRaw?.let { super.setMixBlendMode(view, it) }
+    val mixBlendStr =
+      ip.mixBlendModeCode?.let { CssInlinePropsState.mixBlendModeCodeToString(it) } ?: view.inlineMixBlendModeRaw
+    mixBlendStr?.let { super.setMixBlendMode(view, it) }
     view.inlineFilterRaw?.let { super.setFilter(view, it) }
     view.inlineTransformRaw?.let { super.setTransform(view, it) }
     view.inlineTransformOriginRaw?.let { super.setTransformOrigin(view, it) }

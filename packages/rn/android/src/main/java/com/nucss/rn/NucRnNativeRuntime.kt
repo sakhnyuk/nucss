@@ -336,10 +336,21 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     fun syncCssViewState(
       stateWrapper: StateWrapper,
       view: CssViewGroup,
+      surfaceId: Int,
+      tag: Int,
+      hasCssPaint: Boolean,
       lastPaintRev: Long,
       lastMotionRev: Long,
-    ) {
-      nativeSyncCssViewState(stateWrapper, view, lastPaintRev, lastMotionRev)
+    ): Boolean {
+      return nativeSyncCssViewState(
+        stateWrapper,
+        view,
+        surfaceId,
+        tag,
+        hasCssPaint,
+        lastPaintRev,
+        lastMotionRev,
+      )
     }
 
     @JvmStatic
@@ -349,8 +360,11 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     private external fun nativeSyncCssViewState(
       stateWrapper: Any,
       cssView: Any,
+      surfaceId: Int,
+      tag: Int,
+      hasCssPaint: Boolean,
       lastPaintRev: Long,
       lastMotionRev: Long,
-    )
+    ): Boolean
   }
 }

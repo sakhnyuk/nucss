@@ -25,5 +25,5 @@
 # Keep C++ -> Kotlin zero-copy CssViewState callbacks on CssViewGroup.
 -keepclassmembers class com.nucss.rn.CssViewGroup {
     public void onNativeMotionState(long, java.nio.ByteBuffer);
-    public void onNativePaintState(long, java.nio.ByteBuffer);
+    public void onNativePaintState(long, java.nio.ByteBuffer, java.nio.ByteBuffer);
 }

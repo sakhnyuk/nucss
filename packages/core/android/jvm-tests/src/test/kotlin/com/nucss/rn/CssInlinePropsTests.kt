@@ -15,9 +15,13 @@ import com.nucss.paint.StyleValue
 import com.nucss.paint.Transform3Function
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class CssInlinePropsTests {
   @Test
@@ -269,5 +273,241 @@ class CssInlinePropsTests {
     state.reset()
     assertFalse(state.hasAnyInlineVisual)
     assertTrue(state.buildSnapshot(100f, 100f, isRtl = false) === CssInlinePropsState.EMPTY_SNAPSHOT)
+  }
+
+  private class BaselineBufferBuilder {
+    private val out = ByteArrayOutputStream()
+    private val tmp4 = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+
+    fun u8(v: Int): BaselineBufferBuilder {
+      out.write(v and 0xFF)
+      return this
+    }
+
+    fun i32(v: Int): BaselineBufferBuilder {
+      tmp4.clear()
+      tmp4.putInt(v)
+      out.write(tmp4.array(), 0, 4)
+      return this
+    }
+
+    fun f32(v: Float): BaselineBufferBuilder {
+      tmp4.clear()
+      tmp4.putFloat(v)
+      out.write(tmp4.array(), 0, 4)
+      return this
+    }
+
+    fun build(): ByteBuffer = ByteBuffer.wrap(out.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+  }
+
+  @Test
+  fun nativePaintViewWithCssVisualsNeverAllocatesInlineProps() {
+    val ownership = CssPaintOwnershipTracker()
+    assertFalse(ownership.hasCssPaint)
+    assertNull(ownership.inlinePropsOrNull)
+
+    // CSS `backgroundColor`, `borderRadius`, and `opacity` delivered in NativePaint mode must not allocate.
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0xFFFF0000.toInt()
+      ip.borderRadii[CssInlinePropsState.RADIUS_ALL] = InlineLength(12f, isPercent = false)
+      ip.opacitySet = true
+      ip.opacity = 0.8f
+    }
+
+    assertNull(ownership.inlinePropsOrNull)
+  }
+
+  @Test
+  fun nativePaintToCssPaintWithoutInlineStyleDoesNotLeakPriorCssBackground() {
+    val ownership = CssPaintOwnershipTracker()
+
+    // 1. Mount in NativePaint with CSS `bg-red-500` (no author inline style).
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0xFFFF0000.toInt()
+    }
+    assertNull(ownership.inlinePropsOrNull)
+
+    // 2. Transition NativePaint -> CssPaint (e.g. className switches to `bg-gradient`); C++ baseline has no inline props.
+    ownership.onEnterCssPaint(baselineInlineBuffer = null)
+    assertTrue(ownership.hasCssPaint)
+    assertNull(ownership.inlinePropsOrNull)
+
+    // InlineCascade stays empty: new CSS gradient/background is never overridden by stale CSS red.
+    val cascade = InlineCascade()
+    val snap = ownership.inlinePropsOrNull?.buildSnapshot(100f, 100f, isRtl = false)
+      ?: CssInlinePropsState.EMPTY_SNAPSHOT
+    assertTrue(snap.records.isEmpty())
+    val cssBg = listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(0, 128, 255, 255)))
+    assertEquals(cssBg, cascade.filterCssBatch(cssBg))
+  }
+
+  @Test
+  fun nativePaintToCssPaintPreservesAuthorInlineBackgroundOverCssAndHonorsImportant() {
+    val ownership = CssPaintOwnershipTracker()
+
+    // 1. NativePaint with CSS `bg-red` + author inline `style={{ backgroundColor: 'blue' }}`.
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0xFF0000FF.toInt()
+    }
+    assertNull(ownership.inlinePropsOrNull)
+
+    // 2. Transition NativePaint -> CssPaint: C++ baseline encodes author inline blue.
+    val baseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_BACKGROUND_COLOR).i32(0xFF0000FF.toInt())
+      .build()
+    ownership.onEnterCssPaint(baseline)
+    assertTrue(ownership.hasCssPaint)
+    val ip = ownership.inlinePropsOrNull
+    assertNotNull(ip)
+    assertTrue(ip!!.backgroundColorSet)
+    assertEquals(0xFF0000FF.toInt(), ip.backgroundColorArgb)
+
+    // Inline blue overrides normal CSS (filtered out via InlineCascade) and returns after `!important` clears.
+    val snap = ip.buildSnapshot(120f, 60f, isRtl = false)
+    val cascade = InlineCascade()
+    val initDelta = cascade.applyInlineChanges(snap.records.entries.map { it.key to it.value })
+    assertEquals(listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(0, 0, 255, 255))), initDelta)
+
+    // `!important` CSS green overrides inline blue.
+    val importantGreen = cascade.filterCssBatch(
+      listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(0, 255, 0, 255))),
+    )
+    assertEquals(listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(0, 255, 0, 255))), importantGreen)
+
+    // Removing `!important` CSS restores inline blue automatically.
+    val restoredBlue = cascade.filterCssBatch(listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Null)))
+    assertEquals(listOf(StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(0, 0, 255, 255))), restoredBlue)
+  }
+
+  @Test
+  fun initialCssPaintMountHydratesFromBaselineAndSurvivesDeltaUpdateAndReverseTransitionAndRecycle() {
+    val ownership = CssPaintOwnershipTracker()
+
+    // Initial mount in CssPaint: `updateProperties` runs while `hasCssPaint == false`, so inlineProps stays null.
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0
+    }
+    assertNull(ownership.inlinePropsOrNull)
+
+    // `updateState` enters CssPaint and hydrates from C++ baselineProps (transparent bg + 50% topStart radius + opacity 0.6).
+    val baseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_BACKGROUND_COLOR).i32(0)
+      .u8(InlineBaselineCodec.TAG_BORDER_RADIUS).u8(CssInlinePropsState.RADIUS_TOP_START).u8(1).f32(50f)
+      .u8(InlineBaselineCodec.TAG_OPACITY).f32(0.6f)
+      .build()
+    ownership.onEnterCssPaint(baseline)
+
+    // Subsequent delta update while in CssPaint changes only opacity to 0.9; transparent bg & radius stay intact.
+    ownership.onVisualPropUpdate { ip ->
+      ip.opacitySet = true
+      ip.opacity = 0.9f
+    }
+    val snapRtl = ownership.inlinePropsOrNull!!.buildSnapshot(100f, 60f, isRtl = true)
+    assertTrue(snapRtl.hasBoundsDependentInline)
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), snapRtl.records[SID.BACKGROUND_COLOR])
+    assertEquals(StyleValue.Number(30f), snapRtl.records[SID.BORDER_RADIUS.first + 1]) // RTL topStart -> topRight
+    assertEquals(StyleValue.Number(0.9f), snapRtl.records[SID.OPACITY])
+
+    // Reverse transition CssPaint -> NativePaint: UpdatePropsMountItem delivers new NativePaint CSS bg-green
+    // right before UpdateStateMountItem exits CssPaint.
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0xFF00FF00.toInt()
+    }
+    val toRestore = ownership.onExitCssPaint()
+    assertFalse(ownership.hasCssPaint)
+    assertNull(ownership.inlinePropsOrNull)
+    assertNotNull(toRestore)
+    assertEquals(0xFF00FF00.toInt(), toRestore!!.backgroundColorArgb)
+
+    // Re-entering CssPaint later with clean baseline does NOT inherit the old CSS green.
+    ownership.onEnterCssPaint(baselineInlineBuffer = null)
+    assertNull(ownership.inlinePropsOrNull)
+
+    // Recycling resets ownership cleanly.
+    ownership.onVisualPropUpdate { ip ->
+      ip.backgroundColorSet = true
+      ip.backgroundColorArgb = 0xFF123456.toInt()
+    }
+    ownership.hasRawTransform = true
+    ownership.resetForRecycle()
+    assertFalse(ownership.hasCssPaint)
+    assertNull(ownership.inlinePropsOrNull)
+    assertFalse(ownership.hasRawTransform)
+  }
+
+  @Test
+  fun inlineBaselineCodecRoundTripsAllSupportedVisualTagsAndStringConversions() {
+    val buf = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_BACKGROUND_COLOR).i32(0x80112233.toInt())
+      .u8(InlineBaselineCodec.TAG_OPACITY).f32(0.45f)
+      .u8(InlineBaselineCodec.TAG_BORDER_WIDTH).u8(CssInlinePropsState.EDGE_START).f32(3f)
+      .u8(InlineBaselineCodec.TAG_BORDER_COLOR).u8(CssInlinePropsState.EDGE_END).i32(0xFFABCDEF.toInt())
+      .u8(InlineBaselineCodec.TAG_BORDER_STYLE).u8(CssLineStyle.DASHED.code)
+      .u8(InlineBaselineCodec.TAG_BORDER_RADIUS).u8(CssInlinePropsState.RADIUS_BOTTOM_LEFT).u8(0).f32(14f)
+      .u8(InlineBaselineCodec.TAG_OVERFLOW).u8(CssOverflow.HIDDEN.code)
+      .u8(InlineBaselineCodec.TAG_BOX_SHADOWS).u8(1)
+        .f32(1f).f32(2f).f32(6f).f32(0.5f).u8(1).u8(1).i32(0xFF223344.toInt())
+      .u8(InlineBaselineCodec.TAG_OUTLINE_WIDTH).f32(2f)
+      .u8(InlineBaselineCodec.TAG_OUTLINE_STYLE).u8(CssLineStyle.DOTTED.code)
+      .u8(InlineBaselineCodec.TAG_OUTLINE_COLOR).i32(0xFF00AA00.toInt())
+      .u8(InlineBaselineCodec.TAG_OUTLINE_OFFSET).f32(4f)
+      .u8(InlineBaselineCodec.TAG_FILTERS).u8(2)
+        .u8(InlineBaselineCodec.FILTER_KIND_AMOUNT).u8(CssFilterOp.BLUR.code).f32(5f)
+        .u8(InlineBaselineCodec.FILTER_KIND_DROP_SHADOW).f32(2f).f32(3f).f32(4f).u8(1).i32(0xFF010203.toInt())
+      .u8(InlineBaselineCodec.TAG_MIX_BLEND_MODE).u8(CssBlendMode.SCREEN.code)
+      .u8(InlineBaselineCodec.TAG_BACKFACE_HIDDEN)
+      .u8(InlineBaselineCodec.TAG_ELEVATION).f32(6f)
+      .u8(InlineBaselineCodec.TAG_SHADOW_COLOR).i32(0xFF445566.toInt())
+      .u8(InlineBaselineCodec.TAG_HAS_TRANSFORM)
+      .build()
+
+    val state = CssInlinePropsState()
+    state.hydrateFromBaselineBuffer(buf)
+
+    assertTrue(state.backgroundColorSet)
+    assertEquals(0x80112233.toInt(), state.backgroundColorArgb)
+    assertTrue(state.opacitySet)
+    assertEquals(0.45f, state.opacity, 1e-5f)
+    assertEquals(3f, state.borderWidths[CssInlinePropsState.EDGE_START])
+    assertEquals(0xFFABCDEF.toInt(), state.borderColors[CssInlinePropsState.EDGE_END])
+    assertEquals(CssLineStyle.DASHED.code, state.borderStyleCode)
+    assertEquals(InlineLength(14f, isPercent = false), state.borderRadii[CssInlinePropsState.RADIUS_BOTTOM_LEFT])
+    assertEquals(CssOverflow.HIDDEN.code, state.overflowCode)
+    assertEquals(
+      listOf(InlineBoxShadow(1f, 2f, 6f, 0.5f, inset = true, argbColor = 0xFF223344.toInt())),
+      state.boxShadows,
+    )
+    assertEquals(2f, state.outlineWidth)
+    assertEquals(CssLineStyle.DOTTED.code, state.outlineStyleCode)
+    assertEquals(0xFF00AA00.toInt(), state.outlineColorArgb)
+    assertEquals(4f, state.outlineOffset)
+    assertEquals(
+      listOf(
+        InlineFilter.Amount(CssFilterOp.BLUR, 5f),
+        InlineFilter.DropShadow(2f, 3f, 4f, 0xFF010203.toInt()),
+      ),
+      state.filters,
+    )
+    assertEquals(CssBlendMode.SCREEN.code, state.mixBlendModeCode)
+    assertFalse(state.backfaceVisible)
+    assertEquals(6f, state.elevation)
+    assertEquals(0xFF445566.toInt(), state.shadowColorArgb)
+    assertTrue(state.hasTransform)
+
+    assertEquals("solid", CssInlinePropsState.lineStyleCodeToString(CssLineStyle.SOLID.code))
+    assertEquals("dashed", CssInlinePropsState.lineStyleCodeToString(CssLineStyle.DASHED.code))
+    assertEquals("dotted", CssInlinePropsState.lineStyleCodeToString(CssLineStyle.DOTTED.code))
+    assertEquals("hidden", CssInlinePropsState.overflowCodeToString(CssOverflow.HIDDEN.code))
+    assertEquals("scroll", CssInlinePropsState.overflowCodeToString(CssOverflow.SCROLL.code))
+    assertEquals("clip", CssInlinePropsState.overflowCodeToString(CssOverflow.CLIP.code))
+    assertEquals("screen", CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.SCREEN.code))
+    assertEquals("plus-lighter", CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.PLUS_LIGHTER.code))
+    assertNull(CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.NORMAL.code))
   }
 }
