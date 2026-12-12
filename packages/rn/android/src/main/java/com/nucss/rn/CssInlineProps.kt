@@ -191,7 +191,8 @@ class CssInlinePropsState {
 
     fun parseMixBlendModeCode(mode: String?): Int? =
       when (mode?.lowercase()) {
-        null, "normal" -> null
+        null -> null
+        "normal" -> CssBlendMode.NORMAL.code
         "multiply" -> CssBlendMode.MULTIPLY.code
         "screen" -> CssBlendMode.SCREEN.code
         "overlay" -> CssBlendMode.OVERLAY.code
@@ -242,6 +243,7 @@ class CssInlinePropsState {
 
     fun mixBlendModeCodeToString(code: Int): String? =
       when (code) {
+        CssBlendMode.NORMAL.code -> "normal"
         CssBlendMode.MULTIPLY.code -> "multiply"
         CssBlendMode.SCREEN.code -> "screen"
         CssBlendMode.OVERLAY.code -> "overlay"
@@ -310,16 +312,17 @@ class CssInlinePropsState {
   val hasAnyInlineVisual: Boolean
     get() {
       if (backgroundColorSet ||
-        (opacitySet && opacity != 1f) ||
+        opacitySet ||
         borderStyleCode != null ||
-        (overflowCode != null && overflowCode != CssOverflow.VISIBLE.code) ||
+        overflowCode != null ||
         !boxShadows.isNullOrEmpty() ||
         outlineWidth != null ||
+        outlineStyleCode != null ||
         outlineColorArgb != null ||
         outlineOffset != null ||
         hasTransform ||
         !filters.isNullOrEmpty() ||
-        (mixBlendModeCode != null && mixBlendModeCode != CssBlendMode.NORMAL.code)
+        mixBlendModeCode != null
       ) {
         return true
       }
@@ -399,8 +402,8 @@ class CssInlinePropsState {
       out[SID.BACKGROUND_COLOR] = argbToRgba(backgroundColorArgb)
     }
 
-    // Opacity (only when explicitly set to a non-default value, matching iOS `vp.opacity != 1.0f`).
-    if (opacitySet && opacity.isFinite() && opacity != 1f) {
+    // Opacity (explicit `style={{ opacity: 1 }}` overrides CSS `opacity`).
+    if (opacitySet && opacity.isFinite()) {
       out[SID.OPACITY] = StyleValue.Number(opacity.coerceIn(0f, 1f))
     }
 
@@ -497,9 +500,9 @@ class CssInlinePropsState {
       out[SID.BORDER_RADIUS.first + i] = StyleValue.Number(pt)
     }
 
-    // Overflow (non-visible clips content).
+    // Overflow (explicit `overflow: 'visible'` overrides CSS `overflow: hidden`).
     val ov = overflowCode
-    if (ov != null && ov != CssOverflow.VISIBLE.code) {
+    if (ov != null) {
       out[SID.OVERFLOW] = StyleValue.Keyword(ov)
       out[SID.OVERFLOW_Y] = StyleValue.Keyword(ov)
     }
@@ -524,11 +527,15 @@ class CssInlinePropsState {
       out[SID.BOX_SHADOW] = StyleValue.Shadows(list)
     }
 
-    // Outline.
+    // Outline (explicit `outlineWidth: 0` overrides CSS outline width).
     val ow = outlineWidth
-    if (ow != null && ow.isFinite() && ow > 0f) {
+    if (ow != null && ow.isFinite() && ow >= 0f) {
       out[SID.OUTLINE_WIDTH] = StyleValue.Number(ow)
-      out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode ?: CssLineStyle.SOLID.code)
+      if (ow > 0f || outlineStyleCode != null) {
+        out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode ?: CssLineStyle.SOLID.code)
+      }
+    } else if (outlineStyleCode != null) {
+      out[SID.OUTLINE_STYLE] = StyleValue.Keyword(outlineStyleCode!!)
     }
     val oc = outlineColorArgb
     if (oc != null) {
@@ -573,9 +580,9 @@ class CssInlinePropsState {
       out[SID.FILTER] = StyleValue.Filters(list)
     }
 
-    // Mix blend mode.
+    // Mix blend mode (explicit `mixBlendMode: 'normal'` overrides CSS blend mode).
     val bm = mixBlendModeCode
-    if (bm != null && bm != CssBlendMode.NORMAL.code) {
+    if (bm != null) {
       out[SID.MIX_BLEND_MODE] = StyleValue.Keyword(bm)
     }
 
@@ -613,7 +620,7 @@ internal object InlineBaselineCodec {
   const val TAG_OUTLINE_OFFSET = 12
   const val TAG_FILTERS = 13
   const val TAG_MIX_BLEND_MODE = 14
-  const val TAG_BACKFACE_HIDDEN = 15
+  const val TAG_BACKFACE_VISIBILITY = 15
   const val TAG_ELEVATION = 16
   const val TAG_SHADOW_COLOR = 17
   const val TAG_HAS_TRANSFORM = 18
@@ -739,8 +746,9 @@ internal object InlineBaselineCodec {
           if (buf.remaining() < 1) return
           target.mixBlendModeCode = buf.get().toInt() and 0xFF
         }
-        TAG_BACKFACE_HIDDEN -> {
-          target.backfaceVisible = false
+        TAG_BACKFACE_VISIBILITY -> {
+          if (buf.remaining() < 1) return
+          target.backfaceVisible = (buf.get().toInt() and 0xFF) == 0
         }
         TAG_ELEVATION -> {
           if (buf.remaining() < 4) return
@@ -789,13 +797,6 @@ internal class CssPaintOwnershipTracker {
     if (baselineInlineBuffer != null && baselineInlineBuffer.hasRemaining()) {
       val ip = inlinePropsOrNull ?: CssInlinePropsState().also { inlinePropsOrNull = it }
       ip.hydrateFromBaselineBuffer(baselineInlineBuffer)
-      if (hasRawTransform) {
-        ip.hasTransform = true
-      }
-    } else if (hasRawTransform) {
-      val ip = inlinePropsOrNull ?: CssInlinePropsState().also { inlinePropsOrNull = it }
-      ip.reset()
-      ip.hasTransform = true
     } else {
       inlinePropsOrNull?.reset()
       inlinePropsOrNull = null

@@ -98,7 +98,7 @@ constexpr uint8_t kBaselineTagOutlineColor = 11;
 constexpr uint8_t kBaselineTagOutlineOffset = 12;
 constexpr uint8_t kBaselineTagFilters = 13;
 constexpr uint8_t kBaselineTagMixBlendMode = 14;
-constexpr uint8_t kBaselineTagBackfaceHidden = 15;
+constexpr uint8_t kBaselineTagBackfaceVisibility = 15;
 constexpr uint8_t kBaselineTagElevation = 16;
 constexpr uint8_t kBaselineTagShadowColor = 17;
 constexpr uint8_t kBaselineTagHasTransform = 18;
@@ -194,6 +194,27 @@ inline std::optional<uint8_t> mapFilterAmountOpCode(FilterType t) noexcept {
   }
 }
 
+Props::Shared findBaselinePropsInSurface(const SurfaceState& surf, Tag tag) {
+  // On RN 0.82-0.86 (`shadowTreeDidCommit` absent), Fabric mounts views and invokes
+  // `createView`/`updateState` BEFORE `shadowTreeDidMount` calls `finalizePendingCommitLocked`,
+  // so the freshest `baselineProps` live in the newest `inFlightCommits` entry until finalized.
+  for (auto it = surf.inFlightCommits.rbegin(); it != surf.inFlightCommits.rend(); ++it) {
+    const auto& pending = *it;
+    if (!pending) {
+      continue;
+    }
+    auto sIt = pending->stagedNodes.find(tag);
+    if (sIt != pending->stagedNodes.end()) {
+      return sIt->second.baselineProps;
+    }
+  }
+  auto nIt = surf.committedNodes.find(tag);
+  if (nIt != surf.committedNodes.end()) {
+    return nIt->second.baselineProps;
+  }
+  return nullptr;
+}
+
 Props::Shared findCommittedBaselineProps(SurfaceId surfaceId, Tag tag) {
   if (tag <= 0) {
     return nullptr;
@@ -203,30 +224,41 @@ Props::Shared findCommittedBaselineProps(SurfaceId surfaceId, Tag tag) {
   if (surfaceId > 0) {
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt != reg.surfaces_.end()) {
-      auto nIt = sIt->second.committedNodes.find(tag);
-      if (nIt != sIt->second.committedNodes.end()) {
-        return nIt->second.baselineProps;
-      }
+      return findBaselinePropsInSurface(sIt->second, tag);
     }
     return nullptr;
   }
   for (const auto& [sid, surf] : reg.surfaces_) {
-    auto nIt = surf.committedNodes.find(tag);
-    if (nIt != surf.committedNodes.end()) {
-      return nIt->second.baselineProps;
+    if (auto found = findBaselinePropsInSurface(surf, tag)) {
+      return found;
     }
   }
   return nullptr;
 }
 
+inline bool hasNonNullRawProp(const folly::dynamic* raw, const char* key) noexcept {
+  if (raw == nullptr) {
+    return false;
+  }
+  auto it = raw->find(key);
+  return it != raw->items().end() && !it->second.isNull();
+}
+
 void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>& out) {
   out.clear();
 
-  if (static_cast<bool>(vp.backgroundColor)) {
+  const folly::dynamic* raw = nullptr;
+#ifdef RN_SERIALIZABLE_STATE
+  if (vp.rawProps.isObject()) {
+    raw = &vp.rawProps;
+  }
+#endif
+
+  if (static_cast<bool>(vp.backgroundColor) || hasNonNullRawProp(raw, "backgroundColor")) {
     pushU8(out, kBaselineTagBackgroundColor);
     pushI32(out, sharedColorToArgb(vp.backgroundColor));
   }
-  if (std::isfinite(vp.opacity) && vp.opacity != 1.0f) {
+  if (std::isfinite(vp.opacity) && (vp.opacity != 1.0f || hasNonNullRawProp(raw, "opacity"))) {
     pushU8(out, kBaselineTagOpacity);
     pushF32(out, static_cast<float>(vp.opacity));
   }
@@ -256,25 +288,25 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  auto pushBorderColor = [&](uint8_t slot, const std::optional<SharedColor>& opt) {
-    if (opt.has_value() && static_cast<bool>(*opt)) {
+  auto pushBorderColor = [&](uint8_t slot, const std::optional<SharedColor>& opt, const char* rawKey) {
+    if ((opt.has_value() && static_cast<bool>(*opt)) || hasNonNullRawProp(raw, rawKey)) {
       pushU8(out, kBaselineTagBorderColor);
       pushU8(out, slot);
-      pushI32(out, sharedColorToArgb(*opt));
+      pushI32(out, opt.has_value() ? sharedColorToArgb(*opt) : 0);
     }
   };
-  pushBorderColor(0, vp.borderColors.all);
-  pushBorderColor(1, vp.borderColors.left);
-  pushBorderColor(2, vp.borderColors.right);
-  pushBorderColor(3, vp.borderColors.top);
-  pushBorderColor(4, vp.borderColors.bottom);
-  pushBorderColor(5, vp.borderColors.start);
-  pushBorderColor(6, vp.borderColors.end);
-  pushBorderColor(7, vp.borderColors.horizontal);
-  pushBorderColor(8, vp.borderColors.vertical);
-  pushBorderColor(9, vp.borderColors.block);
-  pushBorderColor(10, vp.borderColors.blockStart);
-  pushBorderColor(11, vp.borderColors.blockEnd);
+  pushBorderColor(0, vp.borderColors.all, "borderColor");
+  pushBorderColor(1, vp.borderColors.left, "borderLeftColor");
+  pushBorderColor(2, vp.borderColors.right, "borderRightColor");
+  pushBorderColor(3, vp.borderColors.top, "borderTopColor");
+  pushBorderColor(4, vp.borderColors.bottom, "borderBottomColor");
+  pushBorderColor(5, vp.borderColors.start, "borderStartColor");
+  pushBorderColor(6, vp.borderColors.end, "borderEndColor");
+  pushBorderColor(7, vp.borderColors.horizontal, "borderHorizontalColor");
+  pushBorderColor(8, vp.borderColors.vertical, "borderVerticalColor");
+  pushBorderColor(9, vp.borderColors.block, "borderBlockColor");
+  pushBorderColor(10, vp.borderColors.blockStart, "borderBlockStartColor");
+  pushBorderColor(11, vp.borderColors.blockEnd, "borderBlockEndColor");
 
   const std::optional<BorderStyle> borderStyle =
       vp.borderStyles.all ? vp.borderStyles.all
@@ -292,6 +324,9 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   if (borderStyle.has_value()) {
     pushU8(out, kBaselineTagBorderStyle);
     pushU8(out, mapBorderStyleCode(*borderStyle));
+  } else if (hasNonNullRawProp(raw, "borderStyle")) {
+    pushU8(out, kBaselineTagBorderStyle);
+    pushU8(out, mapBorderStyleCode(BorderStyle::Solid));
   }
 
   auto pushBorderRadius = [&](uint8_t slot, const std::optional<ValueUnit>& opt) {
@@ -321,9 +356,15 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
   pushBorderRadius(11, vp.borderRadii.startEnd);
   pushBorderRadius(12, vp.borderRadii.startStart);
 
-  if (ys.overflow() != yg::Overflow::Visible) {
+  if (ys.overflow() != yg::Overflow::Visible || hasNonNullRawProp(raw, "overflow")) {
+    uint8_t ovCode = 0u; // CssOverflow.VISIBLE
+    if (ys.overflow() == yg::Overflow::Scroll) {
+      ovCode = 3u;
+    } else if (ys.overflow() == yg::Overflow::Hidden) {
+      ovCode = 1u;
+    }
     pushU8(out, kBaselineTagOverflow);
-    pushU8(out, ys.overflow() == yg::Overflow::Scroll ? 3u : 1u);
+    pushU8(out, ovCode);
   }
 
   if (!vp.boxShadow.empty()) {
@@ -343,19 +384,24 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  if (std::isfinite(vp.outlineWidth) && vp.outlineWidth > 0.0f) {
+  const bool hasExplicitOutlineWidth = hasNonNullRawProp(raw, "outlineWidth");
+  if (std::isfinite(vp.outlineWidth) &&
+      (vp.outlineWidth > 0.0f || (vp.outlineWidth >= 0.0f && hasExplicitOutlineWidth))) {
     pushU8(out, kBaselineTagOutlineWidth);
     pushF32(out, static_cast<float>(vp.outlineWidth));
   }
-  if (vp.outlineStyle != OutlineStyle::Solid || (std::isfinite(vp.outlineWidth) && vp.outlineWidth > 0.0f)) {
+  if (vp.outlineStyle != OutlineStyle::Solid ||
+      (std::isfinite(vp.outlineWidth) && vp.outlineWidth > 0.0f) ||
+      hasNonNullRawProp(raw, "outlineStyle")) {
     pushU8(out, kBaselineTagOutlineStyle);
     pushU8(out, mapOutlineStyleCode(vp.outlineStyle));
   }
-  if (static_cast<bool>(vp.outlineColor)) {
+  if (static_cast<bool>(vp.outlineColor) || hasNonNullRawProp(raw, "outlineColor")) {
     pushU8(out, kBaselineTagOutlineColor);
     pushI32(out, sharedColorToArgb(vp.outlineColor));
   }
-  if (std::isfinite(vp.outlineOffset) && vp.outlineOffset != 0.0f) {
+  if (std::isfinite(vp.outlineOffset) &&
+      (vp.outlineOffset != 0.0f || hasNonNullRawProp(raw, "outlineOffset"))) {
     pushU8(out, kBaselineTagOutlineOffset);
     pushF32(out, static_cast<float>(vp.outlineOffset));
   }
@@ -394,24 +440,24 @@ void encodeInlineBaselineFromViewProps(const ViewProps& vp, std::vector<uint8_t>
     }
   }
 
-  if (vp.mixBlendMode != BlendMode::Normal) {
-    const uint8_t code = mapBlendModeCode(vp.mixBlendMode);
-    if (code != 0) {
-      pushU8(out, kBaselineTagMixBlendMode);
-      pushU8(out, code);
-    }
+  if (vp.mixBlendMode != BlendMode::Normal || hasNonNullRawProp(raw, "mixBlendMode")) {
+    pushU8(out, kBaselineTagMixBlendMode);
+    pushU8(out, mapBlendModeCode(vp.mixBlendMode));
   }
 
-  if (vp.backfaceVisibility == BackfaceVisibility::Hidden) {
-    pushU8(out, kBaselineTagBackfaceHidden);
+  if (vp.backfaceVisibility == BackfaceVisibility::Hidden ||
+      hasNonNullRawProp(raw, "backfaceVisibility")) {
+    pushU8(out, kBaselineTagBackfaceVisibility);
+    pushU8(out, vp.backfaceVisibility == BackfaceVisibility::Hidden ? 1u : 0u);
   }
 
-  if (std::isfinite(vp.elevation) && vp.elevation != 0.0f) {
+  if (std::isfinite(vp.elevation) &&
+      (vp.elevation != 0.0f || hasNonNullRawProp(raw, "elevation"))) {
     pushU8(out, kBaselineTagElevation);
     pushF32(out, static_cast<float>(vp.elevation));
   }
 
-  if (static_cast<bool>(vp.shadowColor)) {
+  if (static_cast<bool>(vp.shadowColor) || hasNonNullRawProp(raw, "shadowColor")) {
     pushU8(out, kBaselineTagShadowColor);
     pushI32(out, sharedColorToArgb(vp.shadowColor));
   }

@@ -288,17 +288,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
         // `NativePaint` CSS values), and populate `InlineCascade` before applying the CSS batch.
         prepareForCssPaintHandoff()
         hasCssPaint = true
-        val hasRawTransform = inlineTransformRaw != null && inlineTransformRaw!!.size() > 0
         if (baselineInline != null && baselineInline.hasRemaining()) {
           val ip = inlineProps
           ip.hydrateFromBaselineBuffer(baselineInline)
-          if (hasRawTransform) {
-            ip.hasTransform = true
-          }
-        } else if (hasRawTransform) {
-          val ip = inlineProps
-          ip.reset()
-          ip.hasTransform = true
         } else {
           inlinePropsOrNull?.reset()
           inlinePropsOrNull = null

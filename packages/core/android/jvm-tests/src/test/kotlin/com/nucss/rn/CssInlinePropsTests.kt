@@ -239,26 +239,25 @@ class CssInlinePropsTests {
     assertTrue(empty.records.isEmpty())
     assertFalse(empty.hasBoundsDependentInline)
 
-    // Default/no-op values stay on the fast path.
-    state.opacitySet = true
-    state.opacity = 1f
-    state.overflowCode = CssOverflow.VISIBLE.code
-    state.mixBlendModeCode = CssBlendMode.NORMAL.code
-    assertFalse(state.hasAnyInlineVisual)
-    assertTrue(state.buildSnapshot(100f, 100f, isRtl = false) === CssInlinePropsState.EMPTY_SNAPSHOT)
-
-    // Every non-trivial visual field flips hasAnyInlineVisual to true and clears on reset().
+    // Every explicitly set visual field (including explicit default-matching overrides like
+    // `opacity: 1`, `overflow: 'visible'`, `outlineWidth: 0`, `mixBlendMode: 'normal'`) flips
+    // hasAnyInlineVisual to true and clears on reset().
     val mutators: List<(CssInlinePropsState) -> Unit> = listOf(
       { it.backgroundColorSet = true },
+      { it.opacitySet = true; it.opacity = 1f },
       { it.opacitySet = true; it.opacity = 0.5f },
       { it.borderStyleCode = CssLineStyle.SOLID.code },
+      { it.overflowCode = CssOverflow.VISIBLE.code },
       { it.overflowCode = CssOverflow.HIDDEN.code },
       { it.boxShadows = listOf(InlineBoxShadow(0f, 2f, 4f, 0f, false, 0xFF000000.toInt())) },
+      { it.outlineWidth = 0f },
       { it.outlineWidth = 2f },
+      { it.outlineStyleCode = CssLineStyle.SOLID.code },
       { it.outlineColorArgb = 0xFF000000.toInt() },
       { it.outlineOffset = 1f },
       { it.hasTransform = true },
       { it.filters = listOf(InlineFilter.Amount(CssFilterOp.BLUR, 4f)) },
+      { it.mixBlendModeCode = CssBlendMode.NORMAL.code },
       { it.mixBlendModeCode = CssBlendMode.MULTIPLY.code },
       { it.borderWidths[CssInlinePropsState.EDGE_TOP] = 1f },
       { it.borderColors[CssInlinePropsState.EDGE_LEFT] = 0xFF112233.toInt() },
@@ -461,7 +460,7 @@ class CssInlinePropsTests {
         .u8(InlineBaselineCodec.FILTER_KIND_AMOUNT).u8(CssFilterOp.BLUR.code).f32(5f)
         .u8(InlineBaselineCodec.FILTER_KIND_DROP_SHADOW).f32(2f).f32(3f).f32(4f).u8(1).i32(0xFF010203.toInt())
       .u8(InlineBaselineCodec.TAG_MIX_BLEND_MODE).u8(CssBlendMode.SCREEN.code)
-      .u8(InlineBaselineCodec.TAG_BACKFACE_HIDDEN)
+      .u8(InlineBaselineCodec.TAG_BACKFACE_VISIBILITY).u8(1)
       .u8(InlineBaselineCodec.TAG_ELEVATION).f32(6f)
       .u8(InlineBaselineCodec.TAG_SHADOW_COLOR).i32(0xFF445566.toInt())
       .u8(InlineBaselineCodec.TAG_HAS_TRANSFORM)
@@ -508,6 +507,124 @@ class CssInlinePropsTests {
     assertEquals("clip", CssInlinePropsState.overflowCodeToString(CssOverflow.CLIP.code))
     assertEquals("screen", CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.SCREEN.code))
     assertEquals("plus-lighter", CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.PLUS_LIGHTER.code))
-    assertNull(CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.NORMAL.code))
+    assertEquals("normal", CssInlinePropsState.mixBlendModeCodeToString(CssBlendMode.NORMAL.code))
+    assertEquals(CssBlendMode.NORMAL.code, CssInlinePropsState.parseMixBlendModeCode("normal"))
+    assertNull(CssInlinePropsState.parseMixBlendModeCode(null))
+  }
+
+  @Test
+  fun explicitDefaultMatchingInlineVisualsHydrateAndOverrideCssInInlineCascade() {
+    val baseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_BACKGROUND_COLOR).i32(0) // explicit 'transparent'
+      .u8(InlineBaselineCodec.TAG_OPACITY).f32(1f) // explicit opacity: 1
+      .u8(InlineBaselineCodec.TAG_BORDER_COLOR).u8(CssInlinePropsState.EDGE_ALL).i32(0) // transparent border
+      .u8(InlineBaselineCodec.TAG_OVERFLOW).u8(CssOverflow.VISIBLE.code) // explicit overflow: 'visible'
+      .u8(InlineBaselineCodec.TAG_OUTLINE_WIDTH).f32(0f) // explicit outlineWidth: 0
+      .u8(InlineBaselineCodec.TAG_OUTLINE_STYLE).u8(CssLineStyle.SOLID.code) // explicit outlineStyle: 'solid'
+      .u8(InlineBaselineCodec.TAG_OUTLINE_COLOR).i32(0) // explicit outlineColor: 'transparent'
+      .u8(InlineBaselineCodec.TAG_OUTLINE_OFFSET).f32(0f) // explicit outlineOffset: 0
+      .u8(InlineBaselineCodec.TAG_MIX_BLEND_MODE).u8(CssBlendMode.NORMAL.code) // explicit mixBlendMode: 'normal'
+      .u8(InlineBaselineCodec.TAG_BACKFACE_VISIBILITY).u8(0) // explicit backfaceVisibility: 'visible'
+      .u8(InlineBaselineCodec.TAG_ELEVATION).f32(0f) // explicit elevation: 0
+      .u8(InlineBaselineCodec.TAG_SHADOW_COLOR).i32(0) // explicit shadowColor: 'transparent'
+      .build()
+
+    val state = CssInlinePropsState()
+    state.backfaceVisible = false
+    state.hydrateFromBaselineBuffer(baseline)
+
+    assertTrue(state.backgroundColorSet)
+    assertEquals(0, state.backgroundColorArgb)
+    assertTrue(state.opacitySet)
+    assertEquals(1f, state.opacity, 1e-5f)
+    assertEquals(0, state.borderColors[CssInlinePropsState.EDGE_ALL])
+    assertEquals(CssOverflow.VISIBLE.code, state.overflowCode)
+    assertEquals(0f, state.outlineWidth)
+    assertEquals(CssLineStyle.SOLID.code, state.outlineStyleCode)
+    assertEquals(0, state.outlineColorArgb)
+    assertEquals(0f, state.outlineOffset)
+    assertEquals(CssBlendMode.NORMAL.code, state.mixBlendModeCode)
+    assertTrue(state.backfaceVisible)
+    assertEquals(0f, state.elevation)
+    assertEquals(0, state.shadowColorArgb)
+
+    val snap = state.buildSnapshot(100f, 50f, isRtl = false)
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), snap.records[SID.BACKGROUND_COLOR])
+    assertEquals(StyleValue.Number(1f), snap.records[SID.OPACITY])
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), snap.records[SID.BORDER_COLOR.first])
+    assertEquals(StyleValue.Keyword(CssOverflow.VISIBLE.code), snap.records[SID.OVERFLOW])
+    assertEquals(StyleValue.Keyword(CssOverflow.VISIBLE.code), snap.records[SID.OVERFLOW_Y])
+    assertEquals(StyleValue.Number(0f), snap.records[SID.OUTLINE_WIDTH])
+    assertEquals(StyleValue.Keyword(CssLineStyle.SOLID.code), snap.records[SID.OUTLINE_STYLE])
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), snap.records[SID.OUTLINE_COLOR])
+    assertEquals(StyleValue.Number(0f), snap.records[SID.OUTLINE_OFFSET])
+    assertEquals(StyleValue.Keyword(CssBlendMode.NORMAL.code), snap.records[SID.MIX_BLEND_MODE])
+
+    // InlineCascade: explicit inline defaults emit initial paint records, survive CSS `Null` clears,
+    // yield to `!important` CSS, and restore themselves once `!important` CSS is removed.
+    val cascade = InlineCascade()
+    val applied = cascade.applyInlineChanges(snap.records.entries.map { it.key to it.value })
+    val appliedMap = applied.associate { it.id to it.value }
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), appliedMap[SID.BACKGROUND_COLOR])
+    assertEquals(StyleValue.Number(1f), appliedMap[SID.OPACITY])
+    assertEquals(StyleValue.Keyword(CssOverflow.VISIBLE.code), appliedMap[SID.OVERFLOW])
+    assertEquals(StyleValue.Number(0f), appliedMap[SID.OUTLINE_WIDTH])
+    assertEquals(StyleValue.Keyword(CssBlendMode.NORMAL.code), appliedMap[SID.MIX_BLEND_MODE])
+
+    // Non-overridden CSS `Null` clears are dropped so explicit inline defaults stay painted.
+    val cssClears = listOf(
+      StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Null),
+      StyleRecord(SID.OPACITY, StyleValue.Null),
+      StyleRecord(SID.OVERFLOW, StyleValue.Null),
+      StyleRecord(SID.OUTLINE_WIDTH, StyleValue.Null),
+      StyleRecord(SID.MIX_BLEND_MODE, StyleValue.Null),
+    )
+    assertTrue(cascade.filterCssBatch(cssClears).isEmpty())
+
+    // `!important` CSS overrides them; clearing `!important` restores each explicit inline default.
+    val cssImportant = listOf(
+      StyleRecord(SID.BACKGROUND_COLOR, StyleValue.Rgba(255, 0, 0, 255)),
+      StyleRecord(SID.OPACITY, StyleValue.Number(0.4f)),
+      StyleRecord(SID.OVERFLOW, StyleValue.Keyword(CssOverflow.HIDDEN.code)),
+      StyleRecord(SID.OUTLINE_WIDTH, StyleValue.Number(3f)),
+      StyleRecord(SID.MIX_BLEND_MODE, StyleValue.Keyword(CssBlendMode.MULTIPLY.code)),
+    )
+    assertEquals(cssImportant, cascade.filterCssBatch(cssImportant))
+    val restored = cascade.filterCssBatch(cssClears).associate { it.id to it.value }
+    assertEquals(StyleValue.Rgba(0, 0, 0, 0), restored[SID.BACKGROUND_COLOR])
+    assertEquals(StyleValue.Number(1f), restored[SID.OPACITY])
+    assertEquals(StyleValue.Keyword(CssOverflow.VISIBLE.code), restored[SID.OVERFLOW])
+    assertEquals(StyleValue.Number(0f), restored[SID.OUTLINE_WIDTH])
+    assertEquals(StyleValue.Keyword(CssBlendMode.NORMAL.code), restored[SID.MIX_BLEND_MODE])
+  }
+
+  @Test
+  fun enterCssPaintReliesOnBaselineTransformWithoutDuplicatingRawTransform() {
+    val ownership = CssPaintOwnershipTracker()
+    ownership.hasRawTransform = true
+
+    // Baseline buffer carries backgroundColor only (no TAG_HAS_TRANSFORM) -> hasTransform stays false.
+    val bgOnlyBaseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_BACKGROUND_COLOR).i32(0xFF0000FF.toInt())
+      .build()
+    ownership.onEnterCssPaint(bgOnlyBaseline)
+    val ip1 = ownership.inlinePropsOrNull
+    assertNotNull(ip1)
+    assertFalse(ip1!!.hasTransform)
+
+    // Exit and re-enter with empty baseline -> inlineProps stays null even if hasRawTransform was set.
+    ownership.onExitCssPaint()
+    ownership.onEnterCssPaint(baselineInlineBuffer = null)
+    assertNull(ownership.inlinePropsOrNull)
+
+    // Exit and re-enter with TAG_HAS_TRANSFORM in baseline -> hasTransform is hydrated true.
+    ownership.onExitCssPaint()
+    val tfBaseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_HAS_TRANSFORM)
+      .build()
+    ownership.onEnterCssPaint(tfBaseline)
+    val ip2 = ownership.inlinePropsOrNull
+    assertNotNull(ip2)
+    assertTrue(ip2!!.hasTransform)
   }
 }
