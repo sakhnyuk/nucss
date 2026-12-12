@@ -309,7 +309,9 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     setTag(R.id.transform, null)
     setTag(R.id.transform_origin, null)
     setTag(R.id.invalidate_transform, null)
-    setTag(R.id.skew_animation_matrix, null)
+    if (skewAnimationMatrixTagId != 0) {
+      setTag(skewAnimationMatrixTagId, null)
+    }
     alpha = 1f
     translationX = 0f
     translationY = 0f
@@ -498,5 +500,10 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
   private companion object {
     /** Main-thread-only scratch buffer for `TransformHelper.processTransform` (avoids per-view DoubleArray(16)). */
     val sharedTransformScratch = DoubleArray(16)
+
+    /** `R.id.skew_animation_matrix` was introduced in React Native 0.87+; resolve lazily for 0.82–0.86 compatibility. */
+    val skewAnimationMatrixTagId: Int =
+        runCatching { R.id::class.java.getField("skew_animation_matrix").getInt(null) }
+            .getOrDefault(0)
   }
 }
