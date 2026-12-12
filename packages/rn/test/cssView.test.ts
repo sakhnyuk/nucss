@@ -151,7 +151,7 @@ describe('<CssView> & NucCssView spec', () => {
 
     // Nullish `aria-*` overrides still map like stock RN View.js even when `__nucAttrs` is absent.
     const nullOverride = renderWithContext(() =>
-      (CssView as unknown as { render: (p: Record<string, unknown>, r: unknown) => ReactElement<Record<string, unknown>> }).render(
+      (CssView as unknown as ForwardRefLike).render(
         {
           accessibilityLabel: 'Fallback',
           'aria-label': null,
