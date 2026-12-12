@@ -531,8 +531,14 @@ void encodeInlineVisualsFromViewProps(
     _hasBoundsDependentInline = NO;
     _cssHitMode = 0;
     _lastLaidOutSize = CGSizeZero;
+  }
+  return self;
+}
 
-    if (@available(iOS 17.0, *)) {
+- (void)_nucEnsureTraitRegistration
+{
+  if (@available(iOS 17.0, *)) {
+    if (_traitRegistration == nil) {
       _traitRegistration = [self
           registerForTraitChanges:@[
             UITraitUserInterfaceStyle.class,
@@ -542,7 +548,6 @@ void encodeInlineVisualsFromViewProps(
                            action:@selector(_nucRefreshCssBackgroundColor)];
     }
   }
-  return self;
 }
 
 // Marker queried by `NucRnCssPaintBridge` (`CssPaint.Host.onHitBlockChanged`) so `-nuc-hit` is
@@ -688,6 +693,7 @@ void encodeInlineVisualsFromViewProps(
         // `InlineCascade` resolves normal vs `!important` accurately.
         [self _nucResetLayerForCssPaintHandoff];
         _hasCssPaint = YES;
+        [self _nucEnsureTraitRegistration];
         [self _nucSyncInlineVisualsToCssPaint];
       }
       _cssHitMode = [NucRnCssPaintBridge applyPaint:self

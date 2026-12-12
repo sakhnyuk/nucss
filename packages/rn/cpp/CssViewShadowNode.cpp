@@ -834,7 +834,7 @@ CssViewShadowNode::CssViewShadowNode(
     const ShadowNodeFamily::Shared& family,
     ShadowNodeTraits traits)
     : ConcreteViewShadowNode(fragment, family, traits) {
-  initialize();
+  initialize(false);
 }
 
 CssViewShadowNode::CssViewShadowNode(
@@ -871,9 +871,13 @@ CssViewShadowNode::CssViewShadowNode(
       srcSt.hidden,
       dstSt.hidden,
       srcSt.isContents,
-      dstSt.isContents);
+      dstSt.isContents,
+      srcSt.yogaPassthrough,
+      dstSt.yogaPassthrough);
 
-  initialize();
+  const bool dynamicPassthroughFlip =
+      srcSt.initialized && !srcSt.yogaPassthrough && dstSt.yogaPassthrough;
+  initialize(dynamicPassthroughFlip);
 }
 
 CssViewState CssViewShadowNode::initialStateData(
@@ -915,7 +919,7 @@ Size CssViewShadowNode::loadLastMeasuredBorderBox(Size fallback) const noexcept 
   return Size{.width = w, .height = h};
 }
 
-void CssViewShadowNode::initialize() noexcept {
+void CssViewShadowNode::initialize(bool cloneChildrenOnPassthroughFlip) noexcept {
   const auto& viewProps = static_cast<const ViewProps&>(*props_);
   const auto& st = getStateData();
 
@@ -964,7 +968,10 @@ void CssViewShadowNode::initialize() noexcept {
       viewProps.outlineWidth > 0.0f;
 
   const bool formsStackingContext =
-      propsFormsStackingContext || st.needsView || (st.zIndex != 0);
+      propsFormsStackingContext ||
+      (!st.nativePaint && st.needsView) ||
+      st.hasZIndex ||
+      (st.zIndex != 0);
   const bool formsView = propsFormsView || st.needsView;
 
   if (formsView) {
@@ -1003,6 +1010,47 @@ void CssViewShadowNode::initialize() noexcept {
   if (st.zIndex != 0) {
     orderIndex_ = st.zIndex;
   }
+
+  // Dynamically toggle between native Yoga container mode (`yogaPassthrough == true`) and Taffy
+  // measurable-leaf mode (`yogaPassthrough == false`). Always uphold Yoga's strict invariant that
+  // a node never has both a measureFunc and Yoga children simultaneously.
+  const bool isCurrentlyLeaf = traits_.check(ShadowNodeTraits::Trait::LeafYogaNode);
+  if (st.yogaPassthrough && isCurrentlyLeaf) {
+    // On a post-mount dynamic Taffy -> Yoga flip, existing children were committed & sealed in the
+    // prior tree with `YGNodeGetOwner == nullptr`. Clone each layoutable child before
+    // `updateYogaChildren()` so `adoptYogaChild` never mutates a sealed node shared with the old
+    // tree (on initial mount `srcSt.initialized == false`, so children are already fresh/unsealed).
+    if (cloneChildrenOnPassthroughFlip && children_ && !children_->empty()) {
+      auto clonedChildren =
+          std::make_shared<std::vector<std::shared_ptr<const ShadowNode>>>();
+      clonedChildren->reserve(children_->size());
+      for (const auto& child : *children_) {
+        if (child && dynamic_cast<const YogaLayoutableShadowNode*>(child.get()) != nullptr) {
+          clonedChildren->push_back(child->clone({}));
+        } else {
+          clonedChildren->push_back(child);
+        }
+      }
+      children_ = std::move(clonedChildren);
+    }
+    traits_.unset(ShadowNodeTraits::Trait::LeafYogaNode);
+    traits_.unset(ShadowNodeTraits::Trait::MeasurableYogaNode);
+    YGNodeSetMeasureFunc(&yogaNode_, nullptr);
+    yogaNode_.setDirty(true);
+    updateYogaChildren();
+  } else if (!st.yogaPassthrough && !isCurrentlyLeaf) {
+    // Temporarily swap `children_` to empty so `updateYogaChildren()` clears BOTH `yogaNode_`
+    // children and private `yogaLayoutableChildren_` cleanly without touching RN private members
+    // or mutating `ShadowNodeFamily::mostRecentState_`.
+    auto savedChildren = std::move(children_);
+    children_ = ShadowNode::emptySharedShadowNodeSharedList();
+    updateYogaChildren();
+    children_ = std::move(savedChildren);
+    traits_.set(ShadowNodeTraits::Trait::LeafYogaNode);
+    traits_.set(ShadowNodeTraits::Trait::MeasurableYogaNode);
+    enableMeasurement();
+    yogaNode_.setDirty(true);
+  }
 }
 
 bool CssViewShadowNode::shouldNewRevisionDirtyMeasurement(
@@ -1015,7 +1063,7 @@ Size CssViewShadowNode::measureContent(
     const LayoutContext& layoutContext,
     const LayoutConstraints& layoutConstraints) const {
   const auto& st = getStateData();
-  if (!st.isIslandRoot || !isFullEngineReady()) {
+  if (st.yogaPassthrough || !st.isIslandRoot || !isFullEngineReady()) {
     return Size{0.0f, 0.0f};
   }
 
@@ -1150,6 +1198,12 @@ Size CssViewShadowNode::measureContent(
 void CssViewShadowNode::layout(LayoutContext layoutContext) {
   ensureUnsealed();
 
+  const auto& st = getStateData();
+  if (st.yogaPassthrough) {
+    YogaLayoutableShadowNode::layout(layoutContext);
+    return;
+  }
+
   // B2: Re-entrancy guard BEFORE acquiring `registryMutex_`. If a foreign leaf's `measure()`
   // triggers `layoutTree()` on a nested `<CssView>` island while the outer island holds
   // `registryMutex_`, bail out immediately and mark the per-leaf re-entrancy flag so the outer
@@ -1161,7 +1215,6 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     return;
   }
 
-  const auto& st = getStateData();
   if (!st.isIslandRoot || !isFullEngineReady()) {
     return;
   }

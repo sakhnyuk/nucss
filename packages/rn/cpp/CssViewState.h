@@ -191,8 +191,12 @@ class CssViewState final {
   SharedByteBuffer paintBytes;
   uint64_t motionRev{0};
   SharedByteBuffer motionBytes;
+  bool initialized{false};
   bool needsView{false};
   bool isIslandRoot{true};
+  bool yogaPassthrough{false};
+  bool nativePaint{false};
+  bool hasZIndex{false};
   bool hidden{false};
   bool isContents{false};
   int32_t zIndex{0};
@@ -207,8 +211,12 @@ class CssViewState final {
         paintBytes(previousState.paintBytes),
         motionRev(previousState.motionRev),
         motionBytes(previousState.motionBytes),
+        initialized(previousState.initialized),
         needsView(previousState.needsView),
         isIslandRoot(previousState.isIslandRoot),
+        yogaPassthrough(previousState.yogaPassthrough),
+        nativePaint(previousState.nativePaint),
+        hasZIndex(previousState.hasZIndex),
         hidden(previousState.hidden),
         isContents(previousState.isContents),
         zIndex(previousState.zIndex),

@@ -148,6 +148,18 @@ describe('<CssView> & NucCssView spec', () => {
     expect(attrs['aria-disabled']).toBe('true')
     expect(attrs['aria-checked']).toBe('true')
     expect(attrs.disabled).toBe('')
+
+    // Nullish `aria-*` overrides still map like stock RN View.js even when `__nucAttrs` is absent.
+    const nullOverride = renderWithContext(() =>
+      (CssView as unknown as { render: (p: Record<string, unknown>, r: unknown) => ReactElement<Record<string, unknown>> }).render(
+        {
+          accessibilityLabel: 'Fallback',
+          'aria-label': null,
+        },
+        null,
+      ),
+    )
+    expect(nullOverride.props.accessibilityLabel).toBeNull()
   })
 
   test('resets TextAncestorContext to false when rendered inside <Text> and skips wrapper outside <Text>', () => {

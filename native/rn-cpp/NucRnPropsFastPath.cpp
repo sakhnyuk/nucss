@@ -28,6 +28,10 @@
 #include <react/renderer/components/textinput/BaseTextInputProps.h>
 #endif
 
+#ifdef NUC_RN_FULL
+#include "CssViewProps.h"
+#endif
+
 namespace nucss::rnlite {
 
 namespace {
@@ -2135,12 +2139,18 @@ Props::Shared tryFastPathCloneProps(
 
   const bool isStockView =
       (req.componentKind == NUC_RN_KIND_VIEW && std::strcmp(compName, "View") == 0);
+#ifdef NUC_RN_FULL
+  const bool isCssView =
+      (req.componentKind == NUC_RN_KIND_CSS_VIEW && std::strcmp(compName, "NucCssView") == 0);
+#else
+  constexpr bool isCssView = false;
+#endif
   const bool isStockParagraph =
       (req.componentKind == NUC_RN_KIND_TEXT && std::strcmp(compName, "Paragraph") == 0);
   const bool isStockTextSpan =
       (req.componentKind == NUC_RN_KIND_TEXT_SPAN &&
        (std::strcmp(compName, "Text") == 0 || std::strcmp(compName, "VirtualText") == 0));
-  if (!isStockView && !isStockParagraph && !isStockTextSpan) {
+  if (!isStockView && !isCssView && !isStockParagraph && !isStockTextSpan) {
     return nullptr;
   }
 
@@ -2256,107 +2266,123 @@ Props::Shared tryFastPathCloneProps(
 
   Props::Shared result;
 
-  if (isStockView) {
-    const auto* srcView = dynamic_cast<const ViewProps*>(req.currentProps.get());
-    const auto* baseView = dynamic_cast<const ViewProps*>(req.baselineProps.get());
-    if (srcView == nullptr || baseView == nullptr) {
-      return nullptr;
-    }
+  if (isStockView || isCssView) {
+    auto applyViewCommon = [&](ViewProps& dstView, const ViewProps& baseView) {
+      applyViewLayoutFields(
+          dstView,
+          baseView,
+          req.patch,
+          writeLayout,
+          req.effResetLayout,
+          outAppliedLayout);
+      applyViewVisualFields(
+          dstView,
+          baseView,
+          req.patch,
+          req.effPresentVisual,
+          req.inlineVisual,
+          req.inlineLayout,
+          writeVisual,
+          req.effResetVisual,
+          cache,
+          outAppliedVisual);
 
-    auto cloned = clonePropsObject(*srcView, req.node.getSurfaceId());
-    applyViewLayoutFields(
-        *cloned,
-        *baseView,
-        req.patch,
-        writeLayout,
-        req.effResetLayout,
-        outAppliedLayout);
-    applyViewVisualFields(
-        *cloned,
-        *baseView,
-        req.patch,
-        req.effPresentVisual,
-        req.inlineVisual,
-        req.inlineLayout,
-        writeVisual,
-        req.effResetVisual,
-        cache,
-        outAppliedVisual);
-
-    bool updateCollapsable = false;
-    bool nextCollapsable = cloned->collapsable;
-    if (req.wantNonCollapsable) {
-      if (cloned->collapsable) {
-        cloned->collapsable = false;
+      bool updateCollapsable = false;
+      bool nextCollapsable = dstView.collapsable;
+      if (req.wantNonCollapsable) {
+        if (dstView.collapsable) {
+          dstView.collapsable = false;
+          updateCollapsable = true;
+          nextCollapsable = false;
+        }
+      } else if (req.prevForcedNonCollapsable) {
+        dstView.collapsable = req.baselineCollapsable;
         updateCollapsable = true;
-        nextCollapsable = false;
+        nextCollapsable = req.baselineCollapsable;
       }
-    } else if (req.prevForcedNonCollapsable) {
-      cloned->collapsable = req.baselineCollapsable;
-      updateCollapsable = true;
-      nextCollapsable = req.baselineCollapsable;
-    }
 
 #ifdef RN_SERIALIZABLE_STATE
-    const auto mode = detectAndroidRawPropsMode();
-    if (mode == AndroidRawPropsMode::Props20Exclusive) {
-      cloned->rawProps = folly::dynamic::object();
-    } else if (mode == AndroidRawPropsMode::AccumulatedProps) {
-      if (!cloned->rawProps.isObject()) {
-        cloned->rawProps = folly::dynamic::object();
+      const auto mode = detectAndroidRawPropsMode();
+      if (mode == AndroidRawPropsMode::Props20Exclusive) {
+        dstView.rawProps = folly::dynamic::object();
+      } else if (mode == AndroidRawPropsMode::AccumulatedProps) {
+        if (!dstView.rawProps.isObject()) {
+          dstView.rawProps = folly::dynamic::object();
+        }
+        writeViewLayoutRawProps(
+            dstView.rawProps,
+            &baseView.rawProps,
+            req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
+            writeLayout,
+            req.effResetLayout);
+        writeViewVisualRawProps(
+            dstView.rawProps,
+            baseView,
+            req.patch,
+            req.effPresentVisual,
+            req.inlineVisual,
+            req.inlineLayout,
+            writeVisual,
+            req.effResetVisual,
+            updateCollapsable,
+            nextCollapsable);
+      } else {
+        // Mode C (default RN OSS Android):
+        // - Pure CSS commit (!isFullReapply): fresh minimal delta object (1-3 keys).
+        // - Mount or React prop update (isFullReapply): preserve React's rawProps
+        //   (inline style updates, accessibilityLabel, testID, nativeID) and overlay CSS keys.
+        if (!req.isFullReapply) {
+          dstView.rawProps = folly::dynamic::object();
+        } else if (!dstView.rawProps.isObject()) {
+          dstView.rawProps = folly::dynamic::object();
+        }
+        writeViewLayoutRawProps(
+            dstView.rawProps,
+            &baseView.rawProps,
+            req.patch,
+            req.effPresentLayout,
+            req.inlineLayout,
+            writeLayout,
+            req.effResetLayout);
+        writeViewVisualRawProps(
+            dstView.rawProps,
+            baseView,
+            req.patch,
+            req.effPresentVisual,
+            req.inlineVisual,
+            req.inlineLayout,
+            writeVisual,
+            req.effResetVisual,
+            updateCollapsable,
+            nextCollapsable);
       }
-      writeViewLayoutRawProps(
-          cloned->rawProps,
-          &baseView->rawProps,
-          req.patch,
-          req.effPresentLayout,
-          req.inlineLayout,
-          writeLayout,
-          req.effResetLayout);
-      writeViewVisualRawProps(
-          cloned->rawProps,
-          *baseView,
-          req.patch,
-          req.effPresentVisual,
-          req.inlineVisual,
-          req.inlineLayout,
-          writeVisual,
-          req.effResetVisual,
-          updateCollapsable,
-          nextCollapsable);
-    } else {
-      // Mode C (default RN OSS Android):
-      // - Pure CSS commit (!isFullReapply): fresh minimal delta object (1-3 keys).
-      // - Mount or React prop update (isFullReapply): preserve React's rawProps
-      //   (inline style updates, accessibilityLabel, testID, nativeID) and overlay CSS keys.
-      if (!req.isFullReapply) {
-        cloned->rawProps = folly::dynamic::object();
-      } else if (!cloned->rawProps.isObject()) {
-        cloned->rawProps = folly::dynamic::object();
-      }
-      writeViewLayoutRawProps(
-          cloned->rawProps,
-          &baseView->rawProps,
-          req.patch,
-          req.effPresentLayout,
-          req.inlineLayout,
-          writeLayout,
-          req.effResetLayout);
-      writeViewVisualRawProps(
-          cloned->rawProps,
-          *baseView,
-          req.patch,
-          req.effPresentVisual,
-          req.inlineVisual,
-          req.inlineLayout,
-          writeVisual,
-          req.effResetVisual,
-          updateCollapsable,
-          nextCollapsable);
-    }
 #endif
+    };
 
-    result = std::move(cloned);
+#ifdef NUC_RN_FULL
+    if (isCssView) {
+      const auto* srcCss = dynamic_cast<const NucCssViewProps*>(req.currentProps.get());
+      const auto* baseView = dynamic_cast<const ViewProps*>(req.baselineProps.get());
+      if (srcCss == nullptr || baseView == nullptr) {
+        return nullptr;
+      }
+      auto cloned = clonePropsObject(*srcCss, req.node.getSurfaceId());
+      applyViewCommon(*cloned, *baseView);
+      result = std::move(cloned);
+    } else
+#endif
+    {
+      const auto* srcView = dynamic_cast<const ViewProps*>(req.currentProps.get());
+      const auto* baseView = dynamic_cast<const ViewProps*>(req.baselineProps.get());
+      if (srcView == nullptr || baseView == nullptr) {
+        return nullptr;
+      }
+      auto cloned = clonePropsObject(*srcView, req.node.getSurfaceId());
+      applyViewCommon(*cloned, *baseView);
+      result = std::move(cloned);
+    }
   } else {
     // Stock Paragraph component.
     const auto* srcPara = dynamic_cast<const ParagraphProps*>(req.currentProps.get());

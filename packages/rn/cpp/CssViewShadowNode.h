@@ -73,7 +73,7 @@ class CssViewShadowNode final : public ConcreteViewShadowNode<
       const ShadowNodeFragment& fragment) const override;
 
  private:
-  void initialize() noexcept;
+  void initialize(bool cloneChildrenOnPassthroughFlip = false) noexcept;
   void storeLastMeasuredBorderBox(Size size) const noexcept;
   Size loadLastMeasuredBorderBox(Size fallback) const noexcept;
 
