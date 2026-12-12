@@ -25,6 +25,7 @@
 #include "nucss_rn.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
+#include "NucRnPureMetaIntern.h"
 #ifdef NUC_RN_FULL
 #include "NucRnCssViewLogic.h"
 #endif
@@ -511,22 +512,9 @@ class NucRnRegistry {
     uint8_t retries{0};
     SharedDynamic props;
   };
-  struct PureMetaInternKey {
-    std::string className;
-    uint32_t inlineFlags{0};
-    bool operator==(const PureMetaInternKey& o) const noexcept {
-      return inlineFlags == o.inlineFlags && className == o.className;
-    }
-  };
-  struct PureMetaInternKeyHash {
-    size_t operator()(const PureMetaInternKey& k) const noexcept {
-      size_t h = std::hash<std::string>{}(k.className);
-      h ^= static_cast<size_t>(k.inlineFlags) * 0x9e3779b97f4a7c15ULL + 0x9e3779b9 + (h << 6) + (h >> 2);
-      return h;
-    }
-  };
   static constexpr size_t kMaxPureMetaInternEntries = 2048;
-  std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash> pureMetaIntern_;
+  std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash, PureMetaInternKeyEqual>
+      pureMetaIntern_;
   std::mutex preallocMutex_;
   std::unordered_map<
       facebook::react::SurfaceId,

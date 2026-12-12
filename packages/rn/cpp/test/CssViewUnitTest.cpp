@@ -11,10 +11,12 @@
 #include <cstdio>
 #include <deque>
 #include <limits>
-#include <string>
-#include <thread>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "CssViewState.h"
@@ -22,6 +24,7 @@
 #include "NucRnMotionStats.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
+#include "NucRnPureMetaIntern.h"
 
 using facebook::react::CssViewMeasureCache;
 using facebook::react::CssViewMeasureCacheKey;
@@ -1182,6 +1185,33 @@ void testPendingMetaSweepIsAmortized() {
   std::printf("[PASS] testPendingMetaSweepIsAmortized\n");
 }
 
+void testPureMetaInternLooksUpByView() {
+  using nucss::rnlite::PureMetaInternKey;
+  using nucss::rnlite::PureMetaInternKeyEqual;
+  using nucss::rnlite::PureMetaInternKeyHash;
+  using nucss::rnlite::PureMetaInternView;
+  std::unordered_map<PureMetaInternKey, int, PureMetaInternKeyHash, PureMetaInternKeyEqual> intern;
+  intern.emplace(PureMetaInternKey{.className = "card title", .inlineFlags = 4}, 1);
+  intern.emplace(PureMetaInternKey{.className = "card title", .inlineFlags = 0}, 2);
+  intern.emplace(PureMetaInternKey{.className = "", .inlineFlags = 4}, 3);
+
+  // A view over a buffer with a longer lifetime but different storage finds the owning key.
+  const std::string buffer = "xx card title yy";
+  const std::string_view sub = std::string_view(buffer).substr(3, 10);
+  assert(PureMetaInternKeyHash{}(PureMetaInternView{sub, 4}) ==
+         PureMetaInternKeyHash{}(PureMetaInternKey{.className = "card title", .inlineFlags = 4}));
+  auto it = intern.find(PureMetaInternView{sub, 4});
+  assert(it != intern.end() && it->second == 1);
+  it = intern.find(PureMetaInternView{sub, 0});
+  assert(it != intern.end() && it->second == 2);
+  it = intern.find(PureMetaInternView{std::string_view(), 4});
+  assert(it != intern.end() && it->second == 3);
+  assert(intern.find(PureMetaInternView{sub, 8}) == intern.end());
+  assert(intern.find(PureMetaInternView{"card", 4}) == intern.end());
+  assert(intern.find(PureMetaInternKey{.className = "card title", .inlineFlags = 4}) != intern.end());
+  std::printf("[PASS] testPureMetaInternLooksUpByView\n");
+}
+
 } // namespace
 
 int main() {
@@ -1203,6 +1233,7 @@ int main() {
   testPendingMetaMatchConsumeAndSweep();
   testPendingMetaSharedDefaultPropsNeverCollide();
   testPendingMetaSweepIsAmortized();
-  std::printf("ALL CssViewUnitTest PASSED (18/18)\n");
+  testPureMetaInternLooksUpByView();
+  std::printf("ALL CssViewUnitTest PASSED (19/19)\n");
   return 0;
 }

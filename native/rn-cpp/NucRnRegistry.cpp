@@ -694,22 +694,23 @@ void NucRnRegistry::onSetNodeMeta(
 
   if (isPureFreshCreate) {
     const uint32_t flags = static_cast<uint32_t>(inlineFlags);
-    PureMetaInternKey internKey{
-        .className = className.has_value() ? *className : std::string(),
+    const PureMetaInternView internView{
+        .className = className.has_value() ? std::string_view(*className) : std::string_view(),
         .inlineFlags = flags,
     };
-    auto internIt = pureMetaIntern_.find(internKey);
+    auto internIt = pureMetaIntern_.find(internView);
     if (internIt != pureMetaIntern_.end()) {
       sharedMeta = internIt->second;
     } else {
       NodeMeta fresh{};
-      fresh.className = internKey.className;
+      fresh.className = std::string(internView.className);
       fresh.inlineFlags = flags;
       fresh.inlineMasks = computeInlineStyleMasks(fresh.inlineStyleKeys, flags);
       fresh.version = ++metaVersionCounter_;
       sharedMeta = std::make_shared<const NodeMeta>(std::move(fresh));
       if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
-        pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+        pureMetaIntern_.emplace(
+            PureMetaInternKey{.className = sharedMeta->className, .inlineFlags = flags}, sharedMeta);
       }
     }
   } else {
@@ -788,11 +789,10 @@ void NucRnRegistry::onSetNodeMeta(
 
     if (merged.attrsEncoded.empty() && merged.inlineVarsEncoded.empty() &&
         merged.inlineStyleKeys.empty()) {
-      PureMetaInternKey internKey{
+      auto internIt = pureMetaIntern_.find(PureMetaInternView{
           .className = merged.className,
           .inlineFlags = merged.inlineFlags,
-      };
-      auto internIt = pureMetaIntern_.find(internKey);
+      });
       if (internIt != pureMetaIntern_.end()) {
         sharedMeta = internIt->second;
       } else {
@@ -800,7 +800,9 @@ void NucRnRegistry::onSetNodeMeta(
         merged.version = ++metaVersionCounter_;
         sharedMeta = std::make_shared<const NodeMeta>(std::move(merged));
         if (pureMetaIntern_.size() < kMaxPureMetaInternEntries) {
-          pureMetaIntern_.emplace(std::move(internKey), sharedMeta);
+          pureMetaIntern_.emplace(
+              PureMetaInternKey{.className = sharedMeta->className, .inlineFlags = sharedMeta->inlineFlags},
+              sharedMeta);
         }
       }
     } else {
