@@ -832,7 +832,8 @@ void NucRnRegistry::onSetNodeMeta(
 void NucRnRegistry::upsertNodeInEngineLocked(
     SurfaceId surfaceId,
     Tag tag,
-    const CommittedNodeState& node) {
+    const CommittedNodeState& node,
+    bool freshInsert) {
   const NodeMeta& meta = node.meta ? *node.meta : *emptyNodeMeta();
   std::vector<NucRnAttr> attrs;
   std::vector<NucRnAttr> vars;
@@ -861,10 +862,12 @@ void NucRnRegistry::upsertNodeInEngineLocked(
     }
   }
 #ifdef NUC_RN_FULL
-  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
+  if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u && (node.hasInlineLayout || !freshInsert)) {
     nuc_rn_set_inline_layout(
         eng, surfaceId, tag, node.hasInlineLayout ? &node.inlineLayout : nullptr);
   }
+#else
+  (void)freshInsert;
 #endif
 }
 

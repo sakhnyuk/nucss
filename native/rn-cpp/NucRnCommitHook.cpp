@@ -2240,7 +2240,7 @@ void diffWalk(
       }
 #endif
       staged.syncedMetaVersion = effectiveMeta->version;
-      reg.upsertNodeInEngineLocked(ctx.surfaceId, tag, staged);
+      reg.upsertNodeInEngineLocked(ctx.surfaceId, tag, staged, /*freshInsert=*/isNew);
       ctx.treeOrMetaChanged = true;
 
       // Sync JSX-managed state bits (:disabled, :checked, :invalid) while preserving
@@ -2402,12 +2402,16 @@ void diffWalk(
         ? emptyChildrenList()
         : std::make_shared<const std::vector<Tag>>(std::move(newChildTags));
     ctx.pending->childrenChangedTags.insert(tag);
-    nuc_rn_set_children(
-        reg.engineLocked(),
-        ctx.surfaceId,
-        tag,
-        staged.children->empty() ? nullptr : staged.children->data(),
-        staged.children->size());
+    // A node inserted by this commit starts without children in the engine (competing commits that
+    // inserted it were rolled back before this one started), so an empty list changes nothing.
+    if (!isNew || !staged.children->empty()) {
+      nuc_rn_set_children(
+          reg.engineLocked(),
+          ctx.surfaceId,
+          tag,
+          staged.children->empty() ? nullptr : staged.children->data(),
+          staged.children->size());
+    }
     ctx.treeOrMetaChanged = true;
   }
 

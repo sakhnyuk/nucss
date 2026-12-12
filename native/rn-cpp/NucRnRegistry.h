@@ -395,10 +395,13 @@ class NucRnRegistry {
   /* === /rn-targets-states === */
 
   // Engine undo / replay / commit finalization helpers (called under registryMutex_).
+  // `freshInsert`: the commit inserts `tag`, so the engine creates the node without inline layout.
+  // Rollback and replay pass false: there the engine may hold a previous inline layout to clear.
   void upsertNodeInEngineLocked(
       facebook::react::SurfaceId surfaceId,
       facebook::react::Tag tag,
-      const CommittedNodeState& node);
+      const CommittedNodeState& node,
+      bool freshInsert = false);
   void rollbackCommitEngineOpsLocked(
       facebook::react::SurfaceId surfaceId,
       SurfaceState& surface,
