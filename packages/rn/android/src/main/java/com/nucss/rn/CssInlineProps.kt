@@ -846,8 +846,8 @@ internal class CssViewCreateScope {
   /**
    * Returns `true` only when `updateState` runs inside `ViewManager.createViewInstance`
    * (`inCreateView == true`) with non-null initial props AND post-commit `CssViewState`
-   * (`stateInitialized == true`). Any subsequent non-create `UpdateStateMountItem` returns `false`,
-   * clearing any pending skip flag on the view.
+   * (`stateInitialized == true`). Callers update the view's skip flag only while `inCreateView`
+   * holds so a same-batch Insert `UpdateStateMountItem` does not clear it before `didMountItems`.
    */
   fun computeCreatedWithCommittedProps(
     hasInitialProps: Boolean,

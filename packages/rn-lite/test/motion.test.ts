@@ -163,12 +163,9 @@ describe('Fabric runtime motion wiring & zero JS function RawProps guarantee', (
       null,
     )
 
-    // Verify zero JS functions reached Fabric createNode.
+    // Verify zero JS functions and zero nucss-only keys reached Fabric createNode.
     expect(receivedPayloads).toHaveLength(1)
-    expect(receivedPayloads[0]).toEqual({ className: 'card' })
-    for (const val of Object.values(receivedPayloads[0]!)) {
-      expect(typeof val).not.toBe('function')
-    }
+    expect(receivedPayloads[0]).toBeNull()
 
     expect(maskCalls).toHaveLength(1)
     expect(maskCalls[0]!.tag).toBe(42)

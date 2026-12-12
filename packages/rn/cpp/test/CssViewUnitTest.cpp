@@ -1075,6 +1075,7 @@ void testPendingMetaMatchConsumeAndSweep() {
     index.consume(consumed);
   }
   assert(index.nodeCount() == alive.size());
+  assert(index.propsCount() == alive.size());
   for (const auto& node : alive) {
     FakePendingMeta::ConsumeList consumed;
     assert(index.lookup(node->tag, node.get(), node->props, consumed) != nullptr);

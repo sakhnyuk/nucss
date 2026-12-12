@@ -127,7 +127,7 @@ const NUC_PAYLOAD_KEY_SET: ReadonlySet<string> = new Set([
  * pure-nucss nodes pass `null` and share `ConcreteComponentDescriptor::defaultSharedProps()`.
  * Requires `(Tag, const Props*)` keying in native `NucRnRegistry::pendingMetaByProps`.
  */
-const DEFAULT_STRIP_NUC_PROPS_ON_CREATE = false
+const DEFAULT_STRIP_NUC_PROPS_ON_CREATE = true
 
 export interface InstallRuntimeOptions {
   /** Inject a mock private interface directly (for unit tests). */

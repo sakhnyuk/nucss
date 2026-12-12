@@ -446,7 +446,8 @@ pub struct FullEngineState {
     pub layout_prep_gen: u64,
     /// `CssView` nodes whose `layout_children` must be rebuilt before layout reads them. Mutations
     /// defer the rebuild here, so inserting K children under one parent rebuilds it once, not K
-    /// times; `layout_island` flushes the set before any read, in every mode.
+    /// times; `layout_island` flushes before any read in every mode, and `commit()` flushes at
+    /// commit end so apps without Taffy islands do not retain stale entries.
     pending_layout_children: Vec<u32>,
     pending_layout_children_set: FxHashSet<u32>,
     /// Children visited by `layout_children` rebuilds made by flushes (regression tests).
