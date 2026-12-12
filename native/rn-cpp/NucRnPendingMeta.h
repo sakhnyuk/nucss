@@ -54,7 +54,9 @@ class PendingMetaIndex {
   };
 
   // Records `meta` for `node` (and its `props`, when non-null). Adds the number of entries visited by
-  // opportunistic sweeps of expired entries to `sweepIterations`.
+  // opportunistic sweeps of expired entries to `sweepIterations`. A map is swept once it doubles past
+  // its size after the previous sweep, so the sweeps cost amortized O(1) per record even while
+  // thousands of live entries wait for their commit.
   template <typename TagT>
   void record(
       TagT tag,
@@ -66,12 +68,12 @@ class PendingMetaIndex {
     if (!node) {
       return;
     }
-    if (byNode_.size() > kRecordSweepThreshold) {
+    if (byNode_.size() > nodeSweepAt_) {
       sweepIterations += byNode_.size();
       sweepExpiredNodes();
     }
     if (props) {
-      if (byProps_.size() > kRecordSweepThreshold) {
+      if (byProps_.size() > propsSweepAt_) {
         sweepIterations += byProps_.size();
         sweepExpiredProps();
       }
@@ -137,6 +139,8 @@ class PendingMetaIndex {
     if (byProps_.size() > kCommitSweepThreshold) {
       sweepExpiredProps();
     }
+    nodeSweepAt_ = nextSweepAt(byNode_.size());
+    propsSweepAt_ = nextSweepAt(byProps_.size());
   }
 
   // Returns oversized bucket arrays after bulk unmounts.
@@ -151,6 +155,8 @@ class PendingMetaIndex {
   void clear() {
     byNode_.clear();
     byProps_.clear();
+    nodeSweepAt_ = kRecordSweepThreshold;
+    propsSweepAt_ = kRecordSweepThreshold;
   }
 
   size_t nodeCount() const noexcept { return byNode_.size(); }
@@ -160,6 +166,10 @@ class PendingMetaIndex {
   static constexpr size_t kRecordSweepThreshold = 256;
   static constexpr size_t kCommitSweepThreshold = 64;
 
+  static size_t nextSweepAt(size_t liveEntries) noexcept {
+    return liveEntries * 2 > kRecordSweepThreshold ? liveEntries * 2 : kRecordSweepThreshold;
+  }
+
   void sweepExpiredNodes() {
     for (auto it = byNode_.begin(); it != byNode_.end();) {
       if (it->second.nodeWeak.expired()) {
@@ -168,6 +178,7 @@ class PendingMetaIndex {
         ++it;
       }
     }
+    nodeSweepAt_ = nextSweepAt(byNode_.size());
   }
 
   void sweepExpiredProps() {
@@ -178,10 +189,13 @@ class PendingMetaIndex {
         ++it;
       }
     }
+    propsSweepAt_ = nextSweepAt(byProps_.size());
   }
 
   std::unordered_map<const NodeT*, NodeEntry> byNode_;
   std::unordered_map<PropsKey, PropsEntry, PropsKeyHash> byProps_;
+  size_t nodeSweepAt_{kRecordSweepThreshold};
+  size_t propsSweepAt_{kRecordSweepThreshold};
 };
 
 } // namespace nucss::rnlite

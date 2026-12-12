@@ -1121,6 +1121,67 @@ void testPendingMetaSharedDefaultPropsNeverCollide() {
   std::printf("[PASS] testPendingMetaSharedDefaultPropsNeverCollide\n");
 }
 
+void testPendingMetaSweepIsAmortized() {
+  // A large first mount registers metadata for thousands of live nodes before any commit consumes
+  // them. Sweeping every map on each record past a fixed threshold is quadratic; the sweeps must stay
+  // linear in the number of records.
+  constexpr size_t kNodes = 2500;
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+  std::vector<std::shared_ptr<const FakeNode>> nodes;
+  std::vector<std::shared_ptr<const FakeProps>> props;
+  nodes.reserve(kNodes);
+  props.reserve(kNodes);
+  for (size_t i = 0; i < kNodes; ++i) {
+    props.push_back(std::make_shared<const FakeProps>(FakeProps{.id = static_cast<int>(i)}));
+    nodes.push_back(std::make_shared<const FakeNode>(
+        FakeNode{.tag = static_cast<int>(i) + 1, .props = props.back()}));
+    index.record(static_cast<int>(i) + 1, nodes.back(), props.back(), 1, fakeMeta("m"), sweeps);
+  }
+  assert(index.nodeCount() == kNodes && index.propsCount() == kNodes);
+  assert(sweeps <= 4 * kNodes);
+
+  // Expired entries are still reclaimed while recording continues.
+  const uint64_t before = sweeps;
+  nodes.clear();
+  props.clear();
+  std::vector<std::shared_ptr<const FakeNode>> keep;
+  std::vector<std::shared_ptr<const FakeProps>> keepProps;
+  for (size_t i = 0; i < 2 * kNodes + 600; ++i) {
+    keepProps.push_back(std::make_shared<const FakeProps>(FakeProps{.id = static_cast<int>(i)}));
+    keep.push_back(std::make_shared<const FakeNode>(
+        FakeNode{.tag = static_cast<int>(i) + 1, .props = keepProps.back()}));
+    index.record(static_cast<int>(i) + 1, keep.back(), keepProps.back(), 2, fakeMeta("m"), sweeps);
+    if (i % 2 == 0) {
+      keep.pop_back();
+      keepProps.pop_back();
+    }
+  }
+  assert(sweeps > before);
+  assert(index.nodeCount() < 2 * kNodes + 600);
+  // Each sweep visits at most twice the records made since the previous sweep of that map, so over
+  // both maps the total stays within four visits per record.
+  assert(sweeps <= 4 * (kNodes + 2 * kNodes + 600));
+
+  // A commit that consumes most entries brings the threshold back down, so a later small burst of
+  // discarded renders is still swept.
+  FakePendingMeta::ConsumeList all;
+  for (const auto& node : keep) {
+    const FakeMeta* m = index.lookup(node->tag, node.get(), node->props, all);
+    assert(m != nullptr);
+  }
+  index.consume(all);
+  keep.clear();
+  keepProps.clear();
+  for (int i = 0; i < 300; ++i) {
+    auto p = std::make_shared<const FakeProps>(FakeProps{.id = i});
+    auto n = std::make_shared<const FakeNode>(FakeNode{.tag = i + 1, .props = p});
+    index.record(i + 1, n, p, 3, fakeMeta("x"), sweeps);
+  }
+  assert(index.nodeCount() <= 258);
+  std::printf("[PASS] testPendingMetaSweepIsAmortized\n");
+}
+
 } // namespace
 
 int main() {
@@ -1141,6 +1202,7 @@ int main() {
   testPhaseMetricsOptInThreadLocalAndRingAttach();
   testPendingMetaMatchConsumeAndSweep();
   testPendingMetaSharedDefaultPropsNeverCollide();
-  std::printf("ALL CssViewUnitTest PASSED (17/17)\n");
+  testPendingMetaSweepIsAmortized();
+  std::printf("ALL CssViewUnitTest PASSED (18/18)\n");
   return 0;
 }
