@@ -35,7 +35,20 @@ import com.nucss.paint.CssPaint
 @ReactModule(name = CssViewManager.REACT_CLASS)
 class CssViewManager : ReactViewManager() {
 
+  // UI-thread-only scope tracking `ViewManager.createViewInstance` so `updateState` distinguishes
+  // real view creation from subsequent `UpdateStateMountItem` calls (which pass non-null `props`).
+  private val createScope = CssViewCreateScope()
+
   override fun getName(): String = REACT_CLASS
+
+  override fun createViewInstance(
+    reactTag: Int,
+    reactContext: ThemedReactContext,
+    initialProps: ReactStylesDiffMap?,
+    stateWrapper: StateWrapper?,
+  ): ReactViewGroup = createScope.runCreateView {
+    super.createViewInstance(reactTag, reactContext, initialProps, stateWrapper)
+  }
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup {
     return CssViewGroup(context).also { view ->
@@ -458,9 +471,10 @@ class CssViewManager : ReactViewManager() {
         cssView.lastPaintRev,
         cssView.lastMotionRev,
       )
-      if (shouldMarkCreatedWithCommittedProps(isCreate = (props != null), stateInitialized = initialized)) {
-        cssView.createdWithCommittedProps = true
-      }
+      cssView.createdWithCommittedProps = createScope.computeCreatedWithCommittedProps(
+        hasInitialProps = (props != null),
+        stateInitialized = initialized,
+      )
     }
     return null
   }

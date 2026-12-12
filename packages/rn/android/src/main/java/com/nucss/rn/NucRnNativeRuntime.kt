@@ -6,6 +6,7 @@ import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.R
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.ReadableNativeMap
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.annotations.FrameworkAPI
@@ -45,6 +46,9 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
 
   @Volatile
   private var mountingManagerLookupDone: Boolean = false
+
+  @Volatile
+  private var smmHasUpdatePropsSynchronously: Boolean = false
 
   // UI-thread-only single-entry SurfaceMountingManager cache (avoids even a once-per-batch
   // reflection call on steady-state single-surface mounts and 120fps motion frames).
@@ -150,6 +154,7 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     cachedGetSurfaceManagerMethod = null
     cachedGetSurfaceManagerForViewMethod = null
     mountingManagerLookupDone = false
+    smmHasUpdatePropsSynchronously = false
     lastSurfaceId = -1
     lastSurfaceManagerRef = null
   }
@@ -188,8 +193,29 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     cachedMountingManager = mm
     cachedGetSurfaceManagerMethod = getSmm
     cachedGetSurfaceManagerForViewMethod = getSmmForView
+    smmHasUpdatePropsSynchronously =
+      mm != null &&
+      hasPublicMethod(
+        SurfaceMountingManager::class.java,
+        "updatePropsSynchronously",
+        Int::class.javaPrimitiveType!!,
+        ReadableMap::class.java,
+      )
     mountingManagerLookupDone = true
     return mm != null
+  }
+
+  private fun updateViewPropsSynchronously(
+    fabric: FabricUIManager,
+    smm: SurfaceMountingManager,
+    tag: Int,
+    props: ReadableNativeMap,
+  ) {
+    if (smmHasUpdatePropsSynchronously) {
+      smm.updatePropsSynchronously(tag, props)
+    } else {
+      fabric.synchronouslyUpdateViewOnUIThread(tag, props)
+    }
   }
 
   private fun resolveSurfaceManager(surfaceId: Int): SurfaceMountingManager? {
@@ -291,7 +317,7 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
           continue
         }
         try {
-          smm.updatePropsSynchronously(tag, props)
+          updateViewPropsSynchronously(fabric, smm, tag, props)
         } catch (_: Throwable) {
           // View may have been unmounted concurrently.
         }
@@ -338,15 +364,21 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
   @Suppress("unused")
   fun applyMotionVisualPatchFromNative(tag: Int, props: ReadableNativeMap): Boolean {
     val fabric = resolveFabricUIManager() ?: return false
-    if (!ensureMountingManagerAccess(fabric)) {
-      return false
-    }
-    val smm = resolveSurfaceManagerForView(tag) ?: return false
-    if (smm.isStopped || !smm.getViewExists(tag)) {
-      return false
+    if (ensureMountingManagerAccess(fabric)) {
+      val smm = resolveSurfaceManagerForView(tag) ?: return false
+      if (smm.isStopped || !smm.getViewExists(tag)) {
+        return false
+      }
+      return try {
+        updateViewPropsSynchronously(fabric, smm, tag, props)
+        true
+      } catch (_: Throwable) {
+        false
+      }
     }
     return try {
-      smm.updatePropsSynchronously(tag, props)
+      fabric.resolveView(tag) ?: return false
+      fabric.synchronouslyUpdateViewOnUIThread(tag, props)
       true
     } catch (_: Throwable) {
       false

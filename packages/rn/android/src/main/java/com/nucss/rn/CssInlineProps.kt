@@ -817,18 +817,53 @@ internal class CssPaintOwnershipTracker {
 }
 
 /**
- * Returns `true` only when `CssViewManager.updateState` is invoked during `ViewManager.createView`
- * (`isCreate == true`, i.e., `props != null`) AND the attached `CssViewState` already carries
- * post-commit metadata (`stateInitialized == true`).
- *
- * Preallocated views execute `createView` before `shadowTreeWillCommit` with `stateInitialized == false`;
- * subsequent `UpdateStateMountItem` deliveries pass `props == null` (`isCreate == false`), so
- * preallocated views are never marked and always receive their synchronous prealloc visual patch.
+ * Tracks whether `CssViewManager.updateState` is executing inside `ViewManager.createViewInstance`
+ * (UI thread only) so preallocated `CssViewGroup` instances receiving a post-commit
+ * `UpdateStateMountItem` (which passes non-null `viewState.currentProps` in RN 0.88+) are never
+ * mistaken for freshly created views that already received committed props.
  */
-internal fun shouldMarkCreatedWithCommittedProps(
-  isCreate: Boolean,
-  stateInitialized: Boolean,
-): Boolean = isCreate && stateInitialized
+internal class CssViewCreateScope {
+  var inCreateView: Boolean = false
+    private set
+
+  inline fun <T> runCreateView(block: () -> T): T {
+    val prev = inCreateView
+    inCreateView = true
+    return try {
+      block()
+    } finally {
+      inCreateView = prev
+    }
+  }
+
+  /**
+   * Returns `true` only when `updateState` runs inside `ViewManager.createViewInstance`
+   * (`inCreateView == true`) with non-null initial props AND post-commit `CssViewState`
+   * (`stateInitialized == true`). Any subsequent non-create `UpdateStateMountItem` returns `false`,
+   * clearing any pending skip flag on the view.
+   */
+  fun computeCreatedWithCommittedProps(
+    hasInitialProps: Boolean,
+    stateInitialized: Boolean,
+  ): Boolean = inCreateView && hasInitialProps && stateInitialized
+}
+
+/**
+ * One-time reflective capability probe used to verify whether `SurfaceMountingManager` exposes
+ * `updatePropsSynchronously(int, ReadableMap)` (present on RN 0.86+; absent on older RN 0.82-0.85,
+ * which fall back to `FabricUIManager.synchronouslyUpdateViewOnUIThread`).
+ */
+internal fun hasPublicMethod(
+  clazz: Class<*>,
+  methodName: String,
+  vararg paramTypes: Class<*>,
+): Boolean =
+  try {
+    clazz.getMethod(methodName, *paramTypes)
+    true
+  } catch (_: Throwable) {
+    false
+  }
 
 /**
  * Whether a `CssViewGroup` should report platform-owned clipping to `CssPaintHost.clipsToBounds`.

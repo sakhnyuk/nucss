@@ -1,8 +1,10 @@
-# Keep MountingManager surface lookups used by NucRnNativeRuntime to obtain public
-# SurfaceMountingManager instances and invoke updatePropsSynchronously directly under R8/ProGuard.
+# Keep MountingManager surface lookups and SurfaceMountingManager.updatePropsSynchronously
+# used by NucRnNativeRuntime under R8/ProGuard.
 -keepclassmembers class com.facebook.react.fabric.mounting.MountingManager {
     public com.facebook.react.fabric.mounting.SurfaceMountingManager getSurfaceManager(int);
     public com.facebook.react.fabric.mounting.SurfaceMountingManager getSurfaceManagerForView(int);
+}
+-keepclassmembers class com.facebook.react.fabric.mounting.SurfaceMountingManager {
     public void updatePropsSynchronously(int, com.facebook.react.bridge.ReadableMap);
 }
 
