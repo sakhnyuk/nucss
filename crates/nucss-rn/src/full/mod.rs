@@ -12,7 +12,7 @@ pub mod paint_motion;
 use std::sync::Arc;
 
 use css_layout::{Calcs, Facts};
-use css_match::{FxHashMap, Sheet};
+use css_match::{FxHashMap, FxHashSet, Sheet};
 use css_motion::{Declared, Record, Transitions, animations::Animations};
 use css_paint::{BoxNeeds, Geom, StyleValue};
 use css_schema::{self as schema, ContainerType, Style as Decl, StyleProp};
@@ -444,6 +444,14 @@ pub struct FullEngineState {
     /// Monotonic generation bumped on any tree topology, component kind, `order`, or `contents`
     /// change so steady-state animation ticks skip redundant `prepare_island_nodes` walks.
     pub layout_prep_gen: u64,
+    /// `CssView` nodes whose `layout_children` must be rebuilt before layout reads them. Mutations
+    /// defer the rebuild here, so inserting K children under one parent rebuilds it once, not K
+    /// times; `layout_island` flushes the set before any read, in every mode.
+    pending_layout_children: Vec<u32>,
+    pending_layout_children_set: FxHashSet<u32>,
+    /// Children visited by `layout_children` rebuilds made by flushes (regression tests).
+    #[cfg(test)]
+    pub layout_children_rebuild_visits: u64,
     /// Counter of post-layout paint finalizations (used by regression tests to verify zero
     /// spurious recomputation during layout-only transitions).
     #[cfg(test)]
@@ -472,6 +480,10 @@ impl FullEngineState {
             next_animation_id: 0,
             holding_nodes: Vec::new(),
             layout_prep_gen: 1,
+            pending_layout_children: Vec::new(),
+            pending_layout_children_set: FxHashSet::default(),
+            #[cfg(test)]
+            layout_children_rebuild_visits: 0,
             #[cfg(test)]
             paint_recompute_count: 0,
             surface_point_scales: FxHashMap::default(),
@@ -495,6 +507,31 @@ impl FullEngineState {
         } else {
             env_scale
         }
+    }
+
+    /// Schedules a rebuild of `idx`'s `layout_children` for the next `flush_layout_children`.
+    #[inline]
+    pub fn defer_layout_children(&mut self, idx: u32) {
+        if self.pending_layout_children_set.insert(idx) {
+            self.pending_layout_children.push(idx);
+        }
+    }
+
+    /// Rebuilds the `layout_children` of every live node deferred since the last flush.
+    pub fn flush_layout_children(&mut self, tree: &mut Tree) {
+        if self.pending_layout_children.is_empty() {
+            return;
+        }
+        for idx in self.pending_layout_children.drain(..) {
+            if tree.node(idx).flags.has(NodeFlags::ALIVE) {
+                rebuild_layout_children(tree, idx);
+                #[cfg(test)]
+                {
+                    self.layout_children_rebuild_visits += tree.node(idx).children.len() as u64;
+                }
+            }
+        }
+        self.pending_layout_children_set.clear();
     }
 
     #[inline]
@@ -1872,11 +1909,11 @@ impl crate::engine::NucRnEngine {
         if order_or_contents_changed || yoga_changed {
             self.full.bump_layout_prep_gen();
             if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
-                rebuild_layout_children(&mut self.tree, parent_idx);
+                self.full.defer_layout_children(parent_idx);
             }
         }
         if is_css_view && !is_yoga_now {
-            rebuild_layout_children(&mut self.tree, idx);
+            self.full.defer_layout_children(idx);
         }
         if yoga_changed && !is_yoga_now {
             invalidate_layout_subtree(&mut self.tree, idx);
@@ -2570,5 +2607,109 @@ mod tests {
         // Reparent node 3 from parent 1 to parent 2.
         engine.upsert_node(1, 3, 2, ComponentKind::CssView as u32, "", &[], &[]);
         assert!(engine.full.layout_prep_gen > before);
+    }
+
+    fn layout_root(engine: &mut NucRnEngine, flags: u32) -> NucRnIslandResult {
+        engine
+            .layout_island(
+                1,
+                1,
+                f32::NAN,
+                f32::NAN,
+                100.0,
+                f32::INFINITY,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_MAX_CONTENT,
+                2.0,
+                flags,
+                |_, _, _, _, _, _, _| NucRnSize { width: 0.0, height: 0.0 },
+                |_| {},
+            )
+            .expect("island root")
+    }
+
+    #[test]
+    fn measure_only_after_child_inserts_sees_rebuilt_layout_children() {
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .item { height: 10px; } .first { order: -1; } .tall { height: 25px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::CssView as u32, "item first", &[], &[]);
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        // A real pass prepares the island; `order` gives the root a custom child list.
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 20.0);
+
+        // New children, then a measure pass before any real layout (as `measureContent` runs).
+        engine.upsert_node(1, 4, 1, ComponentKind::CssView as u32, "item tall", &[], &[]);
+        engine.upsert_node(1, 5, 1, ComponentKind::CssView as u32, "item first", &[], &[]);
+        engine.set_children(1, 1, &[2, 3, 4, 5]);
+        engine.commit(1, |_| {});
+        let measured = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY);
+        assert_eq!(measured.root_height, 55.0);
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE).root_height, 55.0);
+    }
+
+    #[test]
+    fn layout_children_rebuild_work_is_linear_in_children() {
+        const K: i32 = 1000;
+        let mut engine = NucRnEngine::new();
+        engine
+            .set_stylesheet(&compile_rn_full(
+                ".col { display: flex; flex-direction: column; width: 100px; } \
+                 .item { height: 2px; } .first { order: -1; } .contents { display: contents; } \
+                 .item:first-child { height: 4px; } .item:last-child { height: 6px; } \
+                 .item:nth-child(2n) { height: 1px; }",
+            ))
+            .unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "col", &[], &[]);
+        let mut kids = Vec::new();
+        for i in 0..K {
+            let tag = 10 + i;
+            let class = if i == K / 2 {
+                "contents"
+            } else if i % 10 == 0 {
+                "item first"
+            } else {
+                "item"
+            };
+            engine.upsert_node(1, tag, 1, ComponentKind::CssView as u32, class, &[], &[]);
+            kids.push(tag);
+        }
+        engine.upsert_node(1, 5000, 10 + K / 2, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.upsert_node(1, 5001, 10 + K / 2, ComponentKind::CssView as u32, "item", &[], &[]);
+        engine.set_children(1, 10 + K / 2, &[5000, 5001]);
+        engine.set_children(1, 1, &kids);
+        engine.commit(1, |_| {});
+        let inserted = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY);
+        let visits_insert = engine.full.layout_children_rebuild_visits;
+        assert!(
+            visits_insert <= 3 * K as u64,
+            "inserting {K} children visited {visits_insert} children in rebuilds"
+        );
+        let real = layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_NONE);
+        assert_eq!(inserted.root_height, real.root_height);
+        assert!(real.root_height > 0.0);
+
+        for &tag in kids.iter().rev() {
+            if tag == 10 + K / 2 {
+                engine.remove_node(1, 5001);
+                engine.remove_node(1, 5000);
+            }
+            engine.remove_node(1, tag);
+        }
+        engine.set_children(1, 1, &[]);
+        engine.commit(1, |_| {});
+        assert_eq!(layout_root(&mut engine, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY).root_height, 0.0);
+        let visits_remove = engine.full.layout_children_rebuild_visits - visits_insert;
+        assert!(
+            visits_remove <= 3 * K as u64,
+            "removing {K} children visited {visits_remove} children in rebuilds"
+        );
     }
 }

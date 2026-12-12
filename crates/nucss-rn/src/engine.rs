@@ -345,7 +345,7 @@ impl NucRnEngine {
             #[cfg(feature = "full")]
             {
                 if outcome.parent_changed && outcome.old_parent != NO_NODE {
-                    crate::full::rebuild_layout_children(&mut self.tree, outcome.old_parent);
+                    self.full.defer_layout_children(outcome.old_parent);
                     crate::full::invalidate_layout_up(&mut self.tree, outcome.old_parent);
                     if self.tree.node(outcome.old_parent).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(outcome.old_parent);
@@ -353,7 +353,7 @@ impl NucRnEngine {
                 }
                 let cur_p = self.tree.node(idx).parent;
                 if cur_p != NO_NODE {
-                    crate::full::rebuild_layout_children(&mut self.tree, cur_p);
+                    self.full.defer_layout_children(cur_p);
                     crate::full::invalidate_layout_up(&mut self.tree, cur_p);
                     if self.tree.node(cur_p).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(cur_p);
@@ -430,14 +430,14 @@ impl NucRnEngine {
         #[cfg(feature = "full")]
         {
             self.full.bump_layout_prep_gen();
-            crate::full::rebuild_layout_children(&mut self.tree, parent_idx);
+            self.full.defer_layout_children(parent_idx);
             crate::full::invalidate_layout_up(&mut self.tree, parent_idx);
             if self.tree.node(parent_idx).kind == crate::node::ComponentKind::CssView {
                 self.mark_dirty_resolve(parent_idx);
             }
             for &old_p in &outcome.old_parents {
                 if self.tree.node(old_p).flags.has(NodeFlags::ALIVE) {
-                    crate::full::rebuild_layout_children(&mut self.tree, old_p);
+                    self.full.defer_layout_children(old_p);
                     crate::full::invalidate_layout_up(&mut self.tree, old_p);
                     if self.tree.node(old_p).kind == crate::node::ComponentKind::CssView {
                         self.mark_dirty_resolve(old_p);
@@ -511,7 +511,7 @@ impl NucRnEngine {
         {
             self.full.bump_layout_prep_gen();
             if old_parent != NO_NODE && self.tree.node(old_parent).flags.has(NodeFlags::ALIVE) {
-                crate::full::rebuild_layout_children(&mut self.tree, old_parent);
+                self.full.defer_layout_children(old_parent);
                 crate::full::invalidate_layout_up(&mut self.tree, old_parent);
                 if self.tree.node(old_parent).kind == crate::node::ComponentKind::CssView {
                     self.mark_dirty_resolve(old_parent);
