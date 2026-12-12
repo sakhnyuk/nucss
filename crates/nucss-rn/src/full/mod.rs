@@ -605,6 +605,26 @@ pub fn needs_full_node_data(tree: &Tree, idx: u32) -> bool {
     parent != NO_NODE && parent != ROOT_IDX && tree.node(parent).kind == ComponentKind::CssView
 }
 
+/// Whether resolving `idx` produces Taffy data. Same as `needs_full_node_data`, except for a
+/// non-`CssView` child of a `YogaPassthrough` parent that holds no Taffy data yet: Yoga lays that
+/// parent out, so the child's Taffy data would go unused. A flip of the parent back to Taffy
+/// re-resolves its children, which then get their data. Inline layout still allocates through
+/// `set_inline_layout`, and data a node already holds keeps being updated.
+#[inline]
+pub fn wants_full_resolution(tree: &Tree, idx: u32) -> bool {
+    let node = tree.node(idx);
+    if node.kind == ComponentKind::CssView {
+        return true;
+    }
+    let parent = node.parent;
+    if parent == NO_NODE || parent == ROOT_IDX {
+        return false;
+    }
+    let p = tree.node(parent);
+    p.kind == ComponentKind::CssView
+        && (node.full.is_some() || !p.full.as_deref().is_some_and(|f| f.yoga_passthrough))
+}
+
 /// Whether `idx` is the root of a Taffy island: a `CssView` that is NOT in `yoga_passthrough`
 /// mode and whose parent is not a Taffy-laid-out `CssView`.
 #[inline]
@@ -2711,5 +2731,130 @@ mod tests {
             visits_remove <= 3 * K as u64,
             "removing {K} children visited {visits_remove} children in rebuilds"
         );
+    }
+
+    fn island_frames(engine: &mut NucRnEngine) -> Vec<(i32, f32, f32, f32, f32)> {
+        let mut frames = Vec::new();
+        engine
+            .layout_island(
+                1,
+                1,
+                f32::NAN,
+                f32::NAN,
+                300.0,
+                f32::INFINITY,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_MAX_CONTENT,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_NONE,
+                |_, _, _, _, _, _, _| NucRnSize { width: 50.0, height: 20.0 },
+                |f| frames.push((f.tag, f.x, f.y, f.width, f.height)),
+            )
+            .expect("island root");
+        frames.sort_by_key(|f| f.0);
+        frames
+    }
+
+    fn has_full(engine: &NucRnEngine, tag: i32) -> bool {
+        let idx = engine.tree.get_idx(1, tag).expect("node");
+        engine.tree.node(idx).full.is_some()
+    }
+
+    fn is_passthrough(engine: &NucRnEngine, tag: i32) -> bool {
+        engine
+            .get_css_view_meta(1, tag)
+            .is_some_and(|m| (m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH) != 0)
+    }
+
+    const PASSTHROUGH_CSS: &str = "* { box-sizing: border-box; } \
+         .card { display: flex; width: 200px; padding: 4px; background-color: #ffffff; } \
+         .label { margin: 6px; flex-grow: 1; } .chip { width: 20px; height: 10px; }";
+
+    #[test]
+    fn foreign_child_of_yoga_passthrough_gets_taffy_data_only_once_laid_out_by_taffy() {
+        let bytes = compile_rn_full(PASSTHROUGH_CSS);
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&bytes).unwrap();
+        engine.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        engine.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[2]);
+        let mut label_patch = None;
+        engine.commit(1, |p| {
+            if p.tag == 2 {
+                label_patch = Some((p.present_layout_mask, p.margin_top, p.flex_grow));
+            }
+        });
+        assert!(is_passthrough(&engine, 1));
+        assert!(!has_full(&engine, 2), "Yoga lays the card out: its <Text> needs no Taffy data");
+        // The <Text>'s own CSS still reaches the host as a Yoga patch.
+        let (mask, margin_top, grow) = label_patch.expect("label patch");
+        assert_ne!(mask & NUC_RN_LAYOUT_MARGIN_TOP, 0);
+        assert_ne!(mask & NUC_RN_LAYOUT_FLEX_GROW, 0);
+        assert_eq!((margin_top.unit, margin_top.value), (NUC_RN_DIM_PT, 6.0));
+        assert_eq!(grow, 1.0);
+
+        // A second child flips the card to Taffy: the <Text> is re-resolved with Taffy data and lays
+        // out exactly as in a card that was on Taffy from the start.
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert!(!is_passthrough(&engine, 1));
+        assert!(has_full(&engine, 2));
+        let flipped = island_frames(&mut engine);
+
+        let mut reference = NucRnEngine::new();
+        reference.set_stylesheet(&bytes).unwrap();
+        reference.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        reference.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        reference.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        reference.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        reference.set_children(1, 1, &[2, 3]);
+        reference.commit(1, |_| {});
+        assert_eq!(flipped, island_frames(&mut reference));
+        let label = flipped.iter().find(|f| f.0 == 2).unwrap();
+        assert_eq!((label.1, label.2), (10.0, 10.0), "padding 4 + margin 6");
+
+        // Back to a single <Text>: passthrough again, and the card's paint is unchanged.
+        engine.remove_node(1, 3);
+        engine.set_children(1, 1, &[2]);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+        let meta = engine.get_css_view_meta(1, 1).unwrap();
+        assert_ne!(meta.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+        // Removed and re-inserted under the passthrough card: no Taffy data again.
+        engine.remove_node(1, 2);
+        engine.upsert_node(1, 4, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[4]);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+        assert!(!has_full(&engine, 4));
+    }
+
+    #[test]
+    fn inline_layout_of_yoga_passthrough_child_survives_flip_to_taffy() {
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&compile_rn_full(PASSTHROUGH_CSS)).unwrap();
+        engine.upsert_node(1, 10, 0, ComponentKind::View as u32, "", &[], &[]);
+        engine.upsert_node(1, 1, 10, ComponentKind::CssView as u32, "card", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+        engine.set_children(1, 1, &[2]);
+        let tall = NucRnInlineLayout {
+            layout_mask: NUC_RN_LAYOUT_HEIGHT,
+            height: NucRnDim::pt(30.0),
+            ..Default::default()
+        };
+        assert_eq!(engine.set_inline_layout(1, 2, Some(tall)), 1);
+        engine.commit(1, |_| {});
+        assert!(is_passthrough(&engine, 1));
+
+        engine.upsert_node(1, 3, 1, ComponentKind::CssView as u32, "chip", &[], &[]);
+        engine.set_children(1, 1, &[2, 3]);
+        engine.commit(1, |_| {});
+        assert!(!is_passthrough(&engine, 1));
+        let frames = island_frames(&mut engine);
+        let label = frames.iter().find(|f| f.0 == 2).unwrap();
+        assert_eq!(label.4, 30.0, "inline height set while passthrough applies under Taffy");
     }
 }

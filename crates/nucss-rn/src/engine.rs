@@ -938,7 +938,7 @@ impl NucRnEngine {
                 .map_or(0usize, |a| Arc::as_ptr(a) as usize);
 
             #[cfg(feature = "full")]
-            let want_full = crate::full::needs_full_node_data(&self.tree, idx);
+            let want_full = crate::full::wants_full_resolution(&self.tree, idx);
             #[cfg(feature = "full")]
             let parent_has_container = parent_idx != NO_NODE
                 && self.tree.node(parent_idx).full.as_deref().is_some_and(|pf| {
