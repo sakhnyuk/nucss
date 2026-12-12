@@ -529,8 +529,95 @@ describe("react-native-svg's root view", () => {
   })
 
   test('a view without the attribute sizes keeps its whole style inline', () => {
+    // a view without the attribute sizes keeps its whole style inline
     const { bbWidth: _w, bbHeight: _h, ...plain } = svgRootProps(undefined)
     const out = transformNucProps(plain) as Record<string, unknown>
     expect(out[NUC_INLINE_KEYS_PROP]).toBe('backgroundColor,borderWidth,flex,height,opacity,width')
+  })
+})
+
+describe('transformNucProps fast path and HasChangeHandler edge cases', () => {
+  test('returns exact props reference in a single key pass for className-only elements without touching composite keys', () => {
+    let ownKeysCalls = 0
+    let hasCalls = 0
+    let getCalls = 0
+    const target = { className: 'flex bg-primary', children: 'hello', testID: 'card-1' }
+    const proxy = new Proxy(target, {
+      ownKeys(t) {
+        ownKeysCalls += 1
+        return Reflect.ownKeys(t)
+      },
+      has(t, prop) {
+        hasCalls += 1
+        return Reflect.has(t, prop)
+      },
+      get(t, prop, receiver) {
+        getCalls += 1
+        return Reflect.get(t, prop, receiver)
+      },
+    })
+
+    const out = transformNucProps(proxy)
+    expect(out).toBe(proxy)
+    expect(ownKeysCalls).toBe(1)
+    expect(hasCalls).toBe(0)
+    expect(getCalls).toBe(0)
+  })
+
+  test('sets and clears HasChangeHandler for onValueChange/onChange even without className or boolean value', () => {
+    const onValueChangeOnly = transformNucProps({
+      onValueChange: () => {},
+    }) as Record<string, unknown>
+    expect(
+      (onValueChangeOnly[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasChangeHandler,
+    ).toBe(NucInlineFlag.HasChangeHandler)
+
+    const onChangeOnly = transformNucProps({
+      onChange: () => {},
+    }) as Record<string, unknown>
+    expect(
+      (onChangeOnly[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasChangeHandler,
+    ).toBe(NucInlineFlag.HasChangeHandler)
+
+    // Clearing a forwarded HasChangeHandler with `onChange: undefined` removes the flag cleanly.
+    const cleared = transformNucProps({
+      ...onChangeOnly,
+      onChange: undefined,
+    }) as Record<string, unknown>
+    expect(cleared[NUC_INLINE_FLAGS_PROP]).toBeUndefined()
+    expect(NUC_INLINE_FLAGS_PROP in cleared).toBe(false)
+
+    // Non-function onChange on an unflagged element stays allocation-free.
+    const nonFn = { onChange: undefined }
+    expect(transformNucProps(nonFn)).toBe(nonFn)
+  })
+
+  test('preserves charCode-gated data-*, aria-*, dir, role, disabled, inert, and custom registered targets', () => {
+    registerCssTarget('CustomGauge', { props: { tintColor: 'gaugeColor' } })
+
+    const out = transformNucProps({
+      className: 'box',
+      'data-mode': 'compact',
+      'aria-expanded': true,
+      dir: 'rtl',
+      role: 'region',
+      disabled: true,
+      inert: true,
+      gaugeColor: '#00ff00',
+    }) as Record<string, unknown>
+
+    expect(decodeFlatMap(out[NUC_ATTRS_PROP] as string)).toEqual({
+      'data-mode': 'compact',
+      'aria-expanded': 'true',
+      dir: 'rtl',
+      role: 'region',
+      disabled: '',
+      inert: '',
+    })
+    expect(out[NUC_INLINE_KEYS_PROP]).toBe('gaugeColor')
+    const flags = out[NUC_INLINE_FLAGS_PROP] as number
+    expect(flags & NucInlineFlag.Disabled).not.toBe(0)
+    expect(flags & NucInlineFlag.HasDisabledProp).not.toBe(0)
+    expect(flags & NucInlineFlag.Inert).not.toBe(0)
   })
 })
