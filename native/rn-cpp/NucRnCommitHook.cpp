@@ -2222,15 +2222,9 @@ void diffWalk(
 #endif
 
     if (needsUpsert) {
-      EngineUndoOp undo{};
-      undo.tag = tag;
-      if (isNew) {
-        undo.kind = EngineUndoKind::RemoveInsertedNode;
-      } else {
-        undo.kind = EngineUndoKind::RestoreUpsertedNode;
-        undo.prevState = committedIt->second;
-      }
-      ctx.pending->undoOps.push_back(std::move(undo));
+      ctx.pending->undoOps.push_back(
+          isNew ? EngineUndoOp::removeInserted(tag)
+                : EngineUndoOp::restoreUpserted(tag, committedIt->second));
       ctx.pending->upsertedTags.insert(tag);
 
 #ifdef NUC_RN_FULL
@@ -2262,11 +2256,7 @@ void diffWalk(
       }
       const uint32_t curJsxBits = curBits & kJsxManagedStateMask;
       if (wantJsxBits != curJsxBits) {
-        EngineUndoOp stUndo{};
-        stUndo.kind = EngineUndoKind::RestoreStateBits;
-        stUndo.tag = tag;
-        stUndo.prevStateBits = curJsxBits;
-        ctx.pending->undoOps.push_back(std::move(stUndo));
+        ctx.pending->undoOps.push_back(EngineUndoOp::restoreStateBits(tag, curJsxBits));
 
         const uint32_t nextBits = (curBits & ~kJsxManagedStateMask) | wantJsxBits;
         ctx.pending->jsxStateChanges[tag] = wantJsxBits;
@@ -2276,11 +2266,8 @@ void diffWalk(
 #ifdef NUC_RN_FULL
     else if (inlineLayoutChanged && isFullEngineEnabled()) {
       if (!isNew && committedIt != surface.committedNodes.end()) {
-        EngineUndoOp ilUndo{};
-        ilUndo.kind = EngineUndoKind::RestoreInlineLayout;
-        ilUndo.tag = tag;
-        ilUndo.prevState = committedIt->second;
-        ctx.pending->undoOps.push_back(std::move(ilUndo));
+        ctx.pending->undoOps.push_back(
+            EngineUndoOp::restoreInlineLayout(tag, committedIt->second));
       }
       staged.hasInlineLayout = nextHasInlineLayout;
       staged.inlineLayout = nextInlineLayout;
@@ -2391,11 +2378,8 @@ void diffWalk(
   const bool childrenChanged = (isNew || curState == nullptr || curChildren != newChildTags);
   if (childrenChanged) {
     if (!isNew && committedIt != surface.committedNodes.end()) {
-      EngineUndoOp undo{};
-      undo.kind = EngineUndoKind::RestoreChildren;
-      undo.tag = tag;
-      undo.prevState.children = committedIt->second.children;
-      ctx.pending->undoOps.push_back(std::move(undo));
+      ctx.pending->undoOps.push_back(
+          EngineUndoOp::restoreChildren(tag, committedIt->second.children));
     }
     auto& staged = ensureStagedNode(surface, *ctx.pending, tag);
     staged.children = newChildTags.empty()
@@ -2475,15 +2459,10 @@ void removeSubtreeStaged(
   }
   auto cIt = surface.committedNodes.find(tag);
   if (cIt != surface.committedNodes.end()) {
-    EngineUndoOp undo{};
-    undo.kind = EngineUndoKind::RestoreRemovedNode;
-    undo.tag = tag;
-    undo.prevState = cIt->second;
     auto stIt = surface.stateBits.find(tag);
-    if (stIt != surface.stateBits.end()) {
-      undo.prevStateBits = stIt->second;
-    }
-    pending.undoOps.push_back(std::move(undo));
+    const uint32_t prevBits = (stIt != surface.stateBits.end()) ? stIt->second : 0u;
+    pending.undoOps.push_back(
+        EngineUndoOp::restoreRemoved(tag, cIt->second, cIt->second.children, prevBits));
   }
   nuc_rn_remove_node(reg.engineLocked(), surfaceId, tag);
   treeChanged = true;

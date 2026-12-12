@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <deque>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -23,6 +24,7 @@
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
+#include "NucRnEngineUndo.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
@@ -1254,6 +1256,117 @@ void testInlineLayoutExtractionSkipNeedsPristineNewNode() {
   std::printf("[PASS] testInlineLayoutExtractionSkipNeedsPristineNewNode\n");
 }
 
+// Engine model for rollback: nodes, child lists, inline layout and state bits. Like the engine, it
+// drops children it does not know when setting a child list.
+struct UndoModelState {
+  int parent{0};
+  std::string className;
+  int inlineHeight{0};
+  std::shared_ptr<const std::vector<int>> children;
+  bool operator==(const UndoModelState& o) const {
+    return parent == o.parent && className == o.className && inlineHeight == o.inlineHeight;
+  }
+};
+using UndoModelOp =
+    nucss::rnlite::EngineUndoOpT<int, UndoModelState, std::shared_ptr<const std::vector<int>>>;
+
+struct UndoModelEngine {
+  struct Node {
+    int parent{0};
+    std::string className;
+    int inlineHeight{0};
+    std::vector<int> children;
+    bool operator==(const Node&) const = default;
+  };
+  std::map<int, Node> nodes;
+  std::map<int, uint32_t> stateBits;
+  bool operator==(const UndoModelEngine& o) const {
+    return nodes == o.nodes && stateBits == o.stateBits;
+  }
+
+  void removeNode(int tag) {
+    nodes.erase(tag);
+    stateBits.erase(tag);
+  }
+  void upsertNode(int tag, const UndoModelState& st) {
+    auto& n = nodes[tag];
+    n.parent = st.parent;
+    n.className = st.className;
+    n.inlineHeight = st.inlineHeight;
+  }
+  void restoreRemovedStateBits(int tag, uint32_t bits) { stateBits[tag] = bits; }
+  void restoreJsxStateBits(int tag, uint32_t bits) {
+    constexpr uint32_t kJsx = 0x7;
+    stateBits[tag] = (stateBits[tag] & ~kJsx) | (bits & kJsx);
+  }
+  void restoreInlineLayout(int tag, const UndoModelState& st) { nodes[tag].inlineHeight = st.inlineHeight; }
+  void setChildren(int tag, const std::shared_ptr<const std::vector<int>>& kids) {
+    auto& out = nodes[tag].children;
+    out.clear();
+    if (kids) {
+      for (int k : *kids) {
+        if (nodes.count(k) != 0) {
+          out.push_back(k);
+        }
+      }
+    }
+  }
+};
+
+void testEngineUndoRollbackRestoresEngineExactly() {
+  using nucss::rnlite::rollbackEngineUndoOps;
+  auto list = [](std::vector<int> v) { return std::make_shared<const std::vector<int>>(std::move(v)); };
+  // Committed state: 1 -> [2, 3], 3 -> [5]; 3 has inline layout; 2 and 3 have state bits.
+  std::map<int, UndoModelState> committed{
+      {1, {0, "root", 0, list({2, 3})}},
+      {2, {1, "a", 0, list({})}},
+      {3, {1, "b", 40, list({5})}},
+      {5, {3, "leaf", 0, list({})}},
+  };
+  UndoModelEngine engine;
+  for (const auto& [tag, st] : committed) {
+    engine.upsertNode(tag, st);
+  }
+  for (const auto& [tag, st] : committed) {
+    engine.setChildren(tag, st.children);
+  }
+  engine.stateBits = {{2, 0x1u | 0x10u}, {3, 0x2u}, {5, 0x4u}};
+  const UndoModelEngine before = engine;
+
+  // A commit in flight: inserts 4 under 1, restyles 2, changes 1's inline layout, toggles 2's
+  // JSX state bits, removes 3 with its subtree, and reorders 1's children.
+  std::vector<UndoModelOp> undo;
+  undo.push_back(UndoModelOp::removeInserted(4));
+  engine.upsertNode(4, {1, "new", 0, list({})});
+  undo.push_back(UndoModelOp::restoreUpserted(2, committed[2]));
+  engine.upsertNode(2, {1, "a2", 0, list({})});
+  undo.push_back(UndoModelOp::restoreInlineLayout(1, committed[1]));
+  engine.nodes[1].inlineHeight = 12;
+  undo.push_back(UndoModelOp::restoreStateBits(2, engine.stateBits[2] & 0x7u));
+  engine.stateBits[2] = (engine.stateBits[2] & ~0x7u) | 0x2u;
+  for (int tag : {5, 3}) {
+    undo.push_back(UndoModelOp::restoreRemoved(
+        tag, committed[tag], committed[tag].children, engine.stateBits[tag]));
+    engine.removeNode(tag);
+  }
+  undo.push_back(UndoModelOp::restoreChildren(1, committed[1].children));
+  engine.setChildren(1, list({4, 2}));
+  // A native interaction (`:active`, not JSX-managed) lands while the commit is in flight.
+  engine.stateBits[2] |= 0x20u;
+
+  // Only node-restoring kinds carry a snapshot.
+  assert(!undo[0].prevState && undo[1].prevState && undo[2].prevState && !undo[3].prevState);
+  assert(!undo.back().prevState && undo.back().prevChildren);
+
+  rollbackEngineUndoOps(undo, engine);
+  UndoModelEngine expected = before;
+  expected.stateBits[2] |= 0x20u;
+  assert(engine == expected);
+  assert((engine.nodes[1].children == std::vector<int>{2, 3}));
+  assert((engine.nodes[3].children == std::vector<int>{5}));
+  std::printf("[PASS] testEngineUndoRollbackRestoresEngineExactly\n");
+}
+
 } // namespace
 
 int main() {
@@ -1278,6 +1391,7 @@ int main() {
   testPureMetaInternLooksUpByView();
   testFingerprintMemoComputesOncePerLeaf();
   testInlineLayoutExtractionSkipNeedsPristineNewNode();
-  std::printf("ALL CssViewUnitTest PASSED (21/21)\n");
+  testEngineUndoRollbackRestoresEngineExactly();
+  std::printf("ALL CssViewUnitTest PASSED (22/22)\n");
   return 0;
 }

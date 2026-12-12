@@ -23,6 +23,7 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#include "NucRnEngineUndo.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
@@ -161,23 +162,7 @@ struct PendingPreallocPatch {
   SharedDynamic props;
 };
 
-enum class EngineUndoKind : uint8_t {
-  RemoveInsertedNode,
-  RestoreUpsertedNode,
-  RestoreChildren,
-  RestoreRemovedNode,
-  RestoreStateBits,
-#ifdef NUC_RN_FULL
-  RestoreInlineLayout,
-#endif
-};
-
-struct EngineUndoOp {
-  EngineUndoKind kind{EngineUndoKind::RemoveInsertedNode};
-  facebook::react::Tag tag{0};
-  CommittedNodeState prevState;
-  uint32_t prevStateBits{0};
-};
+using EngineUndoOp = EngineUndoOpT<facebook::react::Tag, CommittedNodeState, SharedTagList>;
 
 struct PendingCommitState {
   uint64_t commitIndex{0};
