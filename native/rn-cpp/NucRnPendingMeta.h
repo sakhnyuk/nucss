@@ -28,6 +28,9 @@ class PendingMetaIndex {
 
   struct PropsEntry {
     std::weak_ptr<const PropsT> propsWeak;
+    // The revision the metadata was registered for. Shared props (`defaultSharedProps()`) never
+    // expire, so an entry is dead once either its props or this node is gone.
+    std::weak_ptr<const NodeT> nodeWeak;
     const NodeT* nodePtr{nullptr};
     uint64_t jsRevision{0};
     MetaT meta{};
@@ -79,6 +82,7 @@ class PendingMetaIndex {
       }
       byProps_[PropsKey{static_cast<int64_t>(tag), props.get()}] = PropsEntry{
           .propsWeak = props,
+          .nodeWeak = node,
           .nodePtr = node.get(),
           .jsRevision = jsRevision,
           .meta = meta,
@@ -183,7 +187,7 @@ class PendingMetaIndex {
 
   void sweepExpiredProps() {
     for (auto it = byProps_.begin(); it != byProps_.end();) {
-      if (it->second.propsWeak.expired()) {
+      if (it->second.propsWeak.expired() || it->second.nodeWeak.expired()) {
         it = byProps_.erase(it);
       } else {
         ++it;

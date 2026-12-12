@@ -1128,6 +1128,21 @@ void testPendingMetaSharedDefaultPropsNeverCollide() {
   FakePendingMeta::ConsumeList consumedD;
   m = index.lookup(10, rebasedA.get(), sharedDefault, consumedD);
   assert(m != nullptr && **m == "card2");
+
+  // Discarded renders of nodes holding the shared default props: the props never expire, but the
+  // nodes do, and their entries are swept with them.
+  index.clear();
+  for (int i = 0; i < 100; ++i) {
+    auto discarded = std::make_shared<const FakeNode>(FakeNode{.tag = 100 + i, .props = sharedDefault});
+    index.record(100 + i, discarded, sharedDefault, 3, fakeMeta("discarded"), sweeps);
+  }
+  index.record(10, nodeA, sharedDefault, 3, fakeMeta("card3"), sweeps);
+  index.consume(FakePendingMeta::ConsumeList{});
+  assert(index.nodeCount() == 1);
+  assert(index.propsCount() == 1);
+  FakePendingMeta::ConsumeList consumedE;
+  m = index.lookup(10, rebasedA.get(), sharedDefault, consumedE);
+  assert(m != nullptr && **m == "card3");
   std::printf("[PASS] testPendingMetaSharedDefaultPropsNeverCollide\n");
 }
 
