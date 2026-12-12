@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -11,7 +12,9 @@ namespace nucss::rnlite {
 
 // JS metadata (`setNodeMeta`) waiting for the commit that carries the ShadowNode revision it was
 // registered for. Entries are keyed by that exact ShadowNode and, as a fallback for revisions Fabric
-// re-clones with the same props (a concurrent State rebase, `cloneNodeWithNewChildren`), by its props.
+// re-clones with the same props (a concurrent State rebase, `cloneNodeWithNewChildren`), by its tag and
+// props. The tag is part of the props key because Fabric shares one props object between nodes (every
+// node created without props holds `defaultSharedProps()`), so a props pointer alone does not name a node.
 //
 // Free of Fabric types so the matching, consumption and sweeping rules are unit-tested standalone.
 template <typename NodeT, typename PropsT, typename MetaT>
@@ -30,7 +33,19 @@ class PendingMetaIndex {
     MetaT meta{};
   };
 
-  using PropsKey = const PropsT*;
+  struct PropsKey {
+    int64_t tag{0};
+    const PropsT* props{nullptr};
+
+    bool operator==(const PropsKey&) const = default;
+  };
+
+  struct PropsKeyHash {
+    size_t operator()(const PropsKey& key) const noexcept {
+      const size_t h = std::hash<const PropsT*>{}(key.props);
+      return h ^ (std::hash<int64_t>{}(key.tag) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+    }
+  };
 
   // Entries a commit matched; erased once that commit wins (`consume`).
   struct ConsumeList {
@@ -42,7 +57,7 @@ class PendingMetaIndex {
   // opportunistic sweeps of expired entries to `sweepIterations`.
   template <typename TagT>
   void record(
-      TagT /*tag*/,
+      TagT tag,
       const std::shared_ptr<const NodeT>& node,
       const std::shared_ptr<const PropsT>& props,
       uint64_t jsRevision,
@@ -60,7 +75,7 @@ class PendingMetaIndex {
         sweepIterations += byProps_.size();
         sweepExpiredProps();
       }
-      byProps_[props.get()] = PropsEntry{
+      byProps_[PropsKey{static_cast<int64_t>(tag), props.get()}] = PropsEntry{
           .propsWeak = props,
           .nodePtr = node.get(),
           .jsRevision = jsRevision,
@@ -74,30 +89,31 @@ class PendingMetaIndex {
     };
   }
 
-  // Finds the metadata registered for `node` (or for a re-cloned revision sharing `props`) and notes
+  // Finds the metadata registered for `node` (or for a re-cloned revision of `tag` sharing `props`) and notes
   // the matched entries in `consumed`. Returns nullptr when nothing matches; the returned pointer
   // stays valid until the index is next mutated.
   template <typename TagT>
   const MetaT* lookup(
-      TagT /*tag*/,
+      TagT tag,
       const NodeT* node,
       const std::shared_ptr<const PropsT>& props,
       ConsumeList& consumed) const {
+    const PropsKey propsKey{static_cast<int64_t>(tag), props.get()};
     auto nIt = byNode_.find(node);
     if (nIt != byNode_.end() && !nIt->second.nodeWeak.expired()) {
       consumed.nodes.push_back(node);
       if (props) {
-        consumed.props.push_back(props.get());
+        consumed.props.push_back(propsKey);
       }
       return &nIt->second.meta;
     }
     if (!props) {
       return nullptr;
     }
-    auto pIt = byProps_.find(props.get());
+    auto pIt = byProps_.find(propsKey);
     if (pIt != byProps_.end() && !pIt->second.propsWeak.expired() &&
         pIt->second.propsWeak.lock() == props) {
-      consumed.props.push_back(props.get());
+      consumed.props.push_back(propsKey);
       if (pIt->second.nodePtr != nullptr) {
         consumed.nodes.push_back(pIt->second.nodePtr);
       }
@@ -112,7 +128,7 @@ class PendingMetaIndex {
     for (const NodeT* ptr : consumed.nodes) {
       byNode_.erase(ptr);
     }
-    for (PropsKey key : consumed.props) {
+    for (const PropsKey& key : consumed.props) {
       byProps_.erase(key);
     }
     if (byNode_.size() > kCommitSweepThreshold) {
@@ -165,7 +181,7 @@ class PendingMetaIndex {
   }
 
   std::unordered_map<const NodeT*, NodeEntry> byNode_;
-  std::unordered_map<PropsKey, PropsEntry> byProps_;
+  std::unordered_map<PropsKey, PropsEntry, PropsKeyHash> byProps_;
 };
 
 } // namespace nucss::rnlite

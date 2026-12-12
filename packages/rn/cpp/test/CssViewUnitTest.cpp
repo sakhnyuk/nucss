@@ -1072,6 +1072,55 @@ void testPendingMetaMatchConsumeAndSweep() {
   std::printf("[PASS] testPendingMetaMatchConsumeAndSweep\n");
 }
 
+void testPendingMetaSharedDefaultPropsNeverCollide() {
+  // Nodes created without props share Fabric's `defaultSharedProps()`: one `Props*` for many tags.
+  FakePendingMeta index;
+  uint64_t sweeps = 0;
+  auto sharedDefault = std::make_shared<const FakeProps>(FakeProps{.id = 0});
+  auto nodeA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = sharedDefault});
+  auto nodeB = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+  index.record(10, nodeA, sharedDefault, 1, fakeMeta("card"), sweeps);
+  index.record(11, nodeB, sharedDefault, 1, fakeMeta("title"), sweeps);
+
+  // Both exact revisions resolve to their own metadata.
+  {
+    FakePendingMeta::ConsumeList consumed;
+    assert(**index.lookup(10, nodeA.get(), sharedDefault, consumed) == "card");
+    assert(**index.lookup(11, nodeB.get(), sharedDefault, consumed) == "title");
+  }
+
+  // A State rebase re-clones node 10 with the same (shared) props: the props fallback must return
+  // node 10's metadata, not the last writer's (node 11).
+  auto rebasedA = std::make_shared<const FakeNode>(FakeNode{.tag = 10, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedA;
+  const FakeMeta* m = index.lookup(10, rebasedA.get(), sharedDefault, consumedA);
+  assert(m != nullptr && **m == "card");
+
+  // Consuming node 10's entries leaves node 11's props entry intact.
+  index.consume(consumedA);
+  auto rebasedB = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedB;
+  m = index.lookup(11, rebasedB.get(), sharedDefault, consumedB);
+  assert(m != nullptr && **m == "title");
+
+  // A tag that never registered metadata does not pick up a neighbour's entry through shared props.
+  auto stranger = std::make_shared<const FakeNode>(FakeNode{.tag = 12, .props = sharedDefault});
+  FakePendingMeta::ConsumeList consumedC;
+  assert(index.lookup(12, stranger.get(), sharedDefault, consumedC) == nullptr);
+
+  // A discarded render of node 11 (expired) does not hide a live entry of node 10 with the same props.
+  index.clear();
+  index.record(10, nodeA, sharedDefault, 2, fakeMeta("card2"), sweeps);
+  {
+    auto discarded = std::make_shared<const FakeNode>(FakeNode{.tag = 11, .props = sharedDefault});
+    index.record(11, discarded, sharedDefault, 2, fakeMeta("discarded"), sweeps);
+  }
+  FakePendingMeta::ConsumeList consumedD;
+  m = index.lookup(10, rebasedA.get(), sharedDefault, consumedD);
+  assert(m != nullptr && **m == "card2");
+  std::printf("[PASS] testPendingMetaSharedDefaultPropsNeverCollide\n");
+}
+
 } // namespace
 
 int main() {
@@ -1091,6 +1140,7 @@ int main() {
   testMotionStatsOptInAndRunSummary();
   testPhaseMetricsOptInThreadLocalAndRingAttach();
   testPendingMetaMatchConsumeAndSweep();
-  std::printf("ALL CssViewUnitTest PASSED (16/16)\n");
+  testPendingMetaSharedDefaultPropsNeverCollide();
+  std::printf("ALL CssViewUnitTest PASSED (17/17)\n");
   return 0;
 }
