@@ -3656,6 +3656,32 @@ void clearPreviousThreadInFlightLocked(NucRnRegistry& reg) noexcept {
   tlLastInFlightCommit = ThreadInFlightCommit{};
 }
 
+// Attaches the layout counters this thread accumulated since its last commit boundary to the commit
+// they belong to. Must be called under `reg.mutex()`; the log line is emitted by the caller after
+// unlocking.
+void attachThreadLayoutCountersLocked(NucRnRegistry& reg, std::string& outLog) {
+  uint64_t layoutCommitIndex = 0;
+  const LayoutPhaseCounters counters = NucRnPhaseMetrics::takeLocal(layoutCommitIndex);
+  if (layoutCommitIndex == 0 || !counters.any()) {
+    return;
+  }
+  reg.attachLayoutCountersLocked(layoutCommitIndex, counters);
+  outLog = NucRnPhaseMetrics::formatLayoutLine(layoutCommitIndex, counters);
+}
+
+void fillCommitCountSample(
+    CommitMetricsSample& sample,
+    SurfaceState& surface,
+    const PendingCommitState& pending,
+    size_t newNodes) noexcept {
+  sample.newNodes = static_cast<uint32_t>(newNodes);
+  sample.removedNodes = static_cast<uint32_t>(pending.removedTags.size());
+  sample.upsertedNodes = static_cast<uint32_t>(pending.upsertedTags.size());
+  sample.undoOps = static_cast<uint32_t>(pending.undoOps.size());
+  sample.pendingMetaSweepIterations = surface.pendingMetaSweepIterations;
+  surface.pendingMetaSweepIterations = 0;
+}
+
 } // namespace
 
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
@@ -3683,6 +3709,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   const SurfaceId surfaceId = shadowTree.getSurfaceId();
   const double motionNowMs = NucRnMotion::nowMs();
   std::string deferredLog;
+  std::string deferredLayoutLog;
   std::vector<Tag> deferredSvgInvalidations;
   std::vector<Tag> deferredRemovedMotionTags;
   NucRnMotionSchedule motionSchedule{};
@@ -3696,6 +3723,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     std::lock_guard<std::mutex> lock(reg.mutex());
 
     clearPreviousThreadInFlightLocked(reg);
+    const bool phaseMetricsOn = NucRnPhaseMetrics::instance().isEnabled();
+    if (phaseMetricsOn) {
+      attachThreadLayoutCountersLocked(reg, deferredLayoutLog);
+    }
 
     const double t0 = nowUs();
     auto& surface = surfaceId >= 0 ? reg.surfaces_[surfaceId] : reg.surfaces_[0];
@@ -3725,6 +3756,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     }
 
     const uint64_t commitIndex = ++reg.commitCounter_;
+    NucRnPhaseMetrics::localCommitIndex() = commitIndex;
     auto pending = std::make_unique<PendingCommitState>();
     pending->commitIndex = commitIndex;
     pending->engineEpoch = surface.engineEpoch;
@@ -3958,6 +3990,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = 0.0;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = (oldRootShadowNode != nullptr && diffCtx.skippedSubtrees > 0);
+      fillCommitCountSample(sample, surface, *pending, diffCtx.newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       pending->resultRoot = resultRoot;
@@ -3968,7 +4001,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       tlLastInFlightCommit = ThreadInFlightCommit{.surfaceId = surfaceId, .commitIndex = commitIndex};
       surface.inFlightCommits.push_back(std::move(pending));
 
-      if (commitIndex <= 5) {
+      if (commitIndex <= 5 || phaseMetricsOn) {
         char buf[256];
         std::snprintf(
             buf,
@@ -4064,6 +4097,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       sample.cloneUs = t3 - t2;
       sample.totalUs = t3 - t0;
       sample.wasSkippedFastPath = false;
+      fillCommitCountSample(sample, surface, *pending, diffCtx.newNodeTags.size());
       reg.recordMetricsLocked(sample);
 
       for (const auto& [tag, _] : changedPatches) {
@@ -4085,9 +4119,10 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       surface.inFlightCommits.push_back(std::move(pending));
 
 #ifndef NDEBUG
-      const bool emittedCommitLog = (commitIndex <= 10 || cloneStats.propsCloned > 0);
+      const bool emittedCommitLog =
+          (commitIndex <= 10 || cloneStats.propsCloned > 0 || phaseMetricsOn);
 #else
-      const bool emittedCommitLog = (commitIndex <= 10);
+      const bool emittedCommitLog = (commitIndex <= 10 || phaseMetricsOn);
 #endif
       if (emittedCommitLog) {
         char buf[320];
@@ -4131,6 +4166,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   if (!deferredSvgInvalidations.empty()) {
     NucRnRegistry::instance().enqueueSvgInvalidations(surfaceId, deferredSvgInvalidations);
   }
+  if (!deferredLayoutLog.empty()) {
+    NucRnRuntime::logLine(deferredLayoutLog);
+  }
   if (!deferredLog.empty()) {
     NucRnRuntime::logLine(deferredLog);
   }
@@ -4153,10 +4191,16 @@ void finalizeCommittedRoot(
   }
   std::vector<Tag> svgInvalidations;
   std::vector<Tag> removedMotionTags;
+  std::string layoutLog;
 
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+
+    // `shadowTreeDidCommit` runs after this thread laid out the commit: attach its layout counters.
+    if (fromDidCommit && NucRnPhaseMetrics::instance().isEnabled()) {
+      attachThreadLayoutCountersLocked(reg, layoutLog);
+    }
 
     auto sIt = reg.surfaces_.find(surfaceId);
     if (sIt == reg.surfaces_.end()) {
@@ -4198,6 +4242,9 @@ void finalizeCommittedRoot(
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
   }
 
+  if (!layoutLog.empty()) {
+    NucRnRuntime::logLine(layoutLog);
+  }
   for (Tag removedTag : removedMotionTags) {
     NucRnMotion::instance().enqueueCleanupEvent(surfaceId, removedTag);
   }

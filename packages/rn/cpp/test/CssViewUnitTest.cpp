@@ -9,7 +9,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <limits>
+#include <string>
+#include <thread>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -17,6 +20,7 @@
 #include "CssViewState.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
+#include "NucRnPhaseMetrics.h"
 
 using facebook::react::CssViewMeasureCache;
 using facebook::react::CssViewMeasureCacheKey;
@@ -915,6 +919,76 @@ void testHybridFastPathInvariants() {
   std::printf("[PASS] testHybridFastPathInvariants\n");
 }
 
+void testPhaseMetricsOptInThreadLocalAndRingAttach() {
+  using nucss::rnlite::LayoutPhaseCounters;
+  using nucss::rnlite::NucRnPhaseMetrics;
+  auto& pm = NucRnPhaseMetrics::instance();
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(false);
+
+  pm.setEnabled(false);
+  assert(!pm.isEnabled());
+  pm.setEnabled(true);
+  assert(pm.isEnabled());
+  pm.setEnabled(false);
+  // `NucRnMotionStats` also turns phase metrics on.
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(true);
+  assert(pm.isEnabled());
+  nucss::rnlite::NucRnMotionStats::instance().setEnabled(false);
+  assert(!pm.isEnabled());
+
+  // Thread-local accumulation is taken and cleared together with the commit it belongs to.
+  NucRnPhaseMetrics::local() = LayoutPhaseCounters{};
+  NucRnPhaseMetrics::localCommitIndex() = 41;
+  NucRnPhaseMetrics::local().measureCalls += 2;
+  NucRnPhaseMetrics::local().foreignLeafProbes += 3;
+  NucRnPhaseMetrics::local().layoutUs += 12.5;
+  uint64_t idx = 0;
+  const LayoutPhaseCounters taken = NucRnPhaseMetrics::takeLocal(idx);
+  assert(idx == 41);
+  assert(taken.measureCalls == 2 && taken.foreignLeafProbes == 3 && taken.any());
+  assert(approxEq(static_cast<float>(taken.layoutUs), 12.5f));
+  assert(!NucRnPhaseMetrics::local().any());
+
+  // Another thread never sees this thread's counters.
+  NucRnPhaseMetrics::local().layoutCalls = 7;
+  uint32_t otherThreadLayoutCalls = 99;
+  uint64_t otherThreadCommit = 99;
+  std::thread([&] {
+    otherThreadLayoutCalls = NucRnPhaseMetrics::local().layoutCalls;
+    otherThreadCommit = NucRnPhaseMetrics::localCommitIndex();
+  }).join();
+  assert(otherThreadLayoutCalls == 0);
+  assert(otherThreadCommit == 0);
+  NucRnPhaseMetrics::local() = LayoutPhaseCounters{};
+
+  // Ring attach: exact commit, ascending order, evicted commits and commit 0 are ignored.
+  struct Sample {
+    uint64_t commitIndex{0};
+    bool hasLayout{false};
+    LayoutPhaseCounters layout{};
+  };
+  std::deque<Sample> ring;
+  for (uint64_t c : {10u, 11u, 13u}) {
+    ring.push_back(Sample{.commitIndex = c});
+  }
+  LayoutPhaseCounters add{};
+  add.layoutCalls = 1;
+  add.cssChildClones = 5;
+  assert(nucss::rnlite::attachLayoutCountersToRing(ring, 11, add));
+  assert(nucss::rnlite::attachLayoutCountersToRing(ring, 11, add));
+  assert(ring[1].hasLayout && ring[1].layout.layoutCalls == 2 && ring[1].layout.cssChildClones == 10);
+  assert(!ring[0].hasLayout && !ring[2].hasLayout);
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 12, add));
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 9, add));
+  assert(!nucss::rnlite::attachLayoutCountersToRing(ring, 0, add));
+  assert(!ring[0].hasLayout && !ring[2].hasLayout);
+
+  const std::string line = NucRnPhaseMetrics::formatLayoutLine(11, ring[1].layout);
+  assert(line.find("[nucss-rn] layout #11 ") != std::string::npos);
+  assert(line.find("css clones=10") != std::string::npos);
+  std::printf("[PASS] testPhaseMetricsOptInThreadLocalAndRingAttach\n");
+}
+
 } // namespace
 
 int main() {
@@ -932,6 +1006,7 @@ int main() {
   testPendingLayoutDirtyQueueConcurrentGenerationSafety();
   testHybridFastPathInvariants();
   testMotionStatsOptInAndRunSummary();
-  std::printf("ALL CssViewUnitTest PASSED (14/14)\n");
+  testPhaseMetricsOptInThreadLocalAndRingAttach();
+  std::printf("ALL CssViewUnitTest PASSED (15/15)\n");
   return 0;
 }

@@ -23,6 +23,7 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#include "NucRnPhaseMetrics.h"
 #ifdef NUC_RN_FULL
 #include "NucRnCssViewLogic.h"
 #endif
@@ -255,6 +256,8 @@ struct SurfaceState {
   std::unordered_map<facebook::react::Tag, MotionEventMaskEntry> motionEventMasks;
   uint64_t engineEpoch{0};
   bool needsEngineCommit{false};
+  // Entries visited by `onSetNodeMeta` sweeps of the pending metadata maps since the last commit.
+  uint64_t pendingMetaSweepIterations{0};
 #ifdef NUC_RN_FULL
   // CssView tags whose layout transition stepped in Rust and need enclosing island relayout
   // without props cloning or inner-node state updates (per-tag monotonic generation prevents
@@ -280,6 +283,14 @@ struct CommitMetricsSample {
   double engineUs{0.0};
   double cloneUs{0.0};
   bool wasSkippedFastPath{false};
+  uint32_t newNodes{0};
+  uint32_t removedNodes{0};
+  uint32_t upsertedNodes{0};
+  uint32_t undoOps{0};
+  uint64_t pendingMetaSweepIterations{0};
+  // Layout of this commit (`CssView` measure / layout); filled only while phase metrics are enabled.
+  bool hasLayout{false};
+  LayoutPhaseCounters layout{};
 };
 
 struct RuntimeMetricsSnapshot {
@@ -438,6 +449,8 @@ class NucRnRegistry {
 
   // Metrics & diagnostics.
   void recordMetricsLocked(const CommitMetricsSample& sample);
+  // Adds layout counters to the recorded sample of `commitIndex` (no-op when it left the ring).
+  void attachLayoutCountersLocked(uint64_t commitIndex, const LayoutPhaseCounters& counters);
   RuntimeMetricsSnapshot getMetricsSnapshot();
   void resetMetrics();
   NodeInspection inspectNode(

@@ -21,6 +21,7 @@
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotion.h"
 #include "NucRnMotionStats.h"
+#include "NucRnPhaseMetrics.h"
 #include "NucRnRegistry.h"
 #include "NucRnRuntime.h"
 #include "nucss_rn.h"
@@ -31,6 +32,7 @@ const char NucCssViewComponentName[] = "NucCssView";
 
 namespace {
 
+using nucss::rnlite::NucRnPhaseMetrics;
 using nucss::rnlite::NucRnRegistry;
 using nucss::rnlite::NucRnRuntime;
 
@@ -87,6 +89,9 @@ void drainFollowUpCommitsOnMain() {
 }
 
 void scheduleFollowUpCommit(SurfaceId surfaceId) {
+  if (NucRnPhaseMetrics::instance().isEnabled()) {
+    NucRnPhaseMetrics::local().followUpCommitsScheduled++;
+  }
   {
     std::lock_guard<std::mutex> lock(gFollowUpMutex);
     gFollowUpSurfaces.insert(surfaceId);
@@ -345,6 +350,10 @@ NucRnSize measureForeignLeafFn(
   const auto propsShared = child->getProps();
   const auto& stateShared = child->getState();
   const uint64_t stateRev = stateShared ? static_cast<uint64_t>(stateShared->getRevision()) : 0ULL;
+  const bool phaseOn = NucRnPhaseMetrics::instance().isEnabled();
+  if (phaseOn) {
+    NucRnPhaseMetrics::local().fingerprintWalks++;
+  }
   const std::optional<uint64_t> contentFp = computeSubtreeContentFingerprint(*child);
 
   const bool cacheable =
@@ -367,6 +376,9 @@ NucRnSize measureForeignLeafFn(
         dirByte);
     NucRnSize cached{};
     if (run->cache->lookup(cacheKey, familyShared.get(), propsShared.get(), cached)) {
+      if (phaseOn) {
+        NucRnPhaseMetrics::local().foreignLeafCacheHits++;
+      }
       return cached;
     }
   }
@@ -409,6 +421,13 @@ NucRnSize measureForeignLeafFn(
   }
   const Size measured = layoutable->measure(*run->layoutContext, constraints);
   tlLeafReentrantFlag = prevLeafFlag;
+  if (phaseOn) {
+    auto& counters = NucRnPhaseMetrics::local();
+    counters.foreignLeafProbes++;
+    if (leafReentrant) {
+      counters.foreignLeafProbeReentrant++;
+    }
+  }
 
   const NucRnSize result{
       .width = sanitizeNonNeg(measured.width),
@@ -740,6 +759,9 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
       };
 
       auto clonedNode = child->clone(frag);
+      if (NucRnPhaseMetrics::instance().isEnabled()) {
+        NucRnPhaseMetrics::local().cssChildClones++;
+      }
       auto& clonedCss = static_cast<CssViewShadowNode&>(*clonedNode);
       clonedCss.setLayoutMetrics(targetMetrics);
 
@@ -792,6 +814,9 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
           const Size exactSize{.width = snappedW, .height = snappedH};
           if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {
             nucss::rnlite::NucRnMotionStats::instance().recordForeignLeafReLayout();
+          }
+          if (NucRnPhaseMetrics::instance().isEnabled()) {
+            NucRnPhaseMetrics::local().foreignLeafReLayouts++;
           }
           layoutableChild->layoutTree(
               *ctx.layoutContext,
@@ -1092,7 +1117,9 @@ Size CssViewShadowNode::measureContent(
   }
 
   const bool statsOn = nucss::rnlite::NucRnMotionStats::instance().isEnabled();
-  const double measureStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+  const bool phaseOn = NucRnPhaseMetrics::instance().isEnabled();
+  const bool timed = statsOn || phaseOn;
+  const double measureStartUs = timed ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
   double measureRustUs = 0.0;
 
   float inlineHorizInset = 0.0f;
@@ -1134,7 +1161,7 @@ Size CssViewShadowNode::measureContent(
     NucRnEngine* eng = reg.engineLocked();
     {
       LayoutIslandScope scope;
-      const double rustStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+      const double rustStartUs = timed ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       rc = nuc_rn_layout_island(
           eng,
           getSurfaceId(),
@@ -1152,7 +1179,7 @@ Size CssViewShadowNode::measureContent(
           nullptr,
           nullptr,
           &result);
-      if (statsOn) {
+      if (timed) {
         measureRustUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - rustStartUs;
       }
     }
@@ -1164,11 +1191,18 @@ Size CssViewShadowNode::measureContent(
     }
   }
 
-  if (statsOn) {
-    nucss::rnlite::NucRnMotionStats::instance().recordMeasure(
-        nucss::rnlite::NucRnMotionStats::steadyNowUs() - measureStartUs,
-        measureRustUs,
-        tlStatsLayoutDepth > 0);
+  if (timed) {
+    const double measureUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - measureStartUs;
+    if (statsOn) {
+      nucss::rnlite::NucRnMotionStats::instance().recordMeasure(
+          measureUs, measureRustUs, tlStatsLayoutDepth > 0);
+    }
+    if (phaseOn) {
+      auto& counters = NucRnPhaseMetrics::local();
+      counters.measureCalls++;
+      counters.measureUs += measureUs;
+      counters.rustUs += measureRustUs;
+    }
   }
 
   if (rc != 0) {
@@ -1220,9 +1254,11 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
   }
 
   const bool statsOn = nucss::rnlite::NucRnMotionStats::instance().isEnabled();
+  const bool phaseOn = NucRnPhaseMetrics::instance().isEnabled();
+  const bool timed = statsOn || phaseOn;
   const bool statsNested = (tlStatsLayoutDepth > 0);
   StatsLayoutDepthScope statsDepthScope;
-  const double layoutStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+  const double layoutStartUs = timed ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
   double layoutRustUs = 0.0;
   double applyFramesUs = 0.0;
 
@@ -1291,7 +1327,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
     if (!skippedClean) {
       LayoutIslandScope scope;
-      const double rustStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+      const double rustStartUs = timed ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       rc = nuc_rn_layout_island(
           eng,
           getSurfaceId(),
@@ -1309,7 +1345,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
           &collectLayoutFrameCb,
           &rawFrames,
           &result);
-      if (statsOn) {
+      if (timed) {
         layoutRustUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - rustStartUs;
       }
 
@@ -1460,6 +1496,12 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
   }
 
   if (skippedClean || rc != 0 || rawFrames.empty()) {
+    if (phaseOn) {
+      auto& counters = NucRnPhaseMetrics::local();
+      counters.layoutCalls++;
+      counters.layoutUs += nucss::rnlite::NucRnMotionStats::steadyNowUs() - layoutStartUs;
+      counters.rustUs += layoutRustUs;
+    }
     return;
   }
 
@@ -1498,7 +1540,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
     EdgeInsets rootOverflowBounds{};
     if (!children_.get()->empty()) {
-      const double applyStartUs = statsOn ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
+      const double applyStartUs = timed ? nucss::rnlite::NucRnMotionStats::steadyNowUs() : 0.0;
       bool anyChildChanged = false;
       auto nextChildren = applyChildrenFrames(
           *children_,
@@ -1512,7 +1554,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
       if (anyChildChanged && nextChildren) {
         children_ = std::move(nextChildren);
       }
-      if (statsOn) {
+      if (timed) {
         applyFramesUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - applyStartUs;
       }
     }
@@ -1562,12 +1604,19 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     nucss::rnlite::NucRnMotion::instance().updateSchedule(motionSchedule, motionScheduleSeq);
   }
 
-  if (statsOn) {
-    nucss::rnlite::NucRnMotionStats::instance().recordLayout(
-        nucss::rnlite::NucRnMotionStats::steadyNowUs() - layoutStartUs,
-        layoutRustUs,
-        applyFramesUs,
-        statsNested);
+  if (timed) {
+    const double layoutUs = nucss::rnlite::NucRnMotionStats::steadyNowUs() - layoutStartUs;
+    if (statsOn) {
+      nucss::rnlite::NucRnMotionStats::instance().recordLayout(
+          layoutUs, layoutRustUs, applyFramesUs, statsNested);
+    }
+    if (phaseOn) {
+      auto& counters = NucRnPhaseMetrics::local();
+      counters.layoutCalls++;
+      counters.layoutUs += layoutUs;
+      counters.rustUs += layoutRustUs;
+      counters.applyFramesUs += applyFramesUs;
+    }
   }
 
   // Strictly outside `registryMutex_` and outside `ShadowTree::tryCommit`: schedule a follow-up

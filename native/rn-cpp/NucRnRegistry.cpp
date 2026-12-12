@@ -819,6 +819,7 @@ void NucRnRegistry::onSetNodeMeta(
   if (shadowNode) {
     // Periodic opportunistic sweep of expired ShadowNode entries (cancelled speculative renders).
     if (surface.pendingMetaByNode.size() > 256) {
+      surface.pendingMetaSweepIterations += surface.pendingMetaByNode.size();
       for (auto it = surface.pendingMetaByNode.begin(); it != surface.pendingMetaByNode.end();) {
         if (it->second.nodeWeak.expired()) {
           it = surface.pendingMetaByNode.erase(it);
@@ -829,6 +830,7 @@ void NucRnRegistry::onSetNodeMeta(
     }
     if (const auto& props = shadowNode->getProps()) {
       if (surface.pendingMetaByProps.size() > 256) {
+        surface.pendingMetaSweepIterations += surface.pendingMetaByProps.size();
         for (auto it = surface.pendingMetaByProps.begin();
              it != surface.pendingMetaByProps.end();) {
           if (it->second.propsWeak.expired()) {
@@ -1850,6 +1852,12 @@ void NucRnRegistry::recordMetricsLocked(const CommitMetricsSample& sample) {
     }
   }
   /* === /rn-js-api === */
+}
+
+void NucRnRegistry::attachLayoutCountersLocked(
+    uint64_t commitIndex,
+    const LayoutPhaseCounters& counters) {
+  attachLayoutCountersToRing(metricsRing_, commitIndex, counters);
 }
 
 RuntimeMetricsSnapshot NucRnRegistry::getMetricsSnapshot() {
