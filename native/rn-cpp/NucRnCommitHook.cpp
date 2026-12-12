@@ -2623,8 +2623,10 @@ std::shared_ptr<const ShadowNode> applyClones(
   if (!isRootView && (isChanged || isReapply)) {
     const NucRnStylePatch* patchPtr = nullptr;
     OwnedStylePatch localOwnedPatch;
+#ifdef NUC_RN_FULL
     // Scalar-only edits of `changedPatches` entries, which outlive this node's processing.
     NucRnStylePatch scalarPatch{};
+#endif
     bool havePatch = false;
     const auto* existingNode = findNodeState(surface, pending, tag);
     if (isChanged) {
