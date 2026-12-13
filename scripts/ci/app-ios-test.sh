@@ -52,6 +52,13 @@ if ! xcrun simctl bootstatus "$SIM" -b; then
   xcrun simctl bootstatus "$SIM" -b
 fi
 
+# Headless CI simulators do not load UIKit.axbundle unless Accessibility is enabled; enable it before launching
+# apps so UILabel exposes default isAccessibilityElement and accessibilityLabel as in GUI/XCTest sessions.
+if [[ "${CI:-}" == true ]]; then
+  xcrun simctl spawn "$SIM" defaults write com.apple.Accessibility AccessibilityEnabled -bool true || true
+  xcrun simctl spawn "$SIM" defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool true || true
+fi
+
 mkdir -p "$ROOT/target"
 failed=0
 
@@ -61,6 +68,8 @@ run_bench_suite() {
   local allow_skipped="$3"
   shift 3
   step "$label (iOS $SIM)"
+  local marker="$ROOT/target/.bench-ios-marker"
+  : >"$marker"
   set +e
   NO_COLOR=1 scripts/bench-test.sh ios "$SIM" "$@" 2>&1 | tee "$log"
   local rc=${PIPESTATUS[0]}
@@ -74,6 +83,15 @@ run_bench_suite() {
     rc=${PIPESTATUS[0]}
     set -e
   fi
+  if [[ "$rc" -ne 0 ]]; then
+    local crash
+    crash="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'NitroUI-*.ips' -newer "$marker" 2>/dev/null | head -1 || true)"
+    if [[ -n "$crash" ]]; then
+      cp "$crash" "${log%.log}.ips"
+      echo "app-ios-test: captured crash report ${log%.log}.ips" >&2
+    fi
+  fi
+  rm -f "$marker"
   local report_args=(
     --log "$log"
     --suite "$label"

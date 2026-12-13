@@ -49,7 +49,7 @@ if [[ "$(uname -s)" == Linux ]]; then
     echo "android-emulator: /dev/kvm is not accessible; enable KVM access on this runner first" >&2
     exit 1
   }
-  GPU_MODE="${NUC_EMU_GPU:-swiftshader_indirect}"
+  GPU_MODE="${NUC_EMU_GPU:-swangle_indirect}"
 else
   GPU_MODE="${NUC_EMU_GPU:-host}"
 fi
@@ -186,10 +186,6 @@ boot_emulator() {
     -cores "$cores"
     -no-metrics
   )
-  # Android HWUI uses skiagl under swiftshader_indirect; SwiftShader Vulkan in gfxstream segfaults on Linux CI.
-  if [[ "$(uname -s)" == Linux && "$GPU_MODE" == swiftshader_indirect ]]; then
-    args+=(-feature -Vulkan)
-  fi
   if [[ "$mode" == warm ]]; then
     args+=(-snapshot "$SNAPSHOT_NAME" -no-snapshot-save)
   else

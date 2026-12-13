@@ -304,6 +304,7 @@ jobs:
           name: app-ios-test-logs
           path: |
             target/ci-bench-ios-*.log
+            target/ci-bench-ios-*.ips
             target/paint-tests-ios/xcodebuild.log
           if-no-files-found: ignore
           retention-days: 7
