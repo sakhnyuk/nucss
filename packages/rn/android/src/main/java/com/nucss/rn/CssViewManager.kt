@@ -47,7 +47,15 @@ class CssViewManager : ReactViewManager() {
     initialProps: ReactStylesDiffMap?,
     stateWrapper: StateWrapper?,
   ): ReactViewGroup = createScope.runCreateView {
-    super.createViewInstance(reactTag, reactContext, initialProps, stateWrapper)
+    // When `stateWrapper == null` (lazy `CssViewState` for `YogaPassthrough + NativePaint` views),
+    // `ViewManager.createViewInstance` skips `updateState`, leaving `createdWithCommittedProps`
+    // false so any preallocated view with inline visuals still receives its `NucPreallocPatcher`
+    // delta safely; pure `className` views start with `FormsView == false` and are never preallocated.
+    super.createViewInstance(reactTag, reactContext, initialProps, stateWrapper).also { view ->
+      if (stateWrapper == null && view is CssViewGroup) {
+        view.createdWithCommittedProps = false
+      }
+    }
   }
 
   override fun createViewInstance(context: ThemedReactContext): ReactViewGroup {
@@ -459,22 +467,35 @@ class CssViewManager : ReactViewManager() {
     stateWrapper: StateWrapper?,
   ): Any? {
     val cssView = view as? CssViewGroup
-    if (cssView != null && stateWrapper != null) {
-      val surfaceId =
-        (view.context as? ThemedReactContext)?.surfaceId ?: UIManagerHelper.getSurfaceId(view)
-      val initialized = NucRnNativeRuntime.syncCssViewState(
-        stateWrapper,
-        cssView,
-        surfaceId,
-        view.id,
-        cssView.hasCssPaint,
-        cssView.lastPaintRev,
-        cssView.lastMotionRev,
-      )
-      if (createScope.inCreateView) {
-        cssView.createdWithCommittedProps = createScope.computeCreatedWithCommittedProps(
-          hasInitialProps = (props != null),
-          stateInitialized = initialized,
+    if (cssView != null) {
+      if (stateWrapper != null) {
+        val surfaceId =
+          (view.context as? ThemedReactContext)?.surfaceId ?: UIManagerHelper.getSurfaceId(view)
+        val initialized = NucRnNativeRuntime.syncCssViewState(
+          stateWrapper,
+          cssView,
+          surfaceId,
+          view.id,
+          cssView.hasCssPaint,
+          cssView.lastPaintRev,
+          cssView.lastMotionRev,
+        )
+        if (createScope.inCreateView) {
+          cssView.createdWithCommittedProps = createScope.computeCreatedWithCommittedProps(
+            hasInitialProps = (props != null),
+            stateInitialized = initialized,
+          )
+        }
+      } else {
+        handleNullCssViewState(
+          inCreateView = createScope.inCreateView,
+          hasCssPaint = cssView.hasCssPaint,
+          clearCreatedWithCommittedProps = { cssView.createdWithCommittedProps = false },
+          resetCssPaint = { cssView.onNativePaintState(0L, null, null) },
+          resetRevisions = {
+            cssView.lastPaintRev = 0L
+            cssView.lastMotionRev = 0L
+          },
         )
       }
     }

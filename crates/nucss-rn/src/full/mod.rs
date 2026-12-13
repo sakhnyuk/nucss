@@ -8,6 +8,8 @@ pub mod container;
 pub mod layout;
 pub mod layout_motion;
 pub mod paint_motion;
+#[cfg(test)]
+mod block_passthrough_fuzz;
 
 use std::sync::Arc;
 
@@ -350,6 +352,34 @@ pub struct FullNodeData {
     pub native_paint: bool,
     /// True when layout is delegated natively to Yoga (not Taffy; `is_taffy_island_root == false`).
     pub yoga_passthrough: bool,
+    /// True when `yoga_passthrough` uses CSS `display: block` / `flow-root` column mapping
+    /// (`NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK`) with flex-item suppression on direct children.
+    pub yoga_passthrough_block: bool,
+    /// Cached result of `can_yoga_passthrough_block_self` so post-children re-checks when only a
+    /// direct child changes do not need to re-resolve the parent's declarations.
+    pub can_yoga_self_block: bool,
+    /// Cached result of `can_yoga_passthrough_block_child_self` (whether this node's own style is
+    /// safe as a direct child of a `YogaBlock` container).
+    pub block_child_safe: bool,
+    /// True when this node could collapse through itself vertically in CSS block layout (empty or
+    /// auto/zero height with zero vertical padding/border and visible overflow).
+    pub may_collapse_through: bool,
+    /// True when a descendant's non-zero top/bottom margin can escape through this node's own
+    /// top/bottom border edge (non-BFC block without blocking padding/border/height).
+    pub child_top_margin_escapes: bool,
+    pub child_bottom_margin_escapes: bool,
+    /// True when this node exposes a non-zero top/bottom margin to its parent (either its own
+    /// margin or an escaping descendant margin).
+    pub escapes_top_margin: bool,
+    pub escapes_bottom_margin: bool,
+    /// True when this node or a descendant inside an `auto`-height chain declares a `%` height /
+    /// `min-height` / `max-height` / vertical relative inset (used to keep `YogaBlock` from
+    /// turning an indefinite block height into a definite column-flex height).
+    pub subtree_has_pct_height: bool,
+    /// True when this node or a descendant inside a non-fixed-px-width chain declares a `%`
+    /// horizontal size, margin, padding, or relative inset (guards against two-pass stretch
+    /// divergence under column flex / Yoga).
+    pub subtree_has_pct_width: bool,
     /// Last committed `is_taffy_island_root` state, used to detect implicit island-root transitions
     /// (e.g. when a parent flips Taffy -> YogaPassthrough) and force patch emission.
     pub was_island_root: bool,
@@ -413,6 +443,16 @@ impl Default for FullNodeData {
             needs_view: false,
             native_paint: false,
             yoga_passthrough: false,
+            yoga_passthrough_block: false,
+            can_yoga_self_block: false,
+            block_child_safe: false,
+            may_collapse_through: true,
+            child_top_margin_escapes: false,
+            child_bottom_margin_escapes: false,
+            escapes_top_margin: false,
+            escapes_bottom_margin: false,
+            subtree_has_pct_height: false,
+            subtree_has_pct_width: false,
             was_island_root: false,
             inline_layout: None,
             important_layout_mask: 0,
@@ -622,8 +662,16 @@ pub fn wants_full_resolution(tree: &Tree, idx: u32) -> bool {
         return false;
     }
     let p = tree.node(parent);
+    // Keep `FullNodeData` up-to-date on direct foreign children of `display: block`
+    // `YogaPassthrough` containers (as well as Taffy parents) so block child-safety & margin
+    // collapsing checks stay exact on initial mount and reactive child updates, while pure flex
+    // `YogaPassthrough` cards still skip `FullNodeData` on their `<Text>` children.
     p.kind == ComponentKind::CssView
-        && (node.full.is_some() || !p.full.as_deref().is_some_and(|f| f.yoga_passthrough))
+        && (node.full.is_some()
+            || !p
+                .full
+                .as_deref()
+                .is_some_and(|f| f.yoga_passthrough && !f.yoga_passthrough_block))
 }
 
 /// Whether `idx` is the root of a Taffy island: a `CssView` that is NOT in `yoga_passthrough`
@@ -655,6 +703,8 @@ pub(crate) struct CachedFullLayout {
     pub layout_style: taffy::LayoutStyle,
     pub facts: Facts,
     pub can_yoga_self: bool,
+    pub can_yoga_self_block: bool,
+    pub block_child_safe: bool,
 }
 
 /// Returns `true` iff every layout declaration in `decls` is faithfully representable by React
@@ -854,6 +904,659 @@ fn can_yoga_passthrough_children(tree: &Tree, idx: u32, display: taffy::Display)
     let children = &tree.node(idx).children;
     children.is_empty()
         || (children.len() == 1 && tree.node(children[0]).kind == ComponentKind::Text)
+}
+
+#[inline]
+fn lp_is_zero(lp: taffy::LengthPercentage) -> bool {
+    let raw = lp.into_raw();
+    matches!(
+        raw.tag(),
+        taffy::CompactLength::LENGTH_TAG | taffy::CompactLength::PERCENT_TAG
+    ) && raw.value() == 0.0
+}
+
+#[inline]
+fn lpa_is_zero(lp: taffy::LengthPercentageAuto) -> bool {
+    let raw = lp.into_raw();
+    matches!(
+        raw.tag(),
+        taffy::CompactLength::LENGTH_TAG | taffy::CompactLength::PERCENT_TAG
+    ) && raw.value() == 0.0
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VertMarginKind {
+    Zero,
+    Positive,
+    NegativeOrUnsupported,
+}
+
+#[inline]
+fn vert_margin_kind(lp: taffy::LengthPercentageAuto) -> VertMarginKind {
+    let raw = lp.into_raw();
+    match raw.tag() {
+        taffy::CompactLength::LENGTH_TAG | taffy::CompactLength::PERCENT_TAG => {
+            let v = raw.value();
+            if v == 0.0 {
+                VertMarginKind::Zero
+            } else if v > 0.0 && v.is_finite() {
+                VertMarginKind::Positive
+            } else {
+                VertMarginKind::NegativeOrUnsupported
+            }
+        }
+        _ => VertMarginKind::NegativeOrUnsupported,
+    }
+}
+
+#[inline]
+fn padding_and_border_all_zero(style: &taffy::LayoutStyle) -> bool {
+    let p = taffy::CoreStyle::padding(style);
+    let b = taffy::CoreStyle::border(style);
+    lp_is_zero(p.top)
+        && lp_is_zero(p.right)
+        && lp_is_zero(p.bottom)
+        && lp_is_zero(p.left)
+        && lp_is_zero(b.top)
+        && lp_is_zero(b.right)
+        && lp_is_zero(b.bottom)
+        && lp_is_zero(b.left)
+}
+
+#[inline]
+fn has_definite_positive_height(style: &taffy::LayoutStyle) -> bool {
+    let h = taffy::CoreStyle::size(style).height.into_raw();
+    if h.tag() == taffy::CompactLength::LENGTH_TAG && h.value() > 0.0 {
+        return true;
+    }
+    let mh = taffy::CoreStyle::min_size(style).height.into_raw();
+    mh.tag() == taffy::CompactLength::LENGTH_TAG && mh.value() > 0.0
+}
+
+fn can_yoga_passthrough_block_decls(decls: &[Decl]) -> bool {
+    for d in decls {
+        match d {
+            Decl::Display(v) => {
+                if !matches!(v, schema::Display::Block | schema::Display::FlowRoot) {
+                    return false;
+                }
+            }
+            Decl::Position(v) => {
+                if matches!(v, schema::Position::Fixed | schema::Position::Sticky) {
+                    return false;
+                }
+            }
+            Decl::Order(_)
+            | Decl::AspectRatio(_)
+            | Decl::GridTemplateColumns(_)
+            | Decl::GridTemplateRows(_)
+            | Decl::GridColumnStart(_)
+            | Decl::GridColumnEnd(_)
+            | Decl::GridRowStart(_)
+            | Decl::GridRowEnd(_)
+            | Decl::GridAutoFlow(_)
+            | Decl::GridTemplateAreas(_)
+            | Decl::GridAutoRows(_)
+            | Decl::GridAutoColumns(_)
+            | Decl::JustifyItems(_)
+            | Decl::JustifySelf(_)
+            | Decl::ContainerType(_)
+            | Decl::ContainerName(_) => return false,
+            Decl::Overflow(v) | Decl::OverflowY(v) => {
+                if matches!(v, schema::Overflow::Clip) {
+                    return false;
+                }
+            }
+            Decl::Width(dim)
+            | Decl::Height(dim)
+            | Decl::MinWidth(dim)
+            | Decl::MinHeight(dim)
+            | Decl::MaxWidth(dim)
+            | Decl::MaxHeight(dim)
+            | Decl::FlexBasis(dim)
+            | Decl::MarginTop(dim)
+            | Decl::MarginRight(dim)
+            | Decl::MarginBottom(dim)
+            | Decl::MarginLeft(dim)
+            | Decl::Top(dim)
+            | Decl::Right(dim)
+            | Decl::Bottom(dim)
+            | Decl::Left(dim) => {
+                if dim.is_sizing_keyword() {
+                    return false;
+                }
+            }
+            Decl::Calc(_, c) if c.has_percent() => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Checks whether a `CssView`'s own resolved `display: block` / `flow-root` container style is
+/// eligible for Yoga column passthrough (`NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK`). Final eligibility
+/// also requires `can_yoga_passthrough_block_children` after direct children are resolved.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn can_yoga_passthrough_block_self(
+    decls: &[Decl],
+    layout_style: &taffy::LayoutStyle,
+    facts: &Facts,
+    calcs_empty: bool,
+    box_needs: BoxNeeds,
+    container_type: ContainerType,
+    reads_containers: bool,
+    has_layout_motion: bool,
+) -> bool {
+    if !calcs_empty
+        || container_type != ContainerType::Normal
+        || reads_containers
+        || has_layout_motion
+        || facts.order != 0
+        || facts.contents
+        || facts.sticky
+    {
+        return false;
+    }
+    match box_needs {
+        BoxNeeds::Nothing => {}
+        BoxNeeds::Radii => {
+            if paint_motion::has_non_native_radius_decl(decls) {
+                return false;
+            }
+        }
+        BoxNeeds::All => return false,
+    }
+    if !matches!(
+        layout_style.display(),
+        taffy::Display::Block | taffy::Display::FlowRoot
+    ) {
+        return false;
+    }
+    if taffy::CoreStyle::box_sizing(layout_style) != taffy::BoxSizing::BorderBox {
+        return false;
+    }
+    if facts.declared_overflow.x != facts.declared_overflow.y
+        || matches!(facts.declared_overflow.x, taffy::Overflow::Clip)
+    {
+        return false;
+    }
+    if facts.contains_oof && taffy::CoreStyle::position(layout_style) == taffy::Position::Static {
+        return false;
+    }
+    if taffy::BlockContainerStyle::align_content(layout_style) != taffy::AlignContent::NORMAL {
+        return false;
+    }
+    if taffy::BlockContainerStyle::text_align(layout_style) != taffy::TextAlign::Auto {
+        return false;
+    }
+    if taffy::BlockContainerStyle::justify_items(layout_style) != taffy::AlignItems::NORMAL {
+        return false;
+    }
+    if taffy::BlockItemStyle::is_table(layout_style) {
+        return false;
+    }
+    if taffy::CoreStyle::contain(layout_style) != taffy::Contain::default() {
+        return false;
+    }
+    can_yoga_passthrough_block_decls(decls)
+}
+
+/// Checks whether a node's own style is safe as a direct child of a `YogaBlock` container
+/// (where Yoga lays out children in `flex-direction: column; align-items: stretch` with child
+/// flex-item properties suppressed to `flexGrow=0, flexShrink=0, flexBasis=auto, alignSelf=auto`).
+pub(crate) fn can_yoga_passthrough_block_child_self(
+    decls: &[Decl],
+    layout_style: &taffy::LayoutStyle,
+    facts: &Facts,
+    calcs_empty: bool,
+) -> bool {
+    if facts.order != 0 || facts.contents || facts.sticky {
+        return false;
+    }
+    if layout_style.display() == taffy::Display::None {
+        return true;
+    }
+    if !calcs_empty {
+        return false;
+    }
+    if matches!(
+        taffy::CoreStyle::position(layout_style),
+        taffy::Position::Absolute
+    ) {
+        return false;
+    }
+    if taffy::BlockItemStyle::is_table(layout_style) {
+        return false;
+    }
+    if taffy::CoreStyle::aspect_ratio(layout_style).is_some() {
+        return false;
+    }
+    if let Some(js) = taffy::BlockItemStyle::justify_self(layout_style)
+        && !matches!(
+            js.keyword,
+            taffy::AlignItemsKeyword::Normal | taffy::AlignItemsKeyword::Stretch
+        )
+    {
+        return false;
+    }
+    if taffy::CoreStyle::box_sizing(layout_style) != taffy::BoxSizing::BorderBox
+        && !padding_and_border_all_zero(layout_style)
+    {
+        return false;
+    }
+    let margin = taffy::CoreStyle::margin(layout_style);
+    if margin.left.is_auto() || margin.right.is_auto() {
+        return false;
+    }
+    if vert_margin_kind(margin.top) == VertMarginKind::NegativeOrUnsupported
+        || vert_margin_kind(margin.bottom) == VertMarginKind::NegativeOrUnsupported
+    {
+        return false;
+    }
+    for d in decls {
+        match d {
+            Decl::Position(schema::Position::Fixed | schema::Position::Sticky) => return false,
+            Decl::Width(dim)
+            | Decl::Height(dim)
+            | Decl::MinWidth(dim)
+            | Decl::MinHeight(dim)
+            | Decl::MaxWidth(dim)
+            | Decl::MaxHeight(dim)
+            | Decl::FlexBasis(dim)
+            | Decl::MarginTop(dim)
+            | Decl::MarginRight(dim)
+            | Decl::MarginBottom(dim)
+            | Decl::MarginLeft(dim)
+            | Decl::Top(dim)
+            | Decl::Right(dim)
+            | Decl::Bottom(dim)
+            | Decl::Left(dim) => {
+                if dim.is_sizing_keyword() {
+                    return false;
+                }
+            }
+            Decl::Calc(_, c) if c.has_percent() => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Updates cached vertical margin-collapse escape flags on `idx` in post-order (after direct
+/// children have updated theirs) so arbitrary nested `display: block` trees detect escaping
+/// margins in O(direct children).
+pub(crate) fn update_margin_escape_flags(tree: &mut Tree, idx: u32) {
+    let (
+        is_css_view,
+        display,
+        overflow,
+        position,
+        align_content,
+        is_table,
+        padding,
+        border,
+        margin,
+        size,
+        min_size_pos,
+        kids_snapshot,
+    ) = {
+        let node = tree.node(idx);
+        let Some(full) = node.full.as_deref() else {
+            return;
+        };
+        let style = &full.layout_style;
+        (
+            node.kind == ComponentKind::CssView,
+            style.display(),
+            taffy::CoreStyle::overflow(style),
+            taffy::CoreStyle::position(style),
+            taffy::BlockContainerStyle::align_content(style),
+            taffy::BlockItemStyle::is_table(style),
+            taffy::CoreStyle::padding(style),
+            taffy::CoreStyle::border(style),
+            taffy::CoreStyle::margin(style),
+            taffy::CoreStyle::size(style),
+            has_definite_positive_height(style),
+            node.children.clone(),
+        )
+    };
+
+    let establishes_bfc = !is_css_view
+        || display != taffy::Display::Block
+        || overflow.x != taffy::Overflow::Visible
+        || overflow.y != taffy::Overflow::Visible
+        || position.is_out_of_flow()
+        || align_content != taffy::AlignContent::NORMAL
+        || is_table;
+
+    let may_collapse_through = display == taffy::Display::Block
+        && overflow.x == taffy::Overflow::Visible
+        && overflow.y == taffy::Overflow::Visible
+        && !position.is_out_of_flow()
+        && align_content == taffy::AlignContent::NORMAL
+        && !is_table
+        && lp_is_zero(padding.top)
+        && lp_is_zero(padding.bottom)
+        && lp_is_zero(border.top)
+        && lp_is_zero(border.bottom)
+        && !min_size_pos;
+
+    let mut child_top_escapes = false;
+    let mut child_bottom_escapes = false;
+    if !establishes_bfc {
+        let top_blocked = !lp_is_zero(padding.top) || !lp_is_zero(border.top);
+        if !top_blocked {
+            for &c in &kids_snapshot {
+                let Some(cf) = tree.node(c).full.as_deref() else {
+                    child_top_escapes = true;
+                    break;
+                };
+                if cf.layout_style.display() == taffy::Display::None
+                    || taffy::CoreStyle::position(&cf.layout_style).is_out_of_flow()
+                {
+                    continue;
+                }
+                if cf.escapes_top_margin {
+                    child_top_escapes = true;
+                    break;
+                }
+                if !cf.may_collapse_through {
+                    break;
+                }
+                if cf.escapes_bottom_margin {
+                    child_top_escapes = true;
+                    break;
+                }
+            }
+        }
+        let bottom_blocked =
+            !lp_is_zero(padding.bottom) || !lp_is_zero(border.bottom) || !size.height.is_auto();
+        if !bottom_blocked {
+            for &c in kids_snapshot.iter().rev() {
+                let Some(cf) = tree.node(c).full.as_deref() else {
+                    child_bottom_escapes = true;
+                    break;
+                };
+                if cf.layout_style.display() == taffy::Display::None
+                    || taffy::CoreStyle::position(&cf.layout_style).is_out_of_flow()
+                {
+                    continue;
+                }
+                if cf.escapes_bottom_margin {
+                    child_bottom_escapes = true;
+                    break;
+                }
+                if !cf.may_collapse_through {
+                    break;
+                }
+                if cf.escapes_top_margin {
+                    child_bottom_escapes = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    let (own_pct_height, own_pct_width) = {
+        let node = tree.node(idx);
+        node.full.as_deref().map_or((false, false), |f| {
+            let s = &f.layout_style;
+            let not_static = taffy::CoreStyle::position(s) != taffy::Position::Static;
+            let inset = taffy::CoreStyle::inset(s);
+            let pos_pct_vert =
+                not_static && (lpa_is_percent(inset.top) || lpa_is_percent(inset.bottom));
+            let pos_pct_horiz =
+                not_static && (lpa_is_percent(inset.left) || lpa_is_percent(inset.right));
+            let sz = taffy::CoreStyle::size(s);
+            let min_sz = taffy::CoreStyle::min_size(s);
+            let max_sz = taffy::CoreStyle::max_size(s);
+            let m = taffy::CoreStyle::margin(s);
+            let p = taffy::CoreStyle::padding(s);
+            let pct_h = dim_is_percent(sz.height)
+                || lpa_is_percent(min_sz.height)
+                || lpa_is_percent(max_sz.height)
+                || pos_pct_vert;
+            let pct_w = dim_is_percent(sz.width)
+                || lpa_is_percent(min_sz.width)
+                || lpa_is_percent(max_sz.width)
+                || lpa_is_percent(m.left)
+                || lpa_is_percent(m.right)
+                || lp_is_percent(p.left)
+                || lp_is_percent(p.right)
+                || pos_pct_horiz;
+            (pct_h, pct_w)
+        })
+    };
+    let has_fixed_px_height =
+        size.height.into_raw().tag() == taffy::CompactLength::LENGTH_TAG;
+    let has_fixed_px_width =
+        size.width.into_raw().tag() == taffy::CompactLength::LENGTH_TAG;
+    let subtree_has_pct_height = own_pct_height
+        || (!has_fixed_px_height
+            && kids_snapshot.iter().any(|&c| {
+                let cn = tree.node(c);
+                match cn.full.as_deref() {
+                    Some(cf) => cf.subtree_has_pct_height,
+                    None => node_resolved_has_pct_height(cn),
+                }
+            }));
+    let subtree_has_pct_width = own_pct_width
+        || (!has_fixed_px_width
+            && kids_snapshot.iter().any(|&c| {
+                let cn = tree.node(c);
+                match cn.full.as_deref() {
+                    Some(cf) => cf.subtree_has_pct_width,
+                    None => node_resolved_has_pct_width(cn),
+                }
+            }));
+
+    if let Some(full) = tree.node_mut(idx).full.as_deref_mut() {
+        full.may_collapse_through = may_collapse_through;
+        full.child_top_margin_escapes = child_top_escapes;
+        full.child_bottom_margin_escapes = child_bottom_escapes;
+        full.escapes_top_margin = !lpa_is_zero(margin.top) || child_top_escapes;
+        full.escapes_bottom_margin = !lpa_is_zero(margin.bottom) || child_bottom_escapes;
+        full.subtree_has_pct_height = subtree_has_pct_height;
+        full.subtree_has_pct_width = subtree_has_pct_width;
+    }
+}
+
+#[inline]
+fn lp_is_percent(d: taffy::LengthPercentage) -> bool {
+    d.into_raw().tag() == taffy::CompactLength::PERCENT_TAG
+}
+
+#[inline]
+fn dim_is_percent(d: taffy::Dimension) -> bool {
+    d.into_raw().tag() == taffy::CompactLength::PERCENT_TAG
+}
+
+#[inline]
+fn lpa_is_percent(d: taffy::LengthPercentageAuto) -> bool {
+    d.into_raw().tag() == taffy::CompactLength::PERCENT_TAG
+}
+
+/// Checks whether a node that skipped `FullNodeData` allocation (e.g. a non-`CssView` leaf under
+/// a flex `YogaPassthrough` `CssView`) carries a CSS percentage height or vertical relative inset
+/// in its resolved patch. Nodes with neither `FullNodeData` nor `ResolvedStyle` (such as
+/// unstyled RN internal wrappers inside `<ScrollView>`) return `false` so foreign leaves remain
+/// eligible for `YogaBlock`.
+#[inline]
+fn node_resolved_has_pct_height(node: &crate::node::RnNode) -> bool {
+    let Some(resolved) = node.resolved.as_deref() else {
+        return false;
+    };
+    let p = &resolved.patch;
+    let mask = p.present_layout_mask;
+    let pct = crate::patch::NUC_RN_DIM_PERCENT;
+    if ((mask & crate::patch::NUC_RN_LAYOUT_HEIGHT) != 0 && p.height.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MIN_HEIGHT) != 0 && p.min_height.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MAX_HEIGHT) != 0 && p.max_height.unit == pct)
+    {
+        return true;
+    }
+    let is_static = (mask & crate::patch::NUC_RN_LAYOUT_POSITION) != 0
+        && p.position == crate::patch::NUC_RN_POSITION_STATIC;
+    !is_static
+        && (((mask & crate::patch::NUC_RN_LAYOUT_TOP) != 0 && p.top.unit == pct)
+            || ((mask & crate::patch::NUC_RN_LAYOUT_BOTTOM) != 0 && p.bottom.unit == pct))
+}
+
+#[inline]
+fn node_resolved_has_pct_width(node: &crate::node::RnNode) -> bool {
+    let Some(resolved) = node.resolved.as_deref() else {
+        return false;
+    };
+    let p = &resolved.patch;
+    let mask = p.present_layout_mask;
+    let pct = crate::patch::NUC_RN_DIM_PERCENT;
+    if ((mask & crate::patch::NUC_RN_LAYOUT_WIDTH) != 0 && p.width.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MIN_WIDTH) != 0 && p.min_width.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MAX_WIDTH) != 0 && p.max_width.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MARGIN_LEFT) != 0 && p.margin_left.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_MARGIN_RIGHT) != 0 && p.margin_right.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_PADDING_LEFT) != 0 && p.padding_left.unit == pct)
+        || ((mask & crate::patch::NUC_RN_LAYOUT_PADDING_RIGHT) != 0 && p.padding_right.unit == pct)
+    {
+        return true;
+    }
+    let is_static = (mask & crate::patch::NUC_RN_LAYOUT_POSITION) != 0
+        && p.position == crate::patch::NUC_RN_POSITION_STATIC;
+    !is_static
+        && (((mask & crate::patch::NUC_RN_LAYOUT_LEFT) != 0 && p.left.unit == pct)
+            || ((mask & crate::patch::NUC_RN_LAYOUT_RIGHT) != 0 && p.right.unit == pct))
+}
+
+/// Checks whether a `display: block` / `flow-root` container's direct children can be laid out
+/// natively by Yoga column (`align-items: stretch`, child flex-item properties suppressed) with
+/// pixel-identical semantics to CSS `compute_block_layout`.
+pub(crate) fn can_yoga_passthrough_block_children(tree: &Tree, idx: u32) -> bool {
+    let parent_node = tree.node(idx);
+    let Some(pf) = parent_node.full.as_deref() else {
+        return false;
+    };
+    let pstyle = &pf.layout_style;
+    let p_display = pstyle.display();
+    let p_overflow = taffy::CoreStyle::overflow(pstyle);
+    let p_pad = taffy::CoreStyle::padding(pstyle);
+    let p_bdr = taffy::CoreStyle::border(pstyle);
+    let p_size = taffy::CoreStyle::size(pstyle);
+
+    let parent_establishes_bfc = p_display == taffy::Display::FlowRoot
+        || p_overflow.x != taffy::Overflow::Visible
+        || p_overflow.y != taffy::Overflow::Visible;
+    let grand = parent_node.parent;
+    let grand_is_block_css_view = grand != NO_NODE
+        && grand != ROOT_IDX
+        && tree.node(grand).kind == ComponentKind::CssView
+        && tree
+            .node(grand)
+            .full
+            .as_deref()
+            .is_some_and(|gf| gf.layout_style.display() == taffy::Display::Block);
+    let parent_is_bfc_outer = parent_establishes_bfc || !grand_is_block_css_view;
+
+    let parent_top_blocked =
+        parent_is_bfc_outer || !lp_is_zero(p_pad.top) || !lp_is_zero(p_bdr.top);
+    let parent_bottom_blocked = parent_is_bfc_outer
+        || !lp_is_zero(p_pad.bottom)
+        || !lp_is_zero(p_bdr.bottom)
+        || !p_size.height.is_auto();
+
+    let mut prev_has_bottom_margin = false;
+    let mut seen_solid_child = false;
+
+    for &c in &parent_node.children {
+        let child = tree.node(c);
+        let Some(cf) = child.full.as_deref() else {
+            return false;
+        };
+        if !cf.block_child_safe {
+            return false;
+        }
+        if cf.layout_style.display() == taffy::Display::None {
+            continue;
+        }
+        // In CSS block layout, percentage heights inside an `auto`-height chain resolve as
+        // indefinite (`auto`), whereas column flexbox / Yoga turns a child's main-axis size into
+        // a definite height for its descendants.
+        let child_has_fixed_px_height = taffy::CoreStyle::size(&cf.layout_style)
+            .height
+            .into_raw()
+            .tag()
+            == taffy::CompactLength::LENGTH_TAG;
+        if cf.subtree_has_pct_height && (p_size.height.is_auto() || !child_has_fixed_px_height) {
+            return false;
+        }
+        // If a non-BFC `display: block` child exposes a descendant's margin through its own top
+        // or bottom border edge, keeping `idx` in Yoga while the child is a separate BFC/Taffy
+        // island would prevent the descendant margin from collapsing onto the child's outer box.
+        if cf.child_top_margin_escapes || cf.child_bottom_margin_escapes {
+            return false;
+        }
+        let cm = taffy::CoreStyle::margin(&cf.layout_style);
+        let parent_has_fixed_px_width =
+            p_size.width.into_raw().tag() == taffy::CompactLength::LENGTH_TAG;
+        let parent_has_fixed_px_height =
+            p_size.height.into_raw().tag() == taffy::CompactLength::LENGTH_TAG;
+        // Relative percentage insets: Yoga resolves `position: relative; top/bottom: N%` against
+        // the container's final resolved height even when `height: auto`, whereas CSS / Taffy
+        // block layout resolves percentage vertical insets against an indefinite height as `0`.
+        // Guard horizontal percentage insets similarly when container width is not fixed px.
+        if taffy::CoreStyle::position(&cf.layout_style) != taffy::Position::Static {
+            let c_inset = taffy::CoreStyle::inset(&cf.layout_style);
+            if !parent_has_fixed_px_height
+                && (lpa_is_percent(c_inset.top) || lpa_is_percent(c_inset.bottom))
+            {
+                return false;
+            }
+            if !parent_has_fixed_px_width
+                && (lpa_is_percent(c_inset.left) || lpa_is_percent(c_inset.right))
+            {
+                return false;
+            }
+        }
+        // Percentage horizontal sizing/margins/padding/insets inside a non-fixed-px (`auto` or `%`)
+        // width chain can resolve differently during intrinsic/two-pass stretch sizing in CSS
+        // block vs column flexbox/Yoga (especially under a `flex-direction: row` or shrink-to-fit
+        // ancestor, or when an `auto`-width child wraps percentage-width descendants).
+        let child_has_fixed_px_width = taffy::CoreStyle::size(&cf.layout_style)
+            .width
+            .into_raw()
+            .tag()
+            == taffy::CompactLength::LENGTH_TAG;
+        if cf.subtree_has_pct_width && (!parent_has_fixed_px_width || !child_has_fixed_px_width) {
+            return false;
+        }
+        let mt_nonzero = !lpa_is_zero(cm.top);
+        let mb_nonzero = !lpa_is_zero(cm.bottom);
+
+        // Parent top margin collapsing with first child (or through leading empty children).
+        if !seen_solid_child
+            && !parent_top_blocked
+            && (mt_nonzero || (cf.may_collapse_through && mb_nonzero))
+        {
+            return false;
+        }
+        // Adjacent sibling margin collapsing (including across self-collapsing empty children).
+        if prev_has_bottom_margin && (mt_nonzero || (cf.may_collapse_through && mb_nonzero)) {
+            return false;
+        }
+        // Self-collapsing child with both top and bottom margins collapses them into max(mt, mb).
+        if cf.may_collapse_through && mt_nonzero && mb_nonzero {
+            return false;
+        }
+
+        if cf.may_collapse_through {
+            prev_has_bottom_margin = prev_has_bottom_margin || mt_nonzero || mb_nonzero;
+        } else {
+            seen_solid_child = true;
+            prev_has_bottom_margin = mb_nonzero;
+        }
+    }
+
+    // Parent bottom margin collapsing with last child (or through trailing empty children).
+    parent_bottom_blocked || !prev_has_bottom_margin
 }
 
 /// Clears Taffy caches and sets `layout_dirty = true` on `idx`, all its descendants (so leaves
@@ -1526,7 +2229,7 @@ impl crate::engine::NucRnEngine {
         reads_container_conditions: bool,
         defer_paint_to_finalize: bool,
         cached_layout: Option<&CachedFullLayout>,
-    ) -> (bool, Option<CachedFullLayout>) {
+    ) -> (bool, bool, Option<CachedFullLayout>) {
         let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
         let parent_idx = self.tree.node(idx).parent;
         let inline_copy = self
@@ -1546,8 +2249,14 @@ impl crate::engine::NucRnEngine {
                 .as_deref()
                 .is_some_and(|pf| pf.yoga_passthrough);
 
-        let (next_style, next_facts, next_calcs, cached_can_yoga_self) = if let Some(cl) =
-            cached_layout
+        let (
+            next_style,
+            next_facts,
+            next_calcs,
+            cached_can_yoga_self,
+            cached_can_yoga_self_block,
+            cached_block_child_safe,
+        ) = if let Some(cl) = cached_layout
             && inline_copy.is_none()
         {
             (
@@ -1555,6 +2264,8 @@ impl crate::engine::NucRnEngine {
                 cl.facts,
                 Vec::new(),
                 Some(cl.can_yoga_self),
+                Some(cl.can_yoga_self_block),
+                Some(cl.block_child_safe),
             )
         } else {
             let parent_is_row = if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
@@ -1587,7 +2298,7 @@ impl crate::engine::NucRnEngine {
             );
             let calcs = self.full.calcs.take_pending();
             self.full.calcs.claim(&calcs, idx as usize);
-            (style, facts, calcs, None)
+            (style, facts, calcs, None, None, None)
         };
 
         let now_s = self.motion.now_s();
@@ -1612,6 +2323,7 @@ impl crate::engine::NucRnEngine {
             needs_wake,
             yoga_changed,
             is_yoga_now,
+            is_block_candidate,
             new_cached_layout,
         ) = {
             let full = self
@@ -1812,14 +2524,62 @@ impl crate::engine::NucRnEngine {
                     has_any_motion,
                 )
             };
-            let next_yoga = is_css_view
+            let can_yoga_self_block = if let Some(cached_flag) = cached_can_yoga_self_block {
+                cached_flag && !has_any_motion
+            } else {
+                can_yoga_passthrough_block_self(
+                    &fr.decls,
+                    &effective_style,
+                    &next_facts,
+                    calcs_empty,
+                    fr.box_needs,
+                    fr.container_type,
+                    reads_containers,
+                    has_any_motion,
+                )
+            };
+            let block_child_safe = if let Some(cached_flag) = cached_block_child_safe {
+                cached_flag
+            } else {
+                can_yoga_passthrough_block_child_self(
+                    &fr.decls,
+                    &effective_style,
+                    &next_facts,
+                    calcs_empty,
+                )
+            };
+
+            full.can_yoga_self_block = can_yoga_self_block;
+            full.block_child_safe = block_child_safe;
+
+            let is_block_candidate =
+                is_css_view && !parent_is_taffy && !defer_paint_to_finalize && can_yoga_self_block;
+            let (next_yoga, next_yoga_block) = if is_css_view
                 && !parent_is_taffy
                 && !defer_paint_to_finalize
                 && can_yoga_self
-                && can_yoga_children;
+                && can_yoga_children
+            {
+                (true, false)
+            } else if is_block_candidate {
+                // Tentatively enter `YogaBlock` for fresh nodes or nodes already in `YogaBlock`
+                // so steady-state `YogaBlock` AND steady-state `Taffy` blocks both finish in 1
+                // pass; `walk_commit` verifies `can_yoga_passthrough_block_children` right after
+                // the children loop and flips only when the final decision differs.
+                let tentative = if full.has_layout_styled {
+                    full.yoga_passthrough && full.yoga_passthrough_block
+                } else {
+                    true
+                };
+                (tentative, tentative)
+            } else {
+                (false, false)
+            };
             let prev_yoga = full.yoga_passthrough;
+            let prev_yoga_block = full.yoga_passthrough_block;
             full.yoga_passthrough = next_yoga;
-            let yoga_changed = prev_yoga != next_yoga;
+            full.yoga_passthrough_block = next_yoga_block;
+            let yoga_changed = (prev_yoga != next_yoga) || (prev_yoga_block != next_yoga_block);
 
             let new_cached = if cached_layout.is_none()
                 && inline_copy.is_none()
@@ -1831,6 +2591,8 @@ impl crate::engine::NucRnEngine {
                     layout_style: effective_style.clone(),
                     facts: next_facts,
                     can_yoga_self,
+                    can_yoga_self_block,
+                    block_child_safe,
                 })
             } else {
                 None
@@ -1908,6 +2670,7 @@ impl crate::engine::NucRnEngine {
                 wake_needed,
                 yoga_changed,
                 next_yoga,
+                is_block_candidate,
                 new_cached,
             )
         };
@@ -1942,74 +2705,72 @@ impl crate::engine::NucRnEngine {
             invalidate_layout_up(&mut self.tree, idx);
         }
 
-        (yoga_changed, new_cached_layout)
+        (yoga_changed, is_block_candidate, new_cached_layout)
     }
 
-    /// Applies full-profile resolution output (`LayoutStyle`, `Calcs` handles, `@container`
-    /// metadata, pull `CssPaint` wire, pull `CssMotion` wire, and `FormsView` flag) during `commit()`.
-    /// Returns `(needs_view, has_motion, yoga_passthrough_changed, cached_layout)`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn apply_full_resolution(
+    /// Runs only the layout half of full-profile resolution (before children are walked).
+    /// Returns `(yoga_changed, is_block_candidate, new_cached_layout)`.
+    pub(crate) fn apply_full_layout_for_commit(
         &mut self,
         idx: u32,
         fr: &crate::resolve::FullResolution,
         reads_container_conditions: bool,
+        cached_layout: Option<&CachedFullLayout>,
+    ) -> (bool, bool, Option<CachedFullLayout>) {
+        self.apply_full_layout_inner(idx, fr, reads_container_conditions, false, cached_layout)
+    }
+
+    /// Runs the paint/motion half of full-profile resolution for a `CssView` node once its final
+    /// `yoga_passthrough` mode is known. Returns `(needs_view, has_motion)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn apply_css_view_commit_paint(
+        &mut self,
+        idx: u32,
+        fr: &crate::resolve::FullResolution,
         watched_states: u32,
         parent_inherited: &css_paint::Inherited,
         parent_vars: Option<&Vars>,
         parent_em: f32,
         base_lens: &Lens,
-        cached_layout: Option<&CachedFullLayout>,
-    ) -> (bool, bool, bool, Option<CachedFullLayout>) {
-        let is_css_view = self.tree.node(idx).kind == ComponentKind::CssView;
-        let has_motion_decl = fr.declared_motion.is_some() || fr.has_starting;
-
-        let (yoga_changed, new_cached_layout) = self.apply_full_layout_inner(
-            idx,
-            fr,
-            reads_container_conditions,
-            false,
-            cached_layout,
-        );
-
-        if is_css_view {
-            let decls_for_anim = if fr
-                .declared_motion
-                .as_ref()
-                .is_some_and(|d| !d.animations.is_empty())
-            {
-                fr.decls.clone()
-            } else {
-                Box::new([])
-            };
-            let ctx = paint_motion::CommitPaintCtx {
-                decls: &fr.decls,
-                visual_props: &fr.visual_props,
-                box_needs: fr.box_needs,
-                node_lens: fr.node_lens,
-                used_dark: fr.used_dark,
-                rtl: fr.rtl,
-                declared_motion: fr.declared_motion.clone(),
-                has_starting: fr.has_starting,
-                anim_decls: decls_for_anim,
-                watched_states,
-                parent_inherited,
-                parent_vars,
-                parent_em,
-                base_lens,
-            };
-            let needs_view = self.update_css_view_commit_paint_motion(idx, ctx);
-            let has_motion = self
-                .tree
-                .node(idx)
-                .full
-                .as_deref()
-                .is_some_and(|f| f.motion.is_some())
-                || has_motion_decl;
-            (needs_view, has_motion, yoga_changed, new_cached_layout)
-        } else {
-            (false, false, yoga_changed, new_cached_layout)
+    ) -> (bool, bool) {
+        if self.tree.node(idx).kind != ComponentKind::CssView {
+            return (false, false);
         }
+        let has_motion_decl = fr.declared_motion.is_some() || fr.has_starting;
+        let decls_for_anim = if fr
+            .declared_motion
+            .as_ref()
+            .is_some_and(|d| !d.animations.is_empty())
+        {
+            fr.decls.clone()
+        } else {
+            Box::new([])
+        };
+        let ctx = paint_motion::CommitPaintCtx {
+            decls: &fr.decls,
+            visual_props: &fr.visual_props,
+            box_needs: fr.box_needs,
+            node_lens: fr.node_lens,
+            used_dark: fr.used_dark,
+            rtl: fr.rtl,
+            declared_motion: fr.declared_motion.clone(),
+            has_starting: fr.has_starting,
+            anim_decls: decls_for_anim,
+            watched_states,
+            parent_inherited,
+            parent_vars,
+            parent_em,
+            base_lens,
+        };
+        let needs_view = self.update_css_view_commit_paint_motion(idx, ctx);
+        let has_motion = self
+            .tree
+            .node(idx)
+            .full
+            .as_deref()
+            .is_some_and(|f| f.motion.is_some())
+            || has_motion_decl;
+        (needs_view, has_motion)
     }
 }
 

@@ -2512,6 +2512,12 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
             background-color: #f0f0f0;
             border: 2px solid #222222;
         }
+        .block-taffy-bordered {
+            padding: 16px;
+            background-color: #f0f0f0;
+            border: 2px solid #222222;
+            align-content: center;
+        }
         .grid-box {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -2543,10 +2549,12 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
     engine.upsert_node(1, 19, 11, ComponentKind::Text as u32, "", &[], &[]);
     // Tag 12: flex-gradient -> Taffy + CssPaint (BoxNeeds::All needs post-layout paint_geom)
     engine.upsert_node(1, 12, 10, ComponentKind::CssView as u32, "flex-gradient", &[], &[]);
-    // Tag 13: block-simple (with z-index: 0) -> Taffy + NativePaint + HAS_Z_INDEX
+    // Tag 13: block-simple (with z-index: 0, no collapsing children) -> YogaBlock + NativePaint + HAS_Z_INDEX
     engine.upsert_node(1, 13, 10, ComponentKind::CssView as u32, "block-simple", &[], &[]);
-    // Tag 14: block-bordered -> Taffy + CssPaint (borders stay on CssPaint for Taffy boxes)
+    // Tag 14: block-bordered (no collapsing children) -> YogaBlock + NativePaint
     engine.upsert_node(1, 14, 10, ComponentKind::CssView as u32, "block-bordered", &[], &[]);
+    // Tag 29: block-taffy-bordered (align-content: center forces Taffy) -> Taffy + CssPaint
+    engine.upsert_node(1, 29, 10, ComponentKind::CssView as u32, "block-taffy-bordered", &[], &[]);
     // Tags 15..18, 22, 23: grid, calc, content-box, container-type, aspect-ratio, @keyframes -> Taffy
     engine.upsert_node(1, 15, 10, ComponentKind::CssView as u32, "grid-box", &[], &[]);
     engine.upsert_node(1, 16, 10, ComponentKind::CssView as u32, "calc-box", &[], &[]);
@@ -2560,12 +2568,15 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
     engine.upsert_node(1, 25, 10, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
     engine.upsert_node(1, 26, 25, ComponentKind::Text as u32, "", &[], &[]);
     engine.upsert_node(1, 27, 25, ComponentKind::Text as u32, "", &[], &[]);
-    // Tag 21: nested flex-simple inside Taffy block tag 13 -> stays inside parent's Taffy island!
+    // Tag 21: nested flex-simple inside YogaBlock tag 13 -> also YogaPassthrough!
     engine.upsert_node(1, 21, 13, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
+    // Tag 30: nested flex-simple inside Taffy block tag 29 -> stays inside parent's Taffy island!
+    engine.upsert_node(1, 30, 29, ComponentKind::CssView as u32, "flex-simple", &[], &[]);
 
-    engine.set_children(1, 10, &[11, 12, 13, 14, 15, 16, 17, 18, 22, 23, 24, 25]);
+    engine.set_children(1, 10, &[11, 12, 13, 14, 29, 15, 16, 17, 18, 22, 23, 24, 25]);
     engine.set_children(1, 11, &[19]);
     engine.set_children(1, 13, &[21]);
+    engine.set_children(1, 29, &[30]);
     engine.set_children(1, 25, &[26, 27]);
     let mut initial_emitted = Vec::new();
     engine.commit(1, |p| initial_emitted.push(p.tag));
@@ -2599,7 +2610,9 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
     assert_eq!(m12.is_taffy_island_root, 1);
     assert_eq!(m12.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
 
-    // `block-simple` has `z-index: 0`, so `HAS_Z_INDEX` must be set for stacking-context fidelity.
+    // `block-simple` (`width: auto`) wraps child tag 21 (`.flex-simple`, `width: 32%`): percentage
+    // width inside an `auto`-width block falls back to Taffy for shrink-to-fit accuracy, while
+    // keeping `NATIVE_PAINT | HAS_Z_INDEX`.
     let m13 = engine.get_css_view_meta(1, 13).unwrap();
     assert_eq!(m13.is_taffy_island_root, 1);
     assert_eq!(m13.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
@@ -2607,10 +2620,18 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
     assert_ne!(m13.flags & nucss_rn::patch::NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX, 0);
     assert_eq!(m13.z_index, 0);
 
-    // Taffy-laid-out block with borders keeps CssPaint so border widths never drift from Taffy.
+    // Safe bordered block enters `YogaBlock` + `NativePaint`, whereas Taffy-laid-out block with
+    // borders (`align-content: center`, tag 29) keeps `CssPaint` so border widths never drift.
     let m14 = engine.get_css_view_meta(1, 14).unwrap();
-    assert_eq!(m14.is_taffy_island_root, 1);
-    assert_eq!(m14.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_eq!(m14.is_taffy_island_root, 0);
+    assert_ne!(m14.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m14.flags & nucss_rn::patch::NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_ne!(m14.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    let m29 = engine.get_css_view_meta(1, 29).unwrap();
+    assert_eq!(m29.is_taffy_island_root, 1);
+    assert_eq!(m29.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m29.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
 
     // Grid, calc(), content-box, container-type, aspect-ratio, @keyframes all stay on Taffy.
     for tag in [15, 16, 17, 18, 22, 23] {
@@ -2619,10 +2640,12 @@ fn hybrid_native_paint_and_yoga_passthrough_classification_and_transitions() {
         assert_eq!(m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
     }
 
-    // Nested flex-simple under Taffy block stays inside parent's Taffy island.
-    let m21 = engine.get_css_view_meta(1, 21).unwrap();
-    assert_eq!(m21.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
-    assert_eq!(m21.is_taffy_island_root, 0);
+    // Nested flex-simple under Taffy blocks (tags 13 and 29) stay inside their parent Taffy islands.
+    for tag in [21, 30] {
+        let m = engine.get_css_view_meta(1, tag).unwrap();
+        assert_eq!(m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+        assert_eq!(m.is_taffy_island_root, 0);
+    }
 
     // Dynamic child addition on tag 11 (1 Text -> 2 children) flips YogaPassthrough -> Taffy and
     // re-emits both tag 11 and existing child tag 19 so host clears injected flex-item defaults.
@@ -2794,4 +2817,285 @@ fn fresh_node_clear_inline_layout_and_empty_children_are_no_ops() {
     assert_eq!(skipped, called);
     let card = skipped.1.iter().find(|f| f.0 == 10).expect("card frame").1;
     assert!(approx(card.height, 30.0), "a reused slot must not keep the removed node's inline height");
+}
+
+#[test]
+fn yoga_block_passthrough_guards_nested_and_reactive_transitions() {
+    use nucss_rn::patch::NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK;
+
+    let css = r#"
+        * { box-sizing: border-box; }
+        .root-block { flex: 1 1 0%; margin-top: 100px; padding-left: 12px; padding-right: 12px; }
+        .flow-root-box { display: flow-root; padding: 8px; }
+        .status-box { padding: 16px; background-color: #cccccc; border-radius: 8px; margin-bottom: 16px; }
+        .bordered-block { border: 2px solid #333333; padding: 8px; }
+        .flex-box { display: flex; flex-direction: row; }
+        .mb-4 { margin-bottom: 16px; }
+        .mb-1 { margin-bottom: 4px; }
+        .mt-2 { margin-top: 8px; }
+        .mt-4 { margin-top: 16px; }
+        .mt-neg { margin-top: -4px; }
+        .mx-auto { width: 100px; margin-left: auto; margin-right: auto; }
+        .mt-auto { margin-top: auto; }
+        .inline-block-child { display: inline-block; width: 60px; height: 20px; }
+        .abs-child { position: absolute; top: 0; left: 0; width: 20px; height: 20px; }
+        .empty-block { display: block; }
+        .align-center-block { align-content: center; height: 100px; }
+        .p-4 { padding: 16px; }
+        .h-20 { height: 20px; }
+    "#;
+    let mut engine = NucRnEngine::new();
+    let bin = compile_full(css);
+    engine.set_stylesheet(&bin).unwrap();
+
+    // 1. App-like nested block topology:
+    // - Outer `root-block` wrapping `<Text mb-4>`, nested `status-box` (`p-4 mb-4`), and `<ScrollView>`
+    //   is `YogaBlock` (0 Taffy crossings for `<ScrollView>` and all cards inside it).
+    // - Nested `status-box` with `<Text mb-1>` + `<Text>` is also `YogaBlock`; adding a third
+    //   `<Text mt-2>` (or second `mb-1` on an auto-height text leaf) flips `status-box` reactively
+    //   to Taffy while outer `root-block` stays `YogaBlock` (status-box's `p-4` blocks escape).
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+    engine.upsert_node(1, 10, 1, ComponentKind::CssView as u32, "root-block", &[], &[]);
+    engine.upsert_node(1, 11, 10, ComponentKind::Text as u32, "mb-4", &[], &[]);
+    engine.upsert_node(1, 12, 10, ComponentKind::CssView as u32, "status-box", &[], &[]);
+    engine.upsert_node(1, 13, 12, ComponentKind::Text as u32, "mb-1", &[], &[]);
+    engine.upsert_node(1, 14, 12, ComponentKind::Text as u32, "", &[], &[]);
+    engine.upsert_node(1, 15, 10, ComponentKind::ScrollView as u32, "", &[], &[]);
+    engine.set_children(1, 1, &[10]);
+    engine.set_children(1, 10, &[11, 12, 15]);
+    engine.set_children(1, 12, &[13, 14]);
+    engine.commit(1, |_| {});
+
+    let m10 = engine.get_css_view_meta(1, 10).unwrap();
+    let m12 = engine.get_css_view_meta(1, 12).unwrap();
+    assert_eq!(m10.is_taffy_island_root, 0);
+    assert_ne!(m10.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m10.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_eq!(m12.is_taffy_island_root, 0);
+    assert_ne!(m12.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m12.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+
+    // Giving auto-height `<Text>` 14 `mb-1` after `<Text mb-1>` 13 conservatively flips `status-box`
+    // to Taffy (an empty text leaf could self-collapse `mb-1` with sibling `mb-1`), while outer
+    // `root-block` remains `YogaBlock` (`status-box` has `p-4`).
+    engine.upsert_node(1, 14, 12, ComponentKind::Text as u32, "mb-1", &[], &[]);
+    engine.commit(1, |_| {});
+    let m10_mid = engine.get_css_view_meta(1, 10).unwrap();
+    let m12_mid = engine.get_css_view_meta(1, 12).unwrap();
+    assert_ne!(m10_mid.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_eq!(m12_mid.is_taffy_island_root, 1);
+    assert_eq!(m12_mid.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+
+    // Add trailing `<Text className="mt-2">` to status-box -> still Taffy while outer stays `YogaBlock`.
+    engine.upsert_node(1, 16, 12, ComponentKind::Text as u32, "mt-2", &[], &[]);
+    engine.set_children(1, 12, &[13, 14, 16]);
+    engine.commit(1, |_| {});
+    let m10_after = engine.get_css_view_meta(1, 10).unwrap();
+    let m12_after = engine.get_css_view_meta(1, 12).unwrap();
+    assert_ne!(m10_after.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_eq!(m12_after.is_taffy_island_root, 1);
+    assert_eq!(m12_after.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+
+    // 2. Reactive child class mutation on a bordered block: YogaBlock+NativePaint -> Taffy+CssPaint -> back!
+    engine.upsert_node(1, 20, 1, ComponentKind::CssView as u32, "bordered-block", &[], &[]);
+    engine.upsert_node(1, 21, 20, ComponentKind::CssView as u32, "mb-4 h-20", &[], &[]);
+    engine.upsert_node(1, 22, 20, ComponentKind::CssView as u32, "h-20", &[], &[]);
+    engine.set_children(1, 1, &[10, 20]);
+    engine.set_children(1, 20, &[21, 22]);
+    engine.commit(1, |_| {});
+    let m20 = engine.get_css_view_meta(1, 20).unwrap();
+    assert_ne!(m20.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_ne!(m20.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    // Child 22 gains `mt-4` (parent 20 itself is untouched!) -> reactive flip to Taffy + CssPaint.
+    engine.upsert_node(1, 22, 20, ComponentKind::CssView as u32, "mt-4 h-20", &[], &[]);
+    let mut emitted = Vec::new();
+    engine.commit(1, |p| emitted.push(p.tag));
+    assert!(emitted.contains(&20), "parent 20 must re-emit on reactive YogaBlock -> Taffy flip");
+    let m20_taffy = engine.get_css_view_meta(1, 20).unwrap();
+    assert_eq!(m20_taffy.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m20_taffy.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+    assert_eq!(m20_taffy.is_taffy_island_root, 1);
+
+    // Remove `mt-4` from child 22 -> reactive flip back to YogaBlock + NativePaint.
+    emitted.clear();
+    engine.upsert_node(1, 22, 20, ComponentKind::CssView as u32, "h-20", &[], &[]);
+    engine.commit(1, |p| emitted.push(p.tag));
+    assert!(emitted.contains(&20));
+    let m20_back = engine.get_css_view_meta(1, 20).unwrap();
+    assert_ne!(m20_back.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+    assert_ne!(m20_back.flags & NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT, 0);
+
+    // 3. Exhaustive guard rejections -> all must fall back to Taffy!
+    let guard_cases: &[(&str, &[&str])] = &[
+        ("align-center-block", &["h-20"]),
+        ("flow-root-box", &["mt-neg h-20"]),
+        ("flow-root-box", &["mx-auto h-20"]),
+        ("flow-root-box", &["mt-auto h-20"]),
+        ("flow-root-box", &["inline-block-child"]),
+        ("flow-root-box", &["abs-child"]),
+        ("flow-root-box", &["mb-4 h-20", "empty-block", "mt-4 h-20"]),
+    ];
+    let mut next_tag = 100i32;
+    let mut root_kids = vec![10, 20];
+    let mut case_roots = Vec::new();
+    for (p_cls, child_clss) in guard_cases {
+        let ptag = next_tag;
+        next_tag += 1;
+        engine.upsert_node(1, ptag, 1, ComponentKind::CssView as u32, p_cls, &[], &[]);
+        let mut ctags = Vec::new();
+        for c_cls in *child_clss {
+            let ctag = next_tag;
+            next_tag += 1;
+            engine.upsert_node(1, ctag, ptag, ComponentKind::CssView as u32, c_cls, &[], &[]);
+            ctags.push(ctag);
+        }
+        engine.set_children(1, ptag, &ctags);
+        root_kids.push(ptag);
+        case_roots.push((ptag, *p_cls, *child_clss));
+    }
+
+    // Deep escaping margin: outer[p-4] -> inner[empty-block, p-0] -> grandchild[mt-4 h-20]
+    let outer_esc = next_tag;
+    let inner_esc = next_tag + 1;
+    let gc_esc = next_tag + 2;
+    engine.upsert_node(1, outer_esc, 1, ComponentKind::CssView as u32, "p-4", &[], &[]);
+    engine.upsert_node(1, inner_esc, outer_esc, ComponentKind::CssView as u32, "empty-block", &[], &[]);
+    engine.upsert_node(1, gc_esc, inner_esc, ComponentKind::CssView as u32, "mt-4 h-20", &[], &[]);
+    engine.set_children(1, outer_esc, &[inner_esc]);
+    engine.set_children(1, inner_esc, &[gc_esc]);
+    root_kids.push(outer_esc);
+
+    engine.set_children(1, 1, &root_kids);
+    engine.commit(1, |_| {});
+
+    for (ptag, p_cls, child_clss) in case_roots {
+        let m = engine.get_css_view_meta(1, ptag).unwrap();
+        assert_eq!(
+            m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH,
+            0,
+            "case parent='{p_cls}' children={child_clss:?} must stay on Taffy"
+        );
+    }
+    let m_esc = engine.get_css_view_meta(1, outer_esc).unwrap();
+    assert_eq!(
+        m_esc.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH,
+        0,
+        "escaping grandchild margin through zero-padding inner block must keep outer on Taffy"
+    );
+
+    // 4. Dynamic `display: block <-> display: flex` transition toggles `YOGA_BLOCK` cleanly.
+    let flex_block_tag = 300;
+    let fb_child = 301;
+    engine.upsert_node(1, flex_block_tag, 1, ComponentKind::CssView as u32, "flow-root-box", &[], &[]);
+    engine.upsert_node(1, fb_child, flex_block_tag, ComponentKind::Text as u32, "", &[], &[]);
+    root_kids.push(flex_block_tag);
+    engine.set_children(1, 1, &root_kids);
+    engine.set_children(1, flex_block_tag, &[fb_child]);
+    engine.commit(1, |_| {});
+    let m_fb = engine.get_css_view_meta(1, flex_block_tag).unwrap();
+    assert_ne!(m_fb.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_ne!(m_fb.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+
+    emitted.clear();
+    engine.upsert_node(1, flex_block_tag, 1, ComponentKind::CssView as u32, "flex-box", &[], &[]);
+    engine.commit(1, |p| emitted.push(p.tag));
+    assert!(emitted.contains(&flex_block_tag));
+    assert!(emitted.contains(&fb_child), "child must re-emit on block -> flex transition");
+    let m_fb_flex = engine.get_css_view_meta(1, flex_block_tag).unwrap();
+    assert_ne!(m_fb_flex.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, 0);
+    assert_eq!(m_fb_flex.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, 0);
+}
+
+#[test]
+fn yoga_block_relative_percent_inset_and_unresolved_child_pct_height_guards() {
+    let css = r#"
+        * { box-sizing: border-box; }
+        .blk-auto { display: block; }
+        .blk-fixed { display: block; width: 300px; height: 200px; }
+        .flex-row { display: flex; flex-direction: row; }
+        .h-100 { height: 100px; }
+        .h-40 { height: 40px; }
+        .rel-top-pct { position: relative; top: 50%; height: 40px; }
+        .rel-bottom-pct { position: relative; bottom: 25%; height: 40px; }
+        .rel-left-pct { position: relative; left: 20%; height: 40px; }
+        .static-top-pct { position: static; top: 50%; height: 40px; }
+        .pct-h-50 { height: 50%; }
+    "#;
+    let mut engine = NucRnEngine::new();
+    let bin = compile_full(css);
+    engine.set_stylesheet(&bin).unwrap();
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+
+    // 1. Auto-height `display: block` with `position: relative; top: 50%` child -> Taffy (M2).
+    engine.upsert_node(1, 10, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 11, 10, ComponentKind::CssView as u32, "h-100", &[], &[]);
+    engine.upsert_node(1, 12, 10, ComponentKind::CssView as u32, "rel-top-pct", &[], &[]);
+    engine.set_children(1, 10, &[11, 12]);
+
+    // 2. Auto-height `display: block` with `position: relative; bottom: 25%` child -> Taffy (M2).
+    engine.upsert_node(1, 20, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 21, 20, ComponentKind::CssView as u32, "rel-bottom-pct", &[], &[]);
+    engine.set_children(1, 20, &[21]);
+
+    // 3. Auto-width `display: block` with `position: relative; left: 20%` child -> Taffy (M2).
+    engine.upsert_node(1, 30, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 31, 30, ComponentKind::CssView as u32, "rel-left-pct", &[], &[]);
+    engine.set_children(1, 30, &[31]);
+
+    // 4. Fixed px width & height `display: block` with `position: relative; top: 50%; left: 20%`
+    //    AND auto-height with `position: static; top: 50%` (static ignores inset) -> YogaBlock.
+    engine.upsert_node(1, 40, 1, ComponentKind::CssView as u32, "blk-fixed", &[], &[]);
+    engine.upsert_node(1, 41, 40, ComponentKind::CssView as u32, "rel-top-pct", &[], &[]);
+    engine.set_children(1, 40, &[41]);
+
+    engine.upsert_node(1, 50, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 51, 50, ComponentKind::CssView as u32, "static-top-pct", &[], &[]);
+    engine.set_children(1, 50, &[51]);
+
+    // 5. L2: `outer(block, auto) -> inner(flex YogaPassthrough) -> Text(height: 50%)` where Text
+    //    skips `FullNodeData` under flex YogaPassthrough -> outer MUST fall back to Taffy.
+    engine.upsert_node(1, 60, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 61, 60, ComponentKind::CssView as u32, "flex-row", &[], &[]);
+    engine.upsert_node(1, 62, 61, ComponentKind::Text as u32, "pct-h-50", &[], &[]);
+    engine.set_children(1, 60, &[61]);
+    engine.set_children(1, 61, &[62]);
+
+    // 6. L2: `outer(block, auto) -> unstyled ScrollView -> unstyled ScrollContentView -> cards`
+    //    (Render-1000 topology) MUST remain `YogaBlock` so foreign leaf does not force Taffy.
+    engine.upsert_node(1, 70, 1, ComponentKind::CssView as u32, "blk-auto", &[], &[]);
+    engine.upsert_node(1, 71, 70, ComponentKind::ScrollView as u32, "", &[], &[]);
+    engine.upsert_node(1, 72, 71, ComponentKind::View as u32, "", &[], &[]);
+    engine.upsert_node(1, 73, 72, ComponentKind::CssView as u32, "flex-row h-40", &[], &[]);
+    engine.set_children(1, 70, &[71]);
+    engine.set_children(1, 71, &[72]);
+    engine.set_children(1, 72, &[73]);
+
+    engine.set_children(1, 1, &[10, 20, 30, 40, 50, 60, 70]);
+    engine.commit(1, |_| {});
+
+    for tag in [10, 20, 30, 60] {
+        let m = engine.get_css_view_meta(1, tag).unwrap();
+        assert_eq!(
+            m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH,
+            0,
+            "tag {tag} must fall back to Taffy"
+        );
+        assert_eq!(m.is_taffy_island_root, 1, "tag {tag} must be Taffy island root");
+    }
+
+    for tag in [40, 50, 70] {
+        let m = engine.get_css_view_meta(1, tag).unwrap();
+        assert_ne!(
+            m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH,
+            0,
+            "tag {tag} must remain YogaPassthrough"
+        );
+        assert_ne!(
+            m.flags & NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK,
+            0,
+            "tag {tag} must remain YogaBlock"
+        );
+        assert_eq!(m.is_taffy_island_root, 0, "tag {tag} must not be Taffy island root");
+    }
 }

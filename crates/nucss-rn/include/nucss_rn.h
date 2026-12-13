@@ -909,6 +909,7 @@ typedef struct NucRnIslandResult {
 #define NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT     (1u << 0) /* Visual props rendered natively via RN ViewProps (empty paint_bytes, no CssPaint) */
 #define NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH (1u << 1) /* Layout delegated natively to Yoga (not Taffy; is_taffy_island_root == 0) */
 #define NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX      (1u << 2) /* Node declared explicit CSS z-index (even 0), forming a stacking context */
+#define NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK       (1u << 3) /* YogaPassthrough node uses CSS display:block/flow-root (column + child flex-item suppression) */
 
 /* Caller MUST set struct_size = sizeof(NucRnCssViewMeta) (or 0). */
 typedef struct NucRnCssViewMeta {

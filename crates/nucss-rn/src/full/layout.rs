@@ -27,7 +27,8 @@ use crate::full::{
 use crate::node::{ComponentKind, NO_NODE, NodeFlags};
 use crate::patch::{
     NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX, NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT,
-    NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH, NUC_RN_FRAME_FLAG_CONTENTS,
+    NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK, NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH,
+    NUC_RN_FRAME_FLAG_CONTENTS,
     NUC_RN_FRAME_FLAG_CSS_VIEW, NUC_RN_FRAME_FLAG_FORMS_VIEW,
     NUC_RN_FRAME_FLAG_HIDDEN, NUC_RN_FRAME_FLAG_OOF_HOISTED, NUC_RN_LAYOUT_FLAG_MEASURE_ONLY,
     NUC_RN_SPACE_DEFINITE, NUC_RN_SPACE_MAX_CONTENT, NUC_RN_SPACE_MIN_CONTENT, NucRnCssViewMeta,
@@ -1038,8 +1039,9 @@ impl NucRnEngine {
             has_z_index,
             native_paint,
             yoga_passthrough,
+            yoga_passthrough_block,
         ) = node.full.as_deref().map_or(
-            (false, false, 0, 0, 0, false, false, false),
+            (false, false, 0, 0, 0, false, false, false, false),
             |f| {
                 (
                     f.needs_view,
@@ -1050,6 +1052,7 @@ impl NucRnEngine {
                     f.facts.z_index.is_some(),
                     f.native_paint,
                     f.yoga_passthrough,
+                    f.yoga_passthrough_block,
                 )
             },
         );
@@ -1059,6 +1062,9 @@ impl NucRnEngine {
         }
         if yoga_passthrough {
             flags |= NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH;
+            if yoga_passthrough_block {
+                flags |= NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK;
+            }
         }
         if has_z_index {
             flags |= NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX;

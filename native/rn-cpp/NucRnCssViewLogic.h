@@ -763,4 +763,254 @@ struct PendingLayoutDirtyQueue {
   }
 };
 
+// Pure predicate deciding whether a `<CssView>` requires a materialized
+// `ConcreteState<CssViewState>` during `shadowTreeWillCommit`.
+//
+// Once a node has materialized state (`hasExistingState == true`), it retains state so that
+// transitions back to `NativePaint` deliver an incremented `paintRev` with empty bytes (allowing
+// iOS/Android to tear down CssPaint layers) without ever regressing `state_` back to `nullptr`.
+// Fresh `YogaPassthrough + NativePaint` nodes without Taffy, `CssPaint`, `CssMotion`,
+// `display: contents`, or explicit `z-index` stay `state_ == nullptr`.
+inline bool needsCssViewState(
+    bool hasExistingState,
+    bool yogaPassthrough,
+    bool nativePaint,
+    bool isIslandRoot,
+    bool isContents,
+    bool hasZIndex,
+    int32_t zIndex,
+    uint64_t paintRev,
+    uint64_t motionRev) noexcept {
+  if (hasExistingState) {
+    return true;
+  }
+  return !(yogaPassthrough && nativePaint && !isIslandRoot && !isContents &&
+           !hasZIndex && zIndex == 0 && paintRev == 0 && motionRev == 0);
+}
+
+// Reconciles a `<CssView>` node's `state_` pointer against its family's `mostRecentState`.
+//
+// Because `CssViewComponentDescriptor::createInitialState()` returns `nullptr`, Fabric's
+// `ShadowTree::progressState()` is a no-op when a React commit reuses a pre-materialization
+// `ShadowNode` (`state_ == nullptr`) after a main-thread state update (`:active`/`:hover`/`:focus`)
+// already materialized `mostRecentState` on the family. In that case we must either build a new
+// updated state chained from `mostRecentState` (`UpdateState`) or re-attach `mostRecentState`
+// directly (`ReuseMostRecent`) so the mounted tree never regresses `S1 -> nullptr`.
+enum class CssViewStateReconcileAction : uint8_t {
+  KeepCurrent = 0,
+  ReuseMostRecent = 1,
+  UpdateState = 2,
+};
+
+inline CssViewStateReconcileAction reconcileCssViewStateAction(
+    bool nodeHasState,
+    bool familyHasMostRecentState,
+    bool wantState,
+    bool stateNeedsUpdate) noexcept {
+  if (!wantState) {
+    return CssViewStateReconcileAction::KeepCurrent;
+  }
+  if (stateNeedsUpdate) {
+    return CssViewStateReconcileAction::UpdateState;
+  }
+  if (!nodeHasState && familyHasMostRecentState) {
+    return CssViewStateReconcileAction::ReuseMostRecent;
+  }
+  return CssViewStateReconcileAction::KeepCurrent;
+}
+
+// Layout masks used by `YogaBlock` (`NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK`) to map strictly-guarded
+// CSS `display: block` / `flow-root` containers onto Yoga column layout without mutating
+// `baselineProps`.
+inline constexpr uint64_t kYogaBlockContainerMask =
+    NUC_RN_LAYOUT_FLEX_DIRECTION | NUC_RN_LAYOUT_FLEX_WRAP |
+    NUC_RN_LAYOUT_JUSTIFY_CONTENT | NUC_RN_LAYOUT_ALIGN_ITEMS |
+    NUC_RN_LAYOUT_ALIGN_CONTENT | NUC_RN_LAYOUT_ROW_GAP |
+    NUC_RN_LAYOUT_COLUMN_GAP;
+
+inline constexpr uint64_t kYogaBlockChildFlexItemMask =
+    NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_SHRINK |
+    NUC_RN_LAYOUT_FLEX_BASIS | NUC_RN_LAYOUT_ALIGN_SELF;
+
+// Result of reconciling Yoga's `flex` shorthand when CSS writes or resets `flex-basis` /
+// `flex-grow` / `flex-shrink`.
+//
+// In Yoga (`useWebDefaults == false`, matching RN 0.88.2 `Node.cpp:361-371, 463-490`):
+//   - `processFlexBasis()` ignores `style_.flex()` whenever `flexBasis` is definite (pt/percent),
+//     and only falls through to `points(0)` when `flexBasis` is `auto`/undefined AND `flex > 0`.
+//   - `resolveFlexGrow()` falls back to `style_.flex()` when `flexGrow` is undefined AND `flex > 0`.
+//   - `resolveFlexShrink()` falls back to `-style_.flex()` when `flexShrink` is undefined AND `flex < 0`.
+//
+// Therefore we only clear `style_.flex()` when CSS writes `flex-basis: auto` over a positive
+// baseline `flex` (materializing `flexGrow = flex` if CSS does not own `flex-grow` and baseline
+// left `flexGrow` undefined), and otherwise restore `style_.flex()` (and un-materialize `flexGrow`
+// when CSS does not own it) from baseline so definite `flex-basis: 50px !important` over inline
+// `style={{ flex: 1 }}` preserves `resolveFlexGrow() == 1`.
+struct YogaFlexBasisReconcileResult {
+  bool clearFlex{false};
+  bool restoreFlex{false};
+  bool materializeFlexGrow{false};
+  float materializedFlexGrow{0.0f};
+  bool restoreFlexGrow{false};
+};
+
+inline YogaFlexBasisReconcileResult reconcileYogaFlexShorthand(
+    uint64_t effPresentLayout,
+    uint8_t flexBasisUnit,
+    bool baseFlexDefined,
+    float baseFlexVal,
+    bool baseFlexGrowDefined) noexcept {
+  YogaFlexBasisReconcileResult out{};
+  if (!baseFlexDefined || !(baseFlexVal > 0.0f)) {
+    return out;
+  }
+  const bool cssSetsAutoBasis =
+      ((effPresentLayout & NUC_RN_LAYOUT_FLEX_BASIS) != 0u) &&
+      (flexBasisUnit == NUC_RN_DIM_AUTO);
+  const bool cssOwnsFlexGrow = ((effPresentLayout & NUC_RN_LAYOUT_FLEX_GROW) != 0u);
+  if (cssSetsAutoBasis) {
+    out.clearFlex = true;
+    if (!cssOwnsFlexGrow && !baseFlexGrowDefined) {
+      out.materializeFlexGrow = true;
+      out.materializedFlexGrow = baseFlexVal;
+    }
+  } else {
+    out.restoreFlex = true;
+    if (!cssOwnsFlexGrow) {
+      out.restoreFlexGrow = true;
+    }
+  }
+  return out;
+}
+
+// Computes which previously applied layout bits are unconditionally copied from `prevBaseline` vs
+// conditionally preserved only when `incoming == lastApplied` (`compareOverlap`) during
+// `refreshBaselineProps`.
+//
+// For nodes without JS-tracked inline masks (`hasTrackedInlineMasks == false`, e.g. unstyled
+// `<ScrollView>` or `<View style={{ flex: open ? 2 : 1 }}/>` under `YogaBlock`),
+// `newInlineLayoutMask` is always 0 even when React updates inline `flex` / `flexGrow`.
+// Moving `kYogaBlockChildFlexItemMask` into `compareOverlap` (when `hasLastApplied` is true) both
+// protects baseline flex-item props across unrelated React updates (e.g. `scrollEnabled`) AND
+// accepts genuine React inline updates (`incoming != lastApplied`).
+struct BaselineRefreshLayoutMasks {
+  uint64_t unconditionalPreserve{0};
+  uint64_t compareOverlap{0};
+};
+
+inline BaselineRefreshLayoutMasks computeBaselineRefreshLayoutMasks(
+    uint64_t prevAppliedLayout,
+    uint64_t newInlineLayoutMask,
+    bool hasTrackedInlineMasks,
+    bool hasLastApplied) noexcept {
+  BaselineRefreshLayoutMasks out{};
+  out.unconditionalPreserve = prevAppliedLayout & ~newInlineLayoutMask;
+  out.compareOverlap = prevAppliedLayout & newInlineLayoutMask;
+  if (!hasTrackedInlineMasks && hasLastApplied) {
+    const uint64_t untrackedFlexItem = out.unconditionalPreserve & kYogaBlockChildFlexItemMask;
+    out.unconditionalPreserve &= ~untrackedFlexItem;
+    out.compareOverlap |= untrackedFlexItem;
+  }
+  return out;
+}
+
+// Forces block-equivalent Yoga column container properties (`flex-direction: column`,
+// `flex-wrap: nowrap`, `justify-content: flex-start`, `align-items: stretch`,
+// `align-content: flex-start`, `row-gap: 0`, `column-gap: 0`) on a `YogaBlock` `<CssView>`,
+// overriding both CSS and inline flex-container properties (which are no-ops in CSS block layout).
+inline void applyYogaBlockContainerOverrides(
+    NucRnStylePatch& patch,
+    uint64_t& effPresentLayout,
+    uint64_t& effChangedLayout,
+    uint64_t& effResetLayout,
+    uint64_t& restoredToInlineLayout,
+    uint64_t prevAppliedLayout,
+    uint64_t effInlineLayoutMask,
+    bool modeChanged) noexcept {
+  patch.flex_direction = NUC_RN_FLEX_DIR_COLUMN;
+  patch.flex_wrap = NUC_RN_FLEX_WRAP_NOWRAP;
+  patch.justify_content = NUC_RN_JUSTIFY_FLEX_START;
+  patch.align_items = NUC_RN_ALIGN_ITEMS_STRETCH;
+  patch.align_content = NUC_RN_ALIGN_CONTENT_FLEX_START;
+  patch.row_gap = NucRnDim{0.0f, NUC_RN_DIM_PT, {0, 0, 0}};
+  patch.column_gap = NucRnDim{0.0f, NUC_RN_DIM_PT, {0, 0, 0}};
+  patch.present_layout_mask |= kYogaBlockContainerMask;
+  if (patch.style_hash != 0) {
+    patch.style_hash ^= 0xd1b54a32d192ed03ULL;
+  }
+
+  const uint64_t needWrite = modeChanged
+      ? kYogaBlockContainerMask
+      : (kYogaBlockContainerMask &
+         (~prevAppliedLayout | patch.changed_layout_mask | patch.reset_layout_mask |
+          effInlineLayoutMask));
+  effPresentLayout |= kYogaBlockContainerMask;
+  effChangedLayout |= needWrite;
+  effResetLayout =
+      ((effResetLayout & ~kYogaBlockContainerMask) |
+       (prevAppliedLayout & ~effPresentLayout)) &
+      ~effInlineLayoutMask;
+  restoredToInlineLayout &= ~kYogaBlockContainerMask;
+}
+
+// Suppresses flex-item Yoga properties (`flexGrow=0, flexShrink=0, flexBasis=auto, alignSelf=auto`)
+// on any direct child of a `YogaBlock` container so CSS block children (including `<ScrollView>`
+// with RN's default `flexGrow: 1, flexShrink: 1` or inline `style={{ flex: 1 }}`) never grow,
+// shrink, or self-align under Yoga's column container. Does not mutate `baselineProps`: when the
+// parent transitions `block -> flex` or the child is reparented, previously suppressed bits are
+// restored from `baselineProps`.
+//
+// Returns `true` when `patch` was mutated for active suppression.
+inline bool applyYogaBlockChildSuppression(
+    bool parentIsYogaBlock,
+    bool hasBaselineFlexItem,
+    NucRnStylePatch& patch,
+    uint64_t& effPresentLayout,
+    uint64_t& effChangedLayout,
+    uint64_t& effResetLayout,
+    uint64_t& restoredToInlineLayout,
+    uint64_t prevAppliedLayout,
+    uint64_t effInlineLayoutMask) noexcept {
+  if (parentIsYogaBlock) {
+    const bool anyFlexItemPresent =
+        hasBaselineFlexItem ||
+        ((patch.present_layout_mask & kYogaBlockChildFlexItemMask) != 0) ||
+        ((effInlineLayoutMask & kYogaBlockChildFlexItemMask) != 0) ||
+        ((prevAppliedLayout & kYogaBlockChildFlexItemMask) != 0);
+    if (!anyFlexItemPresent) {
+      return false;
+    }
+    patch.flex_grow = 0.0f;
+    patch.flex_shrink = 0.0f;
+    patch.flex_basis = NucRnDim{0.0f, NUC_RN_DIM_AUTO, {0, 0, 0}};
+    patch.align_self = NUC_RN_ALIGN_SELF_AUTO;
+    patch.present_layout_mask |= kYogaBlockChildFlexItemMask;
+    if (patch.style_hash != 0) {
+      patch.style_hash ^= 0x94d049bb133111ebULL;
+    }
+
+    const uint64_t needWrite = kYogaBlockChildFlexItemMask &
+        (~prevAppliedLayout | patch.changed_layout_mask | patch.reset_layout_mask |
+         effInlineLayoutMask | (hasBaselineFlexItem ? kYogaBlockChildFlexItemMask : 0ULL));
+    effPresentLayout |= kYogaBlockChildFlexItemMask;
+    effChangedLayout |= needWrite;
+    effResetLayout &= ~kYogaBlockChildFlexItemMask;
+    restoredToInlineLayout &= ~kYogaBlockChildFlexItemMask;
+    return true;
+  }
+
+  // Parent is NOT `YogaBlock`: restore any previously suppressed flex-item bits back to baseline.
+  const uint64_t droppedSuppressed =
+      (prevAppliedLayout & kYogaBlockChildFlexItemMask) & ~effPresentLayout;
+  if (droppedSuppressed != 0) {
+    if (hasBaselineFlexItem) {
+      restoredToInlineLayout |= droppedSuppressed;
+      effResetLayout &= ~droppedSuppressed;
+    } else {
+      effResetLayout |= (droppedSuppressed & ~effInlineLayoutMask);
+    }
+  }
+  return false;
+}
+
 } // namespace nucss::rnlite

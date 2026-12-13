@@ -20,13 +20,16 @@ extern const char NucCssViewComponentName[];
 
 // Single Fabric ShadowNode for `@nucss/rn` `<CssView>` (`NucCssView`).
 //
-// - Appears to Yoga as a measurable leaf (`LeafYogaNode + MeasurableYogaNode`) so contiguous
-//   nested `<CssView>` subtrees form a single Rust Taffy island with zero Yoga crossings.
+// - Starts as a standard Yoga container (`YogaPassthrough`, `state_ == nullptr`) so simple flex
+//   and block views match stock `<View>` with zero `ConcreteState` allocation and zero Yoga
+//   leaf-to-container churn.
+// - Switches into measurable-leaf Taffy mode (`LeafYogaNode + MeasurableYogaNode`) on demand when
+//   a subtree requires full CSS layout, forming contiguous Rust Taffy islands without Yoga
+//   crossings.
 // - Dynamically toggles `FormsView` and `FormsStackingContext` in `initialize()` so layout-only
 //   `<CssView>` containers flatten in Fabric just like stock `<View>`.
-// - Carries `CssPaint` and `CssMotion` pull wire buffers + revisions and a persistent cross-commit
-//   foreign-leaf `CssViewMeasureCache` in `ConcreteState<CssViewState>` (allocated only on island
-//   roots).
+// - Lazily materializes `ConcreteState<CssViewState>` for `CssPaint`, `CssMotion`, Taffy islands,
+//   `display: contents`, and explicit `z-index`.
 class CssViewShadowNode final : public ConcreteViewShadowNode<
                                     NucCssViewComponentName,
                                     NucCssViewProps,
@@ -45,10 +48,7 @@ class CssViewShadowNode final : public ConcreteViewShadowNode<
       const ShadowNodeFragment& fragment);
 
   static ShadowNodeTraits BaseTraits() {
-    auto traits = ConcreteViewShadowNode::BaseTraits();
-    traits.set(ShadowNodeTraits::Trait::LeafYogaNode);
-    traits.set(ShadowNodeTraits::Trait::MeasurableYogaNode);
-    return traits;
+    return ConcreteViewShadowNode::BaseTraits();
   }
 
   static CssViewState initialStateData(
@@ -56,8 +56,11 @@ class CssViewShadowNode final : public ConcreteViewShadowNode<
       const ShadowNodeFamily::Shared& family,
       const ComponentDescriptor& componentDescriptor);
 
-  // Creates a new ConcreteState<CssViewState> derived from this node's current state (used by
-  // NucRnCommitHook during shadowTreeWillCommit).
+  // Null-safe accessor: returns `CssViewState::defaultPassthrough()` when `state_ == nullptr`.
+  const CssViewState& stateDataOrDefault() const noexcept;
+
+  // Creates a new `ConcreteState<CssViewState>` derived from this node's current state, or from
+  // `family_` when materializing the first state for a lazy `state_ == nullptr` node.
   State::Shared makeNextState(CssViewState&& nextData) const;
 
   // LayoutableShadowNode overrides
@@ -73,6 +76,7 @@ class CssViewShadowNode final : public ConcreteViewShadowNode<
       const ShadowNodeFragment& fragment) const override;
 
  private:
+  void assignStateData(CssViewState&& nextData);
   void initialize(bool cloneChildrenOnPassthroughFlip = false) noexcept;
   void storeLastMeasuredBorderBox(Size size) const noexcept;
   Size loadLastMeasuredBorderBox(Size fallback) const noexcept;
@@ -90,6 +94,9 @@ class CssViewShadowNode final : public ConcreteViewShadowNode<
 
   static constexpr uint64_t kNoLastMeasuredBorderBox = 0xFFFFFFFFFFFFFFFFULL;
 
+  // Weak reference to this node's family so lazy `ConcreteState<CssViewState>` materialization
+  // (`state_ == nullptr -> ConcreteState`) works through public `ConcreteState(data, family)` API.
+  ShadowNodeFamily::Weak familyWeak_;
   // Computed in the clone constructor where the true `sourceShadowNode` is available (RN 0.88.1's
   // `YogaLayoutableShadowNode::completeClone` passes `*this` into `shouldNewRevisionDirtyMeasurement`).
   bool measurementInvalidated_{false};

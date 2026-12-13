@@ -56,6 +56,33 @@ class PendingMetaIndex {
     std::vector<PropsKey> props;
   };
 
+  // Sweeps expired entries once if over threshold, pre-reserves buckets for `batchSize` incoming
+  // live entries, and raises the sweep thresholds so recording a live batch never performs
+  // redundant mid-batch sweeps over newly inserted live nodes.
+  void prepareForBatch(size_t batchSize, uint64_t& sweepIterations) {
+    if (batchSize == 0) {
+      return;
+    }
+    if (byNode_.size() > nodeSweepAt_) {
+      sweepIterations += byNode_.size();
+      sweepExpiredNodes();
+    }
+    if (byProps_.size() > propsSweepAt_) {
+      sweepIterations += byProps_.size();
+      sweepExpiredProps();
+    }
+    byNode_.reserve(byNode_.size() + batchSize);
+    byProps_.reserve(byProps_.size() + batchSize);
+    const size_t nextNodeAt = nextSweepAt(byNode_.size() + batchSize);
+    if (nextNodeAt > nodeSweepAt_) {
+      nodeSweepAt_ = nextNodeAt;
+    }
+    const size_t nextPropsAt = nextSweepAt(byProps_.size() + batchSize);
+    if (nextPropsAt > propsSweepAt_) {
+      propsSweepAt_ = nextPropsAt;
+    }
+  }
+
   // Records `meta` for `node` (and its `props`, when non-null). Adds the number of entries visited by
   // opportunistic sweeps of expired entries to `sweepIterations`. A map is swept once it doubles past
   // its size after the previous sweep, so the sweeps cost amortized O(1) per record even while
@@ -131,11 +158,15 @@ class PendingMetaIndex {
   // Erases the entries a winning commit matched, then sweeps expired entries left by discarded
   // concurrent renders.
   void consume(const ConsumeList& consumed) {
-    for (const NodeT* ptr : consumed.nodes) {
-      byNode_.erase(ptr);
+    if (!consumed.nodes.empty() && !byNode_.empty()) {
+      for (const NodeT* ptr : consumed.nodes) {
+        byNode_.erase(ptr);
+      }
     }
-    for (const PropsKey& key : consumed.props) {
-      byProps_.erase(key);
+    if (!consumed.props.empty() && !byProps_.empty()) {
+      for (const PropsKey& key : consumed.props) {
+        byProps_.erase(key);
+      }
     }
     if (byNode_.size() > kCommitSweepThreshold) {
       sweepExpiredNodes();
@@ -149,11 +180,15 @@ class PendingMetaIndex {
 
   // Returns oversized bucket arrays after bulk unmounts.
   void shrinkNodeBuckets() {
-    const size_t sz = byNode_.size();
-    const size_t threshold = sz * 8 > 128 ? sz * 8 : 128;
-    if (byNode_.bucket_count() > threshold) {
-      byNode_.rehash(sz * 2 > 16 ? sz * 2 : 16);
-    }
+    auto shrinkMap = [](auto& map) {
+      const size_t sz = map.size();
+      const size_t threshold = sz * 8 > 128 ? sz * 8 : 128;
+      if (map.bucket_count() > threshold) {
+        map.rehash(sz * 2 > 16 ? sz * 2 : 16);
+      }
+    };
+    shrinkMap(byNode_);
+    shrinkMap(byProps_);
   }
 
   void clear() {
@@ -165,6 +200,8 @@ class PendingMetaIndex {
 
   size_t nodeCount() const noexcept { return byNode_.size(); }
   size_t propsCount() const noexcept { return byProps_.size(); }
+  size_t nodeBucketCount() const noexcept { return byNode_.bucket_count(); }
+  size_t propsBucketCount() const noexcept { return byProps_.bucket_count(); }
 
  private:
   static constexpr size_t kRecordSweepThreshold = 256;

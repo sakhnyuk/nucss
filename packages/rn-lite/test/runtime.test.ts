@@ -5,6 +5,7 @@ import {
   NUC_INLINE_KEYS_DELTA_PREFIX,
   NUC_RN_JSI_ABI_VERSION,
   NucInlineFlag,
+  tryGetNativeRuntime,
   type NucRnRuntime,
 } from '@nucss/rn-shared/native/nativeRuntime'
 import {
@@ -26,8 +27,10 @@ import {
   B1_INSTALLED_SYMBOL,
   INLINE_COMPONENT_PROP_KEYS,
   INLINE_STYLE_PROP_KEYS,
+  flushPendingNodeMeta,
   installRnLiteRuntime,
   patchViewConfig,
+  resetNodeMetaBatchStateForTests,
 } from '@nucss/rn-shared/native/runtime'
 
 interface MetaCall {
@@ -130,7 +133,9 @@ function createMockPrivateInterface(events: string[]): {
 }
 
 afterEach(() => {
+  resetNodeMetaBatchStateForTests()
   delete (globalThis as { nativeFabricUIManager?: unknown }).nativeFabricUIManager
+  delete (globalThis as { __nucRn?: unknown }).__nucRn
 })
 
 describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
@@ -846,5 +851,602 @@ describe('runtime.ts hot-path optimizations', () => {
         g.nativeFabricUIManager = prevFabric
       }
     }
+  })
+})
+
+interface BatchCallRecord {
+  expectedBaseClassId: number
+  newClasses: readonly string[] | null
+  baseRevision: number
+  count: number
+  items: Array<{
+    tag: number
+    surfaceId: number
+    revision: number
+    wrapper: unknown
+    classId: number
+    className: string | null
+    inlineFlags: number
+  }>
+}
+
+function createBatchMockRuntime(options?: {
+  rejectAll?: boolean
+  throwOnBatch?: boolean
+  throwOnSetMeta?: boolean
+  prefillNativeClasses?: readonly string[]
+}): {
+  runtime: NucRnRuntime
+  directCalls: MetaCall[]
+  batchCalls: BatchCallRecord[]
+  capturedWrapperArrays: Array<readonly unknown[]>
+  events: string[]
+  nativeClassTable: string[]
+  simulateNativeSessionReset: () => void
+} {
+  const directCalls: MetaCall[] = []
+  const batchCalls: BatchCallRecord[] = []
+  const capturedWrapperArrays: Array<readonly unknown[]> = []
+  const events: string[] = []
+  const nativeClassTable: string[] = options?.prefillNativeClasses
+    ? [...options.prefillNativeClasses]
+    : []
+
+  const runtime: NucRnRuntime = {
+    abiVersion: NUC_RN_JSI_ABI_VERSION,
+    registerStyles: () => true,
+    setNodeMeta: (
+      tag,
+      surfaceId,
+      revision,
+      shadowNodeWrapper,
+      className,
+      attrsEncoded,
+      inlineVarsEncoded,
+      inlineFlags,
+      inlineStyleKeys,
+    ) => {
+      events.push('setNodeMeta')
+      if (options?.throwOnSetMeta) {
+        throw new Error('simulated setNodeMeta failure')
+      }
+      directCalls.push({
+        tag,
+        surfaceId,
+        revision,
+        shadowNodeWrapper,
+        className,
+        attrsEncoded,
+        inlineVarsEncoded,
+        inlineFlags,
+        inlineStyleKeys,
+      })
+    },
+    setNodeMetaBatch: (
+      expectedBaseClassId,
+      newClasses,
+      baseRevision,
+      count,
+      wrappers,
+      packedInts,
+    ) => {
+      events.push('setNodeMetaBatch')
+      capturedWrapperArrays.push(wrappers)
+      if (options?.throwOnBatch) {
+        throw new Error('simulated setNodeMetaBatch failure')
+      }
+      if (options?.rejectAll) {
+        return false
+      }
+      if (expectedBaseClassId === -1) {
+        nativeClassTable.length = 0
+      } else if (expectedBaseClassId !== nativeClassTable.length) {
+        return false
+      }
+      if (newClasses) {
+        for (const cls of newClasses) {
+          nativeClassTable.push(cls)
+        }
+      }
+      const items: BatchCallRecord['items'] = []
+      for (let i = 0; i < count; i += 1) {
+        const off = i * 4
+        const classId = packedInts[off + 2]!
+        items.push({
+          tag: packedInts[off]!,
+          surfaceId: packedInts[off + 1]!,
+          revision: baseRevision + i,
+          wrapper: wrappers[i],
+          classId,
+          className: classId > 0 ? (nativeClassTable[classId - 1] ?? null) : null,
+          inlineFlags: packedInts[off + 3]!,
+        })
+      }
+      batchCalls.push({
+        expectedBaseClassId,
+        newClasses: newClasses ? [...newClasses] : null,
+        baseRevision,
+        count,
+        items,
+      })
+      return true
+    },
+    setRootAttr: () => {
+      events.push('setRootAttr')
+    },
+    setRootClasses: () => {
+      events.push('setRootClasses')
+    },
+    setRootVar: () => {
+      events.push('setRootVar')
+      return true
+    },
+    getVar: (_name, target) => {
+      events.push(target !== undefined ? 'getVar:node' : 'getVar:root')
+      return 'val'
+    },
+    isDark: () => {
+      events.push('isDark')
+      return false
+    },
+    inspectNode: () => {
+      events.push('inspectNode')
+      return { found: true }
+    },
+    resetMotion: () => {
+      events.push('resetMotion')
+      return true
+    },
+    setNodeMotionEvents: (tag, surfaceId) => {
+      events.push('setNodeMotionEvents')
+      return { surfaceId, tag }
+    },
+    setEnvironment: () => {},
+    setSafeAreaInsets: () => {},
+    getMetrics: () => {
+      events.push('getMetrics')
+      return {
+        abiVersion: NUC_RN_JSI_ABI_VERSION,
+        ruleCount: 0,
+        surfaceCount: 0,
+        nodeCount: 0,
+        metaCount: directCalls.length + batchCalls.reduce((acc, b) => acc + b.count, 0),
+        lastCommits: [],
+      }
+    },
+  }
+
+  return {
+    runtime,
+    directCalls,
+    batchCalls,
+    capturedWrapperArrays,
+    events,
+    nativeClassTable,
+    simulateNativeSessionReset: () => {
+      nativeClassTable.length = 0
+    },
+  }
+}
+
+function createBatchPrivateInterface(events: string[]): RnPrivateInterface {
+  const { rpi } = createMockPrivateInterface(events)
+  rpi.fabricUIManager!.completeRoot = () => {
+    events.push('origCompleteRoot')
+  }
+  return rpi
+}
+
+describe('setNodeMetaBatch + classId batching and safety-flush', () => {
+  test('RN 0.87+: batches pure createNode calls into one setNodeMetaBatch right before completeRoot and deduplicates classes across renders', () => {
+    const { runtime, directCalls, batchCalls, events } = createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    const w1 = fabric.createNode!(10, 'NucCssView', 1, { className: 'p-4 bg-card' }, null)
+    const w2 = fabric.createNode!(12, 'RCTText', 1, { className: 'text-sm', accessible: true, allowFontScaling: true, ellipsizeMode: 'tail' }, null)
+    const w3 = fabric.createNode!(14, 'NucCssView', 1, { className: 'p-4 bg-card' }, null)
+    const w4 = fabric.createNode!(16, 'NucCssView', 1, { className: '' }, null)
+
+    // Queued until completeRoot: zero JSI meta calls so far.
+    expect(directCalls).toHaveLength(0)
+    expect(batchCalls).toHaveLength(0)
+
+    fabric.completeRoot!(1, [])
+    expect(directCalls).toHaveLength(0)
+    expect(batchCalls).toHaveLength(1)
+    expect(events).toEqual([
+      'origCreateNode',
+      'origCreateNode',
+      'origCreateNode',
+      'origCreateNode',
+      'setNodeMetaBatch',
+      'origCompleteRoot',
+    ])
+
+    const b0 = batchCalls[0]!
+    expect(b0.expectedBaseClassId).toBe(0)
+    expect(b0.newClasses).toEqual(['p-4 bg-card', 'text-sm'])
+    expect(b0.count).toBe(4)
+    expect(b0.items[0]).toMatchObject({
+      tag: 10,
+      surfaceId: 1,
+      wrapper: w1,
+      classId: 1,
+      className: 'p-4 bg-card',
+      inlineFlags: NucInlineFlag.PristinePureHostProps,
+    })
+    expect(b0.items[1]).toMatchObject({
+      tag: 12,
+      wrapper: w2,
+      classId: 2,
+      className: 'text-sm',
+    })
+    expect(b0.items[1]!.inlineFlags & NucInlineFlag.PristineDefaultTextProps).not.toBe(0)
+    expect(b0.items[2]).toMatchObject({
+      tag: 14,
+      wrapper: w3,
+      classId: 1,
+      className: 'p-4 bg-card',
+    })
+    expect(b0.items[3]).toMatchObject({
+      tag: 16,
+      wrapper: w4,
+      classId: 0,
+      className: null,
+    })
+    expect(b0.items[3]!.revision).toBe(b0.items[0]!.revision + 3)
+
+    // Second render using already-interned classes sends `newClasses = null` (zero JSI strings).
+    fabric.createNode!(20, 'NucCssView', 1, { className: 'p-4 bg-card' }, null)
+    fabric.completeRoot!(1, [])
+    expect(batchCalls).toHaveLength(2)
+    expect(batchCalls[1]!.expectedBaseClassId).toBe(2)
+    expect(batchCalls[1]!.newClasses).toBeNull()
+    expect(batchCalls[1]!.items[0]!.classId).toBe(1)
+    expect(batchCalls[1]!.items[0]!.className).toBe('p-4 bg-card')
+  })
+
+  test('RN 0.82–0.86 Proxy: wraps destructured completeRoot and restores globalThis.nativeFabricUIManager cleanly', () => {
+    const { runtime, batchCalls, events } = createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    const origGlobalFabric = {
+      ...rpi.fabricUIManager!,
+      registerEventHandler() {
+        events.push('origRegisterEventHandler')
+      },
+    }
+    ;(globalThis as { nativeFabricUIManager?: unknown }).nativeFabricUIManager = origGlobalFabric
+
+    const rn086Rpi: RnPrivateInterface = {
+      ReactNativeViewConfigRegistry: rpi.ReactNativeViewConfigRegistry,
+      fabricUIManager: undefined,
+    }
+    expect(installRnLiteRuntime({ privateInterface: rn086Rpi, runtime })).toBe(true)
+
+    const hooked = (globalThis as { nativeFabricUIManager?: typeof origGlobalFabric })
+      .nativeFabricUIManager!
+    const { createNode, completeRoot, registerEventHandler } = hooked
+    registerEventHandler()
+    expect((globalThis as { nativeFabricUIManager?: unknown }).nativeFabricUIManager).toBe(
+      origGlobalFabric,
+    )
+
+    events.length = 0
+    createNode!(100, 'NucCssView', 1, { className: 'flex-1' }, null)
+    createNode!(102, 'NucCssView', 1, { className: 'flex-1' }, null)
+    expect(batchCalls).toHaveLength(0)
+
+    completeRoot!(1, [])
+    expect(events).toEqual([
+      'origCreateNode',
+      'origCreateNode',
+      'setNodeMetaBatch',
+      'origCompleteRoot',
+    ])
+    expect(batchCalls).toHaveLength(1)
+    expect(batchCalls[0]!.count).toBe(2)
+    expect(batchCalls[0]!.newClasses).toEqual(['flex-1'])
+  })
+
+  test('self-heals classId dictionary after native resetForNewSession without losing a single node, and falls back to setNodeMeta if retry also fails', () => {
+    const { runtime, directCalls, batchCalls, events, simulateNativeSessionReset } =
+      createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    // Session 1: intern 3 classes.
+    fabric.createNode!(1, 'NucCssView', 1, { className: 'a' }, null)
+    fabric.createNode!(2, 'NucCssView', 1, { className: 'b' }, null)
+    fabric.createNode!(3, 'NucCssView', 1, { className: 'c' }, null)
+    fabric.completeRoot!(1, [])
+    expect(batchCalls).toHaveLength(1)
+    expect(batchCalls[0]!.newClasses).toEqual(['a', 'b', 'c'])
+
+    // Simulate native `resetForNewSession()` clearing native class table while JS still holds 3 classes.
+    simulateNativeSessionReset()
+
+    // Session 2: mix of previously seen class 'b', brand-new class 'd', and empty class ''.
+    fabric.createNode!(10, 'NucCssView', 1, { className: 'b' }, null)
+    fabric.createNode!(11, 'NucCssView', 1, { className: 'd' }, null)
+    fabric.createNode!(12, 'NucCssView', 1, { className: '' }, null)
+    fabric.completeRoot!(1, [])
+
+    // First attempt rejected (expectedBaseClassId=3 != 0); retry succeeded with replace sentinel -1 ['b', 'd'].
+    expect(batchCalls).toHaveLength(2)
+    expect(directCalls).toHaveLength(0)
+    const healed = batchCalls[1]!
+    expect(healed.expectedBaseClassId).toBe(-1)
+    expect(healed.newClasses).toEqual(['b', 'd'])
+    expect(healed.items.map((x) => [x.tag, x.classId, x.className])).toEqual([
+      [10, 1, 'b'],
+      [11, 2, 'd'],
+      [12, 0, null],
+    ])
+
+    // Self-healing also recovers when the native table is NON-EMPTY with stale classes from another session.
+    const staleNative = createBatchMockRuntime({
+      prefillNativeClasses: ['stale-1', 'stale-2', 'stale-3', 'stale-4'],
+    })
+    const rpiStale = createBatchPrivateInterface(staleNative.events)
+    installRnLiteRuntime({ privateInterface: rpiStale, runtime: staleNative.runtime })
+    rpiStale.fabricUIManager!.createNode!(30, 'NucCssView', 1, { className: 'fresh-a' }, null)
+    rpiStale.fabricUIManager!.createNode!(31, 'NucCssView', 1, { className: 'fresh-b' }, null)
+    rpiStale.fabricUIManager!.completeRoot!(1, [])
+    expect(staleNative.batchCalls).toHaveLength(1)
+    expect(staleNative.batchCalls[0]!.expectedBaseClassId).toBe(-1)
+    expect(staleNative.nativeClassTable).toEqual(['fresh-a', 'fresh-b'])
+    // Subsequent flush succeeds on the very first attempt with expectedBaseClassId === 2 (zero mismatch loop).
+    staleNative.events.length = 0
+    rpiStale.fabricUIManager!.createNode!(32, 'NucCssView', 1, { className: 'fresh-a' }, null)
+    rpiStale.fabricUIManager!.completeRoot!(1, [])
+    expect(staleNative.events).toEqual(['origCreateNode', 'setNodeMetaBatch', 'origCompleteRoot'])
+    expect(staleNative.batchCalls).toHaveLength(2)
+    expect(staleNative.batchCalls[1]!.expectedBaseClassId).toBe(2)
+
+    // If native rejects both attempts (e.g. broken mock), JS falls back cleanly to direct setNodeMeta.
+    const failing = createBatchMockRuntime({ rejectAll: true })
+    const rpiFail = createBatchPrivateInterface(failing.events)
+    installRnLiteRuntime({ privateInterface: rpiFail, runtime: failing.runtime })
+    rpiFail.fabricUIManager!.createNode!(20, 'NucCssView', 1, { className: 'fallback-cls' }, null)
+    rpiFail.fabricUIManager!.completeRoot!(1, [])
+    expect(failing.batchCalls).toHaveLength(0)
+    expect(failing.directCalls).toHaveLength(1)
+    expect(failing.directCalls[0]).toMatchObject({ tag: 20, className: 'fallback-cls' })
+  })
+
+  test('exception in setNodeMetaBatch falls back to setNodeMeta and completeRoot always invokes origCompleteRoot', () => {
+    const throwingBatch = createBatchMockRuntime({ throwOnBatch: true })
+    const rpi1 = createBatchPrivateInterface(throwingBatch.events)
+    installRnLiteRuntime({ privateInterface: rpi1, runtime: throwingBatch.runtime })
+    rpi1.fabricUIManager!.createNode!(1, 'NucCssView', 1, { className: 'c1' }, null)
+    rpi1.fabricUIManager!.createNode!(2, 'NucCssView', 1, { className: 'c2' }, null)
+    rpi1.fabricUIManager!.completeRoot!(1, [])
+
+    // Batch threw -> fell back to direct setNodeMeta for both nodes AND still completed the root.
+    expect(throwingBatch.directCalls).toHaveLength(2)
+    expect(throwingBatch.directCalls.map((c) => [c.tag, c.className])).toEqual([
+      [1, 'c1'],
+      [2, 'c2'],
+    ])
+    expect(throwingBatch.events[throwingBatch.events.length - 1]).toBe('origCompleteRoot')
+
+    // Even if BOTH setNodeMetaBatch and setNodeMeta throw, origCompleteRoot MUST still execute.
+    const throwingAll = createBatchMockRuntime({ throwOnBatch: true, throwOnSetMeta: true })
+    const rpi2 = createBatchPrivateInterface(throwingAll.events)
+    installRnLiteRuntime({ privateInterface: rpi2, runtime: throwingAll.runtime })
+    rpi2.fabricUIManager!.createNode!(3, 'NucCssView', 1, { className: 'c3' }, null)
+    expect(() => rpi2.fabricUIManager!.completeRoot!(1, [])).not.toThrow()
+    expect(throwingAll.events).toContain('origCompleteRoot')
+  })
+
+  test('Concurrent React yield / aborted render flushes via microtask without retaining ShadowNodeWrapper references', async () => {
+    const { runtime, batchCalls, capturedWrapperArrays, events } = createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    fabric.createNode!(50, 'NucCssView', 1, { className: 'yielded' }, null)
+    fabric.createNode!(52, 'NucCssView', 1, { className: 'yielded' }, null)
+    expect(batchCalls).toHaveLength(0)
+
+    // Yield without calling completeRoot -> microtask safety-flush delivers batch to native
+    // and clears batchWrappers so no strong ShadowNodeWrapper references are retained.
+    await Promise.resolve()
+    expect(batchCalls).toHaveLength(1)
+    expect(batchCalls[0]!.count).toBe(2)
+    expect(capturedWrapperArrays[0]).toHaveLength(0)
+
+    // Normal synchronous completeRoot drains batch immediately; subsequent microtask is a no-op.
+    fabric.createNode!(54, 'NucCssView', 1, { className: 'sync' }, null)
+    fabric.completeRoot!(1, [])
+    expect(batchCalls).toHaveLength(2)
+    expect(capturedWrapperArrays[1]).toHaveLength(0)
+    await Promise.resolve()
+    expect(batchCalls).toHaveLength(2)
+  })
+
+  test('auto-flushes at buffer overflow threshold (>4096 nodes) and caps classId table (>8192 unique strings)', () => {
+    const { runtime, directCalls, batchCalls, events } = createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    // 4,097 nodes -> auto-flush at 4,096 + remaining 1 on completeRoot.
+    for (let i = 1; i <= 4097; i += 1) {
+      fabric.createNode!(i, 'NucCssView', 1, { className: 'card' }, null)
+    }
+    expect(batchCalls).toHaveLength(1)
+    expect(batchCalls[0]!.count).toBe(4096)
+    fabric.completeRoot!(1, [])
+    expect(batchCalls).toHaveLength(2)
+    expect(batchCalls[1]!.count).toBe(1)
+    expect(directCalls).toHaveLength(0)
+
+    // Exceed 8,192 unique class names: the 8,193rd unique class goes through direct setNodeMeta.
+    for (let i = 1; i <= 8192; i += 1) {
+      fabric.createNode!(10000 + i, 'NucCssView', 1, { className: `u-${i}` }, null)
+    }
+    fabric.completeRoot!(1, [])
+    expect(directCalls).toHaveLength(1)
+    expect(directCalls[0]!.className).toBe('u-8192')
+  })
+
+  test('safety-flush runs before tree-reading/mutating JSI APIs without splitting batches on isDark or :root getVar', () => {
+    const { runtime, batchCalls, events } = createBatchMockRuntime()
+    ;(globalThis as { __nucRn?: NucRnRuntime }).__nucRn = runtime
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi })
+    const fabric = rpi.fabricUIManager!
+    const wrappedRt = tryGetNativeRuntime()!
+
+    // `:root` getVar and `isDark` do NOT flush pending batch during render.
+    fabric.createNode!(1, 'NucCssView', 1, { className: 'a' }, null)
+    wrappedRt.isDark!()
+    wrappedRt.getVar!('--brand')
+    expect(batchCalls).toHaveLength(0)
+
+    // Element-scoped `getVar(name, target)` flushes BEFORE calling native getVar.
+    events.length = 0
+    wrappedRt.getVar!('--brand', 1)
+    expect(events).toEqual(['setNodeMetaBatch', 'getVar:node'])
+    expect(batchCalls).toHaveLength(1)
+
+    // `inspectNode`, `getMetrics`, `resetMotion`, `setNodeMotionEvents`, `setRootClasses`,
+    // `setRootVar`, and `setRootAttr` all flush first.
+    const checks: Array<[string, () => void]> = [
+      ['inspectNode', () => wrappedRt.inspectNode!(2)],
+      ['getMetrics', () => wrappedRt.getMetrics()],
+      ['resetMotion', () => wrappedRt.resetMotion!(2)],
+      ['setNodeMotionEvents', () => wrappedRt.setNodeMotionEvents!(2, 1, null, 1)],
+      ['setRootClasses', () => wrappedRt.setRootClasses!('dark')],
+      ['setRootVar', () => wrappedRt.setRootVar!('--x', '1')],
+      ['setRootAttr', () => wrappedRt.setRootAttr('data-theme', 'dark')],
+    ]
+    let tag = 2
+    for (const [expectedEvent, fn] of checks) {
+      fabric.createNode!(tag++, 'NucCssView', 1, { className: 'a' }, null)
+      events.length = 0
+      fn()
+      expect(events).toEqual(['setNodeMetaBatch', expectedEvent])
+    }
+  })
+
+  test('tryGetNativeRuntime caches HostObject lookup for batch and non-batch runtimes and returns stable cached method wrappers', () => {
+    // Simulate a JSI HostObject that returns a brand-new function object on every property read.
+    const { runtime: baseBatch } = createBatchMockRuntime()
+    const batchGets = new Map<string | symbol, number>()
+    const hostObjectBatch = new Proxy(baseBatch, {
+      get(target, prop, receiver) {
+        batchGets.set(prop, (batchGets.get(prop) ?? 0) + 1)
+        const val = Reflect.get(target, prop, receiver)
+        if (typeof val === 'function') {
+          return (...args: unknown[]) => (val as (...a: unknown[]) => unknown).apply(target, args)
+        }
+        return val
+      },
+    })
+    ;(globalThis as { __nucRn?: NucRnRuntime }).__nucRn = hostObjectBatch
+
+    const rt1 = tryGetNativeRuntime()!
+    const rt2 = tryGetNativeRuntime()!
+    const rt3 = tryGetNativeRuntime()!
+    expect(rt1).toBe(rt2)
+    expect(rt2).toBe(rt3)
+    // `setNodeMetaBatch` was probed exactly once across all tryGetNativeRuntime() calls.
+    expect(batchGets.get('setNodeMetaBatch')).toBe(1)
+
+    // Method wrappers are cached by property name (stable identity, zero extra HostObject::get on read).
+    const getVar1 = rt1.getVar
+    const getVar2 = rt1.getVar
+    const setRootClasses1 = rt1.setRootClasses
+    const setRootClasses2 = rt1.setRootClasses
+    expect(getVar1).toBe(getVar2)
+    expect(setRootClasses1).toBe(setRootClasses2)
+    expect(batchGets.get('getVar')).toBe(1)
+    expect(batchGets.get('setRootClasses')).toBe(1)
+
+    // Invoking the cached wrapper still delegates cleanly to the underlying HostObject.
+    expect(getVar1!('--x')).toBe('val')
+    setRootClasses1!('dark')
+
+    // Non-batch HostObject is also cached so `setNodeMetaBatch` is probed only once.
+    const { runtime: baseNonBatch } = createMockRuntime()
+    const nonBatchGets = new Map<string | symbol, number>()
+    const hostObjectNonBatch = new Proxy(baseNonBatch, {
+      get(target, prop, receiver) {
+        nonBatchGets.set(prop, (nonBatchGets.get(prop) ?? 0) + 1)
+        return Reflect.get(target, prop, receiver)
+      },
+    })
+    ;(globalThis as { __nucRn?: NucRnRuntime }).__nucRn = hostObjectNonBatch
+    expect(tryGetNativeRuntime()).toBe(hostObjectNonBatch)
+    expect(tryGetNativeRuntime()).toBe(hostObjectNonBatch)
+    expect(tryGetNativeRuntime()).toBe(hostObjectNonBatch)
+    expect(nonBatchGets.get('setNodeMetaBatch')).toBe(1)
+  })
+
+  test('pre-commit and post-commit cloneNodeWithNewProps preserve strict revision order and derived inline key deltas', () => {
+    const { runtime, directCalls, batchCalls, events } = createBatchMockRuntime()
+    const rpi = createBatchPrivateInterface(events)
+    installRnLiteRuntime({ privateInterface: rpi, runtime })
+    const fabric = rpi.fabricUIManager!
+
+    // Pure createNode queued in batch -> pre-commit cloneNodeWithNewProps flushes batch first.
+    const w1 = fabric.createNode!(70, 'NucCssView', 1, { className: 'btn', testID: 'b1' }, null)
+    expect(batchCalls).toHaveLength(0)
+
+    const w2 = fabric.cloneNodeWithNewProps!(w1, { className: 'btn active', opacity: 0.5 })
+    expect(batchCalls).toHaveLength(1)
+    expect(directCalls).toHaveLength(1)
+    expect(events).toEqual([
+      'origCreateNode',
+      'origCloneNodeWithNewProps',
+      'setNodeMetaBatch',
+      'setNodeMeta',
+    ])
+    expect(directCalls[0]!.revision).toBeGreaterThan(batchCalls[0]!.items[0]!.revision)
+    expect(directCalls[0]).toMatchObject({
+      shadowNodeWrapper: w2,
+      className: 'btn active',
+      inlineFlags: -1,
+      inlineStyleKeys: `${NUC_INLINE_KEYS_DELTA_PREFIX}+opacity`,
+    })
+
+    // Post-commit update removing opacity emits `~-opacity`.
+    fabric.completeRoot!(1, [])
+    fabric.cloneNodeWithNewProps!(w2, { opacity: null })
+    expect(directCalls).toHaveLength(2)
+    expect(directCalls[1]).toMatchObject({
+      inlineFlags: -1,
+      inlineStyleKeys: `${NUC_INLINE_KEYS_DELTA_PREFIX}-opacity`,
+    })
+
+    // Explicit flushPendingNodeMeta() helper drains queued items synchronously.
+    fabric.createNode!(71, 'NucCssView', 1, { className: 'btn' }, null)
+    expect(batchCalls).toHaveLength(1)
+    flushPendingNodeMeta()
+    expect(batchCalls).toHaveLength(2)
+  })
+
+  test('falls back to direct setNodeMeta when completeRoot or setNodeMetaBatch is absent', () => {
+    // Case 1: runtime has setNodeMetaBatch, but fabricUIManager has no completeRoot.
+    const m1 = createBatchMockRuntime()
+    const { rpi: rpiNoComplete } = createMockPrivateInterface(m1.events)
+    installRnLiteRuntime({ privateInterface: rpiNoComplete, runtime: m1.runtime })
+    rpiNoComplete.fabricUIManager!.createNode!(1, 'NucCssView', 1, { className: 'a' }, null)
+    expect(m1.batchCalls).toHaveLength(0)
+    expect(m1.directCalls).toHaveLength(1)
+
+    // Case 2: fabricUIManager has completeRoot, but runtime has no setNodeMetaBatch.
+    const m2 = createMockRuntime()
+    const rpiWithComplete = createBatchPrivateInterface(m2.events)
+    installRnLiteRuntime({ privateInterface: rpiWithComplete, runtime: m2.runtime })
+    rpiWithComplete.fabricUIManager!.createNode!(2, 'NucCssView', 1, { className: 'b' }, null)
+    expect(m2.calls).toHaveLength(1)
+    rpiWithComplete.fabricUIManager!.completeRoot!(1, [])
+    expect(m2.calls).toHaveLength(1)
   })
 })

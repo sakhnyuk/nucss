@@ -153,6 +153,7 @@ class NucRnHostObject final : public jsi::HostObject {
         "abiVersion",
         "registerStyles",
         "setNodeMeta",
+        "setNodeMetaBatch",
         "setRootAttr",
         "setEnvironment",
         "setSafeAreaInsets",
@@ -294,6 +295,155 @@ class NucRnHostObject final : public jsi::HostObject {
                 inlineFlags,
                 inlineStyleKeys);
             return jsi::Value::undefined();
+          });
+    }
+
+    if (prop == "setNodeMetaBatch") {
+      return jsi::Function::createFromHostFunction(
+          rt,
+          name,
+          6,
+          [installEventListener](
+              jsi::Runtime& rt,
+              const jsi::Value&,
+              const jsi::Value* args,
+              size_t count) -> jsi::Value {
+            maybeLazyAttachUiManager(rt, installEventListener);
+            if (count < 6) {
+              return jsi::Value(false);
+            }
+            constexpr size_t kMaxClassTable = ClassMetaTable<SharedNodeMeta>::kMaxClasses;
+            constexpr size_t kMaxBatchItems = 65536;
+            size_t expectedBaseClassId = 0;
+            bool replaceTable = false;
+            if (args[0].isNumber() && args[0].asNumber() == -1.0) {
+              replaceTable = true;
+            } else if (!readSafeSizeT(args[0], kMaxClassTable, expectedBaseClassId)) {
+              return jsi::Value(false);
+            }
+
+            std::vector<std::string> newClasses;
+            if (!args[1].isNull() && !args[1].isUndefined()) {
+              if (!args[1].isObject()) {
+                return jsi::Value(false);
+              }
+              jsi::Object clsObj = args[1].asObject(rt);
+              if (!clsObj.isArray(rt)) {
+                return jsi::Value(false);
+              }
+              jsi::Array clsArr = clsObj.asArray(rt);
+              const size_t newCount = clsArr.size(rt);
+              if (newCount > kMaxClassTable) {
+                return jsi::Value(false);
+              }
+              newClasses.reserve(newCount);
+              for (size_t i = 0; i < newCount; ++i) {
+                jsi::Value entry = clsArr.getValueAtIndex(rt, i);
+                if (!entry.isString()) {
+                  return jsi::Value(false);
+                }
+                newClasses.push_back(entry.asString(rt).utf8(rt));
+              }
+            }
+
+            const uint64_t baseRevision = readSafeUint64(args[2], 0);
+            size_t itemCount = 0;
+            if (!readSafeSizeT(args[3], kMaxBatchItems, itemCount)) {
+              return jsi::Value(false);
+            }
+
+            std::vector<NucRnRegistry::FastNodeMetaBatchItem> items;
+            if (itemCount > 0) {
+              if (!args[4].isObject() || !args[5].isObject()) {
+                return jsi::Value(false);
+              }
+              jsi::Object wrappersObj = args[4].asObject(rt);
+              if (!wrappersObj.isArray(rt)) {
+                return jsi::Value(false);
+              }
+              jsi::Array wrappersArr = wrappersObj.asArray(rt);
+              if (wrappersArr.size(rt) < itemCount) {
+                return jsi::Value(false);
+              }
+
+              // Copy packed int32 payload out of the JSI ArrayBuffer before touching `wrappersArr`
+              // so no raw ArrayBuffer pointer outlives its `jsi::ArrayBuffer` handle across JSI calls.
+              const size_t requiredInts = itemCount * 4u;
+              const size_t requiredBytes = requiredInts * sizeof(int32_t);
+              std::vector<int32_t> packedCopy(requiredInts);
+              {
+                jsi::Object packedObj = args[5].asObject(rt);
+                if (packedObj.isArrayBuffer(rt)) {
+                  jsi::ArrayBuffer ab = packedObj.getArrayBuffer(rt);
+                  const uint8_t* dataPtr = ab.data(rt);
+                  if (dataPtr == nullptr || ab.size(rt) < requiredBytes) {
+                    return jsi::Value(false);
+                  }
+                  std::memcpy(packedCopy.data(), dataPtr, requiredBytes);
+                } else if (packedObj.hasProperty(rt, "buffer")) {
+                  jsi::Value bufVal = packedObj.getProperty(rt, "buffer");
+                  if (!bufVal.isObject() || !bufVal.asObject(rt).isArrayBuffer(rt)) {
+                    return jsi::Value(false);
+                  }
+                  jsi::ArrayBuffer ab = bufVal.asObject(rt).getArrayBuffer(rt);
+                  const size_t sz = ab.size(rt);
+                  size_t offset = 0;
+                  size_t byteLen = sz;
+                  if (packedObj.hasProperty(rt, "BYTES_PER_ELEMENT")) {
+                    jsi::Value bpeVal = packedObj.getProperty(rt, "BYTES_PER_ELEMENT");
+                    if (!bpeVal.isNumber() ||
+                        bpeVal.asNumber() != static_cast<double>(sizeof(int32_t))) {
+                      return jsi::Value(false);
+                    }
+                  }
+                  if (packedObj.hasProperty(rt, "byteOffset") &&
+                      !readSafeSizeT(packedObj.getProperty(rt, "byteOffset"), sz, offset)) {
+                    return jsi::Value(false);
+                  }
+                  if (packedObj.hasProperty(rt, "byteLength") &&
+                      !readSafeSizeT(packedObj.getProperty(rt, "byteLength"), sz, byteLen)) {
+                    return jsi::Value(false);
+                  }
+                  if ((offset % sizeof(int32_t)) != 0 || offset > sz || byteLen > sz - offset ||
+                      byteLen < requiredBytes) {
+                    return jsi::Value(false);
+                  }
+                  const uint8_t* dataPtr = ab.data(rt);
+                  if (dataPtr == nullptr) {
+                    return jsi::Value(false);
+                  }
+                  std::memcpy(packedCopy.data(), dataPtr + offset, requiredBytes);
+                } else {
+                  return jsi::Value(false);
+                }
+              }
+
+              items.resize(itemCount);
+              for (size_t i = 0; i < itemCount; ++i) {
+                const size_t off = i * 4u;
+                auto& item = items[i];
+                item.tag = static_cast<facebook::react::Tag>(packedCopy[off]);
+                item.surfaceId = static_cast<facebook::react::SurfaceId>(packedCopy[off + 1]);
+                item.classId = static_cast<uint32_t>(packedCopy[off + 2]);
+                item.inlineFlags = packedCopy[off + 3];
+                item.jsRevision = baseRevision + i;
+
+                jsi::Value wVal = wrappersArr.getValueAtIndex(rt, i);
+                if (wVal.isObject()) {
+                  jsi::Object wrapperObj = wVal.asObject(rt);
+                  if (wrapperObj.hasNativeState<facebook::react::ShadowNodeWrapper>(rt)) {
+                    auto wrapper =
+                        wrapperObj.getNativeState<facebook::react::ShadowNodeWrapper>(rt);
+                    if (wrapper && wrapper->shadowNode) {
+                      item.shadowNode = wrapper->shadowNode;
+                    }
+                  }
+                }
+              }
+            }
+
+            return jsi::Value(NucRnRegistry::instance().onSetNodeMetaBatch(
+                expectedBaseClassId, replaceTable, newClasses, std::move(items)));
           });
     }
 
