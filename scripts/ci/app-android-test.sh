@@ -12,6 +12,7 @@
 #   NUC_ANDROID_ABI=<abi>            arm64-v8a or x86_64 (default: device ABI when serial given, else x86_64)
 #   NUC_ANDROID_DENSITY=<dpi>        Target screen density (default: 420 when booting emulator; optional with serial)
 #   NUC_QUARANTINE=<path>            Quarantine JSON (default: bench/harness/quarantine.json)
+#   NUC_ANDROID_TEST_TIMEOUT=<ms>    Per-test harness timeout in ms (default: 20000 for software GPU on CI)
 #   NUC_SKIP_JVM_TESTS=1             Skip scripts/ci/paint-jvm.sh (e.g. when app-android already runs it in CI)
 #   NUC_AVD_SAVE_SNAPSHOT=1          Save warm AVD snapshot on cold boot (for CI cache)
 #   GITHUB_STEP_SUMMARY=<path>       Appends Markdown result tables when set
@@ -20,6 +21,7 @@ need_nitro
 android_env
 
 QUARANTINE="${NUC_QUARANTINE:-$ROOT/bench/harness/quarantine.json}"
+TEST_TIMEOUT="${NUC_ANDROID_TEST_TIMEOUT:-20000}"
 
 run_device_phase() {
   local serial="$1"
@@ -82,10 +84,10 @@ run_device_phase() {
   }
 
   # tailwind.harness.tsx needs conformance/bench/build/tailwind-record.json (generated via Chrome in nuc-bench export).
-  run_bench_suite "bench main" "$ROOT/target/ci-bench-android-main.log" "tailwind.harness.tsx" -- --skip-build
+  run_bench_suite "bench main" "$ROOT/target/ci-bench-android-main.log" "tailwind.harness.tsx" -- --skip-build --test-timeout "$TEST_TIMEOUT"
   # `--kit` switches to the `kit` flavor whose entry packages `src/kit-icons.css` SVGs into the APK assets,
   # so it rebuilds (reusing ccache + Gradle cache) rather than passing --skip-build.
-  run_bench_suite "bench kit" "$ROOT/target/ci-bench-android-kit.log" "" --kit
+  run_bench_suite "bench kit" "$ROOT/target/ci-bench-android-kit.log" "" --kit -- --test-timeout "$TEST_TIMEOUT"
 
   step "Android engine integration tests ($abi)"
   if scripts/engine-tests-android.sh --abi "$abi" "$serial"; then

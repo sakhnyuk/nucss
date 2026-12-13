@@ -125,6 +125,13 @@ for t in "${RN_TARGETS[@]}"; do
   step "the smoke of $tid on $DEVICE"
   a install -r "$apk" >/dev/null
   a shell am force-stop "$pkg"
+  # Wait for FUSE external storage (/sdcard/Android/data) to be mounted (MediaProvider can finish after boot_completed).
+  storage_ready=0
+  for _ in $(seq 1 30); do
+    if a shell ls /sdcard/Android/data >/dev/null 2>&1; then storage_ready=1; break; fi
+    sleep 1
+  done
+  [[ $storage_ready == 1 ]] || rn_die "external storage (/sdcard/Android/data) not ready on $SERIAL"
   a shell rm -f "$files/$result_name"
   a logcat -c || true
   activity="$(a shell cmd package resolve-activity --brief "$pkg" | tail -1 | tr -d '\r')"

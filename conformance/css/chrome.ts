@@ -144,6 +144,8 @@ export async function runChrome(
   const browser = await Browser.launch()
   try {
     let next = 0
+    let errors = 0
+    let aborted = false
     const workerCount = Math.max(1, Math.min(jobs, scenarios.length))
     const worker = async () => {
       let page: Page | undefined
@@ -152,6 +154,10 @@ export async function runChrome(
       try {
         while (next < scenarios.length) {
           const sc = scenarios[next++]!
+          if (aborted) {
+            results[sc.name] = { error: 'aborted after repeated Chrome CDP errors' }
+            continue
+          }
           const vp = sc.viewport ?? DEFAULT_VIEWPORT
           try {
             if (page === undefined) {
@@ -178,7 +184,10 @@ export async function runChrome(
                     error: `Chrome's viewport is ${measured.viewport.join('x')}, the scenario's ${vp.width}x${vp.height}`,
                   }
           } catch (error) {
-            results[sc.name] = { error: error instanceof Error ? error.message : String(error) }
+            const message = error instanceof Error ? error.message : String(error)
+            results[sc.name] = { error: message }
+            console.error(`chrome: ${sc.name}: ${message}`)
+            if (++errors >= 12) aborted = true
             // Recreate the page after an error so a wedged target cannot poison later scenarios.
             if (page !== undefined) {
               await page.close().catch(() => {})

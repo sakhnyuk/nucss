@@ -110,7 +110,7 @@ export class Page {
   }
 
   async close(): Promise<void> {
-    await this.browser.send('Target.closeTarget', { targetId: this.targetId })
+    await this.browser.send('Target.closeTarget', { targetId: this.targetId }, undefined, 5_000)
   }
 }
 
@@ -122,6 +122,7 @@ export class Browser {
     private readonly process: ReturnType<typeof Bun.spawn>,
     private readonly socket: WebSocket,
     private readonly profile: string,
+    private readonly stderrReader: ReadableStreamDefaultReader<Uint8Array>,
   ) {
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } }
@@ -156,6 +157,8 @@ export class Browser {
         '--disable-background-timer-throttling',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
+        '--disable-crash-reporter',
+        '--disable-breakpad',
         '--use-mock-keychain',
         '--hide-scrollbars',
         '--force-device-scale-factor=1',
@@ -171,15 +174,28 @@ export class Browser {
     let printed = ''
     let url: string | undefined
     const deadline = Date.now() + 30_000
-    while (url === undefined && Date.now() < deadline) {
-      const { value, done } = await reader.read()
-      if (done) break
-      printed += decoder.decode(value)
+    while (url === undefined) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), remaining)
+        }),
+      ]).finally(() => {
+        if (timer !== undefined) clearTimeout(timer)
+      })
+      if (chunk === 'timeout' || chunk.done) break
+      printed += decoder.decode(chunk.value)
       url = printed.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]
     }
     if (url === undefined) {
-      reader.releaseLock()
-      process.kill()
+      await reader.cancel().catch(() => {})
+      try {
+        reader.releaseLock()
+      } catch {}
+      process.kill(9)
       rmSync(profile, { recursive: true, force: true })
       throw new Error(`Chrome did not say where its DevTools listen: ${printed.slice(0, 400)}`)
     }
@@ -189,15 +205,32 @@ export class Browser {
         while (!(await reader.read()).done) {}
       } catch {
       } finally {
-        reader.releaseLock()
+        try {
+          reader.releaseLock()
+        } catch {}
       }
     })()
     const socket = new WebSocket(url)
-    await new Promise<void>((opened, failed) => {
-      socket.addEventListener('open', () => opened())
-      socket.addEventListener('error', () => failed(new Error(`can't connect to Chrome's DevTools at ${url}`)))
-    })
-    return new Browser(process, socket, profile)
+    try {
+      await new Promise<void>((opened, failed) => {
+        const timer = setTimeout(() => failed(new Error(`timed out connecting to Chrome's DevTools at ${url}`)), 15_000)
+        socket.addEventListener('open', () => {
+          clearTimeout(timer)
+          opened()
+        })
+        socket.addEventListener('error', () => {
+          clearTimeout(timer)
+          failed(new Error(`can't connect to Chrome's DevTools at ${url}`))
+        })
+      })
+    } catch (error) {
+      socket.close()
+      await reader.cancel().catch(() => {})
+      process.kill(9)
+      rmSync(profile, { recursive: true, force: true })
+      throw error
+    }
+    return new Browser(process, socket, profile, reader)
   }
 
   send<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = 30_000): Promise<T> {
@@ -221,8 +254,7 @@ export class Browser {
   }
 
   async newPage(env: PageEnvironment): Promise<Page> {
-    // Separate window per page so background tabs are never throttled when multiple pages run concurrently.
-    const { targetId } = await this.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', newWindow: true })
+    const { targetId } = await this.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = await this.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })
     const page = new Page(this, sessionId, targetId)
     await this.send('Page.enable', {}, sessionId)
@@ -233,16 +265,24 @@ export class Browser {
   async close(): Promise<void> {
     await this.send('Browser.close', {}, undefined, 5_000).catch(() => {})
     this.socket.close()
+    await this.stderrReader.cancel().catch(() => {})
     const exited = await Promise.race([
       this.process.exited.then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5_000)),
     ])
     if (!exited) {
       this.process.kill()
-      await Promise.race([
-        this.process.exited,
-        new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+      const terminated = await Promise.race([
+        this.process.exited.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000)),
       ])
+      if (!terminated) {
+        this.process.kill(9)
+        await Promise.race([
+          this.process.exited,
+          new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+        ])
+      }
     }
     rmSync(this.profile, { recursive: true, force: true })
   }

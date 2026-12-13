@@ -155,7 +155,9 @@ wait_for_boot() {
     if [[ "$(adb -s "$SERIAL" get-state 2>/dev/null | tr -d '\r\n')" == device ]]; then
       local completed
       completed="$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')"
-      if [[ "$completed" == 1 ]] && adb -s "$SERIAL" shell pm path android >/dev/null 2>&1; then
+      if [[ "$completed" == 1 ]] \
+        && adb -s "$SERIAL" shell pm path android >/dev/null 2>&1 \
+        && adb -s "$SERIAL" shell ls /sdcard/Android/data >/dev/null 2>&1; then
         return 0
       fi
     fi
@@ -167,6 +169,12 @@ wait_for_boot() {
 
 boot_emulator() {
   local mode="$1" # warm | cold
+  local cores=2
+  if [[ "$(uname -s)" == Linux ]]; then
+    local host_cpus
+    host_cpus="$(nproc 2>/dev/null || echo 2)"
+    cores=$(( host_cpus > 4 ? 4 : host_cpus ))
+  fi
   local args=(
     -avd "$AVD_NAME"
     -port "$PORT"
@@ -174,10 +182,14 @@ boot_emulator() {
     -no-audio
     -no-boot-anim
     -gpu "$GPU_MODE"
-    -memory 3072
-    -cores 2
+    -memory 4096
+    -cores "$cores"
     -no-metrics
   )
+  # Android HWUI uses skiagl under swiftshader_indirect; SwiftShader Vulkan in gfxstream segfaults on Linux CI.
+  if [[ "$(uname -s)" == Linux && "$GPU_MODE" == swiftshader_indirect ]]; then
+    args+=(-feature -Vulkan)
+  fi
   if [[ "$mode" == warm ]]; then
     args+=(-snapshot "$SNAPSHOT_NAME" -no-snapshot-save)
   else
