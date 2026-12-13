@@ -152,4 +152,56 @@ RCT_EXPORT_METHOD(logLine:(NSString *)message)
   NSLog(@"%@", message);
 }
 
+// Smoke (src/smoke): what UIKit holds for a React tag. Fabric gives a mounted component view the
+// tag as its `UIView.tag`; a flattened view has none.
+RCT_EXPORT_METHOD(probeView:(double)tag
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  (void)reject;
+  const NSInteger reactTag = static_cast<NSInteger>(tag);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    UIView *found = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+      if (![scene isKindOfClass:[UIWindowScene class]]) {
+        continue;
+      }
+      for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+        found = reactTag > 0 ? [window viewWithTag:reactTag] : nil;
+        if (found != nil) {
+          break;
+        }
+      }
+      if (found != nil) {
+        break;
+      }
+    }
+    if (found == nil) {
+      resolve(@{@"mounted" : @NO});
+      return;
+    }
+    NSMutableArray<NSString *> *sublayers = [NSMutableArray array];
+    for (CALayer *layer in found.layer.sublayers) {
+      [sublayers addObject:NSStringFromClass([layer class])];
+    }
+    NSString *backgroundColor = @"";
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (found.backgroundColor != nil && [found.backgroundColor getRed:&r green:&g blue:&b alpha:&a]) {
+      backgroundColor = [NSString stringWithFormat:@"#%02x%02x%02x%02x",
+          (int)lround(r * 255), (int)lround(g * 255), (int)lround(b * 255), (int)lround(a * 255)];
+    }
+    const CGFloat scale = found.window.screen.scale > 0 ? found.window.screen.scale : UIScreen.mainScreen.scale;
+    resolve(@{
+      @"mounted" : @YES,
+      @"className" : NSStringFromClass([found class]),
+      @"sublayers" : sublayers,
+      @"alpha" : @(found.alpha),
+      @"backgroundColor" : backgroundColor,
+      @"childCount" : @(found.subviews.count),
+      @"widthPx" : @(found.bounds.size.width * scale),
+      @"heightPx" : @(found.bounds.size.height * scale),
+    });
+  });
+}
+
 @end

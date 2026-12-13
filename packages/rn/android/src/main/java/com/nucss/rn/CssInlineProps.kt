@@ -784,6 +784,19 @@ internal object InlineBaselineCodec {
 internal fun shouldTrackInlineVisualProp(hasCssPaint: Boolean): Boolean = hasCssPaint
 
 /**
+ * The value `ColorPropConverter.getColor` reads from a color prop's `Dynamic`: a `Double` for an ARGB number, a
+ * `ReadableMap` for a platform color, `null` otherwise. `getColor` gives its default for any other object, the
+ * `Dynamic` itself included, without an error, so a prop passed to it unwrapped reads as the default color.
+ * [typeName] is the name of the `Dynamic`'s `ReadableType`.
+ */
+internal fun colorPropValue(typeName: String, asDouble: () -> Double, asMap: () -> Any?): Any? =
+  when (typeName) {
+    "Number" -> asDouble()
+    "Map" -> asMap()
+    else -> null
+  }
+
+/**
  * Pure-Kotlin mirror of `CssViewGroup`'s `NativePaint <-> CssPaint` inline-prop handoff lifecycle
  * for deterministic JVM unit testing of allocation avoidance and CSS-vs-inline isolation.
  */

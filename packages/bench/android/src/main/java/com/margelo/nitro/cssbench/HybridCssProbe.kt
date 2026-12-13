@@ -42,6 +42,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.lang.ref.WeakReference
+import kotlin.math.floor
 
 /**
  * nuc-bench's probe on Android (src/CssProbe.nitro.ts): what a `View` holds, as JSON, in dp like the layout; read by
@@ -83,10 +84,16 @@ class HybridCssProbe : HybridCssProbeSpec() {
 
   override fun sample(view: HybridViewSpec, x: Double, y: Double): Double {
     val android = (view as? NativeView)?.nativeState?.view ?: return -1.0
+    if (x < 0.0 || y < 0.0 || android.width <= 0 || android.height <= 0) return -1.0
     val density = android.resources.displayMetrics.density
-    val px = (x * density).toInt()
-    val py = (y * density).toInt()
-    if (android.width <= 0 || android.height <= 0 || px !in 0 until android.width || py !in 0 until android.height) return -1.0
+    // Round half-up to the nearest device-pixel index (`floor(x * density + 0.5)`) so a boundary coordinate `x`
+    // samples a pixel whose center is >= x (matching iOS HybridCssProbe's translate(-x), which samples x + 0.5/scale),
+    // instead of truncating with toInt() which lands before `x` when frac(x * density) > 0.5 (e.g. 2.625x).
+    var px = floor(x * density + 0.5).toInt()
+    var py = floor(y * density + 0.5).toInt()
+    if (px == android.width && x * density < android.width) px = android.width - 1
+    if (py == android.height && y * density < android.height) py = android.height - 1
+    if (px !in 0 until android.width || py !in 0 until android.height) return -1.0
     val color = drawn(android).getPixel(px, py)
     return (color.toLong() and 0xffffffffL).toDouble()
   }

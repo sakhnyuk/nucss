@@ -42,8 +42,8 @@ its message is printed) or `error`.
 
 ### The two sides
 
-**Chrome** (`chrome.ts`): one page per scenario with `--headless=new --dump-dom`. A script at the end of the page
-writes the frames into the DOM.
+**Chrome** (`chrome.ts`): a single headless Chrome process driven over CDP (`cdp.ts`), with a pool of worker pages
+that load each scenario's HTML and evaluate its element frames and hit-test points via `Runtime.evaluate`.
 
 - Every element is a `<div class="…">`. The root sits in an absolutely positioned flex wrapper at the page origin,
   so it establishes a block formatting context, as the engine's layout root does.
@@ -81,7 +81,8 @@ unrounded. After `NLSolve(root, W, H)` and `NLApplyLayout`, the frames are read 
 - **The root** must not get margins or a percentage size from the scenario: in Chrome it is a flex item of a
   shrink-to-fit wrapper. An absolute box with no positioned ancestor is not meaningful, because Chrome's containing
   block would be the wrapper.
-- One browser engine, Blink. Viewports are at least 500 pt wide: headless Chrome's window is never narrower.
+- One browser engine, Blink. Viewports are set directly via CDP `Emulation.setDeviceMetricsOverride` (scenarios keep
+  widths of at least 500 pt for consistency).
 - The engine's dylib and `nuc-css` are built from the working tree.
 
 ## Tailwind parity: values, not pixels

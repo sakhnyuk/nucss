@@ -10,6 +10,9 @@ step "the docs' links and pages"
 bun scripts/check-docs.ts
 step "native shared boundaries"
 bun scripts/sync-native-shared.ts --check-boundaries
+step "harness quarantine and reporters"
+bun scripts/ci/harness-report.ts --validate bench/harness/quarantine.json
+bun test ./scripts/ci/harness-report.test.ts ./scripts/ci/rn-smoke-report.test.ts ./scripts/rn-bench-1000-report.test.ts
 VERSION=1.7.9
 BIN="$NUC_TOOLS/actionlint/actionlint"
 if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then

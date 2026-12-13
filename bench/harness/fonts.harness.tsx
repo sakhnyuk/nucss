@@ -39,11 +39,13 @@ it('every text of the probe has its face\'s width and a line of 1em on its first
     // The label's own measure gives a size on the device's pixels, rounded up (at most a pixel over), and a text's
     // frame is that size rounded up after its position is snapped (at most one more).
     const px = 1 / scale
-    // Android's text is laid out with each glyph's advance on whole pixels (half a pixel a glyph either way), and
-    // from Android 15 a text's width takes in what its glyphs draw past their advances, so a slant synthesized for
-    // an upright face widens its box by up to tan(14deg) of its height (CSS: ink that overflows the box).
-    const loose = android ? (0.5 * px * [...c.text].length) + (c.slanted === true ? 0.25 * c.size : 0) : 0
-    const measuredSo = measured[0]! >= width - loose - 0.01 && measured[0]! <= width + loose + px + 0.01
+    // Android lays out each glyph advance on whole pixels: FreeType variable-font hinting truncates fractional advances
+    // downward (up to 1 px per glyph, e.g. 23.625 -> 23 px at 2.625x) while rounding can add up to 0.5 px per glyph,
+    // and from Android 15 a text's width includes ink drawn past its advances (synthesized slant widens by tan(14deg)).
+    const glyphs = [...c.text].length
+    const looseUnder = android ? px * glyphs : 0
+    const looseOver = android ? (0.5 * px * glyphs) + (c.slanted === true ? 0.25 * c.size : 0) : 0
+    const measuredSo = measured[0]! >= width - looseUnder - 0.01 && measured[0]! <= width + looseOver + px + 0.01
     const wide = frame[2]! >= measured[0]! - 0.01 && frame[2]! <= measured[0]! + px + 0.01
     const high = frame[3]! >= c.size - 0.01 && frame[3]! <= c.size + 2 * px + 0.01
     if (!wide || !high || !measuredSo) bad.push(`${c.name} (.${c.className}): frame ${frame[2]} x ${frame[3]}, measured ${measured[0]}, expected ${width} x ${c.size}`)

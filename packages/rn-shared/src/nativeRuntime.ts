@@ -90,6 +90,50 @@ export interface NucRnMotionMetrics {
   eventsDispatched: number
 }
 
+/**
+ * How a `<CssView>` (`@nucss/rn`) stands in the newest committed shadow tree. Diagnostic only.
+ *
+ * - `hasState`: the node holds a `CssViewState` (`false` until CssPaint, CssMotion, or Taffy needs one).
+ * - `yogaPassthrough` / `islandRoot`: laid out by Yoga, or the root of a Taffy island.
+ * - `yogaBlock`: a Yoga-passthrough `display: block` / `flow-root` container.
+ * - `nativePaint`: painted through React Native's view props, not CssPaint.
+ * - `formsView`: Fabric keeps a host view for it (not flattened).
+ */
+export interface NucRnCssViewInspection {
+  hasState: boolean
+  yogaPassthrough: boolean
+  yogaBlock: boolean
+  nativePaint: boolean
+  islandRoot: boolean
+  formsView: boolean
+}
+
+/** What `inspectNode(tag)` reports about a committed node. Diagnostic only. */
+export interface NucRnNodeInspection {
+  found: boolean
+  tag: number
+  surfaceId: number
+  componentName: string
+  className: string
+  inlineStyleKeys: string
+  inlineFlags: number
+  shadowNativeId: string
+  platformNativeId: string | null
+  presentLayoutMask: number
+  presentVisualMask: number
+  presentTextMask: number
+  appliedVisualMask: number
+  watchedStates: number
+  backgroundColor: number
+  color: number
+  tintColor: number
+  forcedNonCollapsable: boolean
+  firstSeenCommit: number
+  firstStyledCommit: number
+  /** `null` unless the node is a `<CssView>` in the newest committed tree (`@nucss/rn` only). */
+  cssView: NucRnCssViewInspection | null
+}
+
 export interface NucRnRuntime {
   readonly abiVersion: number
   registerStyles(bytesOrBase64: Uint8Array | string): boolean
@@ -131,7 +175,7 @@ export interface NucRnRuntime {
     wrappers: readonly unknown[],
     packedInts: Int32Array,
   ): boolean
-  inspectNode?(tag: number, surfaceId?: number): unknown
+  inspectNode?(tag: number, surfaceId?: number): NucRnNodeInspection | null
   setRootAttr(key: string, value: string | null): void
   setEnvironment(env: NucRnEnvironment): void
   setSafeAreaInsets(top: number, right: number, bottom: number, left: number): void

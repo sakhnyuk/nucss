@@ -1,0 +1,29 @@
+/* The runtime smoke's trees (index.smoke.js): Tailwind utilities plus the rules Tailwind has no
+   utility for. Every size is explicit, so the expected frames do not depend on the screen. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+:root {
+  --smk-tone: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --smk-tone: #000000;
+  }
+}
+
+/* S7c: states that come from props. */
+.smk-ctrl { width: 100px; height: 20px; background-color: #3b82f6; }
+.smk-ctrl:disabled { background-color: #94a3b8; }
+.smk-toggle { width: 100px; height: 20px; background-color: #e2e8f0; }
+.smk-toggle[data-state="on"] { background-color: #22c55e; }
+
+/* S7d: a transition started by a class change. */
+.smk-fade { width: 100px; height: 20px; background-color: #0ea5e9; opacity: 1; transition: opacity 120ms linear; }
+.smk-fade-out { opacity: 0; }
+
+/* S7e: :active from a native touch. */
+.smk-press { width: 120px; height: 40px; background-color: #2563eb; }
+.smk-press:active { background-color: #1d4ed8; }

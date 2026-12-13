@@ -1,31 +1,10 @@
 import { findNodeHandle } from 'react-native';
-import type { NucRnCommitMetrics, NucRnRuntime, NucRnRuntimeMetrics } from '@nucss/rn';
+import type { NucRnCommitMetrics, NucRnNodeInspection, NucRnRuntime, NucRnRuntimeMetrics } from '@nucss/rn';
 
-export interface NodeInspectionResult {
-  found: boolean;
-  tag: number;
-  surfaceId: number;
-  componentName: string;
-  className: string;
-  inlineStyleKeys: string;
-  inlineFlags: number;
-  shadowNativeId: string;
-  platformNativeId: string | null;
-  presentLayoutMask: number;
-  presentVisualMask: number;
-  presentTextMask: number;
-  appliedVisualMask: number;
-  watchedStates: number;
-  backgroundColor: number;
-  color: number;
-  tintColor: number;
-  forcedNonCollapsable: boolean;
-  firstSeenCommit: number;
-  firstStyledCommit: number;
-}
+/** What `__nucRn.inspectNode(tag)` returns. */
+export type NodeInspectionResult = NucRnNodeInspection;
 
 export interface ExtendedNucRnRuntime extends NucRnRuntime {
-  inspectNode?: (tag: number, surfaceId?: number) => NodeInspectionResult | null;
   log?: (msg: string) => void;
 }
 

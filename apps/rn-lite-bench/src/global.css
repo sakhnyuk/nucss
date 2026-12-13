@@ -1,6 +1,9 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+/* The runtime smoke (index.smoke.js) has its own stylesheet: its classes stay out of this one. */
+@source not "./smoke";
+@source not "../index.smoke.js";
 
 :root {
   --surface: #f8fafc;

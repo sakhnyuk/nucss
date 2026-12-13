@@ -630,4 +630,54 @@ class CssInlinePropsTests {
       snap.records[SID.TRANSFORM],
     )
   }
+
+  /**
+   * What `ColorPropConverter.getColor(value, context, default)` does with the value it is given: a `Double` is an
+   * ARGB number, a map is a platform color, and any other object is not a color and reads as the default.
+   */
+  private fun getColorLike(value: Any?, default: Int): Int =
+    when (value) {
+      is Double -> value.toInt()
+      is Map<*, *> -> value["argb"] as Int
+      else -> default
+    }
+
+  /** A color prop's `Dynamic`: its `ReadableType` name and the readers `colorPropValue` may call. */
+  private class FakeDynamic(val typeName: String, val number: Double = 0.0, val map: Map<String, Int>? = null) {
+    var reads = 0
+
+    fun asDouble(): Double {
+      reads++
+      check(typeName == "Number") { "asDouble on $typeName" }
+      return number
+    }
+
+    fun asMap(): Any? {
+      reads++
+      check(typeName == "Map") { "asMap on $typeName" }
+      return map
+    }
+  }
+
+  private fun inlineColor(dynamic: FakeDynamic, default: Int): Int =
+    getColorLike(colorPropValue(dynamic.typeName, dynamic::asDouble, dynamic::asMap), default)
+
+  @Test
+  fun inlineColorPropReachesTheColorConverterAsANumberOrAMap() {
+    val transparent = 0
+    val blue = 0xff3b82f6.toInt() // RN sends Android colors as signed 32-bit ARGB numbers
+    assertEquals(blue, inlineColor(FakeDynamic("Number", number = blue.toDouble()), transparent))
+    // An explicit `transparent` is a color too, not a missing one.
+    assertEquals(0, inlineColor(FakeDynamic("Number", number = 0.0), 0x11223344))
+
+    val platform = 0x80112233.toInt()
+    assertEquals(platform, inlineColor(FakeDynamic("Map", map = mapOf("argb" to platform)), transparent))
+
+    // A value that is not a color reads as the default, and no reader runs on it.
+    for (typeName in listOf("Null", "String", "Boolean", "Array")) {
+      val dynamic = FakeDynamic(typeName)
+      assertEquals(0x11223344, inlineColor(dynamic, 0x11223344))
+      assertEquals(0, dynamic.reads)
+    }
+  }
 }

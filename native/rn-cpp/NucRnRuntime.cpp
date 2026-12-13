@@ -23,6 +23,12 @@
 #include "NucRnTargetRegistry.h"
 #include "NucRnValues.h"
 
+#ifdef NUC_RN_FULL
+#include <vector>
+
+#include "CssViewShadowNode.h"
+#endif
+
 namespace nucss::rnlite {
 
 namespace {
@@ -481,7 +487,46 @@ NodeInspection NucRnRuntime::inspectNode(Tag tag, std::optional<SurfaceId> surfa
     std::lock_guard<std::mutex> lock(gPlatformMutex);
     inspector = gNativeIdInspector;
   }
-  return NucRnRegistry::instance().inspectNode(tag, surfaceId, inspector);
+  NodeInspection info = NucRnRegistry::instance().inspectNode(tag, surfaceId, inspector);
+#ifdef NUC_RN_FULL
+  if (info.cssView.has_value()) {
+    // Read-only walk of the newest committed revision, outside every nucss lock.
+    bool foundInTree = false;
+    if (auto uiManager = lockUiManager()) {
+      uiManager->getShadowTreeRegistry().visit(info.surfaceId, [&](const ShadowTree& shadowTree) {
+        const auto root = shadowTree.getCurrentRevision().rootShadowNode;
+        if (!root) {
+          return;
+        }
+        std::vector<const ShadowNode*> stack{root.get()};
+        while (!stack.empty()) {
+          const ShadowNode* node = stack.back();
+          stack.pop_back();
+          if (node->getTag() == tag) {
+            if (const auto* cssNode = dynamic_cast<const CssViewShadowNode*>(node)) {
+              const CssViewState& st = cssNode->stateDataOrDefault();
+              info.cssView->hasState = cssNode->getState() != nullptr;
+              info.cssView->yogaPassthrough = st.yogaPassthrough;
+              info.cssView->nativePaint = st.nativePaint;
+              info.cssView->islandRoot = st.isIslandRoot;
+              info.cssView->formsView =
+                  cssNode->getTraits().check(ShadowNodeTraits::Trait::FormsView);
+              foundInTree = true;
+            }
+            return;
+          }
+          for (const auto& child : node->getChildren()) {
+            stack.push_back(child.get());
+          }
+        }
+      });
+    }
+    if (!foundInTree) {
+      info.cssView.reset();
+    }
+  }
+#endif
+  return info;
 }
 
 void NucRnRuntime::logLine(const std::string& message) {

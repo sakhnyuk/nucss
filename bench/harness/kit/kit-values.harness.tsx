@@ -5,7 +5,7 @@ import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
-import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, type NativeView } from '../../../conformance/css/values'
+import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 import { Areas } from '../../../showcase/src/docs/grid/Areas'
@@ -26,25 +26,40 @@ async function mount(node: ReactNode, className = 'w-[300px]'): Promise<NativeVi
   return JSON.parse(probe.read(root as never)) as NativeView
 }
 const frame = (v: NativeView) => nativeFrame(v).map((n) => Math.round(n * 100) / 100)
+const snap = (
+  rect: readonly number[],
+  scale: number,
+  opts?: { parentAbs?: readonly [number, number]; text?: boolean },
+) => snappedFrame(rect, scale, opts).map((n) => Math.round(n * 100) / 100)
 
 describe('docs examples', () => {
   it('grid-cols-3 gap-3: three equal columns of (300 - 24) / 3', async () => {
-    const grid = (await mount(<Cols />)).children![0]!
-    expect(grid.children!.map(frame)).toEqual([
-      [0, 0, 92, 56], [104, 0, 92, 56], [208, 0, 92, 56],
-      [0, 68, 92, 56], [104, 68, 92, 56],
-    ])
+    const root = await mount(<Cols />)
+    const scale = root.pixelScale!
+    const grid = root.children![0]!
+    expect(grid.children!.map(frame)).toEqual(
+      [
+        [0, 0, 92, 56], [104, 0, 92, 56], [208, 0, 92, 56],
+        [0, 68, 92, 56], [104, 68, 92, 56],
+      ].map((r) => snap(r, scale)),
+    )
   })
 
   it('grid-template-areas: head, side and main, foot', async () => {
-    const layout = (await mount(<Areas />)).children![0]!
-    expect(layout.children!.map(frame)).toEqual([[0, 0, 300, 32], [0, 40, 80, 96], [88, 40, 212, 96], [0, 144, 300, 32]])
+    const root = await mount(<Areas />)
+    const scale = root.pixelScale!
+    const layout = root.children![0]!
+    expect(layout.children!.map(frame)).toEqual(
+      [[0, 0, 300, 32], [0, 40, 80, 96], [88, 40, 212, 96], [0, 144, 300, 32]].map((r) => snap(r, scale)),
+    )
   })
 
   it('position: fixed in a translated box: placed against that box (12 pt from its bottom right corner)', async () => {
-    const box = (await mount(<Fixed />)).children![0]!
-    expect(frame(box)).toEqual([0, 0, 300, 128])
-    expect(frame(box.children![0]!)).toEqual([300 - 12 - 48, 128 - 12 - 48, 48, 48])
+    const root = await mount(<Fixed />)
+    const scale = root.pixelScale!
+    const box = root.children![0]!
+    expect(frame(box)).toEqual(snap([0, 0, 300, 128], scale))
+    expect(frame(box.children![0]!)).toEqual(snap([300 - 12 - 48, 128 - 12 - 48, 48, 48], scale))
   })
 
   // Chrome 158 with Tailwind 4.3.5 and border-box, the same markup: at 224 / 288 / 320 the content box is
@@ -57,14 +72,16 @@ describe('docs examples', () => {
     const EMERALD = 'oklch(0.696 0.17 162.48)'
     const cases = [['224', 206, false, SKY], ['288', 270, true, SKY], ['320', 302, true, EMERALD]] as const
     for (const [width, content, row, color] of cases) {
-      const box = (await mount(<ContainerBox width={width} />, 'w-[400px]')).children![0]!
+      const root = await mount(<ContainerBox width={width} />, 'w-[400px]')
+      const scale = root.pixelScale!
+      const box = root.children![0]!
       const [bar, text] = box.children![0]!.children!
-      expect(frame(box)[2]).toBe(Number(width))
+      expect(frame(box)[2]).toBe(snap([0, 0, Number(width), 0], scale)[2])
       // A row puts the text beside the bar, at its top (the bar's w-16 may shrink: the text's width is the font's);
-      // a column puts it under a bar as wide as the content box.
+      // a column puts it under a bar as wide as the content box (inside 1px border + 8px padding = parentAbs [9, 9]).
       const [b, t] = [frame(bar!), frame(text!)]
       if (row) expect([t[0] >= b[0] + b[2], t[1]]).toEqual([true, 0])
-      else expect([b[2], t[1] >= b[3]]).toEqual([content, true])
+      else expect([b[2], t[1] >= b[3]]).toEqual([snap([0, 0, content, 0], scale, { parentAbs: [9, 9] })[2], true])
       expect(differences(bg(color), pick(bar!))).toEqual([])
     }
   })
@@ -80,9 +97,13 @@ describe('kit', () => {
         <Button size="icon">+</Button>
       </View>,
     )
-    const heights = row.children![0]!.children!.map((b) => frame(b)[3])
-    expect(heights).toEqual([44, 36, 48, 44])
-    expect(frame(row.children![0]!.children![3]!)[2]).toBe(44)
+    const scale = row.pixelScale!
+    const buttons = row.children![0]!.children!
+    const heights = buttons.map((b) => frame(b)[3])
+    expect(heights).toEqual([44, 36, 48, 44].map((h) => snap([0, 0, 0, h], scale)[3]))
+    // The icon button's x depends on the preceding text buttons' widths, so its snapped width is within 1 device pixel
+    // at fractional densities (and exact at integer densities such as 3x).
+    expect(Math.abs(nativeFrame(buttons[3]!)[2] - 44)).toBeLessThanOrEqual(Number.isInteger(scale) ? 0 : 1 / scale)
   })
 
   it('Alert: the icon column through :has() puts the title 16 + 12 pt right of it', async () => {
@@ -98,11 +119,12 @@ describe('kit', () => {
         </Alert>
       </View>,
     )
+    const scale = both.pixelScale!
     const [withIcon, without] = both.children![0]!.children!
     // px-4 and a 1 pt border: the grid's content starts at 17.
-    expect(frame(withIcon!.children![0]!).slice(0, 1)).toEqual([17])
-    expect(frame(withIcon!.children![1]!)[0]).toBe(17 + 16 + 12)
-    expect(frame(without!.children![0]!)[0]).toBe(17)
+    expect(frame(withIcon!.children![0]!).slice(0, 1)).toEqual([snap([17, 0, 16, 16], scale)[0]])
+    expect(frame(withIcon!.children![1]!)[0]).toBe(snap([17 + 16 + 12, 0, 0, 0], scale, { text: true })[0])
+    expect(frame(without!.children![0]!)[0]).toBe(snap([17, 0, 0, 0], scale, { text: true })[0])
   })
 
   it('theme tokens: the rose theme\'s primary, light and dark, as Chrome computes Tailwind\'s rose-600 and rose-500', async () => {
@@ -134,7 +156,7 @@ describe('kit', () => {
       Object.entries(nativelyRead(fromBrowser({ style: { 'background-color': 'oklch(0.577 0.245 27.325)' }, width: 0, height: 0, text: false }))).filter(([k]) => k === 'backgroundColor'),
     )
     expect(differences(want, bg)).toEqual([])
-    expect(frame(icon).slice(2)).toEqual([24, 24])
+    expect(frame(icon).slice(2)).toEqual(snap([0, 0, 24, 24], read.pixelScale!).slice(2))
   })
 
   it('Accordion: a closed item\'s content is 0 tall (height 0 to auto, interpolate-size), an open one its content\'s height', async () => {

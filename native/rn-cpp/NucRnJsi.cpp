@@ -706,6 +706,19 @@ class NucRnHostObject final : public jsi::HostObject {
             o.setProperty(rt, "forcedNonCollapsable", info.forcedNonCollapsable);
             o.setProperty(rt, "firstSeenCommit", static_cast<double>(info.firstSeenCommit));
             o.setProperty(rt, "firstStyledCommit", static_cast<double>(info.firstStyledCommit));
+            if (info.cssView.has_value()) {
+              const CssViewInspection& cv = *info.cssView;
+              jsi::Object cvo(rt);
+              cvo.setProperty(rt, "hasState", cv.hasState);
+              cvo.setProperty(rt, "yogaPassthrough", cv.yogaPassthrough);
+              cvo.setProperty(rt, "yogaBlock", cv.yogaBlock);
+              cvo.setProperty(rt, "nativePaint", cv.nativePaint);
+              cvo.setProperty(rt, "islandRoot", cv.islandRoot);
+              cvo.setProperty(rt, "formsView", cv.formsView);
+              o.setProperty(rt, "cssView", std::move(cvo));
+            } else {
+              o.setProperty(rt, "cssView", jsi::Value::null());
+            }
             return o;
           });
     }

@@ -87,14 +87,17 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 | Job | Script | Runner |
 |---|---|---|
 | What the change touches | `changes.sh` | Linux |
-| Rust tests | `rust.sh` | Linux |
-| Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`) | Linux |
+| Rust tests | `rust.sh` (workspace Rust + C++20 Fabric unit tests) | Linux |
+| Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`, quarantine & reporter tests) | Linux |
 | Compiler, plugins, types | `compiler.sh` | Linux |
-| Chrome and provider harnesses | `chrome.sh`, with Chrome for Testing at `scripts/ci/chrome-version` | macOS |
-| nuc-bench | `bench.sh` | macOS |
-| Packages, and an app installed from them | `rust.sh`, `pack.sh`, `install.sh` | macOS |
-| App for an iOS simulator | `app-ios.sh` | macOS |
-| App for Android | `app-android.sh` | Linux |
+| Chrome, provider harnesses, and nuc-bench | `chrome.sh` (M1, CDP Chrome frames, paint checks, per-node vars, `bench.sh`) | macOS |
+| Packages, and an app installed from them | `rust.sh`, `paint-tests-macos.sh`, `pack.sh`, `install.sh` | macOS |
+| App for an iOS simulator | `app-ios.sh` (`NUC_APP_TESTS=1` on `main` and manual runs) | macOS |
+| App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
+| Bench and painter tests (iOS) | `app-ios-test.sh` (bench main + kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
+| Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main + kit, `engine-tests-android.sh`) | Linux |
+| React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
+| React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |
 
 Every job runs on a pull request, on a push to `main` (a merged pull request), on a tag, and when the workflow is
 started by hand. A push to another branch starts nothing: a branch is checked through its pull request. A new push
@@ -113,12 +116,20 @@ Gradle sets its environment with `android_env` (`scripts/ci/common.sh`), which o
 Gradle's distribution and the files it downloads are cached between runs, keyed on the app's Gradle files and the
 NitroUI pin, so a run with the cache downloads none of them.
 
-Most of each app job is C and C++ that change only with the NitroUI pin: NitroUI's runtime and Hermes, compiled from
-source. With `NUC_COMPILE_CACHE=<dir>` (`compile_cache` in `scripts/ci/common.sh`) the Android build compiles them
-through ccache and the iOS build through Xcode's compilation caching, both storing in `<dir>`. Their keys leave out
-the checkout's path, so every checkout on one machine can share one `<dir>`. The app jobs set it and keep `<dir>` in
-the Actions cache, one per pin (and per Xcode on iOS); the first run that misses writes it, and a run of `main` writes
-the one every pull request reads. The Android job builds one debug APK holding both ABIs.
+Most of each NitroUI app job is C and C++ that change only with the NitroUI pin: NitroUI's runtime and Hermes,
+compiled from source. With `NUC_COMPILE_CACHE=<dir>` (`compile_cache` in `scripts/ci/common.sh`) Android builds compile
+through ccache and iOS builds through Xcode's compilation caching, both storing in `<dir>`. Their keys leave out the
+checkout's path, so every checkout on one machine can share one `<dir>`. In Actions, `app-ios` / `app-ios-test` and
+`app-android` / `app-android-test` share keys per NitroUI pin (and Xcode version on iOS), while `rn-ios` and
+`rn-android` key their compile caches on the RN apps' lockfiles. The Android showcase job builds one debug APK holding
+both ABIs; the emulator test jobs build `x86_64` only.
+
+The app-test jobs (`app-ios-test`, `app-android-test`) enforce strict harness gating (`scripts/ci/harness-report.ts`):
+there are no test retries (an infrastructure-only retry runs at most once when a boot or install fails before any file
+produces a `PASS`/`FAIL` line, preserving the first log as `*.attempt1.log`). Quarantined tests live in
+`bench/harness/quarantine.json`; every entry must carry a GitHub issue URL and reason (validated by `lint.sh`). Any
+skipped harness file fails the run unless explicitly allowed: CI passes `--allow-skipped tailwind.harness.tsx` for
+`bench main` (which needs Chrome's `tailwind-record.json` export) and surfaces the skip in `$GITHUB_STEP_SUMMARY`.
 
 The Packages job ends with `install.sh`: the clean install's steps up to the type check (`--platform none`), with
 bun and with npm, from the tarballs the job has just packed and NitroUI from npm. So every pull request shows that

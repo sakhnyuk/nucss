@@ -4,6 +4,10 @@ apply plugin: "com.facebook.react"
 
 react {
     autolinkLibrariesWithApp()
+    // `-PnucSmoke`: bundle the runtime smoke (index.smoke.js, scripts/ci/rn-*.sh) instead of the app.
+    if (project.hasProperty("nucSmoke")) {
+        entryFile = file("../../index.smoke.js")
+    }
 }
 
 def enableProguardInReleaseBuilds = false

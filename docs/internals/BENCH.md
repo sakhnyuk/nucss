@@ -279,8 +279,8 @@ self time of every trace section in it and the garbage collector's time. It need
 and `numpy`, and Perfetto's `trace_processor_shell` in `.tools/perfetto`. [ANDROID-PERF.md](ANDROID-PERF.md) reads
 such a trace of a mount.
 
-The engine's tests that depend on the platform run on a device with
-`scripts/engine-tests-android.sh <serial> [test target …]`.
+The engine's tests that depend on the platform run on a device or emulator with
+`scripts/engine-tests-android.sh [--abi arm64-v8a|x86_64] <serial> [test target …]`.
 
 ## React Native Fabric 1000-card benchmark
 
@@ -297,6 +297,44 @@ Each target writes a JSON result (`jsCommitMs`, double-rAF `wallMs`, native comm
 metrics) that `scripts/rn-bench-1000-report.ts` aggregates alongside whole-run Android `gfxinfo` latency and an optional
 NitroUI reference run.
 
+## React Native runtime smoke
+
+The same two nucss bench apps also build with a second entry, `index.smoke.js`, that runs a smoke of the Fabric layer
+instead of the app: a Release build with the smoke bundled in, so no Metro runs.
+
+```sh
+scripts/ci/rn-ios.sh [--targets full,lite] [--no-build] [--run-smoke [udid]] [--only <id>] [--showcase]
+scripts/ci/rn-android.sh [--targets full,lite] [--no-build] [--run-smoke [serial]] [--only <id>] [--showcase]
+```
+
+Without `--run-smoke` they only build: the engine for the platform, the CSS compiler, `npm ci --install-links` from the
+apps' lockfiles, and each app (iOS: `pod install` and `xcodebuild` for the simulator with `ENTRY_FILE=index.smoke.js`;
+Android: `assembleRelease -PnucSmoke`). Output and logs go to `target/rn-ci/`. With `--run-smoke` they install the apps
+on the simulator or device, wait for the JSON each writes (`apps/rn-bench-shared/smokeRunner.ts`), and
+`scripts/ci/rn-smoke-report.ts` prints a table (also to `$GITHUB_STEP_SUMMARY`) and fails unless every expected case
+passed. `rn-android.sh` starts no emulator. The full smoke's CSS sets `box-sizing: border-box` on every view, as
+Tailwind's preflight does: a `content-box` view is laid out by Taffy, so without it no tree would reach Yoga
+passthrough, and the stage checks that its own views are passthrough CssViews (in lite: not CssViews) before any case
+runs. `--showcase` also compiles `apps/rn-showcase` (Debug) without running it; it installs as the showcase's README
+does, without a lockfile, so it follows Expo's current releases within the ranges of its `package.json`.
+
+| Case | App | What it checks |
+|---|---|---|
+| S1 | full | A view with no `display` is a block laid out by Yoga (`YogaBlock`, no `CssViewState`): frames and suppressed flex-item properties, with no Taffy call, foreign-leaf probe or island clone; as a flex row of three it becomes a Taffy island with the properties back, then a block again; an empty flex container stays in Yoga; the pending-metadata sweep stays linear for 200 views |
+| S2 | full | Taffy islands: grid frames, `calc()`, `@container` at two widths, grid ↔ flex three times; Taffy layout calls are counted, which shows S1's zeros are live |
+| S3 | full | `Text`, `ScrollView`, `Image` and `Switch` inside a grid: their sizes, text that grows, and, once the leaves' own state updates after the mount are done, no new probe for a paint-only change |
+| S4 | full | A layout-only view is flattened and mounts once it has a background; NativePaint → CssPaint → NativePaint keeps the inline opacity and background on screen; `!important` beats an inline background and the inline one returns |
+| S5 | full | 100 views styled in their first commit; a `<CSSScope>` variable through `useCSSVariable`; the color scheme; a root variable read right after it is set |
+| S6 | full | A `FlatList` scrolled down and back, then its rows switched between NativePaint and CssPaint: each row's paint mode, state and screen color match its class |
+| S7a–S7e | lite | Tailwind frames and first-commit styling; the color scheme; `:disabled` and `[data-*]`; `transitionend` after a class change; `:active` from a native touch (Android only) |
+
+Every check reads structure (frames, the runtime's `inspectNode`, the platform view of a tag, the commit counters of
+`getMetrics()`), not pixels and not time: the NitroUI app tests compare the painters' pixels. A case fails when a check
+fails, when it throws, or when it takes over 10 s; a window that overflows the runtime's 512-commit ring fails too.
+`--only <text>` runs only the cases whose id contains it (the app reads it as `NucSmokeOnly`), and only the targets
+that have such a case; a text that no case id contains stops the script before the build. The report fails a run of a
+target it was not told to expect, and a result file that is not what the app writes.
+
 ## Limits
 
 | Limit | What to use instead |
@@ -306,3 +344,4 @@ NitroUI reference run.
 | The fixtures have no motion: a tick of a running transition is not timed. | The tick times in [MOTION.md](MOTION.md). |
 | `cards-example` is expected from the engine's own frames at export, so it is a regression check only. | `cards-css` is compared with Chrome. |
 | The Dashboard's `theme dark` step changes nothing when the system is in dark appearance: the tokens are `light-dark()`, so the screen is dark already. | Run it with the system in light appearance. |
+| The React Native smoke checks `:active` on Android only: it starts a touch with a `MotionEvent`, and a simulator has no such entry. | `:active` on iOS is checked by hand in `apps/rn-lite-bench`. |

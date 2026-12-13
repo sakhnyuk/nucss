@@ -4,7 +4,7 @@ import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
 import { CssEngine, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
-import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, type NativeView } from '../../../conformance/css/values'
+import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 import { Button } from '../../../showcase/src/kit/button'
@@ -55,10 +55,12 @@ describe('states from attributes', () => {
         <Checkbox checked />
       </View>,
     )
+    const scale = read.pixelScale!
     const [off, on] = read.children![0]!.children!
-    expect(nativeFrame(off!).slice(2)).toEqual([44, 44])
+    // Checkbox has -m-3 inside p-3 (12 - 12 = 0), so its 44x44 touch area sits at [0, 0] and its centered 20x20 box at [12, 12].
+    expect(nativeFrame(off!).slice(2)).toEqual(snappedFrame([0, 0, 44, 44], scale).slice(2))
     const [offBox, onBox] = [off!.children![0]!, on!.children![0]!]
-    expect(nativeFrame(offBox).slice(2)).toEqual([20, 20])
+    expect(nativeFrame(offBox).slice(2)).toEqual(snappedFrame([12, 12, 20, 20], scale).slice(2))
     // The mark is always there; unchecked it is transparent.
     expect(offBox.children![0]!.alpha).toBe(0)
     expect(onBox.children![0]!.alpha).toBe(1)

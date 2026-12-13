@@ -58,6 +58,8 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       "NucBenchOnly",
       "NucBenchDelay",
       "NucBenchResultFile",
+      "NucSmokeResultFile",
+      "NucSmokeOnly",
     ]
     let defaults = UserDefaults.standard
     for key in keys {

@@ -1,0 +1,60 @@
+/* The runtime smoke's trees (index.smoke.js). Every size is explicit, so the expected frames do not
+   depend on the screen. */
+
+/* As Tailwind's preflight and most authors do. A content-box view is laid out by Taffy, so without
+   this no tree here would reach Yoga passthrough. */
+* { box-sizing: border-box; }
+
+:root {
+  --smk-tone: #ffffff;
+  --smk-sync: 0px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --smk-tone: #000000;
+  }
+}
+
+/* S1: Yoga passthrough. A view with no display is a block container. */
+.smk-w300 { width: 300px; }
+.smk-flexrow { display: flex; flex-direction: row; width: 300px; }
+.smk-grow { flex-grow: 1; height: 20px; background-color: #ef4444; }
+.smk-fixed { width: 60px; height: 20px; background-color: #22c55e; }
+.smk-cell { height: 4px; background-color: #3b82f6; }
+
+/* S2: Taffy islands. */
+.smk-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: 300px; }
+.smk-h40 { height: 40px; background-color: #a855f7; }
+.smk-calc { width: calc(50% - 10px); height: 20px; background-color: #f59e0b; }
+.smk-cq { container-type: inline-size; }
+.smk-cq-wide { width: 300px; }
+.smk-cq-narrow { width: 200px; }
+.smk-cq-item { width: 50px; height: 20px; background-color: #14b8a6; }
+@container (min-width: 250px) {
+  .smk-cq-item { width: 100px; }
+}
+.smk-switch-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: 300px; }
+.smk-switch-flex { display: flex; flex-direction: row; width: 300px; }
+.smk-switch-child { width: 50px; height: 20px; background-color: #64748b; }
+
+/* S3: foreign leaves in an island. */
+/* align-self: start, so the text keeps its own height in a row that the ScrollView makes 80 tall. */
+.smk-text { align-self: start; font-size: 14px; line-height: 20px; color: #0f172a; }
+
+/* S4: flattening, paint modes, inline style and !important. */
+.smk-h20 { height: 20px; }
+.smk-bg-red { background-color: #ef4444; }
+.smk-paint { width: 100px; height: 40px; background-color: #3b82f6; border-radius: 8px; }
+.smk-gradient { background-image: linear-gradient(#ff0000, #0000ff); }
+.smk-imp { width: 100px; height: 20px; }
+.smk-imp-on { background-color: #00ff00 !important; }
+
+/* S5: batching, custom properties, color scheme. */
+.smk-dot { width: 3px; height: 3px; background-color: #0ea5e9; }
+.smk-scope-child { width: 10px; height: 10px; background-color: var(--smk-accent, #000000); }
+.smk-theme { width: 40px; height: 20px; background-color: var(--smk-tone); }
+
+/* S6: list rows. */
+.smk-row-native { height: 40px; background-color: #ef4444; }
+.smk-row-paint { height: 40px; background-image: linear-gradient(90deg, #22c55e, #0ea5e9); }

@@ -22,6 +22,8 @@ class MainActivity : ReactActivity() {
           "NucBenchOnly",
           "NucBenchDelay",
           "NucBenchResultFile",
+          "NucSmokeResultFile",
+          "NucSmokeOnly",
         )
         val out = Bundle()
         for (key in keys) {

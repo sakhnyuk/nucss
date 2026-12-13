@@ -1,7 +1,7 @@
 // Headless Chrome driven over the DevTools protocol: one browser process, many pages, each with its own viewport,
 // media features (colour scheme, reduced motion, contrast) and forced element states (`:hover`, `:active`,
-// `:focus`), which the `--dump-dom` driver of chrome.ts cannot set. The value checks (tailwind.ts) use it; the 193
-// layout scenarios stay on chrome.ts.
+// `:focus`). Used by the layout harness (chrome.ts), value checks (tailwind.ts, node-values.ts), and paint checks
+// (paint-chrome.ts).
 //
 // Only what those checks need of the protocol: targets, `Page.setDocumentContent`, `Runtime.evaluate`,
 // `Emulation.*` and `CSS.forcePseudoState`.
@@ -13,6 +13,7 @@ import { CHROME } from './chrome'
 interface Pending {
   resolve(value: unknown): void
   reject(error: Error): void
+  timer: ReturnType<typeof setTimeout>
 }
 
 /** What `@media` reads in a page. */
@@ -31,6 +32,8 @@ export interface PageEnvironment {
 export type ForcedState = 'hover' | 'active' | 'focus' | 'focus-within' | 'focus-visible'
 
 export class Page {
+  private frameId: string | undefined
+
   constructor(
     private readonly browser: Browser,
     private readonly sessionId: string,
@@ -56,8 +59,11 @@ export class Page {
 
   /** Replaces the page's document and waits until it is laid out. */
   async setContent(html: string): Promise<void> {
-    const { frameTree } = await this.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree')
-    await this.send('Page.setDocumentContent', { frameId: frameTree.frame.id, html })
+    if (this.frameId === undefined) {
+      const { frameTree } = await this.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree')
+      this.frameId = frameTree.frame.id
+    }
+    await this.send('Page.setDocumentContent', { frameId: this.frameId, html })
     await this.evaluate('new Promise((done) => requestAnimationFrame(() => done(true)))')
   }
 
@@ -120,12 +126,16 @@ export class Browser {
       if (message.id === undefined) return
       const waiting = this.pending.get(message.id)
       if (waiting === undefined) return
+      clearTimeout(waiting.timer)
       this.pending.delete(message.id)
       if (message.error !== undefined) waiting.reject(new Error(message.error.message))
       else waiting.resolve(message.result)
     })
     socket.addEventListener('close', () => {
-      for (const waiting of this.pending.values()) waiting.reject(new Error('Chrome closed the connection'))
+      for (const waiting of this.pending.values()) {
+        clearTimeout(waiting.timer)
+        waiting.reject(new Error('Chrome closed the connection'))
+      }
       this.pending.clear()
     })
   }
@@ -137,6 +147,7 @@ export class Browser {
         CHROME,
         '--headless=new',
         '--disable-gpu',
+        ...(globalThis.process.platform === 'linux' && globalThis.process.env.CI === 'true' ? ['--no-sandbox'] : []),
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-extensions',
@@ -161,12 +172,21 @@ export class Browser {
       printed += decoder.decode(value)
       url = printed.match(/DevTools listening on (ws:\/\/\S+)/)?.[1]
     }
-    reader.releaseLock()
     if (url === undefined) {
+      reader.releaseLock()
       process.kill()
       rmSync(profile, { recursive: true, force: true })
       throw new Error(`Chrome did not say where its DevTools listen: ${printed.slice(0, 400)}`)
     }
+    // Drain stderr in the background so a full pipe buffer cannot stall a long-lived Chrome process.
+    void (async () => {
+      try {
+        while (!(await reader.read()).done) {}
+      } catch {
+      } finally {
+        reader.releaseLock()
+      }
+    })()
     const socket = new WebSocket(url)
     await new Promise<void>((opened, failed) => {
       socket.addEventListener('open', () => opened())
@@ -175,10 +195,17 @@ export class Browser {
     return new Browser(process, socket, profile)
   }
 
-  send<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+  send<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string, timeoutMs = 30_000): Promise<T> {
+    if (this.socket.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP ${method}: Chrome DevTools socket is not open (state ${this.socket.readyState})`))
+    }
     const id = this.nextId++
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: (value) => resolve(value as T), reject })
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(id)) return
+        reject(new Error(`CDP ${method} timed out after ${timeoutMs} ms`))
+      }, timeoutMs)
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject, timer })
       this.socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
     })
   }
@@ -198,9 +225,19 @@ export class Browser {
   }
 
   async close(): Promise<void> {
-    await this.send('Browser.close').catch(() => {})
+    await this.send('Browser.close', {}, undefined, 5_000).catch(() => {})
     this.socket.close()
-    await this.process.exited
+    const exited = await Promise.race([
+      this.process.exited.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 5_000)),
+    ])
+    if (!exited) {
+      this.process.kill()
+      await Promise.race([
+        this.process.exited,
+        new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+      ])
+    }
     rmSync(this.profile, { recursive: true, force: true })
   }
 }

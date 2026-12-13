@@ -280,6 +280,18 @@ struct RuntimeMetricsSnapshot {
   std::vector<CommitMetricsSample> lastCommits;
 };
 
+// How a `<CssView>` (`@nucss/rn`) stands in the newest committed shadow tree: whether it holds a
+// `CssViewState` (`nullptr` until CssPaint, CssMotion, or Taffy needs one), the layout and paint
+// modes of that state, the engine's `display: block` passthrough flag, and Fabric's `FormsView`.
+struct CssViewInspection {
+  bool hasState{false};
+  bool yogaPassthrough{false};
+  bool yogaBlock{false};
+  bool nativePaint{false};
+  bool islandRoot{false};
+  bool formsView{false};
+};
+
 struct NodeInspection {
   bool found{false};
   facebook::react::Tag tag{0};
@@ -302,6 +314,8 @@ struct NodeInspection {
   bool forcedNonCollapsable{false};
   uint64_t firstSeenCommit{0};
   uint64_t firstStyledCommit{0};
+  // Set for a `<CssView>` found in the newest committed shadow tree (`@nucss/rn` only).
+  std::optional<CssViewInspection> cssView;
 };
 
 using PlatformNativeIdInspector =

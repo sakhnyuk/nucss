@@ -6,6 +6,7 @@ import { ScrollView, View, type ScrollEvent } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import type { ScrollView as NativeScrollView } from 'nitro-ui-renderer/hybrids'
 import type { ReactNode } from 'react'
+import type { NativeView } from '../../conformance/css/values'
 import './scroll-events-probe.css'
 
 const probe = new CssProbe()
@@ -35,12 +36,14 @@ async function mount(className: string, onScroll: ((event: ScrollEvent) => void)
   )
   const result = await render(tree(onScroll))
   await waitFor(() => expect(probe.scrollState(refs.scroll as never).length).toBe(6))
+  const scale = (JSON.parse(probe.read(refs.wrap as never)) as NativeView).pixelScale ?? 1
   const range = () => {
     const [, , x, y] = probe.scrollState(refs.scroll as never) as number[]
     return { x: x!, y: y! }
   }
   return {
     refs,
+    scale,
     range,
     scrollTo: (x: number, y: number) => probe.scrollTo(refs.scroll as never, x, y, false),
     with: (handler: ((event: ScrollEvent) => void) | undefined) => result.rerender(tree(handler)),
@@ -48,12 +51,18 @@ async function mount(className: string, onScroll: ((event: ScrollEvent) => void)
   }
 }
 
+/** Asserts a scroll range sits on the device pixel grid within 1 device pixel of `expected` (exact at integer scale). */
+function expectRange(actual: number, expected: number, scale: number) {
+  expect(Math.abs(actual * scale - Math.round(actual * scale))).toBeLessThan(1e-3)
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(Number.isInteger(scale) ? 1e-4 : 1 / scale)
+}
+
 const offsets = (events: ScrollEvent[]) => events.map((e) => [Math.round(e.contentOffset.x), Math.round(e.contentOffset.y)])
 
 it('onScroll gives the content offset when the scroll view scrolls', async () => {
   const events: ScrollEvent[] = []
   const s = await mount('', (e) => events.push(e))
-  await waitFor(() => expect(s.range().y).toBe(300))
+  await waitFor(() => expectRange(s.range().y, 300, s.scale))
   s.scrollTo(0, 150)
   await waitFor(() => expect(offsets(events).at(-1)).toEqual([0, 150]))
   s.scrollTo(0, 40)
@@ -63,7 +72,7 @@ it('onScroll gives the content offset when the scroll view scrolls', async () =>
 it('onScroll gives the horizontal offset of content wider than the scroll view', async () => {
   const events: ScrollEvent[] = []
   const s = await mount('', (e) => events.push(e), <View className="se-wide" />)
-  await waitFor(() => expect(s.range().x).toBe(300))
+  await waitFor(() => expectRange(s.range().x, 300, s.scale))
   s.scrollTo(120, 0)
   await waitFor(() => expect(offsets(events).at(-1)).toEqual([120, 0]))
 })
@@ -72,7 +81,7 @@ it('under a CSS border and padding the offset counts from where the content rest
   const events: ScrollEvent[] = []
   const s = await mount('se-pad', (e) => events.push(e))
   // Border 10, padding 7: a padding box of 80; four children of 100 and the padding, 414.
-  await waitFor(() => expect(s.range().y).toBe(334))
+  await waitFor(() => expectRange(s.range().y, 334, s.scale))
   s.scrollTo(0, 100)
   await waitFor(() => expect(offsets(events).at(-1)).toEqual([0, 100]))
 })
@@ -81,7 +90,7 @@ it('a new handler replaces the old one, and a removed handler is not called', as
   const first: ScrollEvent[] = []
   const second: ScrollEvent[] = []
   const s = await mount('', (e) => first.push(e))
-  await waitFor(() => expect(s.range().y).toBe(300))
+  await waitFor(() => expectRange(s.range().y, 300, s.scale))
   s.scrollTo(0, 50)
   await waitFor(() => expect(first.length).toBeGreaterThan(0))
   await s.with((e) => second.push(e))
@@ -105,7 +114,7 @@ it("the ref is NitroUI's native scroll view", async () => {
   // Set through the ref, as on NitroUI's own component.
   const events: ScrollEvent[] = []
   view.setOnScroll((e) => events.push(e))
-  await waitFor(() => expect(s.range().y).toBe(300))
+  await waitFor(() => expectRange(s.range().y, 300, s.scale))
   s.scrollTo(0, 60)
   await waitFor(() => expect(offsets(events).at(-1)).toEqual([0, 60]))
   view.setOnScroll(undefined)

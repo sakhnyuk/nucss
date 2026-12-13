@@ -991,7 +991,7 @@ function createBatchMockRuntime(options?: {
     },
     inspectNode: () => {
       events.push('inspectNode')
-      return { found: true }
+      return null
     },
     resetMotion: () => {
       events.push('resetMotion')
