@@ -3,8 +3,12 @@ package com.rnfullbench
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
@@ -13,6 +17,7 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.ViewManager
 import java.io.File
 import kotlin.math.ceil
@@ -118,6 +123,67 @@ class NucBench1000Module(reactContext: ReactApplicationContext) :
   @ReactMethod
   fun logLine(message: String) {
     Log.i("NucBench1000", message)
+  }
+
+  // Smoke (src/smoke): what the view hierarchy holds for a React tag. Fabric gives a mounted view
+  // the tag as its id; a flattened view has none.
+  @ReactMethod
+  fun probeView(tag: Double, promise: Promise) {
+    mainHandler.post {
+      val view = findViewByTag(tag.toInt())
+      val map = Arguments.createMap()
+      if (view == null) {
+        map.putBoolean("mounted", false)
+      } else {
+        map.putBoolean("mounted", true)
+        map.putString("className", view.javaClass.name)
+        map.putString("background", view.background?.javaClass?.name ?: "")
+        map.putString(
+          "foreground",
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) view.foreground?.javaClass?.name ?: "" else "",
+        )
+        map.putDouble("alpha", view.alpha.toDouble())
+        val bg = BackgroundStyleApplicator.getBackgroundColor(view)
+        map.putString("backgroundColor", if (bg == null) "" else String.format("#%08x", (bg shl 8) or (bg ushr 24)))
+        map.putInt("childCount", (view as? ViewGroup)?.childCount ?: 0)
+        map.putInt("widthPx", view.width)
+        map.putInt("heightPx", view.height)
+      }
+      promise.resolve(map)
+    }
+  }
+
+  private var touchDownTime = 0L
+
+  // Smoke (src/smoke): one touch phase on the window at the center of the view with `tag`, as a
+  // finger would give it, so React Native's touch handling and `:active` see a real press.
+  @ReactMethod
+  fun touchView(tag: Double, phase: String, promise: Promise) {
+    mainHandler.post {
+      val view = findViewByTag(tag.toInt())
+      val root = reactApplicationContext.currentActivity?.window?.decorView
+      if (view == null || root == null) {
+        promise.resolve(false)
+        return@post
+      }
+      val loc = IntArray(2)
+      view.getLocationInWindow(loc)
+      val x = loc[0] + view.width / 2f
+      val y = loc[1] + view.height / 2f
+      val now = SystemClock.uptimeMillis()
+      val action = if (phase == "down") MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
+      if (action == MotionEvent.ACTION_DOWN) touchDownTime = now
+      val event = MotionEvent.obtain(touchDownTime, now, action, x, y, 0)
+      val handled = root.dispatchTouchEvent(event)
+      event.recycle()
+      promise.resolve(handled)
+    }
+  }
+
+  private fun findViewByTag(tag: Int): View? {
+    if (tag <= 0) return null
+    val root = reactApplicationContext.currentActivity?.window?.decorView ?: return null
+    return root.findViewById(tag)
   }
 
   @Suppress("DEPRECATION")

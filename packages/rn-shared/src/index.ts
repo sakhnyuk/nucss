@@ -22,8 +22,10 @@ export {
   tryGetNativeRuntime,
   type NucInlineFlagBits,
   type NucRnCommitMetrics,
+  type NucRnCssViewInspection,
   type NucRnEnvironment,
   type NucRnMotionMetrics,
+  type NucRnNodeInspection,
   type NucRnRuntime,
   type NucRnRuntimeMetrics,
 } from './nativeRuntime.ts'

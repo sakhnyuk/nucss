@@ -2093,6 +2093,21 @@ NodeInspection NucRnRegistry::inspectNode(
         info.color = patch.color;
         info.tintColor = patch.tint_color;
       }
+#ifdef NUC_RN_FULL
+      if (node.componentKind == NUC_RN_KIND_CSS_VIEW) {
+        // The shadow-tree part is filled by `NucRnRuntime::inspectNode`, which drops `cssView`
+        // when the node is not in the newest committed tree.
+        CssViewInspection cssView{};
+        NucRnCssViewMeta cssMeta{};
+        cssMeta.struct_size = sizeof(NucRnCssViewMeta);
+        if (engine_ != nullptr && nuc_rn_get_css_view_meta(engine_, sid, tag, &cssMeta) > 0) {
+          constexpr uint32_t kYogaBlock =
+              NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH | NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK;
+          cssView.yogaBlock = (cssMeta.flags & kYogaBlock) == kYogaBlock;
+        }
+        info.cssView = cssView;
+      }
+#endif
       return true;
     };
 

@@ -130,10 +130,12 @@ private func shapeLayers(_ view: UIView, _ name: String) -> [CAShapeLayer] {
 @MainActor @Test func opacityAndTransformGiveTheViewsOwnBack() {
     let v = box()
     v.alpha = 0.8
+    // UIView.alpha is backed by CALayer.opacity (Float), so capture the exact Float-rounded value UIKit stores.
+    let originalAlpha = v.alpha
     apply(v, [(SID.opacity, .number(0.5)), (SID.rotate, .transform3([P.Transform3Function(.rotate, [0, 0, 1, 90])]))])
     #expect(v.alpha == 0.5 && !CATransform3DIsIdentity(v.layer.transform))
     apply(v, [(SID.opacity, .null), (SID.rotate, .null)])
-    #expect(v.alpha == 0.8 && CATransform3DIsIdentity(v.layer.transform))
+    #expect(v.alpha == originalAlpha && abs(v.alpha - 0.8) < 1e-6 && CATransform3DIsIdentity(v.layer.transform))
 }
 
 // MARK: - Text
@@ -185,12 +187,14 @@ private func shapeLayers(_ view: UIView, _ name: String) -> [CAShapeLayer] {
     #expect(l.numberOfLines == 0)
 }
 
-@MainActor @Test func aLabelsBackgroundIsOnItsLayer() {
+@MainActor @Test func aLabelsBackgroundStaysOnTheLabelAndRestoresToClear() {
+    // BoxStyle.showBackground keeps a UILabel's background on the label itself (never nil, which fills black on
+    // iOS 27, and never only on its layer, which UILabel overwrites on display).
     let l = label("x")
     apply(l, [(SID.backgroundColor, red)])
-    #expect(l.backgroundColor == nil && l.layer.backgroundColor != nil)
+    #expect(l.backgroundColor == UIColor(red: 1, green: 0, blue: 0, alpha: 1))
     apply(l, [(SID.backgroundColor, .null)])
-    #expect(l.layer.backgroundColor == nil)
+    #expect(l.backgroundColor == .clear)
 }
 
 // MARK: - Transforms

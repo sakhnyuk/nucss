@@ -13,7 +13,7 @@ machine's own Java and Rust are not touched.
 | Tool | Where |
 |---|---|
 | JDK 17 (Temurin) | `.tools/jdk-17` |
-| Rust 1.100.0 with `aarch64-linux-android` | `.tools/rustup`, `.tools/cargo` |
+| Rust 1.100.0 with `aarch64-linux-android` and `x86_64-linux-android` | `.tools/rustup`, `.tools/cargo` |
 | Gradle home | `.tools/gradle-home` |
 | NDK 29.0.14206865, CMake 3.22.1 | The Android SDK, beside what is there |
 | AVD `nuc-android`: Android 16 (API 36), arm64-v8a, 440 × 956 dp | `~/.android/avd` |
@@ -30,9 +30,11 @@ Central requests to Google's mirror of it instead (`--remove` takes it out); CI'
 source scripts/android-env.sh
 export PATH="$NUC_TOOLS/venv/bin:$PATH"     # cmake and ninja for NitroUI's own `bun install`
 emulator -avd nuc-android -no-snapshot-save -no-boot-anim   # shows up as emulator-5554
-scripts/build-engine-android.sh             # the engine, into packages/layout/android/arm64-v8a
+scripts/build-engine-android.sh             # the engine, into packages/layout/android/arm64-v8a (or ABIS="arm64-v8a x86_64")
 scripts/bench-setup.sh                      # the bench app (BENCH.md)
 scripts/bench-test.sh android emulator-5554 # its tests
+scripts/engine-tests-android.sh emulator-5554 # native Rust bionic/thread tests (auto-detects device ABI; pass --abi arm64-v8a|x86_64 to override)
+scripts/ci/paint-jvm.sh                     # pure-JVM Kotlin painter/motion unit tests (packages/core/android/jvm-tests)
 ```
 
 A Debug build by hand loads its JS from a dev server:

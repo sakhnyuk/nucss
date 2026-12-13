@@ -4,7 +4,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, type NativeView } from '../../../conformance/css/values'
+import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 
@@ -25,7 +25,8 @@ it('paints a Tailwind box and text as Chrome computes them', async () => {
   const read = JSON.parse(probe.read(root as never)) as NativeView
   const box = read.children![0]!
   // p-2 = 8; w-40 = 160; text-lg's line height 28 + p-4 twice.
-  expect(nativeFrame(box)).toEqual([8, 8, 160, 60])
+  const round2 = (rect: readonly number[]) => rect.map((n) => Math.round(n * 100) / 100)
+  expect(round2(nativeFrame(box))).toEqual(round2(snappedFrame([8, 8, 160, 60], read.pixelScale!)))
   const expected = fromBrowser({ style: { 'background-color': 'oklch(0.637 0.237 25.331)', ...radius }, width: 160, height: 60, text: false })
   expect(differences(nativelyRead(expected), fromNative(box, false))).toEqual([])
   const text = box.children![0]!

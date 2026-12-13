@@ -1,5 +1,5 @@
-// The Chrome side: one HTML page per scenario, laid out by headless Chrome (`--headless=new --dump-dom`); a script
-// at the end of the page writes every element's frame into the DOM, which the dump carries back.
+// The Chrome side: one HTML page per scenario, laid out in a long-lived headless Chrome over CDP (cdp.ts);
+// a worker pool of pages evaluates every element's frame and hit-test points directly in the page.
 //
 // Page structure:
 //   - the scenario CSS in a <style>, after a harness rule in the first-declared cascade layer
@@ -8,13 +8,12 @@
 //   - the root element inside an absolutely positioned flex wrapper at the page origin. The root is a flex item,
 //     so it establishes a block formatting context: its children's margins do not collapse through it, as they
 //     do not through the engine's layout root;
-//   - `html { overflow: hidden }` (no scrollbars), body margin 0, window size = viewport (vw, vh, @media);
+//   - `html { overflow: hidden }` (no scrollbars), body margin 0, viewport = scenario viewport (vw, vh, @media);
 //   - text leaves: `font-size: 0; line-height: 0` on the element and `words` inline-block <i> of wordWidth x
 //     lineHeight, vertical-align top, no spaces: wraps between words like the engine's measure function.
 // A frame is getBoundingClientRect() minus the parent's (x, y relative to the parent's border box); an element
 // that generates no box (display: none, or inside one) gets [0, 0, 0, 0], as in the engine.
-import { mkdirSync, rmSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { Browser, type Page } from './cdp'
 import {
   DEFAULT_LINE_HEIGHT,
   DEFAULT_VIEWPORT,
@@ -30,7 +29,34 @@ export const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Con
 
 const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
-export function scenarioHtml(sc: CssScenario): string {
+function measureExpression(hitPoints: [number, number][]): string {
+  return `(() => {
+const out = {};
+for (const el of document.querySelectorAll('[data-id]')) {
+  if (el.getClientRects().length === 0) { out[el.dataset.id] = [0, 0, 0, 0]; continue; }
+  const r = el.getBoundingClientRect();
+  // Relative to the nearest ancestor with a box: a \`display: contents\` parent has none (the engine's view of it spans
+  // that ancestor's box from its corner).
+  let parent = el.parentElement;
+  while (parent.getClientRects().length === 0 && parent.parentElement) parent = parent.parentElement;
+  const p = parent.getBoundingClientRect();
+  out[el.dataset.id] = [r.left - p.left, r.top - p.top, r.width, r.height];
+  // A scroll container's scrollable area, compared with the engine's content node: [border left, border top,
+  // scrollWidth, scrollHeight].
+  if (el.dataset.scroll) out[el.dataset.id + ':scroll'] = [el.clientLeft, el.clientTop, el.scrollWidth, el.scrollHeight];
+}
+// Where a press lands: the element hit at each point (its nearest element with an id), or null.
+const hits = ${JSON.stringify(hitPoints)}.map(([x, y]) => {
+  const hit = document.elementFromPoint(x, y);
+  const el = hit === null ? null : hit.closest('[data-id]');
+  return el === null ? null : el.dataset.id;
+});
+const viewport = [document.documentElement.clientWidth, document.documentElement.clientHeight];
+return { frames: out, viewport, hits };
+})()`
+}
+
+export function scenarioHtml(sc: CssScenario, { script = true }: { script?: boolean } = {}): string {
   flatten(sc.root) // assigns ids
   const vp = sc.viewport ?? DEFAULT_VIEWPORT
   const ww = sc.text?.wordWidth ?? DEFAULT_WORD_WIDTH
@@ -61,6 +87,14 @@ export function scenarioHtml(sc: CssScenario): string {
     ...(sc.document?.cls ? [`class="${escapeAttr(sc.document.cls)}"`] : []),
     ...Object.entries(sc.document?.attrs ?? {}).map(([k, v]) => `${k}="${escapeAttr(v)}"`),
   ].join(' ')
+  const inlineScript = script
+    ? `\n<script>
+const res = ${measureExpression((sc.hits ?? []).map((h) => h.at))};
+const pre = document.createElement('pre');
+pre.textContent = 'NUC' + 'BEGIN' + JSON.stringify(res) + 'NUC' + 'END';
+document.body.appendChild(pre);
+</script>`
+    : ''
   return `<!doctype html>
 <html${doc ? ` ${doc}` : ''}><head><meta charset="utf-8">
 <style>
@@ -74,33 +108,7 @@ body { margin: 0; }
 <style>
 ${sc.css}
 </style>
-</head><body><div id="nuc-wrap">${node(sc.root, true)}</div>
-<script>
-const out = {};
-for (const el of document.querySelectorAll('[data-id]')) {
-  if (el.getClientRects().length === 0) { out[el.dataset.id] = [0, 0, 0, 0]; continue; }
-  const r = el.getBoundingClientRect();
-  // Relative to the nearest ancestor with a box: a \`display: contents\` parent has none (the engine's view of it spans
-  // that ancestor's box from its corner).
-  let parent = el.parentElement;
-  while (parent.getClientRects().length === 0 && parent.parentElement) parent = parent.parentElement;
-  const p = parent.getBoundingClientRect();
-  out[el.dataset.id] = [r.left - p.left, r.top - p.top, r.width, r.height];
-  // A scroll container's scrollable area, compared with the engine's content node: [border left, border top,
-  // scrollWidth, scrollHeight].
-  if (el.dataset.scroll) out[el.dataset.id + ':scroll'] = [el.clientLeft, el.clientTop, el.scrollWidth, el.scrollHeight];
-}
-// Where a press lands: the element hit at each point (its nearest element with an id), or null.
-const hits = ${JSON.stringify((sc.hits ?? []).map((h) => h.at))}.map(([x, y]) => {
-  const hit = document.elementFromPoint(x, y);
-  const el = hit === null ? null : hit.closest('[data-id]');
-  return el === null ? null : el.dataset.id;
-});
-const pre = document.createElement('pre');
-const viewport = [document.documentElement.clientWidth, document.documentElement.clientHeight];
-pre.textContent = 'NUC' + 'BEGIN' + JSON.stringify({ frames: out, viewport, hits }) + 'NUC' + 'END';
-document.body.appendChild(pre);
-</script>
+</head><body><div id="nuc-wrap">${node(sc.root, true)}</div>${inlineScript}
 </body></html>
 `
 }
@@ -118,83 +126,84 @@ export interface ChromeResult {
   error?: string
 }
 
-const chromeArgs = (profile: string, width: number, height: number, url: string) => [
-  CHROME,
-  '--headless=new',
-  '--disable-gpu',
-  '--no-first-run',
-  '--no-default-browser-check',
-  '--disable-extensions',
-  '--use-mock-keychain',
-  '--hide-scrollbars',
-  '--force-device-scale-factor=1',
-  `--user-data-dir=${profile}`,
-  `--window-size=${width},${height}`,
-  '--dump-dom',
-  url,
-]
-
-async function dumpDom(args: string[]): Promise<string> {
-  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
-  const timer = setTimeout(() => proc.kill(), 60_000)
-  const dom = await new Response(proc.stdout).text()
-  await proc.exited
-  clearTimeout(timer)
-  return dom
+interface PageMeasurement {
+  frames: Record<string, Frame>
+  viewport: [number, number]
+  hits: (string | null)[]
 }
 
-/**
- * Headless Chrome's --window-size is the window's outer size: on this machine the page's viewport came out
- * 87 px shorter and never narrower than 500 px. Measure the height difference once; scenarios must be at least
- * 500 wide (checked per page: a viewport mismatch is reported as an error).
- */
-async function calibrate(buildDir: string): Promise<number> {
-  const file = resolve(buildDir, 'html', 'calibrate.html')
-  await Bun.write(file, '<!doctype html><script>document.write("VP" + innerHeight + "VP")</script>')
-  const profile = resolve(buildDir, 'chrome-profile-calibrate')
-  const dom = await dumpDom(chromeArgs(profile, 600, 600, `file://${file}`))
-  rmSync(profile, { recursive: true, force: true })
-  const m = dom.match(/VP(\d+)VP/)
-  if (!m) throw new Error('Chrome calibration page gave no viewport')
-  return 600 - Number(m[1])
-}
-
-/** Lays out every scenario in Chrome, `jobs` processes at a time, each with its own profile directory. */
+/** Lays out every scenario in a single headless Chrome browser over CDP, using `jobs` concurrent pages. */
 export async function runChrome(
   scenarios: CssScenario[],
-  buildDir: string,
+  _buildDir: string,
   jobs = 6,
 ): Promise<Record<string, ChromeResult>> {
-  const htmlDir = resolve(buildDir, 'html')
-  mkdirSync(htmlDir, { recursive: true })
-  const extraHeight = await calibrate(buildDir)
   const results: Record<string, ChromeResult> = {}
-  let next = 0
-  const worker = async (slot: number) => {
-    const profile = resolve(buildDir, `chrome-profile-${slot}`)
-    while (next < scenarios.length) {
-      const sc = scenarios[next++]
-      const vp = sc.viewport ?? DEFAULT_VIEWPORT
-      const file = resolve(htmlDir, sc.name.replace(/[^a-z0-9]+/gi, '_') + '.html')
-      await Bun.write(file, scenarioHtml(sc))
-      const dom = await dumpDom(chromeArgs(profile, vp.width, vp.height + extraHeight, `file://${file}`))
-      const m = dom.match(/NUCBEGIN(.*?)NUCEND/s)
-      if (!m) {
-        results[sc.name] = { error: 'no frames in the dumped DOM' }
-        continue
+  if (scenarios.length === 0) return results
+
+  const browser = await Browser.launch()
+  try {
+    let next = 0
+    let errors = 0
+    let aborted = false
+    const workerCount = Math.max(1, Math.min(jobs, scenarios.length))
+    const worker = async () => {
+      let page: Page | undefined
+      let lastWidth = -1
+      let lastHeight = -1
+      try {
+        while (next < scenarios.length) {
+          const sc = scenarios[next++]!
+          if (aborted) {
+            results[sc.name] = { error: 'aborted after repeated Chrome CDP errors' }
+            continue
+          }
+          const vp = sc.viewport ?? DEFAULT_VIEWPORT
+          try {
+            if (page === undefined) {
+              page = await browser.newPage({ width: vp.width, height: vp.height })
+              lastWidth = vp.width
+              lastHeight = vp.height
+            } else if (vp.width !== lastWidth || vp.height !== lastHeight) {
+              await page.setEnvironment({ width: vp.width, height: vp.height })
+              lastWidth = vp.width
+              lastHeight = vp.height
+            }
+            const html = scenarioHtml(sc, { script: false })
+            // Layout queries in measureExpression (getBoundingClientRect / elementFromPoint) force synchronous layout
+            // without waiting for a composited animation frame, avoiding background-tab rAF throttling under headless CI.
+            await page.setContent(html, { waitForFrame: false })
+            const measured = await page.evaluate<PageMeasurement>(
+              measureExpression((sc.hits ?? []).map((h) => h.at)),
+            )
+            results[sc.name] =
+              measured.viewport[0] === vp.width && measured.viewport[1] === vp.height
+                ? { frames: measured.frames, viewport: measured.viewport, hits: measured.hits }
+                : {
+                    viewport: measured.viewport,
+                    error: `Chrome's viewport is ${measured.viewport.join('x')}, the scenario's ${vp.width}x${vp.height}`,
+                  }
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            results[sc.name] = { error: message }
+            console.error(`chrome: ${sc.name}: ${message}`)
+            if (++errors >= 12) aborted = true
+            // Recreate the page after an error so a wedged target cannot poison later scenarios.
+            if (page !== undefined) {
+              await page.close().catch(() => {})
+              page = undefined
+              lastWidth = -1
+              lastHeight = -1
+            }
+          }
+        }
+      } finally {
+        if (page !== undefined) await page.close().catch(() => {})
       }
-      const { frames, viewport, hits } = JSON.parse(m[1]) as {
-        frames: Record<string, Frame>
-        viewport: [number, number]
-        hits: (string | null)[]
-      }
-      results[sc.name] =
-        viewport[0] === vp.width && viewport[1] === vp.height
-          ? { frames, viewport, hits }
-          : { viewport, error: `Chrome's viewport is ${viewport.join('x')}, the scenario's ${vp.width}x${vp.height}` }
     }
-    rmSync(profile, { recursive: true, force: true })
+    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  } finally {
+    await browser.close()
   }
-  await Promise.all(Array.from({ length: Math.min(jobs, scenarios.length) }, (_, i) => worker(i)))
   return results
 }

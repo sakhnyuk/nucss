@@ -8,7 +8,7 @@ import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
 import { View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
-import { nativeFrame, type NativeView } from '../../../conformance/css/values'
+import { nativeFrame, snappedFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 import { RunCell } from '../../../showcase/src/blocks/chat/Chat'
@@ -26,6 +26,11 @@ async function mount(node: ReactNode, className = 'w-[300px]'): Promise<NativeVi
   return JSON.parse(probe.read(root as never)) as NativeView
 }
 const frame = (v: NativeView) => nativeFrame(v).map((n) => Math.round(n * 100) / 100)
+const snap = (
+  rect: readonly number[],
+  scale: number,
+  opts?: { parentAbs?: readonly [number, number]; text?: boolean },
+) => snappedFrame(rect, scale, opts).map((n) => Math.round(n * 100) / 100)
 const noVotes = { chosen: undefined, vote: () => {} }
 
 describe('chat', () => {
@@ -87,18 +92,26 @@ describe('chat', () => {
 
 describe('day', () => {
   it('events placed from their times, overlapping ones in columns; a narrow one has the smaller title (@container)', async () => {
-    const day = (await mount(<DayPlanner />, 'w-[360px]')).children![0]!
+    const root = await mount(<DayPlanner />, 'w-[360px]')
+    const scale = root.pixelScale!
+    const day = root.children![0]!
     // .dy: the head, the week, the all-day chips, the timeline (the gutter, the track).
     const track = day.children![3]!.children![1]!
     const t = frame(track)
     // The track: 360 - the 60px gutter - 12px padding = 288 wide, 15 hours of 64px.
-    expect([t[2], t[3]]).toEqual([288, 960])
+    const tol = Number.isInteger(scale) ? 0 : 1 / scale
+    expect(t[2]).toBe(snap([60, 0, 288, 0], scale)[2])
+    expect(Math.abs(nativeFrame(track)[3] - 960)).toBeLessThanOrEqual(tol)
     const events = track.children!.slice(0, 11)
     const f = events.map(frame)
     // "Design review" 9:00-10:30, column 0 of 2: top (9 - 7) x 64 + 1, height 1.5 x 64 - 2.
-    expect(f[2]).toEqual([0, 129, 144, 94])
+    // Track sits at x = 60 (exact); its y follows measured header text, so event height snaps within 1 device pixel
+    // at fractional densities (and exact at integer densities).
+    expect(f[2]!.slice(0, 3)).toEqual(snap([0, 129, 144, 0], scale, { parentAbs: [60, 0] }).slice(0, 3))
+    expect(Math.abs(nativeFrame(events[2]!)[3] - 94)).toBeLessThanOrEqual(tol)
     // "Stand-up" 9:00-9:30 beside it in column 1; "Call with Tomás" 9:45 in column 1 again.
-    expect([f[1]![0], f[1]![2], f[3]![0]]).toEqual([144, 144, 144])
+    const col1 = snap([144, 0, 144, 0], scale, { parentAbs: [60, 0] })
+    expect([f[1]![0], f[1]![2], f[3]![0]]).toEqual([col1[0], col1[2], col1[0]])
     // 15:30-17:00, 15:30-16:00, 15:45-16:15: three columns of 96.
     expect([f[7]![2], f[8]![2], f[9]![2]].map(Math.round)).toEqual([96, 96, 96])
     // The title's size: 13px in a wide event (Dentist, the whole width), 11px in a narrow one (1:1 with Marta, 96 -

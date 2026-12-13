@@ -51,6 +51,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: scripts/ci/changes.sh "$BASE" "$HEAD"
       - id: runner
+        if: always()
         env:
           USE_LOCAL: ${{ vars.USE_LOCAL_MACOS_RUNNER }}
           REPO: ${{ github.repository }}
@@ -120,10 +121,10 @@ jobs:
       - run: scripts/ci/licenses.sh
 
   chrome:
-    name: Chrome and provider harnesses
+    name: Chrome, provider harnesses, and nuc-bench
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # macOS: the harness's text measures are the Mac's.
+    # macOS: the harness's text measures and nuc-bench's fixtures are the Mac's.
     runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
     timeout-minutes: 60
     steps:
@@ -145,25 +146,6 @@ jobs:
       - run: scripts/ci/setup.sh rust wasm nitro chrome
       - run: scripts/ci/chrome.sh
 
-  bench:
-    name: nuc-bench
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
-    # macOS, as the harnesses whose frames its replay must equal.
-    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        if: ${{ needs.changes.outputs.local_macos != 'true' }}
-      - run: scripts/ci/setup.sh rust
-      - run: scripts/ci/bench.sh
-
   pack:
     name: Packages
     needs: changes
@@ -184,8 +166,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ needs.changes.outputs.local_macos != 'true' }}
       - run: scripts/ci/setup.sh rust ios android wasm
-      # Every Rust test on the Mac, the motion vectors too (scripts/ci/rust.sh leaves that one out on Linux).
+      # Every Rust test on the Mac, the motion vectors too (scripts/ci/rust.sh leaves that one out on Linux),
+      # plus the host macOS Swift painter tests and iOS SDK typecheck.
       - run: scripts/ci/rust.sh
+      - run: scripts/paint-tests-macos.sh
       - run: scripts/ci/pack.sh
       # The tarballs installed as an app author installs them, with NitroUI from npm: install, prepare, type check.
       - run: scripts/ci/install.sh
@@ -232,6 +216,8 @@ jobs:
           key: compile-cache-ios-${{ steps.xcode.outputs.version }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
       - run: scripts/ci/setup.sh rust ios wasm nitro
       - run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/app-ios.sh
+        env:
+          NUC_APP_TESTS: ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch') && '1' || '0' }}
 
   app-android:
     name: App for Android
@@ -267,7 +253,7 @@ jobs:
             .tools/gradle-home/wrapper/dists
             !.tools/gradle-home/caches/modules-2/modules-2.lock
             !.tools/gradle-home/caches/modules-2/gc.properties
-          key: gradle-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'showcase/android/**/*.gradle.kts', 'showcase/android/gradle.properties', 'showcase/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'showcase/android/**/*.gradle.kts', 'showcase/android/gradle.properties', 'showcase/android/gradle/wrapper/gradle-wrapper.properties', 'packages/core/android/jvm-tests/*.gradle.kts') }}
           restore-keys: gradle-${{ runner.os }}-
       # ccache under CMake (NUC_COMPILE_CACHE, scripts/ci/common.sh), one per NitroUI pin: as the iOS job's cache.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -275,6 +261,230 @@ jobs:
           path: .tools/compile-cache
           key: compile-cache-android-${{ hashFiles('scripts/nitro-pin', 'patches/**', 'scripts/install-android-tools.sh') }}
       - run: scripts/ci/setup.sh rust android wasm nitro ccache
+      - run: scripts/ci/paint-jvm.sh
       - run: scripts/ci/app-android.sh
         env:
           NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
+
+  app-ios-test:
+    name: Bench and painter tests (iOS)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        with:
+          path: third_party/nitro-ui
+          key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - id: xcode
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        run: echo "version=$(xcodebuild -version | tr -cd 'A-Za-z0-9.')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        with:
+          path: .tools/compile-cache
+          key: compile-cache-ios-${{ steps.xcode.outputs.version }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - run: scripts/ci/setup.sh rust ios wasm nitro
+      - run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/app-ios-test.sh
+        env:
+          NUC_SKIP_MACOS_PAINT_TESTS: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: app-ios-test-logs
+          path: |
+            target/ci-bench-ios-*.log
+            target/ci-bench-ios-*.ips
+            target/paint-tests-ios/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  app-android-test:
+    name: Bench and engine tests (Android 420 dpi)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.tools/gradle-home
+      NUC_AVD_API: '36'
+      NUC_AVD_NAME: nuc-ci-x86_64
+      NUC_ANDROID_DENSITY: '420'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: third_party/nitro-ui
+          key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            .tools/gradle-home/caches/modules-2
+            .tools/gradle-home/wrapper/dists
+            !.tools/gradle-home/caches/modules-2/modules-2.lock
+            !.tools/gradle-home/caches/modules-2/gc.properties
+          key: gradle-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'bench/android/**/*.gradle.kts', 'bench/android/gradle.properties', 'bench/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .tools/compile-cache
+          key: compile-cache-android-${{ hashFiles('scripts/nitro-pin', 'patches/**', 'scripts/install-android-tools.sh') }}
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: scripts/ci/setup.sh rust android wasm nitro ccache
+      - run: scripts/ci/app-android-test.sh
+        env:
+          NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
+          NUC_SKIP_JVM_TESTS: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: app-android-test-logs
+          path: |
+            target/ci-bench-android-*.log
+            target/ci-android-emulator*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rn-ios:
+    name: React Native apps on an iOS simulator
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.macos_runner) }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+      - id: xcode
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        run: echo "version=$(xcodebuild -version | tr -cd 'A-Za-z0-9.')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        with:
+          path: |
+            ~/.npm
+            ~/Library/Caches/CocoaPods
+          key: rn-ios-deps-${{ hashFiles('apps/rn-full-bench/package-lock.json', 'apps/rn-lite-bench/package-lock.json', 'apps/rn-*-bench/ios/Podfile') }}
+          restore-keys: rn-ios-deps-
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ needs.changes.outputs.local_macos != 'true' }}
+        with:
+          path: .tools/compile-cache
+          key: compile-cache-rn-ios-${{ steps.xcode.outputs.version }}-${{ hashFiles('apps/rn-full-bench/package-lock.json', 'apps/rn-lite-bench/package-lock.json') }}
+      - run: scripts/ci/setup.sh rust ios wasm
+      - run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/rn-ios.sh --run-smoke
+      - if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+        run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/rn-ios.sh --no-build --showcase
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: rn-smoke-ios
+          path: |
+            target/rn-ci/ios/*.json
+            target/rn-ci/ios/*.log
+            target/rn-ci/ios/*.ips
+            target/rn-ci/ios/smoke.md
+          if-no-files-found: ignore
+          retention-days: 14
+
+  rn-android:
+    name: React Native apps on an Android emulator
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GRADLE_USER_HOME: ${{ github.workspace }}/.tools/gradle-home
+      NUC_AVD_API: '36'
+      NUC_AVD_NAME: nuc-ci-x86_64
+      NUC_ANDROID_DENSITY: '420'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.npm
+          key: rn-npm-${{ runner.os }}-${{ hashFiles('apps/rn-full-bench/package-lock.json', 'apps/rn-lite-bench/package-lock.json') }}
+          restore-keys: rn-npm-${{ runner.os }}-
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            .tools/gradle-home/caches/modules-2
+            .tools/gradle-home/wrapper/dists
+            !.tools/gradle-home/caches/modules-2/modules-2.lock
+            !.tools/gradle-home/caches/modules-2/gc.properties
+          key: gradle-rn-${{ runner.os }}-${{ hashFiles('apps/rn-*-bench/android/**/*.gradle', 'apps/rn-*-bench/android/gradle.properties', 'apps/rn-*-bench/android/gradle/wrapper/gradle-wrapper.properties', 'apps/rn-full-bench/package-lock.json', 'apps/rn-lite-bench/package-lock.json') }}
+          restore-keys: gradle-rn-${{ runner.os }}-
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .tools/compile-cache
+          key: compile-cache-rn-android-${{ hashFiles('apps/rn-full-bench/package-lock.json', 'apps/rn-lite-bench/package-lock.json', 'scripts/install-android-tools.sh') }}
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: scripts/ci/setup.sh rust android wasm ccache
+      - run: scripts/ci/rn-android.sh
+        env:
+          NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
+      - run: scripts/ci/android-emulator.sh run -- scripts/ci/rn-android.sh --no-build --run-smoke
+      - if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' }}
+        run: scripts/ci/rn-android.sh --no-build --showcase
+        env:
+          NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: rn-smoke-android
+          path: |
+            target/rn-ci/android/*.json
+            target/rn-ci/android/*.log
+            target/rn-ci/android/smoke.md
+            target/ci-android-emulator*.log
+          if-no-files-found: ignore
+          retention-days: 14

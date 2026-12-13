@@ -98,15 +98,7 @@ class CssViewManager : ReactViewManager() {
       } else {
         val ip = cssView.inlineProps
         ip.backgroundColorSet = true
-        ip.backgroundColorArgb = try {
-          ColorPropConverter.getColor(
-            props.getDynamic(ViewProps.BACKGROUND_COLOR),
-            cssView.context,
-            Color.TRANSPARENT,
-          )
-        } catch (_: Throwable) {
-          props.getInt(ViewProps.BACKGROUND_COLOR, Color.TRANSPARENT)
-        }
+        ip.backgroundColorArgb = props.color(ViewProps.BACKGROUND_COLOR, cssView, Color.TRANSPARENT)
       }
       cssView.inlineVisualsDirty = true
     }
@@ -142,11 +134,7 @@ class CssViewManager : ReactViewManager() {
         if (props.isNull(ViewProps.SHADOW_COLOR)) {
           null
         } else {
-          try {
-            ColorPropConverter.getColor(props.getDynamic(ViewProps.SHADOW_COLOR), cssView.context, Color.BLACK)
-          } catch (_: Throwable) {
-            props.getInt(ViewProps.SHADOW_COLOR, Color.BLACK)
-          }
+          props.color(ViewProps.SHADOW_COLOR, cssView, Color.BLACK)
         }
       cssView.needsHostReconcile = true
     }
@@ -519,6 +507,13 @@ class CssViewManager : ReactViewManager() {
       view.resetForRecycle()
     }
     return super.prepareToRecycleView(reactContext, view)
+  }
+
+  /** The color prop [key] as ARGB, [default] when it is not a color (`colorPropValue`). */
+  private fun ReactStylesDiffMap.color(key: String, view: View, default: Int): Int {
+    val dynamic = getDynamic(key)
+    val value = colorPropValue(dynamic.type.name, dynamic::asDouble, dynamic::asMap)
+    return ColorPropConverter.getColor(value, view.context, default)
   }
 
   /**

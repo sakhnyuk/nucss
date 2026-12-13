@@ -6,6 +6,6 @@
     "preserveSymlinks": true,
     "types": ["react-native", "@nucss/rn/css"]
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "../rn-bench-shared/**/*.ts", "index.js"],
+  "include": ["src/**/*.ts", "src/**/*.tsx", "../rn-bench-shared/**/*.ts", "index.js", "index.smoke.js"],
   "exclude": ["**/node_modules", "**/Pods"]
 }

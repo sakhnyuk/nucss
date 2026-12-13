@@ -53,6 +53,7 @@ async function mount(className: string, children?: React.ReactNode, wrap = 'ss-w
     </View>,
   )
   await waitFor(() => expect(probe.scrollState(refs.scroll as never).length).toBe(6))
+  const scale = (JSON.parse(probe.read(refs.wrap as never)) as { pixelScale?: number }).pixelScale ?? 1
   const state = () => {
     const [x, y, rangeX, rangeY, canX, canY] = probe.scrollState(refs.scroll as never) as number[]
     return { x: x!, y: y!, rangeX: rangeX!, rangeY: rangeY!, canX: canX === 1, canY: canY === 1 }
@@ -60,11 +61,21 @@ async function mount(className: string, children?: React.ReactNode, wrap = 'ss-w
   return {
     refs,
     result,
+    scale,
     state,
     scrollTo: (x: number, y: number, beyond = false) => probe.scrollTo(refs.scroll as never, x, y, beyond),
     /** The color the screen shows at a point of the wrapper (the scroll view's box, not scrolled). */
     at: (x: number, y: number) => hex(probe.sample(refs.wrap as never, x, y)),
   }
+}
+
+/** An integer scroll offset snapped to the platform's pixel grid (`round(v * scale) / scale` on Android, exact on iOS). */
+const snapOffset = (v: number, scale: number) => (ios ? v : Math.round(v * scale) / scale)
+
+/** Asserts a scroll range sits on the device pixel grid within 1 device pixel of `expected` (exact at integer scale). */
+function expectRange(actual: number, expected: number, scale: number) {
+  expect(Math.abs(actual * scale - Math.round(actual * scale))).toBeLessThan(1e-3)
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(Number.isInteger(scale) ? 1e-4 : 1 / scale)
 }
 
 /** The colors at the points, at rest and with the content scrolled by 150. */
@@ -74,7 +85,7 @@ async function atRestAndScrolled(className: string, points: [number, number][]) 
   const read = () => points.map(([x, y]) => s.at(x, y))
   const rest = read()
   s.scrollTo(0, 150)
-  expect(s.state().y).toBe(150)
+  expect(s.state().y).toBe(snapOffset(150, s.scale))
   return { rest, scrolled: read() }
 }
 
@@ -128,15 +139,16 @@ it("the painted layers stay in place during the platform's own animated scroll",
   const s = await mount('ss-gradient ss-side')
   await waitFor(() => expect(s.state().rangeY).toBeGreaterThan(250))
   probe.scrollAnimated(s.refs.scroll as never, 0, 250)
+  const target = snapOffset(250, s.scale)
   const offsets = new Set<number>()
   const seen = new Set<string>()
-  for (let i = 0; i < 40 && s.state().y < 250; i++) {
+  for (let i = 0; i < 40 && s.state().y < target; i++) {
     offsets.add(Math.round(s.state().y))
     // The gradient in the right half, and the bottom border.
     seen.add(`${s.at(150, 50)} ${s.at(150, 95)}`)
     await new Promise((resolve) => setTimeout(resolve, 8))
   }
-  await waitFor(() => expect(s.state().y).toBe(250), { timeout: 3000 })
+  await waitFor(() => expect(s.state().y).toBe(target), { timeout: 3000 })
   seen.add(`${s.at(150, 50)} ${s.at(150, 95)}`)
   // Never anywhere else than at its place — and on iOS, where the painter moves its layers with the offset, read at
   // several offsets on the way (Android's animated scroll advances with the screen's frames, which a test in the
@@ -164,13 +176,15 @@ it('the scroll range is the content less the padding box, under a border and pad
   // Border 10, padding 7: a padding box of 180 x 80; four children of 100 and the padding, 414.
   const s = await mount('ss-pad')
   await waitFor(() => expect(s.state().rangeY).toBeGreaterThan(0))
-  expect(s.state().rangeY).toBe(414 - 80)
+  expectRange(s.state().rangeY, 414 - 80, s.scale)
   s.scrollTo(0, 10_000)
-  expect(s.state().y).toBe(414 - 80)
+  expect(s.state().y).toBe(s.state().rangeY)
   const scroll = (s.refs.scroll as Ref)!.getFrameInWindow()
   const last = s.refs.last!.getFrameInWindow()
-  // The last child's end and the padding after it reach the padding box's end.
-  expect(Math.round(last.y + last.height + 7)).toBe(Math.round(scroll.y + scroll.height - 10))
+  // The last child's end and the padding after it reach the padding box's end (border + padding each snap up to 1 px).
+  expect(Math.abs((last.y + last.height + 7) - (scroll.y + scroll.height - 10))).toBeLessThanOrEqual(
+    Number.isInteger(s.scale) ? 0.5 : 2 / s.scale,
+  )
 })
 
 it('the content starts at the padding box, after the border and the padding', async () => {
@@ -208,27 +222,35 @@ it('an axis its overflow closes does not pan', async () => {
       </ScrollView>
     </View>,
   )
-  await waitFor(() => expect([y.state().rangeY, y.state().canY]).toEqual([300, true]))
+  await waitFor(() => {
+    expectRange(y.state().rangeY, 300, y.scale)
+    expect(y.state().canY).toBe(true)
+  })
 })
 
 it('content wider than the scroll view scrolls sideways', async () => {
   const s = await mount('', <View className="ss-wide" />)
-  await waitFor(() => expect([s.state().rangeX, s.state().canX]).toEqual([300, true]))
+  await waitFor(() => {
+    expectRange(s.state().rangeX, 300, s.scale)
+    expect(s.state().canX).toBe(true)
+  })
 })
 
 it('sideways under a border and padding: the range is the content less the padding box, to its end', async () => {
   // Border 10, padding 7: a padding box of 180 wide; a child of 500 and the padding, 514.
   let wide: Ref
   const s = await mount('ss-pad', <View className="ss-wide" ref={(r: unknown) => { wide = r as Ref }} />)
-  await waitFor(() => expect(s.state().rangeX).toBe(514 - 180))
+  await waitFor(() => expectRange(s.state().rangeX, 514 - 180, s.scale))
   s.scrollTo(10_000, 0)
-  expect(s.state().x).toBe(514 - 180)
+  expect(s.state().x).toBe(s.state().rangeX)
   // After the platform's own layout pass, which places a scroll view's content (Android).
   await settled()
   const scroll = (s.refs.scroll as Ref)!.getFrameInWindow()
   const child = wide!.getFrameInWindow()
-  // The child's end and the padding after it reach the padding box's end.
-  expect(Math.round(child.x + child.width + 7)).toBe(Math.round(scroll.x + scroll.width - 10))
+  // The child's end and the padding after it reach the padding box's end (border + padding each snap up to 1 px).
+  expect(Math.abs((child.x + child.width + 7) - (scroll.x + scroll.width - 10))).toBeLessThanOrEqual(
+    Number.isInteger(s.scale) ? 0.5 : 2 / s.scale,
+  )
 })
 
 it('the content does not cover the left and right borders while it scrolls sideways', async () => {
@@ -246,16 +268,24 @@ it('the content does not cover the left and right borders while it scrolls sidew
 
 it('content larger on both axes: each axis pans unless its overflow closes it', async () => {
   const big = <View className="ss-big" />
-  const pans = (s: { state(): { rangeX: number; canX: boolean; rangeY: number; canY: boolean } }) => {
-    const { rangeX, canX, rangeY, canY } = s.state()
-    return [rangeX, canX, rangeY, canY]
+  const expectPans = (
+    s: { scale: number; state(): { rangeX: number; canX: boolean; rangeY: number; canY: boolean } },
+    wantX: number,
+    canX: boolean,
+    wantY: number,
+    canY: boolean,
+  ) => {
+    const st = s.state()
+    expectRange(st.rangeX, wantX, s.scale)
+    expectRange(st.rangeY, wantY, s.scale)
+    expect([st.canX, st.canY]).toEqual([canX, canY])
   }
   const both = await mount('', big)
-  await waitFor(() => expect(pans(both)).toEqual([300, true, 200, true]))
+  await waitFor(() => expectPans(both, 300, true, 200, true))
   const x = await mount('ss-lock-y', big)
-  await waitFor(() => expect(pans(x)).toEqual([300, true, 0, false]))
+  await waitFor(() => expectPans(x, 300, true, 0, false))
   const y = await mount('ss-lock-x', big)
-  await waitFor(() => expect(pans(y)).toEqual([0, false, 200, true]))
+  await waitFor(() => expectPans(y, 0, false, 200, true))
 })
 
 it('a press in a row scrolled sideways lands on the cell under it', async () => {
@@ -264,9 +294,9 @@ it('a press in a row scrolled sideways lands on the cell under it', async () => 
     'ss-row',
     [0, 1, 2, 3, 4].map((i) => <View key={i} className="ss-cell" ref={(r: unknown) => { cells[i] = r }} />),
   )
-  await waitFor(() => expect(s.state().rangeX).toBe(300))
+  await waitFor(() => expectRange(s.state().rangeX, 300, s.scale))
   s.scrollTo(150, 0)
-  expect(s.state().x).toBe(150)
+  expect(s.state().x).toBe(snapOffset(150, s.scale))
   // The scroll is over: a scroll that starts ends a press, and the platform reports this one with its next frame.
   await settled()
   // 60 from the scroll view's left is 210 of the row: the third cell. 160 is 310: the fourth.
@@ -312,6 +342,7 @@ it("NitroUI's own ScrollView with a border: where its content starts", async () 
   expect([Math.round(f.x - s.x), Math.round(f.y - s.y)]).toEqual(ios ? [10, 10] : [0, 0])
   // The range: 300 of content in a padding box of 80 is 220 in CSS. NitroUI's is short by the far border on iOS (its
   // content size ends where the content ends, under that border) and by both borders on Android.
-  const rangeY = (probe.scrollState(scroll as never) as number[])[3]
-  expect(rangeY).toBe(ios ? 210 : 200)
+  const rangeY = (probe.scrollState(scroll as never) as number[])[3]!
+  const scale = (JSON.parse(probe.read(scroll as never)) as { pixelScale?: number }).pixelScale ?? 1
+  expectRange(rangeY, ios ? 210 : 200, scale)
 })

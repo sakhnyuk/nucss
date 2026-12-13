@@ -320,6 +320,26 @@ struct MeasureRunContext {
   }
 };
 
+// `LayoutableShadowNode::measure` without handing React the throwaway clone. `measure` lays out a
+// `clone({})` of the leaf, and on the JS thread a clone made with the default fragment takes over
+// the reference React holds to its node (`ShadowNode::transferRuntimeShadowNodeReference`). React's
+// next commit would then start from that clone, with any state its layout wrote (a ScrollView
+// records its content bounds), and nucss would see the leaf's content change and probe it again.
+// It does not call the virtual `measure`: a leaf class that overrode it would be measured by this
+// base behavior. No React Native component (0.82 to 0.88) overrides it; they customize
+// `measureContent`, which `layoutTree` still calls.
+Size measureLeafClone(
+    const ShadowNode& leaf,
+    const LayoutContext& layoutContext,
+    const LayoutConstraints& constraints) {
+  auto clone = leaf.clone({.runtimeShadowNodeReference = false});
+  auto& layoutable = static_cast<LayoutableShadowNode&>(*clone);
+  auto localContext = layoutContext;
+  localContext.affectedNodes = nullptr;
+  layoutable.layoutTree(localContext, constraints);
+  return layoutable.getLayoutMetrics().frame.size;
+}
+
 // Strictly non-reentrant host callback invoked by Rust Taffy for direct foreign leaves.
 // All dimensions passed in and returned are border-box logical points (`nucss_rn.h:836-854`).
 NucRnSize measureForeignLeafFn(
@@ -431,7 +451,7 @@ NucRnSize measureForeignLeafFn(
   if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {
     nucss::rnlite::NucRnMotionStats::instance().recordForeignLeafMeasure();
   }
-  const Size measured = layoutable->measure(*run->layoutContext, constraints);
+  const Size measured = measureLeafClone(*child, *run->layoutContext, constraints);
   tlLeafReentrantFlag = prevLeafFlag;
   if (phaseOn) {
     auto& counters = NucRnPhaseMetrics::local();

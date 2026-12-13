@@ -52,7 +52,7 @@ Choose `@nucss/rn` when a React Native Fabric app needs CSS Grid, Block layout, 
 
 | Dimension | Support |
 |---|---|
-| React Native | `>= 0.82.0` peer range, New Architecture (Fabric) required; native iOS and Android builds verified on `0.88.2` (`0.82`–`0.87` native compilation is not yet CI-verified) |
+| React Native | `>= 0.82.0` peer range, New Architecture (Fabric) required; CI builds the iOS and Android apps Release on `0.88.2` and runs a runtime smoke on them ([BENCH.md](internals/BENCH.md#react-native-runtime-smoke)); `0.82`–`0.87` are not built in CI |
 | iOS | `16.0+`; prebuilt `NucssRn.xcframework` (`ios-arm64` + universal `ios-arm64_x86_64-simulator`) |
 | Android | API `24+`, NDK `29` / C++20; prebuilt `libnucss_rn.a` for `arm64-v8a` and `x86_64` |
 | Expo | Development Builds with React Native `0.82+` (`npx expo prebuild` / `expo run:*` / EAS Build); Expo Go is not supported |

@@ -41,7 +41,6 @@ DerivedData/
 !/packages/rn/cpp/CssViewShadowNode.cpp
 !/packages/rn/cpp/CssViewShadowNode.h
 !/packages/rn/cpp/CssViewState.h
-/apps/rn-lite-bench/package-lock.json
 /apps/rn-lite-bench/ios/Pods/
 /apps/rn-lite-bench/ios/Podfile.lock
 /apps/rn-lite-bench/ios/RnLiteBench.xcworkspace/
@@ -53,7 +52,6 @@ DerivedData/
 /apps/rn-lite-bench/android/build/
 /apps/rn-lite-bench/android/local.properties
 /apps/rn-lite-bench/.metro-health-check*
-/apps/rn-full-bench/package-lock.json
 /apps/rn-full-bench/ios/Pods/
 /apps/rn-full-bench/ios/Podfile.lock
 /apps/rn-full-bench/ios/RnFullBench.xcworkspace/
