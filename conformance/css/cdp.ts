@@ -57,14 +57,16 @@ export class Page {
     })
   }
 
-  /** Replaces the page's document and waits until it is laid out. */
-  async setContent(html: string): Promise<void> {
+  /** Replaces the page's document; awaits a frame when `waitForFrame` is true (default, for screenshots/paint). */
+  async setContent(html: string, { waitForFrame = true }: { waitForFrame?: boolean } = {}): Promise<void> {
     if (this.frameId === undefined) {
       const { frameTree } = await this.send<{ frameTree: { frame: { id: string } } }>('Page.getFrameTree')
       this.frameId = frameTree.frame.id
     }
     await this.send('Page.setDocumentContent', { frameId: this.frameId, html })
-    await this.evaluate('new Promise((done) => requestAnimationFrame(() => done(true)))')
+    if (waitForFrame) {
+      await this.evaluate('new Promise((done) => requestAnimationFrame(() => done(true)))')
+    }
   }
 
   /** The value of a JavaScript expression in the page (a promise is awaited); it must be JSON. */
@@ -151,6 +153,9 @@ export class Browser {
         '--no-first-run',
         '--no-default-browser-check',
         '--disable-extensions',
+        '--disable-background-timer-throttling',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
         '--use-mock-keychain',
         '--hide-scrollbars',
         '--force-device-scale-factor=1',
@@ -216,7 +221,8 @@ export class Browser {
   }
 
   async newPage(env: PageEnvironment): Promise<Page> {
-    const { targetId } = await this.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank' })
+    // Separate window per page so background tabs are never throttled when multiple pages run concurrently.
+    const { targetId } = await this.send<{ targetId: string }>('Target.createTarget', { url: 'about:blank', newWindow: true })
     const { sessionId } = await this.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })
     const page = new Page(this, sessionId, targetId)
     await this.send('Page.enable', {}, sessionId)

@@ -164,7 +164,9 @@ export async function runChrome(
               lastHeight = vp.height
             }
             const html = scenarioHtml(sc, { script: false })
-            await page.setContent(html)
+            // Layout queries in measureExpression (getBoundingClientRect / elementFromPoint) force synchronous layout
+            // without waiting for a composited animation frame, avoiding background-tab rAF throttling under headless CI.
+            await page.setContent(html, { waitForFrame: false })
             const measured = await page.evaluate<PageMeasurement>(
               measureExpression((sc.hits ?? []).map((h) => h.at)),
             )
