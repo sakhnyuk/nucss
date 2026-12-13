@@ -62,10 +62,19 @@ if [[ ! -d "$SYSIMG_DIR" ]]; then
   sdkmanager --install "$SYSIMG_PKG"
 fi
 
-AVD_DIR="$HOME/.android/avd/${AVD_NAME}.avd"
-if ! avdmanager list avd -c 2>/dev/null | grep -qx "$AVD_NAME"; then
+# Pin ANDROID_AVD_HOME explicitly: newer cmdline-tools default to XDG ($HOME/.config/.android/avd) on Linux while
+# `emulator` and Actions cache read $ANDROID_AVD_HOME / $HOME/.android/avd.
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
+
+AVD_DIR="$ANDROID_AVD_HOME/${AVD_NAME}.avd"
+if [[ ! -f "$ANDROID_AVD_HOME/${AVD_NAME}.ini" ]] || ! avdmanager list avd -c 2>/dev/null | grep -qx "$AVD_NAME"; then
   step "creating AVD $AVD_NAME ($SYSIMG_PKG)"
   echo no | avdmanager create avd -n "$AVD_NAME" -k "$SYSIMG_PKG" -d pixel_6 --force
+  [[ -f "$ANDROID_AVD_HOME/${AVD_NAME}.ini" ]] || {
+    echo "android-emulator: expected $ANDROID_AVD_HOME/${AVD_NAME}.ini after avdmanager create avd" >&2
+    exit 1
+  }
   config="$AVD_DIR/config.ini"
   if [[ -f "$config" ]]; then
     tmp_cfg="$(mktemp)"
