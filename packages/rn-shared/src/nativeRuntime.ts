@@ -117,6 +117,21 @@ export interface NucRnRuntime {
     inlineFlags: number,
     inlineStyleKeys: string | null,
   ): void
+  /**
+   * Batched fast-path registration of pure `className` + `inlineFlags` metadata with interned
+   * `classId` dictionary synchronization. Pass `expectedBaseClassId = -1` to atomically replace
+   * the native class table during recovery. Returns `false` when `expectedBaseClassId` does not
+   * match the native table size (e.g. after native session reset) so JS can re-sync and retry.
+   */
+  setNodeMetaBatch?(
+    expectedBaseClassId: number,
+    newClasses: readonly string[] | null,
+    baseRevision: number,
+    count: number,
+    wrappers: readonly unknown[],
+    packedInts: Int32Array,
+  ): boolean
+  inspectNode?(tag: number, surfaceId?: number): unknown
   setRootAttr(key: string, value: string | null): void
   setEnvironment(env: NucRnEnvironment): void
   setSafeAreaInsets(top: number, right: number, bottom: number, left: number): void
@@ -253,9 +268,106 @@ function isDev(): boolean {
   return (globalThis as { __DEV__?: boolean }).__DEV__ === true
 }
 
+type PendingNodeMetaFlusher = () => void
+
+let pendingNodeMetaFlusher: PendingNodeMetaFlusher | undefined
+
+/** Registers the internal flush callback used before synchronous tree-reading/mutating JSI calls. */
+export function setPendingNodeMetaFlusher(flusher: PendingNodeMetaFlusher | undefined): void {
+  pendingNodeMetaFlusher = flusher
+}
+
+/** Flushes any queued node metadata batch to native synchronously. */
+export function flushPendingNodeMeta(): void {
+  pendingNodeMetaFlusher?.()
+}
+
+// Synchronous JSI methods that either trigger a Fabric commit or read node/surface metadata and
+// therefore flush pending batched metadata before invoking native. `isDark` and `:root`-scoped
+// `getVar(name)` are intentionally excluded so reading them during render never splits a batch.
+const FLUSH_BEFORE_CALL_METHODS: ReadonlySet<string | symbol> = new Set([
+  'inspectNode',
+  'getMetrics',
+  'resetMotion',
+  'setNodeMotionEvents',
+  'setRootClasses',
+  'setRootVar',
+  'setRootAttr',
+])
+
+let cachedSafetyRaw: NucRnRuntime | undefined
+let cachedSafetyProxy: NucRnRuntime | undefined
+let cachedNonBatchRaw: NucRnRuntime | undefined
+
+function getSafetyFlushRuntime(raw: NucRnRuntime): NucRnRuntime {
+  if (raw === cachedSafetyRaw && cachedSafetyProxy !== undefined) {
+    return cachedSafetyProxy
+  }
+  if (raw === cachedNonBatchRaw) {
+    return raw
+  }
+  if (typeof raw.setNodeMetaBatch !== 'function') {
+    cachedNonBatchRaw = raw
+    return raw
+  }
+  // Cache wrappers strictly by property name: JSI `HostObject::get` allocates a fresh HostFunction
+  // on every property read, so checking function identity would miss on every access.
+  const wrappedMethods = new Map<string | symbol, (...args: unknown[]) => unknown>()
+  const proxy = new Proxy(raw, {
+    get(target, prop, receiver) {
+      if (prop === 'getVar' || FLUSH_BEFORE_CALL_METHODS.has(prop)) {
+        const cached = wrappedMethods.get(prop)
+        if (cached !== undefined) {
+          return cached
+        }
+        const value = Reflect.get(target, prop, receiver)
+        if (typeof value !== 'function') {
+          return value
+        }
+        const wrappedFn =
+          prop === 'getVar'
+            ? function wrappedGetVar(...args: unknown[]) {
+                // Only element-scoped queries (`getVar(name, target, ...)`) touch node state;
+                // `:root` queries (`args.length < 2 || args[1] === undefined`) never depend on
+                // pending node meta.
+                if (args.length >= 2 && args[1] !== undefined) {
+                  pendingNodeMetaFlusher?.()
+                }
+                const fn = Reflect.get(target, 'getVar', target)
+                return typeof fn === 'function'
+                  ? (fn as (...a: unknown[]) => unknown).apply(target, args)
+                  : undefined
+              }
+            : function wrappedFlushCall(...args: unknown[]) {
+                pendingNodeMetaFlusher?.()
+                const fn = Reflect.get(target, prop, target)
+                return typeof fn === 'function'
+                  ? (fn as (...a: unknown[]) => unknown).apply(target, args)
+                  : undefined
+              }
+        wrappedMethods.set(prop, wrappedFn)
+        return wrappedFn
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  cachedSafetyRaw = raw
+  cachedSafetyProxy = proxy
+  return proxy
+}
+
+/**
+ * Returns the raw installed native JSI runtime (`global.__nucRn`) without safety-flush wrapping.
+ * Used internally by the Fabric `createNode`/`cloneNode*` hot path.
+ */
+export function tryGetNativeRuntimeRaw(): NucRnRuntime | undefined {
+  return globalThis.__nucRn
+}
+
 /** Returns the installed native JSI runtime (`global.__nucRn`), or `undefined` if not linked/installed. */
 export function tryGetNativeRuntime(): NucRnRuntime | undefined {
-  return globalThis.__nucRn
+  const raw = globalThis.__nucRn
+  return raw === undefined ? undefined : getSafetyFlushRuntime(raw)
 }
 
 /**
@@ -263,8 +375,8 @@ export function tryGetNativeRuntime(): NucRnRuntime | undefined {
  * implementation when running in Jest, Node, or before native installation.
  */
 export function getNativeRuntime(): NucRnRuntime {
-  const runtime = globalThis.__nucRn
-  if (runtime !== undefined) return runtime
+  const raw = globalThis.__nucRn
+  if (raw !== undefined) return getSafetyFlushRuntime(raw)
   if (isDev() && !warnedMissingRuntime) {
     warnedMissingRuntime = true
     console.warn(

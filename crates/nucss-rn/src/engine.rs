@@ -880,6 +880,175 @@ impl NucRnEngine {
         })
     }
 
+    /// Stores `resolved` on `idx`, runs motion reconciliation when `run_motion` is true, and
+    /// emits a `NucRnStylePatch` via `cb` when effective style or full-mode flags changed.
+    #[allow(clippy::too_many_arguments)]
+    fn commit_and_emit_node<F: FnMut(&NucRnStylePatch)>(
+        &mut self,
+        idx: u32,
+        surface_id: i32,
+        tag: i32,
+        kind: crate::node::ComponentKind,
+        watched_states: u32,
+        ancestor_hidden: bool,
+        run_motion: bool,
+        full_mode_changed: bool,
+        prev_target: Option<Box<ResolvedStyle>>,
+        mut resolved: ResolvedStyle,
+        motion_data: Option<ResolvedMotionData>,
+        parent_vars: &Option<Vars>,
+        parent_inherited_ref: &Inherited,
+        parent_em: f32,
+        base_lens: &Lens,
+        emitted: &mut u64,
+        layout_changed: &mut u64,
+        cb: &mut F,
+    ) {
+        if !run_motion {
+            // Zero-overhead fast path when stylesheet declares no motion.
+            let node = self.tree.node_mut(idx);
+            let should_emit =
+                resolved.diff_against(node.resolved.as_deref()) || full_mode_changed;
+            let is_empty = resolved.is_empty();
+            let empty_reset_patch = if should_emit && is_empty {
+                Some(resolved.as_c_patch())
+            } else {
+                None
+            };
+
+            node.resolved = if is_empty {
+                None
+            } else {
+                Some(Box::new(resolved))
+            };
+
+            if should_emit {
+                *emitted += 1;
+                let c_patch = if let Some(stored) = self.tree.node(idx).resolved.as_deref() {
+                    stored.as_c_patch()
+                } else {
+                    empty_reset_patch.unwrap_or_default()
+                };
+                if (c_patch.changed_layout_mask | c_patch.reset_layout_mask) != 0 {
+                    *layout_changed += 1;
+                }
+                cb(&c_patch);
+            }
+            return;
+        }
+
+        // Motion-aware path: separate pure CSS `node.resolved` (target) from `effective`.
+        let empty_vars = Vars::new();
+        let node_vars_ref = self.tree.node(idx).vars.as_ref().unwrap_or(&empty_vars);
+        let kf_ctx = KeyframesCtx {
+            sheet: self.sheet.as_ref(),
+            media_bits: &self.media_bits,
+            vars: node_vars_ref,
+            parent_inherited: parent_inherited_ref,
+            parent_em,
+            base_lens,
+            kind,
+            font_scale: self.env.font_scale,
+            high_contrast: self.env.high_contrast != 0,
+            color_roles: &self.color_roles,
+        };
+
+        let mut nflags = self.tree.node(idx).flags;
+        let prev_effective = self.motion.on_node_commit(
+            idx,
+            &mut nflags,
+            ancestor_hidden,
+            prev_target.as_deref(),
+            &resolved,
+            motion_data.as_ref(),
+            || {
+                let mut rules = Vec::new();
+                if let (Some(sheet), Some(matched)) =
+                    (&self.sheet, self.tree.node(idx).matched.as_ref())
+                {
+                    sheet.applying_into(
+                        matched,
+                        &self.media_bits,
+                        self.tree.states(idx),
+                        false,
+                        &mut rules,
+                    );
+                }
+                let n = self.tree.node(idx);
+                let sctx = ResolveCtx {
+                    sheet: self.sheet.as_ref(),
+                    applying_rules: &rules,
+                    surface_id: n.surface_id,
+                    tag: n.tag,
+                    kind: n.kind,
+                    dir_attr: n.dir_attr,
+                    inline_vars: self.tree.node_inline_vars(idx),
+                    watched_states: u32::from(n.watched_states),
+                    parent_vars: parent_vars.as_ref(),
+                    parent_inherited: parent_inherited_ref,
+                    parent_em,
+                    base_lens,
+                    font_scale: self.env.font_scale,
+                    prefers_dark: self.env.dark != 0,
+                    high_contrast: self.env.high_contrast != 0,
+                    color_roles: &self.color_roles,
+                    is_root: false,
+                    sheet_has_motion: true,
+                    include_starting: true,
+                    track_motion_channels: true,
+                    #[cfg(feature = "full")]
+                    container_units: (None, None),
+                    #[cfg(feature = "full")]
+                    parent_container: (css_schema::ContainerType::Normal, &[]),
+                    #[cfg(feature = "full")]
+                    want_full: false,
+                };
+                let sres = resolve::resolve_node(&sctx);
+                let sch = sres
+                    .motion
+                    .map_or_else(Default::default, |m| m.channels);
+                (sres.resolved, sch)
+            },
+            &kf_ctx,
+        );
+        self.tree.node_mut(idx).flags = nflags;
+
+        let prev_emitted = prev_effective.as_ref().or(prev_target.as_deref());
+        let is_target_empty = resolved.is_empty();
+
+        let mut emitted_style = self
+            .motion
+            .get_effective(idx)
+            .cloned()
+            .unwrap_or_else(|| resolved.clone());
+        emitted_style.patch.surface_id = surface_id;
+        emitted_style.patch.tag = tag;
+        emitted_style.patch.watched_states = watched_states;
+
+        let should_emit = emitted_style.diff_against(prev_emitted) || full_mode_changed;
+
+        // Update stored `node.resolved` (pure target) and `motion.effective` before callback.
+        self.tree.node_mut(idx).resolved = if is_target_empty {
+            None
+        } else {
+            Some(Box::new(resolved))
+        };
+        if let Some(mnode) = self.motion.nodes.get_mut(&idx)
+            && mnode.effective.is_some()
+        {
+            mnode.effective = Some(emitted_style.clone());
+        }
+
+        if should_emit {
+            *emitted += 1;
+            let c_patch = emitted_style.as_c_patch();
+            if (c_patch.changed_layout_mask | c_patch.reset_layout_mask) != 0 {
+                *layout_changed += 1;
+            }
+            cb(&c_patch);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn walk_commit<F: FnMut(&NucRnStylePatch)>(
         &mut self,
@@ -911,6 +1080,28 @@ impl NucRnEngine {
         let mut children_force_resolve = false;
         #[allow(unused_mut)]
         let mut self_yoga_changed = false;
+        #[cfg(feature = "full")]
+        struct DeferredBlockCommit {
+            fr: Arc<crate::resolve::FullResolution>,
+            resolved: ResolvedStyle,
+            parent_inherited_arc: Option<Arc<css_paint::Inherited>>,
+            parent_vars: Option<Vars>,
+            parent_em: f32,
+            watched_states: u32,
+            prev_native_paint: bool,
+            prev_yoga: bool,
+            prev_yoga_block: bool,
+            full_mode_changed: bool,
+        }
+        #[cfg(feature = "full")]
+        let mut deferred_block: Option<DeferredBlockCommit> = None;
+        #[cfg(feature = "full")]
+        let (pre_yoga, pre_yoga_block) = self
+            .tree
+            .node(idx)
+            .full
+            .as_deref()
+            .map_or((false, false), |f| (f.yoga_passthrough, f.yoga_passthrough_block));
 
         if needs_work {
             *visited += 1;
@@ -1036,6 +1227,7 @@ impl NucRnEngine {
             let mut reads_container_conds = false;
             let mut deferred_cache_entry: Option<CachedNodeRes> = None;
 
+            #[allow(unused_mut)]
             let (next_vars, next_inherited, next_em, next_env_deps, mut resolved, motion_data) =
                 if let Some(cached) = hit {
                     let mut r = cached.resolved.clone();
@@ -1258,7 +1450,7 @@ impl NucRnEngine {
             #[allow(unused_mut)]
             let mut full_mode_changed = parent_yoga_changed;
             #[cfg(feature = "full")]
-            if let Some(fr) = full_res.as_deref() {
+            if let Some(fr_arc) = full_res.as_ref() {
                 let prev_native_paint = self
                     .tree
                     .node(idx)
@@ -1268,211 +1460,182 @@ impl NucRnEngine {
                 let parent_inherited_ref = parent_inherited_arc
                     .as_deref()
                     .unwrap_or(root_base_inherited);
-                let (nv, hm, yoga_changed, new_cached_layout) = self.apply_full_resolution(
-                    idx,
-                    fr,
-                    reads_container_conds,
-                    watched_states,
-                    parent_inherited_ref,
-                    parent_vars.as_ref(),
-                    parent_em,
-                    base_lens,
-                    cached_full_layout.as_deref(),
-                );
-                let next_native_paint = self
-                    .tree
-                    .node(idx)
-                    .full
-                    .as_deref()
-                    .is_some_and(|f| f.native_paint);
-                let next_is_island_root = crate::full::is_taffy_island_root(&self.tree, idx);
-                let island_root_changed = if let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() {
-                    let prev = full.was_island_root;
-                    full.was_island_root = next_is_island_root;
-                    prev != next_is_island_root
-                } else {
-                    false
-                };
-                if island_root_changed {
-                    full_mode_changed = true;
-                    if next_is_island_root {
-                        crate::full::invalidate_layout_up(&mut self.tree, idx);
-                    }
-                }
-                if yoga_changed {
-                    children_force_resolve = true;
-                    self_yoga_changed = true;
-                    full_mode_changed = true;
-                }
-                if prev_native_paint != next_native_paint {
-                    full_mode_changed = true;
-                }
+                let (yoga_changed, is_block_candidate, new_cached_layout) = self
+                    .apply_full_layout_for_commit(
+                        idx,
+                        fr_arc,
+                        reads_container_conds,
+                        cached_full_layout.as_deref(),
+                    );
                 if let Some(ref mut entry) = deferred_cache_entry
                     && let Some(cl) = new_cached_layout
                 {
                     entry.full_layout = Some(Rc::new(cl));
                 }
-                if is_css_view {
-                    crate::full::paint_motion::apply_css_view_patch_flags(
-                        &mut resolved.patch.flags,
-                        nv,
-                        hm,
-                    );
-                }
-            }
-            if let Some(entry) = deferred_cache_entry {
-                commit_cache.entry(cache_key).or_default().push(entry);
-            }
-
-            if !run_motion {
-                // Zero-overhead fast path when stylesheet declares no motion.
-                let node = self.tree.node_mut(idx);
-                let should_emit = resolved.diff_against(node.resolved.as_deref()) || full_mode_changed;
-                let is_empty = resolved.is_empty();
-                let empty_reset_patch = if should_emit && is_empty {
-                    Some(resolved.as_c_patch())
-                } else {
-                    None
-                };
-
-                node.resolved = if is_empty {
-                    None
-                } else {
-                    Some(Box::new(resolved))
-                };
-
-                if should_emit {
-                    *emitted += 1;
-                    let c_patch = if let Some(stored) = self.tree.node(idx).resolved.as_deref() {
-                        stored.as_c_patch()
-                    } else {
-                        empty_reset_patch.unwrap_or_default()
-                    };
-                    if (c_patch.changed_layout_mask | c_patch.reset_layout_mask) != 0 {
-                        *layout_changed += 1;
+                if is_block_candidate && !run_motion {
+                    if yoga_changed {
+                        children_force_resolve = true;
+                        self_yoga_changed = true;
                     }
-                    cb(&c_patch);
+                    deferred_block = Some(DeferredBlockCommit {
+                        fr: Arc::clone(fr_arc),
+                        resolved,
+                        parent_inherited_arc,
+                        parent_vars,
+                        parent_em,
+                        watched_states,
+                        prev_native_paint,
+                        prev_yoga: pre_yoga,
+                        prev_yoga_block: pre_yoga_block,
+                        full_mode_changed,
+                    });
+                    if let Some(entry) = deferred_cache_entry {
+                        commit_cache.entry(cache_key).or_default().push(entry);
+                    }
+                    // Block/flow-root containers are never `display: none`.
+                    if prev_self_hidden {
+                        children_force_resolve = true;
+                    }
+                } else {
+                    let (nv, hm) = self.apply_css_view_commit_paint(
+                        idx,
+                        fr_arc,
+                        watched_states,
+                        parent_inherited_ref,
+                        parent_vars.as_ref(),
+                        parent_em,
+                        base_lens,
+                    );
+                    let next_native_paint = self
+                        .tree
+                        .node(idx)
+                        .full
+                        .as_deref()
+                        .is_some_and(|f| f.native_paint);
+                    let next_is_island_root = crate::full::is_taffy_island_root(&self.tree, idx);
+                    let island_root_changed =
+                        if let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() {
+                            let prev = full.was_island_root;
+                            full.was_island_root = next_is_island_root;
+                            prev != next_is_island_root
+                        } else {
+                            false
+                        };
+                    if island_root_changed {
+                        full_mode_changed = true;
+                        if next_is_island_root {
+                            crate::full::invalidate_layout_up(&mut self.tree, idx);
+                        }
+                    }
+                    if yoga_changed {
+                        children_force_resolve = true;
+                        self_yoga_changed = true;
+                        full_mode_changed = true;
+                    }
+                    if prev_native_paint != next_native_paint {
+                        full_mode_changed = true;
+                    }
+                    if is_css_view {
+                        crate::full::paint_motion::apply_css_view_patch_flags(
+                            &mut resolved.patch.flags,
+                            nv,
+                            hm,
+                        );
+                    }
+                    if let Some(entry) = deferred_cache_entry {
+                        commit_cache.entry(cache_key).or_default().push(entry);
+                    }
+                    self.commit_and_emit_node(
+                        idx,
+                        surface_id,
+                        tag,
+                        kind,
+                        watched_states,
+                        ancestor_hidden,
+                        run_motion,
+                        full_mode_changed,
+                        prev_target,
+                        resolved,
+                        motion_data,
+                        &parent_vars,
+                        parent_inherited_ref,
+                        parent_em,
+                        base_lens,
+                        emitted,
+                        layout_changed,
+                        cb,
+                    );
+                    let new_self_hidden = self.is_node_effectively_hidden(idx);
+                    if prev_self_hidden != new_self_hidden {
+                        children_force_resolve = true;
+                    }
                 }
             } else {
-                // Motion-aware path: separate pure CSS `node.resolved` (target) from `effective`.
-                let empty_vars = Vars::new();
-                let node_vars_ref = self.tree.node(idx).vars.as_ref().unwrap_or(&empty_vars);
+                if let Some(entry) = deferred_cache_entry {
+                    commit_cache.entry(cache_key).or_default().push(entry);
+                }
                 let parent_inherited_ref = parent_inherited_arc
                     .as_deref()
                     .unwrap_or(root_base_inherited);
-
-                let kf_ctx = KeyframesCtx {
-                    sheet: self.sheet.as_ref(),
-                    media_bits: &self.media_bits,
-                    vars: node_vars_ref,
-                    parent_inherited: parent_inherited_ref,
+                self.commit_and_emit_node(
+                    idx,
+                    surface_id,
+                    tag,
+                    kind,
+                    watched_states,
+                    ancestor_hidden,
+                    run_motion,
+                    full_mode_changed,
+                    prev_target,
+                    resolved,
+                    motion_data,
+                    &parent_vars,
+                    parent_inherited_ref,
                     parent_em,
                     base_lens,
-                    kind,
-                    font_scale: self.env.font_scale,
-                    high_contrast: self.env.high_contrast != 0,
-                    color_roles: &self.color_roles,
-                };
-
-                let mut nflags = self.tree.node(idx).flags;
-                let prev_effective = self.motion.on_node_commit(
-                    idx,
-                    &mut nflags,
-                    ancestor_hidden,
-                    prev_target.as_deref(),
-                    &resolved,
-                    motion_data.as_ref(),
-                    || {
-                        let mut rules = Vec::new();
-                        if let (Some(sheet), Some(matched)) =
-                            (&self.sheet, self.tree.node(idx).matched.as_ref())
-                        {
-                            sheet.applying_into(
-                                matched,
-                                &self.media_bits,
-                                self.tree.states(idx),
-                                false,
-                                &mut rules,
-                            );
-                        }
-                        let n = self.tree.node(idx);
-                        let sctx = ResolveCtx {
-                            sheet: self.sheet.as_ref(),
-                            applying_rules: &rules,
-                            surface_id: n.surface_id,
-                            tag: n.tag,
-                            kind: n.kind,
-                            dir_attr: n.dir_attr,
-                            inline_vars: self.tree.node_inline_vars(idx),
-                            watched_states: u32::from(n.watched_states),
-                            parent_vars: parent_vars.as_ref(),
-                            parent_inherited: parent_inherited_ref,
-                            parent_em,
-                            base_lens,
-                            font_scale: self.env.font_scale,
-                            prefers_dark: self.env.dark != 0,
-                            high_contrast: self.env.high_contrast != 0,
-                            color_roles: &self.color_roles,
-                            is_root: false,
-                            sheet_has_motion: true,
-                            include_starting: true,
-                            track_motion_channels: true,
-                            #[cfg(feature = "full")]
-                            container_units: (None, None),
-                            #[cfg(feature = "full")]
-                            parent_container: (css_schema::ContainerType::Normal, &[]),
-                            #[cfg(feature = "full")]
-                            want_full: false,
-                        };
-                        let sres = resolve::resolve_node(&sctx);
-                        let sch = sres
-                            .motion
-                            .map_or_else(Default::default, |m| m.channels);
-                        (sres.resolved, sch)
-                    },
-                    &kf_ctx,
+                    emitted,
+                    layout_changed,
+                    cb,
                 );
-                self.tree.node_mut(idx).flags = nflags;
 
-                let prev_emitted = prev_effective.as_ref().or(prev_target.as_deref());
-                let is_target_empty = resolved.is_empty();
-
-                let mut emitted_style = self
-                    .motion
-                    .get_effective(idx)
-                    .cloned()
-                    .unwrap_or_else(|| resolved.clone());
-                emitted_style.patch.surface_id = surface_id;
-                emitted_style.patch.tag = tag;
-                emitted_style.patch.watched_states = watched_states;
-
-                let should_emit = emitted_style.diff_against(prev_emitted) || full_mode_changed;
-
-                // Update stored `node.resolved` (pure target) and `motion.effective` before callback.
-                self.tree.node_mut(idx).resolved = if is_target_empty {
-                    None
-                } else {
-                    Some(Box::new(resolved))
-                };
-                if let Some(mnode) = self.motion.nodes.get_mut(&idx)
-                    && mnode.effective.is_some()
-                {
-                    mnode.effective = Some(emitted_style.clone());
-                }
-
-                if should_emit {
-                    *emitted += 1;
-                    let c_patch = emitted_style.as_c_patch();
-                    if (c_patch.changed_layout_mask | c_patch.reset_layout_mask) != 0 {
-                        *layout_changed += 1;
-                    }
-                    cb(&c_patch);
+                let new_self_hidden = self.is_node_effectively_hidden(idx);
+                if prev_self_hidden != new_self_hidden {
+                    children_force_resolve = true;
                 }
             }
+            #[cfg(not(feature = "full"))]
+            {
+                if let Some(entry) = deferred_cache_entry {
+                    commit_cache.entry(cache_key).or_default().push(entry);
+                }
+                let parent_inherited_ref = parent_inherited_arc
+                    .as_deref()
+                    .unwrap_or(root_base_inherited);
+                self.commit_and_emit_node(
+                    idx,
+                    surface_id,
+                    tag,
+                    kind,
+                    watched_states,
+                    ancestor_hidden,
+                    run_motion,
+                    full_mode_changed,
+                    prev_target,
+                    resolved,
+                    motion_data,
+                    &parent_vars,
+                    parent_inherited_ref,
+                    parent_em,
+                    base_lens,
+                    emitted,
+                    layout_changed,
+                    cb,
+                );
 
-            let new_self_hidden = self.is_node_effectively_hidden(idx);
-            if prev_self_hidden != new_self_hidden {
-                children_force_resolve = true;
+                let new_self_hidden = self.is_node_effectively_hidden(idx);
+                if prev_self_hidden != new_self_hidden {
+                    children_force_resolve = true;
+                }
             }
         }
 
@@ -1483,9 +1646,19 @@ impl NucRnEngine {
             node.flags.clear(NodeFlags::DIRTY_SUBTREE);
         }
 
+        #[cfg(feature = "full")]
+        let mut walked_children = false;
         if (dirty_subtree || children_force_resolve || self_yoga_changed)
             && !self.tree.node(idx).children.is_empty()
         {
+            #[cfg(feature = "full")]
+            {
+                walked_children = true;
+            }
+            #[cfg(feature = "full")]
+            let next_ancestor_hidden =
+                ancestor_hidden || (deferred_block.is_none() && self.is_node_effectively_hidden(idx));
+            #[cfg(not(feature = "full"))]
             let next_ancestor_hidden = ancestor_hidden || self.is_node_effectively_hidden(idx);
             let kids = self.tree.node(idx).children.clone();
             for c in kids {
@@ -1502,6 +1675,172 @@ impl NucRnEngine {
                     layout_changed,
                     cb,
                 );
+            }
+        }
+
+        #[cfg(feature = "full")]
+        {
+            if self.tree.node(idx).full.is_some() && (needs_work || walked_children) {
+                crate::full::update_margin_escape_flags(&mut self.tree, idx);
+            }
+
+            if let Some(mut db) = deferred_block {
+                let ok_children = crate::full::can_yoga_passthrough_block_children(&self.tree, idx);
+                let (tentative_yoga, tentative_yoga_block) = self
+                    .tree
+                    .node(idx)
+                    .full
+                    .as_deref()
+                    .map_or((false, false), |f| (f.yoga_passthrough, f.yoga_passthrough_block));
+                let flipped_post_children =
+                    (tentative_yoga != ok_children) || (tentative_yoga_block != ok_children);
+                if flipped_post_children {
+                    if let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() {
+                        full.yoga_passthrough = ok_children;
+                        full.yoga_passthrough_block = ok_children;
+                    }
+                    self.full.bump_layout_prep_gen();
+                    let parent_idx = self.tree.node(idx).parent;
+                    if parent_idx != NO_NODE && parent_idx != ROOT_IDX {
+                        self.full.defer_layout_children(parent_idx);
+                    }
+                    if !ok_children {
+                        self.full.defer_layout_children(idx);
+                        crate::full::invalidate_layout_subtree(&mut self.tree, idx);
+                    } else {
+                        crate::full::invalidate_layout_up(&mut self.tree, idx);
+                    }
+                    // Propagate the finalized `YogaBlock <-> Taffy` decision to direct children.
+                    let kids = self.tree.node(idx).children.clone();
+                    for c in kids {
+                        self.walk_commit(
+                            c,
+                            false,
+                            true,
+                            ancestor_hidden,
+                            base_lens,
+                            root_base_inherited,
+                            commit_cache,
+                            visited,
+                            emitted,
+                            layout_changed,
+                            cb,
+                        );
+                    }
+                    crate::full::update_margin_escape_flags(&mut self.tree, idx);
+                }
+
+                let parent_inherited_ref = db
+                    .parent_inherited_arc
+                    .as_deref()
+                    .unwrap_or(root_base_inherited);
+                let (nv, hm) = self.apply_css_view_commit_paint(
+                    idx,
+                    &db.fr,
+                    db.watched_states,
+                    parent_inherited_ref,
+                    db.parent_vars.as_ref(),
+                    db.parent_em,
+                    base_lens,
+                );
+                let next_native_paint = self
+                    .tree
+                    .node(idx)
+                    .full
+                    .as_deref()
+                    .is_some_and(|f| f.native_paint);
+                let next_is_island_root = crate::full::is_taffy_island_root(&self.tree, idx);
+                let island_root_changed =
+                    if let Some(full) = self.tree.node_mut(idx).full.as_deref_mut() {
+                        let prev = full.was_island_root;
+                        full.was_island_root = next_is_island_root;
+                        prev != next_is_island_root
+                    } else {
+                        false
+                    };
+                let yoga_really_changed =
+                    (db.prev_yoga != ok_children) || (db.prev_yoga_block != ok_children);
+                let final_mode_changed = db.full_mode_changed
+                    || island_root_changed
+                    || yoga_really_changed
+                    || (db.prev_native_paint != next_native_paint);
+                if island_root_changed && next_is_island_root {
+                    crate::full::invalidate_layout_up(&mut self.tree, idx);
+                }
+                crate::full::paint_motion::apply_css_view_patch_flags(
+                    &mut db.resolved.patch.flags,
+                    nv,
+                    hm,
+                );
+
+                let node = self.tree.node_mut(idx);
+                let should_emit =
+                    db.resolved.diff_against(node.resolved.as_deref()) || final_mode_changed;
+                let is_empty = db.resolved.is_empty();
+                let empty_reset_patch = if should_emit && is_empty {
+                    Some(db.resolved.as_c_patch())
+                } else {
+                    None
+                };
+                node.resolved = if is_empty {
+                    None
+                } else {
+                    Some(Box::new(db.resolved))
+                };
+                if should_emit {
+                    *emitted += 1;
+                    let c_patch = if let Some(stored) = self.tree.node(idx).resolved.as_deref() {
+                        stored.as_c_patch()
+                    } else {
+                        empty_reset_patch.unwrap_or_default()
+                    };
+                    if (c_patch.changed_layout_mask | c_patch.reset_layout_mask) != 0 {
+                        *layout_changed += 1;
+                    }
+                    cb(&c_patch);
+                }
+            } else if !needs_work
+                && walked_children
+                && self.tree.node(idx).kind.is_css_view()
+                && self
+                    .tree
+                    .node(idx)
+                    .full
+                    .as_deref()
+                    .is_some_and(|f| f.can_yoga_self_block)
+            {
+                // Reactive post-children re-check: parent itself was clean, but a direct child's
+                // style or margin changed, potentially toggling `YogaBlock <-> Taffy`.
+                let parent_idx = self.tree.node(idx).parent;
+                let parent_is_taffy = parent_idx != NO_NODE
+                    && parent_idx != ROOT_IDX
+                    && self.tree.node(parent_idx).kind.is_css_view()
+                    && !self
+                        .tree
+                        .node(parent_idx)
+                        .full
+                        .as_deref()
+                        .is_some_and(|pf| pf.yoga_passthrough);
+                let ok_children = !parent_is_taffy
+                    && crate::full::can_yoga_passthrough_block_children(&self.tree, idx);
+                if ok_children != pre_yoga || ok_children != pre_yoga_block {
+                    // Re-resolve this node cleanly via `walk_commit(force_resolve = true)` so its
+                    // paint (`NativePaint <-> CssPaint`), `was_island_root`, patch emission, and
+                    // direct children all stay 100% consistent.
+                    self.walk_commit(
+                        idx,
+                        true,
+                        true,
+                        ancestor_hidden,
+                        base_lens,
+                        root_base_inherited,
+                        commit_cache,
+                        visited,
+                        emitted,
+                        layout_changed,
+                        cb,
+                    );
+                }
             }
         }
     }

@@ -16,7 +16,8 @@ import {
   NUC_ENTRY_SEP,
   NUC_INLINE_KEYS_DELTA_PREFIX,
   NucInlineFlag,
-  tryGetNativeRuntime,
+  setPendingNodeMetaFlusher,
+  tryGetNativeRuntimeRaw,
   type NucRnRuntime,
 } from './nativeRuntime.ts'
 import * as privateInterfaceTarget from './privateInterfaceTarget.ts'
@@ -140,9 +141,28 @@ export interface InstallRuntimeOptions {
   stripNucPropsOnCreate?: boolean
 }
 
+const MAX_CLASS_TABLE = 8192
+const BATCH_FLUSH_THRESHOLD = 4096
+const INITIAL_BATCH_CAPACITY = 256
+const INTS_PER_BATCH_ITEM = 4
+
 let jsRevisionCounter = 0
 let cachedMetaRuntime: NucRnRuntime | undefined
 let cachedSetNodeMetaFn: NucRnRuntime['setNodeMeta'] | undefined
+
+let batchRuntime: NucRnRuntime | undefined
+let cachedSetNodeMetaBatchFn: NucRnRuntime['setNodeMetaBatch'] | undefined
+const classIdByString = new Map<string, number>()
+const idToClassName: string[] = []
+const pendingNewClasses: string[] = []
+let syncedClassCount = 0
+
+const batchWrappers: unknown[] = []
+let batchPackedInts = new Int32Array(INITIAL_BATCH_CAPACITY * INTS_PER_BATCH_ITEM)
+let batchCount = 0
+let batchBaseRevision = 0
+let microtaskScheduled = false
+let isFlushingBatch = false
 
 function getCachedSetNodeMeta(runtime: NucRnRuntime): NucRnRuntime['setNodeMeta'] {
   if (runtime !== cachedMetaRuntime) {
@@ -150,6 +170,259 @@ function getCachedSetNodeMeta(runtime: NucRnRuntime): NucRnRuntime['setNodeMeta'
     cachedSetNodeMetaFn = runtime.setNodeMeta
   }
   return cachedSetNodeMetaFn!
+}
+
+function scheduleBatchMicrotask(): void {
+  if (microtaskScheduled) return
+  microtaskScheduled = true
+  const run = () => {
+    microtaskScheduled = false
+    if (batchCount > 0) {
+      flushPendingNodeMeta(batchRuntime)
+    }
+  }
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(run)
+  } else {
+    Promise.resolve().then(run)
+  }
+}
+
+function resetClassTable(): void {
+  classIdByString.clear()
+  idToClassName.length = 0
+  pendingNewClasses.length = 0
+  syncedClassCount = 0
+}
+
+function syncBatchRuntime(runtime: NucRnRuntime): NucRnRuntime['setNodeMetaBatch'] | undefined {
+  if (runtime !== batchRuntime) {
+    if (batchCount > 0 && batchRuntime !== undefined) {
+      flushPendingNodeMeta(batchRuntime)
+    }
+    batchRuntime = runtime
+    cachedSetNodeMetaBatchFn = runtime.setNodeMetaBatch
+    resetClassTable()
+  }
+  return cachedSetNodeMetaBatchFn
+}
+
+function ensurePackedCapacity(nextCount: number): void {
+  const needed = nextCount * INTS_PER_BATCH_ITEM
+  if (needed <= batchPackedInts.length) return
+  let nextCap = batchPackedInts.length
+  const maxCap = BATCH_FLUSH_THRESHOLD * INTS_PER_BATCH_ITEM
+  while (nextCap < needed && nextCap < maxCap) {
+    nextCap *= 2
+  }
+  if (nextCap < needed) {
+    nextCap = needed
+  }
+  const nextBuf = new Int32Array(nextCap)
+  nextBuf.set(batchPackedInts.subarray(0, batchCount * INTS_PER_BATCH_ITEM))
+  batchPackedInts = nextBuf
+}
+
+function dispatchBatchViaDirectFallback(
+  target: NucRnRuntime,
+  count: number,
+  baseRev: number,
+  classTable: readonly string[],
+): void {
+  const setMeta = getCachedSetNodeMeta(target)
+  for (let i = 0; i < count; i += 1) {
+    const off = i * INTS_PER_BATCH_ITEM
+    const cid = batchPackedInts[off + 2]!
+    setMeta(
+      batchPackedInts[off]!,
+      batchPackedInts[off + 1]!,
+      baseRev + i,
+      batchWrappers[i],
+      cid > 0 ? (classTable[cid - 1] ?? null) : null,
+      null,
+      null,
+      batchPackedInts[off + 3]!,
+      null,
+    )
+  }
+}
+
+/**
+ * Synchronously flushes any queued pure `createNode` metadata batch to native `setNodeMetaBatch`.
+ * Self-heals transparently if native's class dictionary diverged (`expectedBaseClassId = -1`
+ * replace), and falls back to direct `setNodeMeta` if the batch call is unavailable, rejects after
+ * retry, or throws.
+ */
+export function flushPendingNodeMeta(runtime?: NucRnRuntime): void {
+  if (batchCount === 0 || isFlushingBatch) return
+  const count = batchCount
+  const baseRev = batchBaseRevision
+  const target = batchRuntime ?? runtime
+  isFlushingBatch = true
+  try {
+    if (target === undefined) {
+      return
+    }
+    const batchFn = target === batchRuntime ? cachedSetNodeMetaBatchFn : target.setNodeMetaBatch
+    if (typeof batchFn === 'function') {
+      const newClasses = pendingNewClasses.length > 0 ? pendingNewClasses.slice() : null
+      let ok = false
+      let threw = false
+      try {
+        ok = batchFn(syncedClassCount, newClasses, baseRev, count, batchWrappers, batchPackedInts)
+      } catch {
+        threw = true
+      }
+      if (ok) {
+        syncedClassCount = idToClassName.length
+        pendingNewClasses.length = 0
+        return
+      }
+      if (threw) {
+        const fallbackClasses = idToClassName.slice()
+        resetClassTable()
+        dispatchBatchViaDirectFallback(target, count, baseRev, fallbackClasses)
+        return
+      }
+
+      // Native rejected `expectedBaseClassId` (e.g. Fast Refresh / session reset / stale native
+      // table): re-compact only the classes referenced by this batch and replace the native table
+      // atomically with `expectedBaseClassId = -1`.
+      const prevClasses = idToClassName.slice()
+      resetClassTable()
+      for (let i = 0; i < count; i += 1) {
+        const off = i * INTS_PER_BATCH_ITEM
+        const oldCid = batchPackedInts[off + 2]!
+        if (oldCid <= 0) continue
+        const cls = prevClasses[oldCid - 1]
+        if (cls === undefined) {
+          batchPackedInts[off + 2] = 0
+          continue
+        }
+        let nextCid = classIdByString.get(cls)
+        if (nextCid === undefined) {
+          nextCid = idToClassName.length + 1
+          classIdByString.set(cls, nextCid)
+          idToClassName.push(cls)
+          pendingNewClasses.push(cls)
+        }
+        batchPackedInts[off + 2] = nextCid
+      }
+      const retryClasses = pendingNewClasses.length > 0 ? pendingNewClasses.slice() : null
+      let retryOk = false
+      try {
+        retryOk = batchFn(-1, retryClasses, baseRev, count, batchWrappers, batchPackedInts)
+      } catch {
+        retryOk = false
+      }
+      if (retryOk) {
+        syncedClassCount = idToClassName.length
+        pendingNewClasses.length = 0
+        return
+      }
+
+      const fallbackClasses = idToClassName.slice()
+      resetClassTable()
+      dispatchBatchViaDirectFallback(target, count, baseRev, fallbackClasses)
+      return
+    }
+
+    dispatchBatchViaDirectFallback(target, count, baseRev, idToClassName)
+  } finally {
+    for (let i = 0; i < count; i += 1) {
+      batchWrappers[i] = null
+    }
+    batchWrappers.length = 0
+    batchCount = 0
+    isFlushingBatch = false
+  }
+}
+
+setPendingNodeMetaFlusher(() => flushPendingNodeMeta())
+
+/** Resets internal metadata batching and class dictionary state (for unit tests). */
+export function resetNodeMetaBatchStateForTests(): void {
+  for (let i = 0; i < batchCount; i += 1) {
+    batchWrappers[i] = null
+  }
+  batchWrappers.length = 0
+  batchCount = 0
+  batchBaseRevision = 0
+  batchRuntime = undefined
+  cachedSetNodeMetaBatchFn = undefined
+  cachedMetaRuntime = undefined
+  cachedSetNodeMetaFn = undefined
+  microtaskScheduled = false
+  isFlushingBatch = false
+  resetClassTable()
+}
+
+function enqueueFastNodeMeta(
+  runtime: NucRnRuntime,
+  tag: number,
+  surfaceId: number,
+  wrapper: unknown,
+  className: string | null,
+  inlineFlags: number,
+  batchEnabled: boolean,
+): void {
+  if (batchEnabled) {
+    const batchFn = syncBatchRuntime(runtime)
+    if (typeof batchFn === 'function') {
+      let classId = 0
+      let overflowed = false
+      if (className !== null && className.length > 0) {
+        const existing = classIdByString.get(className)
+        if (existing !== undefined) {
+          classId = existing
+        } else if (idToClassName.length < MAX_CLASS_TABLE) {
+          classId = idToClassName.length + 1
+          classIdByString.set(className, classId)
+          idToClassName.push(className)
+          pendingNewClasses.push(className)
+        } else {
+          overflowed = true
+        }
+      }
+      if (!overflowed) {
+        jsRevisionCounter += 1
+        if (batchCount === 0) {
+          batchBaseRevision = jsRevisionCounter
+        }
+        ensurePackedCapacity(batchCount + 1)
+        const off = batchCount * INTS_PER_BATCH_ITEM
+        batchPackedInts[off] = tag
+        batchPackedInts[off + 1] = surfaceId
+        batchPackedInts[off + 2] = classId
+        batchPackedInts[off + 3] = inlineFlags
+        batchWrappers[batchCount] = wrapper
+        batchCount += 1
+        if (batchCount === 1) {
+          scheduleBatchMicrotask()
+        }
+        if (batchCount >= BATCH_FLUSH_THRESHOLD) {
+          flushPendingNodeMeta(runtime)
+        }
+        return
+      }
+    }
+  }
+
+  if (batchCount > 0) {
+    flushPendingNodeMeta(runtime)
+  }
+  jsRevisionCounter += 1
+  getCachedSetNodeMeta(runtime)(
+    tag,
+    surfaceId,
+    jsRevisionCounter,
+    wrapper,
+    className,
+    null,
+    null,
+    inlineFlags,
+    null,
+  )
 }
 
 function patchStyleAttributes(styleAttr: unknown): {
@@ -490,6 +763,7 @@ function dispatchCreateComplexMeta(
   rawPristineFlags: number,
   hasDerivedStyle: boolean,
   isSvgRoot: boolean,
+  batchEnabled: boolean,
 ): void {
   const className = combineStringFields(payload, 'className', NUC_STYLE_CLASS_PROP, ' ', false)
   const attrsEncoded = readStringField(payload, NUC_ATTRS_PROP, false)
@@ -525,6 +799,20 @@ function dispatchCreateComplexMeta(
   }
   inlineFlags |= pristineFlags
 
+  if (
+    batchEnabled &&
+    attrsEncoded === null &&
+    inlineVarsEncoded === null &&
+    inlineStyleKeys === null &&
+    inlineFlags >= 0
+  ) {
+    enqueueFastNodeMeta(runtime, tag, surfaceId, shadowNodeWrapper, className, inlineFlags, true)
+    return
+  }
+
+  if (batchCount > 0) {
+    flushPendingNodeMeta(runtime)
+  }
   jsRevisionCounter += 1
   getCachedSetNodeMeta(runtime)(
     tag,
@@ -549,6 +837,9 @@ function dispatchUpdateNodeMeta(
   if (!hasAnyMetaKey(payload)) {
     const derivedKeys = derivedInlineStyleKeys(payload, true, shadowNodeWrapper, prevWrapper)
     if (derivedKeys === null) return
+    if (batchCount > 0) {
+      flushPendingNodeMeta(runtime)
+    }
     jsRevisionCounter += 1
     getCachedSetNodeMeta(runtime)(
       0,
@@ -587,6 +878,9 @@ function dispatchUpdateNodeMeta(
     }
   }
 
+  if (batchCount > 0) {
+    flushPendingNodeMeta(runtime)
+  }
   jsRevisionCounter += 1
   getCachedSetNodeMeta(runtime)(
     0,
@@ -648,7 +942,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
     return true
   }
 
-  const getRuntime = (): NucRnRuntime | undefined => options?.runtime ?? tryGetNativeRuntime()
+  const getRuntime = (): NucRnRuntime | undefined => options?.runtime ?? tryGetNativeRuntimeRaw()
   const stripNucOnCreate = options?.stripNucPropsOnCreate ?? DEFAULT_STRIP_NUC_PROPS_ON_CREATE
 
   // 1. Whitelist `className` and internal `@nucss/rn-lite` attributes in ViewConfigRegistry
@@ -698,6 +992,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
   // `ShadowNodeWrapper` created for this revision (Concurrent Rendering safety).
   if (!fabricPatched) {
     let restoreGlobalFabric: (() => void) | undefined
+    const hasCompleteRoot = typeof fabric.completeRoot === 'function'
 
     const makeWrappedCreateNode = (
       origCreateNode: NonNullable<RnFabricUIManager['createNode']>,
@@ -851,18 +1146,33 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
               derivedKeys !== null
                 ? NucInlineFlag.HasInlineStyle | NucInlineFlag.DerivedInlineKeys
                 : pristineFlags
-            jsRevisionCounter += 1
-            getCachedSetNodeMeta(runtime)(
-              tag,
-              surfaceId,
-              jsRevisionCounter,
-              wrapper,
-              className,
-              null,
-              null,
-              inlineFlags,
-              derivedKeys,
-            )
+            if (derivedKeys === null) {
+              enqueueFastNodeMeta(
+                runtime,
+                tag,
+                surfaceId,
+                wrapper,
+                className,
+                inlineFlags,
+                hasCompleteRoot,
+              )
+            } else {
+              if (batchCount > 0) {
+                flushPendingNodeMeta(runtime)
+              }
+              jsRevisionCounter += 1
+              getCachedSetNodeMeta(runtime)(
+                tag,
+                surfaceId,
+                jsRevisionCounter,
+                wrapper,
+                className,
+                null,
+                null,
+                inlineFlags,
+                derivedKeys,
+              )
+            }
           } else if (!hasClassName && !hasOtherNucMeta) {
             if (pristineFlags !== 0 || !hasDerivedStyle || isSvgRoot) {
               if (!isSvgRoot && wrapper != null && typeof wrapper === 'object') {
@@ -871,6 +1181,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
             } else {
               const derivedKeys = derivedInlineStyleKeys(propsPayload, false, wrapper)
               if (derivedKeys !== null) {
+                if (batchCount > 0) {
+                  flushPendingNodeMeta(runtime)
+                }
                 jsRevisionCounter += 1
                 getCachedSetNodeMeta(runtime)(
                   tag,
@@ -896,13 +1209,31 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
               pristineFlags,
               hasDerivedStyle,
               isSvgRoot,
+              hasCompleteRoot,
             )
           }
         }
         if (motionPatch !== undefined) {
+          if (batchCount > 0) {
+            flushPendingNodeMeta(runtime)
+          }
           bindNodeMotionEvents(runtime, tag, surfaceId, wrapper, motionPatch, false)
         }
         return wrapper
+      }
+
+    const makeWrappedCompleteRoot = (
+      origCompleteRoot: NonNullable<RnFabricUIManager['completeRoot']>,
+      fixedThis?: unknown,
+    ) =>
+      function wrappedCompleteRoot(this: unknown, ...args: unknown[]) {
+        if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
+        try {
+          flushPendingNodeMeta(getRuntime())
+        } catch {
+          // Never allow a metadata flush failure to prevent Fabric from completing the commit.
+        }
+        return (origCompleteRoot as (...a: unknown[]) => unknown).apply(fixedThis ?? this, args)
       }
 
     const makeWrappedCloneNodeWithNewProps = (
@@ -922,6 +1253,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         if (motion !== undefined && motion.cleanedKeyCount === 0) {
           // Only motion event handler references changed: update JS/native bindings without
           // allocating a redundant Fabric ShadowNode clone.
+          if (batchCount > 0) {
+            flushPendingNodeMeta(runtime)
+          }
           bindNodeMotionEvents(runtime, 0, 0, shadowNodeWrapper, motion.patch, true)
           return shadowNodeWrapper
         }
@@ -933,6 +1267,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         )
         dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, shadowNodeWrapper)
         if (motion !== undefined) {
+          if (batchCount > 0) {
+            flushPendingNodeMeta(runtime)
+          }
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }
         return nextWrapper
@@ -959,6 +1296,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         const runtime = getRuntime()
         dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, args[0])
         if (motion !== undefined) {
+          if (batchCount > 0) {
+            flushPendingNodeMeta(runtime)
+          }
           bindNodeMotionEvents(runtime, 0, 0, nextWrapper, motion.patch, true)
         }
         return nextWrapper
@@ -974,6 +1314,8 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         typeof fabric.cloneNodeWithNewChildrenAndProps === 'function'
           ? fabric.cloneNodeWithNewChildrenAndProps
           : undefined
+      const origCompleteRoot =
+        typeof fabric.completeRoot === 'function' ? fabric.completeRoot : undefined
       const origRegisterEventHandler =
         typeof (fabric as Record<string, unknown>).registerEventHandler === 'function'
           ? ((fabric as Record<string, unknown>).registerEventHandler as (
@@ -989,6 +1331,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         : undefined
       const wrappedCloneChildrenProps = origCloneChildrenProps
         ? makeWrappedCloneNodeWithNewChildrenAndProps(origCloneChildrenProps, fabric)
+        : undefined
+      const wrappedCompleteRoot = origCompleteRoot
+        ? makeWrappedCompleteRoot(origCompleteRoot, fabric)
         : undefined
 
       let fabricProxy: RnFabricUIManager | undefined
@@ -1014,6 +1359,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           if (prop === 'cloneNodeWithNewChildrenAndProps' && wrappedCloneChildrenProps) {
             return wrappedCloneChildrenProps
           }
+          if (prop === 'completeRoot' && wrappedCompleteRoot) return wrappedCompleteRoot
           if (prop === 'registerEventHandler' && wrappedRegisterEventHandler) {
             return wrappedRegisterEventHandler
           }
@@ -1042,6 +1388,9 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           'cloneNodeWithNewChildrenAndProps',
           makeWrappedCloneNodeWithNewChildrenAndProps(fabric.cloneNodeWithNewChildrenAndProps),
         )
+      }
+      if (typeof fabric.completeRoot === 'function') {
+        replaceMethod(fabric, 'completeRoot', makeWrappedCompleteRoot(fabric.completeRoot))
       }
       markPatchedObject(fabric)
     }

@@ -1,4 +1,5 @@
 #include "NucRnPropsFastPath.h"
+#include "NucRnCssViewLogic.h"
 
 #include <array>
 #include <cmath>
@@ -771,6 +772,7 @@ void applyViewLayoutFields(
     ViewProps& dst,
     const ViewProps& base,
     const NucRnStylePatch& patch,
+    uint64_t effPresentLayout,
     uint64_t writeLayout,
     uint64_t resetLayout,
     uint64_t& outAppliedLayout) {
@@ -794,7 +796,10 @@ void applyViewLayoutFields(
     if ((resetLayout & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0) ys.setAlignContent(bys.alignContent());
     if ((resetLayout & NUC_RN_LAYOUT_FLEX_GROW) != 0) ys.setFlexGrow(bys.flexGrow());
     if ((resetLayout & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) ys.setFlexShrink(bys.flexShrink());
-    if ((resetLayout & NUC_RN_LAYOUT_FLEX_BASIS) != 0) ys.setFlexBasis(bys.flexBasis());
+    if ((resetLayout & NUC_RN_LAYOUT_FLEX_BASIS) != 0) {
+      ys.setFlexBasis(bys.flexBasis());
+      ys.setFlex(bys.flex());
+    }
     if ((resetLayout & NUC_RN_LAYOUT_ROW_GAP) != 0) ys.setGap(yg::Gutter::Row, bys.gap(yg::Gutter::Row));
     if ((resetLayout & NUC_RN_LAYOUT_COLUMN_GAP) != 0) ys.setGap(yg::Gutter::Column, bys.gap(yg::Gutter::Column));
     if ((resetLayout & NUC_RN_LAYOUT_WIDTH) != 0) ys.setDimension(yg::Dimension::Width, bys.dimension(yg::Dimension::Width));
@@ -930,6 +935,26 @@ void applyViewLayoutFields(
   if ((writeLayout & NUC_RN_LAYOUT_FLEX_BASIS) != 0 && patch.flex_basis.unit != NUC_RN_DIM_UNDEFINED) {
     ys.setFlexBasis(toYogaSizeLength(patch.flex_basis));
     outAppliedLayout |= NUC_RN_LAYOUT_FLEX_BASIS;
+  }
+  if (((writeLayout | resetLayout) &
+       (NUC_RN_LAYOUT_FLEX_BASIS | NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_SHRINK)) != 0) {
+    const auto rec = reconcileYogaFlexShorthand(
+        effPresentLayout,
+        patch.flex_basis.unit,
+        bys.flex().isDefined(),
+        bys.flex().isDefined() ? bys.flex().unwrap() : 0.0f,
+        bys.flexGrow().isDefined());
+    if (rec.clearFlex) {
+      ys.setFlex(yg::FloatOptional{});
+      if (rec.materializeFlexGrow) {
+        ys.setFlexGrow(yg::FloatOptional{rec.materializedFlexGrow});
+      }
+    } else if (rec.restoreFlex) {
+      ys.setFlex(bys.flex());
+      if (rec.restoreFlexGrow) {
+        ys.setFlexGrow(bys.flexGrow());
+      }
+    }
   }
   if ((writeLayout & NUC_RN_LAYOUT_ROW_GAP) != 0 && patch.row_gap.unit != NUC_RN_DIM_UNDEFINED) {
     ys.setGap(yg::Gutter::Row, toYogaLength(patch.row_gap));
@@ -1680,7 +1705,8 @@ void copyBaselineParagraphFields(
 void copyBaselineLayoutFields(
     ViewProps& dst,
     const ViewProps& prevBase,
-    uint64_t preserveMask) {
+    uint64_t preserveMask,
+    bool preserveFlexShorthand = true) {
   if (preserveMask == 0) {
     return;
   }
@@ -1697,7 +1723,12 @@ void copyBaselineLayoutFields(
   if ((preserveMask & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0) ys.setAlignContent(bys.alignContent());
   if ((preserveMask & NUC_RN_LAYOUT_FLEX_GROW) != 0) ys.setFlexGrow(bys.flexGrow());
   if ((preserveMask & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) ys.setFlexShrink(bys.flexShrink());
-  if ((preserveMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0) ys.setFlexBasis(bys.flexBasis());
+  if ((preserveMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0) {
+    ys.setFlexBasis(bys.flexBasis());
+    if (preserveFlexShorthand) {
+      ys.setFlex(bys.flex());
+    }
+  }
   if ((preserveMask & NUC_RN_LAYOUT_ROW_GAP) != 0) ys.setGap(yg::Gutter::Row, bys.gap(yg::Gutter::Row));
   if ((preserveMask & NUC_RN_LAYOUT_COLUMN_GAP) != 0) ys.setGap(yg::Gutter::Column, bys.gap(yg::Gutter::Column));
   if ((preserveMask & NUC_RN_LAYOUT_WIDTH) != 0) ys.setDimension(yg::Dimension::Width, bys.dimension(yg::Dimension::Width));
@@ -1729,7 +1760,8 @@ void copyBaselineLayoutFields(
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) ys.setBorder(yg::Edge::Left, bys.border(yg::Edge::Left));
   if ((preserveMask & kBorderWidthSidesMask) != 0) ys.setBorder(yg::Edge::All, bys.border(yg::Edge::All));
 #ifdef RN_SERIALIZABLE_STATE
-  if ((preserveMask & kAndroidRawLayoutMask) != 0 && dst.rawProps.isObject()) {
+  if ((preserveMask & (kAndroidRawLayoutMask | kYogaBlockChildFlexItemMask)) != 0 &&
+      dst.rawProps.isObject()) {
     const folly::dynamic* srcRaw = prevBase.rawProps.isObject() ? &prevBase.rawProps : nullptr;
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_TOP_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderTopWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderRightWidth");
@@ -1738,6 +1770,15 @@ void copyBaselineLayoutFields(
     if ((preserveMask & kBorderWidthSidesMask) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderWidth");
     if ((preserveMask & NUC_RN_LAYOUT_OVERFLOW) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "overflow");
     if ((preserveMask & NUC_RN_LAYOUT_Z_INDEX) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "zIndex");
+    if ((preserveMask & NUC_RN_LAYOUT_ALIGN_SELF) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "alignSelf");
+    if ((preserveMask & NUC_RN_LAYOUT_FLEX_GROW) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "flexGrow");
+    if ((preserveMask & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "flexShrink");
+    if ((preserveMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0) {
+      copyOrEraseRawKey(dst.rawProps, srcRaw, "flexBasis");
+      if (preserveFlexShorthand) {
+        copyOrEraseRawKey(dst.rawProps, srcRaw, "flex");
+      }
+    }
   }
 #endif
 }
@@ -1763,7 +1804,10 @@ uint64_t unchangedOverriddenLayoutBits(
   if ((candidateMask & NUC_RN_LAYOUT_ALIGN_CONTENT) != 0 && iys.alignContent() == lys.alignContent()) keep |= NUC_RN_LAYOUT_ALIGN_CONTENT;
   if ((candidateMask & NUC_RN_LAYOUT_FLEX_GROW) != 0 && iys.flexGrow() == lys.flexGrow()) keep |= NUC_RN_LAYOUT_FLEX_GROW;
   if ((candidateMask & NUC_RN_LAYOUT_FLEX_SHRINK) != 0 && iys.flexShrink() == lys.flexShrink()) keep |= NUC_RN_LAYOUT_FLEX_SHRINK;
-  if ((candidateMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0 && iys.flexBasis() == lys.flexBasis()) keep |= NUC_RN_LAYOUT_FLEX_BASIS;
+  if ((candidateMask & NUC_RN_LAYOUT_FLEX_BASIS) != 0 && iys.flexBasis() == lys.flexBasis() &&
+      iys.flex() == lys.flex()) {
+    keep |= NUC_RN_LAYOUT_FLEX_BASIS;
+  }
   if ((candidateMask & NUC_RN_LAYOUT_ROW_GAP) != 0 && iys.gap(yg::Gutter::Row) == lys.gap(yg::Gutter::Row)) keep |= NUC_RN_LAYOUT_ROW_GAP;
   if ((candidateMask & NUC_RN_LAYOUT_COLUMN_GAP) != 0 && iys.gap(yg::Gutter::Column) == lys.gap(yg::Gutter::Column)) keep |= NUC_RN_LAYOUT_COLUMN_GAP;
   if ((candidateMask & NUC_RN_LAYOUT_WIDTH) != 0 && iys.dimension(yg::Dimension::Width) == lys.dimension(yg::Dimension::Width)) keep |= NUC_RN_LAYOUT_WIDTH;
@@ -1946,6 +1990,26 @@ uint64_t unchangedOverriddenTextBits(
   return keep;
 }
 
+uint64_t materializedFlexGrowCarryoverBit(
+    const ViewProps& incoming,
+    const ViewProps& prevBase,
+    const ViewProps& lastApplied,
+    uint64_t prevAppliedLayout) {
+  if ((prevAppliedLayout & NUC_RN_LAYOUT_FLEX_BASIS) == 0 ||
+      (prevAppliedLayout & NUC_RN_LAYOUT_FLEX_GROW) != 0) {
+    return 0;
+  }
+  const auto& bys = prevBase.yogaStyle;
+  const auto& lys = lastApplied.yogaStyle;
+  const auto& iys = incoming.yogaStyle;
+  if (bys.flex().isDefined() && bys.flex().unwrap() > 0.0f &&
+      bys.flexGrow().isUndefined() && lys.flex().isUndefined() &&
+      lys.flexGrow() == bys.flex() && iys.flexGrow() == lys.flexGrow()) {
+    return NUC_RN_LAYOUT_FLEX_GROW;
+  }
+  return 0;
+}
+
 Props::Shared refreshBaselineProps(
     const ShadowNode& node,
     SurfaceId surfaceId,
@@ -1957,11 +2021,17 @@ Props::Shared refreshBaselineProps(
     uint64_t prevAppliedText,
     uint64_t newInlineLayoutMask,
     uint64_t newInlineVisualMask,
-    uint64_t newInlineTextMask) {
+    uint64_t newInlineTextMask,
+    bool hasTrackedInlineMasks) {
   if (!incomingProps) {
     return prevBaseline;
   }
-  uint64_t preserveLayout = prevAppliedLayout & ~newInlineLayoutMask;
+  const auto layoutMasks = computeBaselineRefreshLayoutMasks(
+      prevAppliedLayout,
+      newInlineLayoutMask,
+      hasTrackedInlineMasks,
+      lastAppliedProps != nullptr);
+  uint64_t preserveLayout = layoutMasks.unconditionalPreserve;
   uint64_t preserveVisual = prevAppliedVisual & ~newInlineVisualMask;
   if ((newInlineVisualMask & NUC_RN_VISUAL_OPACITY) != 0) {
     // Inline opacity takes priority over prior visibility:hidden opacity override.
@@ -1970,12 +2040,19 @@ Props::Shared refreshBaselineProps(
   uint64_t preserveText = prevAppliedText & ~newInlineTextMask;
 
   // For fields that were previously overridden by CSS `!important` over an inline style
-  // (`prevApplied & newInline`), keep `prevBaseline` if React did NOT send a new inline value
-  // in this commit (`incoming == lastApplied`), preventing `!important` carryover from
-  // poisoning `baselineProps`.
-  const uint64_t inlineLayoutOverlap = prevAppliedLayout & newInlineLayoutMask;
+  // (`prevApplied & newInline`), or untracked flex-item suppression on unstyled children, keep
+  // `prevBaseline` if React did NOT send a new inline value in this commit
+  // (`incoming == lastApplied`), preventing carryover from poisoning `baselineProps`.
+  const uint64_t inlineLayoutOverlap = layoutMasks.compareOverlap;
   const uint64_t inlineVisualOverlap = prevAppliedVisual & newInlineVisualMask;
   const uint64_t inlineTextOverlap = prevAppliedText & newInlineTextMask;
+  // Do not carry a stale `flex` shorthand from `prevBaseline` when React removed inline `flex`
+  // or replaced it with individual `flexGrow`/`flexShrink` on a tracked node (RN `style.flex`
+  // always sets all three flex-item mask bits together).
+  constexpr uint64_t kFlexShorthandBits =
+      NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_SHRINK | NUC_RN_LAYOUT_FLEX_BASIS;
+  const bool preserveFlexShorthand =
+      !hasTrackedInlineMasks || (newInlineLayoutMask & kFlexShorthandBits) == kFlexShorthandBits;
 
   if (!prevBaseline ||
       (preserveLayout == 0 && preserveVisual == 0 && preserveText == 0 &&
@@ -1992,6 +2069,7 @@ Props::Shared refreshBaselineProps(
     if (lastAppliedProps && typeid(*lastAppliedProps) == typeid(ParagraphProps)) {
       const auto* lastPara = static_cast<const ParagraphProps*>(lastAppliedProps.get());
       preserveLayout |= unchangedOverriddenLayoutBits(*inPara, *lastPara, inlineLayoutOverlap);
+      preserveLayout |= materializedFlexGrowCarryoverBit(*inPara, *prevPara, *lastPara, prevAppliedLayout);
       preserveVisual |= unchangedOverriddenVisualBits(*inPara, *lastPara, inlineVisualOverlap);
       preserveText |= unchangedOverriddenTextBits(
           inPara->textAttributes, lastPara->textAttributes, inlineTextOverlap);
@@ -2000,7 +2078,7 @@ Props::Shared refreshBaselineProps(
       return incomingProps;
     }
     auto nextBase = clonePropsObject(*inPara, surfaceId);
-    copyBaselineLayoutFields(*nextBase, *prevPara, preserveLayout);
+    copyBaselineLayoutFields(*nextBase, *prevPara, preserveLayout, preserveFlexShorthand);
     copyBaselineVisualFields(*nextBase, *prevPara, preserveVisual);
     copyBaselineParagraphFields(*nextBase, *prevPara, preserveText);
     return nextBase;
@@ -2030,16 +2108,39 @@ Props::Shared refreshBaselineProps(
     if (lastAppliedProps && typeid(*lastAppliedProps) == typeid(ViewProps)) {
       const auto* lastView = static_cast<const ViewProps*>(lastAppliedProps.get());
       preserveLayout |= unchangedOverriddenLayoutBits(*inView, *lastView, inlineLayoutOverlap);
+      preserveLayout |= materializedFlexGrowCarryoverBit(*inView, *prevView, *lastView, prevAppliedLayout);
       preserveVisual |= unchangedOverriddenVisualBits(*inView, *lastView, inlineVisualOverlap);
     }
     if (preserveLayout == 0 && preserveVisual == 0) {
       return incomingProps;
     }
     auto nextBase = clonePropsObject(*inView, surfaceId);
-    copyBaselineLayoutFields(*nextBase, *prevView, preserveLayout);
+    copyBaselineLayoutFields(*nextBase, *prevView, preserveLayout, preserveFlexShorthand);
     copyBaselineVisualFields(*nextBase, *prevView, preserveVisual);
     return nextBase;
   }
+
+#ifdef NUC_RN_FULL
+  if (typeid(*incomingProps) == typeid(NucCssViewProps) &&
+      typeid(*prevBaseline) == typeid(NucCssViewProps)) {
+    const auto* inCssView = static_cast<const NucCssViewProps*>(incomingProps.get());
+    const auto* prevCssView = static_cast<const NucCssViewProps*>(prevBaseline.get());
+    if (lastAppliedProps && typeid(*lastAppliedProps) == typeid(NucCssViewProps)) {
+      const auto* lastCssView = static_cast<const NucCssViewProps*>(lastAppliedProps.get());
+      preserveLayout |= unchangedOverriddenLayoutBits(*inCssView, *lastCssView, inlineLayoutOverlap);
+      preserveLayout |= materializedFlexGrowCarryoverBit(
+          *inCssView, *prevCssView, *lastCssView, prevAppliedLayout);
+      preserveVisual |= unchangedOverriddenVisualBits(*inCssView, *lastCssView, inlineVisualOverlap);
+    }
+    if (preserveLayout == 0 && preserveVisual == 0) {
+      return incomingProps;
+    }
+    auto nextBase = clonePropsObject(*inCssView, surfaceId);
+    copyBaselineLayoutFields(*nextBase, *prevCssView, preserveLayout, preserveFlexShorthand);
+    copyBaselineVisualFields(*nextBase, *prevCssView, preserveVisual);
+    return nextBase;
+  }
+#endif
 
 #ifdef NUC_RN_HAS_BASE_TEXT_INPUT_PROPS
   // Preserve un-poisoned baseline defaults & inline values on TextInput / AndroidTextInput
@@ -2052,6 +2153,7 @@ Props::Shared refreshBaselineProps(
         if (const auto* lastTi = dynamic_cast<const BaseTextInputProps*>(lastAppliedProps.get());
             lastTi != nullptr) {
           preserveLayout |= unchangedOverriddenLayoutBits(*inTi, *lastTi, inlineLayoutOverlap);
+          preserveLayout |= materializedFlexGrowCarryoverBit(*inTi, *prevTi, *lastTi, prevAppliedLayout);
           preserveVisual |= unchangedOverriddenVisualBits(*inTi, *lastTi, inlineVisualOverlap);
           preserveText |= unchangedOverriddenTextBits(
               inTi->textAttributes, lastTi->textAttributes, inlineTextOverlap);
@@ -2079,7 +2181,7 @@ Props::Shared refreshBaselineProps(
               nextTi->rawProps = folly::dynamic::object();
             }
 #endif
-            copyBaselineLayoutFields(*nextTi, *prevTi, preserveLayout);
+            copyBaselineLayoutFields(*nextTi, *prevTi, preserveLayout, preserveFlexShorthand);
             copyBaselineVisualFields(*nextTi, *prevTi, preserveVisual);
             copyBaselineTextAttributes(
                 nextTi->textAttributes, prevTi->textAttributes, preserveText);
@@ -2112,6 +2214,49 @@ Props::Shared refreshBaselineProps(
     }
   }
 #endif
+
+  // Generic `ViewProps` subclass fallback (e.g. `ScrollViewProps`, `ImageProps`, `SwitchProps`,
+  // `CssViewProps`): clone via the component descriptor so concrete subclass fields are never
+  // sliced while preserving un-poisoned baseline layout & visual fields across React updates
+  // (e.g. `<ScrollView>` under `YogaBlock` receiving a `scrollEnabled` prop update).
+  if (const auto* inView = dynamic_cast<const ViewProps*>(incomingProps.get());
+      inView != nullptr) {
+    if (const auto* prevView = dynamic_cast<const ViewProps*>(prevBaseline.get());
+        prevView != nullptr) {
+      if (lastAppliedProps) {
+        if (const auto* lastView = dynamic_cast<const ViewProps*>(lastAppliedProps.get());
+            lastView != nullptr) {
+          preserveLayout |= unchangedOverriddenLayoutBits(*inView, *lastView, inlineLayoutOverlap);
+          preserveLayout |=
+              materializedFlexGrowCarryoverBit(*inView, *prevView, *lastView, prevAppliedLayout);
+          preserveVisual |= unchangedOverriddenVisualBits(*inView, *lastView, inlineVisualOverlap);
+        }
+      }
+      if (preserveLayout == 0 && preserveVisual == 0) {
+        return incomingProps;
+      }
+      if (node.getContextContainer() != nullptr) {
+        PropsParserContext context{surfaceId, *node.getContextContainer()};
+        auto cloned = node.getComponentDescriptor().cloneProps(
+            context, incomingProps, RawProps(folly::dynamic::object()));
+        if (cloned && cloned.get() != incomingProps.get()) {
+          auto* nextView = const_cast<ViewProps*>(dynamic_cast<const ViewProps*>(cloned.get()));
+          if (nextView != nullptr) {
+#ifdef RN_SERIALIZABLE_STATE
+            if (inView->rawProps.isObject()) {
+              nextView->rawProps = inView->rawProps;
+            } else {
+              nextView->rawProps = folly::dynamic::object();
+            }
+#endif
+            copyBaselineLayoutFields(*nextView, *prevView, preserveLayout, preserveFlexShorthand);
+            copyBaselineVisualFields(*nextView, *prevView, preserveVisual);
+            return cloned;
+          }
+        }
+      }
+    }
+  }
 
   (void)node;
   (void)surfaceId;
@@ -2243,6 +2388,7 @@ Props::Shared tryFastPathCloneProps(
         .currentPropsPtr = req.currentProps.get(),
         .baselinePropsPtr = req.baselineProps.get(),
         .styleHash = req.patch.style_hash,
+        .effPresentLayout = req.effPresentLayout,
         .effPresentVisual = req.effPresentVisual,
         .effPresentText = req.effPresentText,
         .writeLayout = writeLayout,
@@ -2272,6 +2418,7 @@ Props::Shared tryFastPathCloneProps(
           dstView,
           baseView,
           req.patch,
+          req.effPresentLayout,
           writeLayout,
           req.effResetLayout,
           outAppliedLayout);
@@ -2396,6 +2543,7 @@ Props::Shared tryFastPathCloneProps(
         *cloned,
         *basePara,
         req.patch,
+        req.effPresentLayout,
         writeLayout,
         req.effResetLayout,
         outAppliedLayout);

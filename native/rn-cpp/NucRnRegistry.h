@@ -25,6 +25,7 @@
 #include "nucss_rn.h"
 #include "NucRnEngineUndo.h"
 #include "NucRnFlatTagSet.h"
+#include "NucRnMetaBatch.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
@@ -336,6 +337,15 @@ class NucRnRegistry {
   bool setSafeAreaInsets(float top, float right, float bottom, float left);
 
   // B1 metadata registration bound to a specific ShadowNode revision.
+  struct FastNodeMetaBatchItem {
+    facebook::react::Tag tag{0};
+    facebook::react::SurfaceId surfaceId{0};
+    uint64_t jsRevision{0};
+    std::shared_ptr<const facebook::react::ShadowNode> shadowNode;
+    uint32_t classId{0};
+    int32_t inlineFlags{0};
+  };
+
   void onSetNodeMeta(
       facebook::react::Tag tag,
       facebook::react::SurfaceId surfaceId,
@@ -346,6 +356,12 @@ class NucRnRegistry {
       const std::optional<std::string>& inlineVarsEncoded,
       int32_t inlineFlags,
       const std::optional<std::string>& inlineStyleKeys);
+
+  bool onSetNodeMetaBatch(
+      size_t expectedBaseClassId,
+      bool replaceTable,
+      const std::vector<std::string>& newClasses,
+      std::vector<FastNodeMetaBatchItem>&& items);
 
   // Interactive states (return true if a ShadowTree commit is needed for surfaceId).
   bool setNodeStateLocked(
@@ -481,6 +497,23 @@ class NucRnRegistry {
   void ensureEngineLocked();
   void applyEnvironmentLocked();
   void replaySessionToEngineLocked();
+  SharedNodeMeta internPureMetaLocked(std::string_view className, uint32_t inlineFlags);
+  void onSetNodeMetaLocked(
+      SurfaceState& surface,
+      facebook::react::Tag tag,
+      uint64_t jsRevision,
+      const std::shared_ptr<const facebook::react::ShadowNode>& shadowNode,
+      const std::optional<std::string>& className,
+      const std::optional<std::string>& attrsEncoded,
+      const std::optional<std::string>& inlineVarsEncoded,
+      int32_t inlineFlags,
+      const std::optional<std::string>& inlineStyleKeys);
+  void upsertNodeInEngineWithSurfaceLocked(
+      facebook::react::SurfaceId surfaceId,
+      const SurfaceState* surface,
+      facebook::react::Tag tag,
+      const CommittedNodeState& node,
+      bool freshInsert = false);
 
   std::mutex registryMutex_;
   NucRnEngine* engine_{nullptr};
@@ -504,6 +537,7 @@ class NucRnRegistry {
   static constexpr size_t kMaxPureMetaInternEntries = 2048;
   std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash, PureMetaInternKeyEqual>
       pureMetaIntern_;
+  ClassMetaTable<SharedNodeMeta> classMetaTable_;
   std::mutex preallocMutex_;
   std::unordered_map<
       facebook::react::SurfaceId,

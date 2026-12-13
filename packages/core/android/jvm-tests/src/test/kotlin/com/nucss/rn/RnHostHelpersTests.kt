@@ -264,6 +264,67 @@ class RnHostHelpersTests {
     simulateCreateView(hasProps = false, stateInitialized = true)
     assertFalse(createdWithCommittedProps)
     assertFalse(simulatePreallocDrainSkipsPatch())
+
+    // 4. Lazy null stateWrapper (`YogaPassthrough + NativePaint`): `updateState` is not invoked
+    // during `createViewInstance`, leaving `createdWithCommittedProps == false` so preallocated
+    // views never drop their patch, and a later `null -> CssPaint` UpdateStateMountItem outside
+    // createView also leaves it false.
+    createdWithCommittedProps = true // simulate recycled flag cleared by createViewInstance
+    scope.runCreateView {
+      createdWithCommittedProps = false
+    }
+    assertFalse(createdWithCommittedProps)
+    assertFalse(simulatePreallocDrainSkipsPatch())
+    simulateUpdateStateMountItem(hasProps = true, stateInitialized = true)
+    assertFalse(createdWithCommittedProps)
+  }
+
+  @Test
+  fun handleNullCssViewStateResetsPaintAndMotionRevsSoRedeliveryApplies() {
+    var createdWithCommittedProps = true
+    var hasCssPaint = true
+    var lastPaintRev = 3L
+    var lastMotionRev = 2L
+    var resetPaintCalls = 0
+
+    // Null state outside createView tears down active CssPaint and resets revisions to 0L
+    // so re-delivering the same `paintRev` / `motionRev` is never discarded.
+    handleNullCssViewState(
+      inCreateView = false,
+      hasCssPaint = hasCssPaint,
+      clearCreatedWithCommittedProps = { createdWithCommittedProps = false },
+      resetCssPaint = {
+        resetPaintCalls += 1
+        hasCssPaint = false
+      },
+      resetRevisions = {
+        lastPaintRev = 0L
+        lastMotionRev = 0L
+      },
+    )
+    assertTrue(createdWithCommittedProps)
+    assertEquals(1, resetPaintCalls)
+    assertFalse(hasCssPaint)
+    assertEquals(0L, lastPaintRev)
+    assertEquals(0L, lastMotionRev)
+    // Re-delivery with prior revision 3L passes monotonic gate `rev > lastPaintRev`.
+    assertTrue(3L > lastPaintRev)
+    assertTrue(2L > lastMotionRev)
+
+    // Null state inside createView also clears `createdWithCommittedProps` without touching paint
+    // when `hasCssPaint` is already false.
+    handleNullCssViewState(
+      inCreateView = true,
+      hasCssPaint = hasCssPaint,
+      clearCreatedWithCommittedProps = { createdWithCommittedProps = false },
+      resetCssPaint = { resetPaintCalls += 1 },
+      resetRevisions = {
+        lastPaintRev = 0L
+        lastMotionRev = 0L
+      },
+    )
+    assertFalse(createdWithCommittedProps)
+    assertEquals(1, resetPaintCalls)
   }
 
   @Suppress("unused")

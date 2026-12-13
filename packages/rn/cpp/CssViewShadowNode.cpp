@@ -549,6 +549,8 @@ bool computeUpdatedCssViewState(
   const bool paintChanged = (upd != nullptr && upd->paintChanged);
   const bool motionChanged = (upd != nullptr && upd->motionChanged);
   const bool metaChanged =
+      !cur.initialized ||
+      cur.yogaPassthrough ||
       (cur.needsView != wantNeedsView) ||
       (cur.isIslandRoot != isIslandRoot) ||
       (cur.hidden != wantHidden) ||
@@ -560,6 +562,8 @@ bool computeUpdatedCssViewState(
   }
 
   outState = cur;
+  outState.initialized = true;
+  outState.yogaPassthrough = false;
   if (paintChanged) {
     outState.paintRev = upd->paintRev;
     outState.paintBytes = upd->paintBytes;
@@ -724,7 +728,7 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
 
       CssViewState nextState{};
       const bool stateChanged = computeUpdatedCssViewState(
-          cssChild->getStateData(), f, upd, /*isIslandRoot=*/false, nextState);
+          cssChild->stateDataOrDefault(), f, upd, /*isIslandRoot=*/false, nextState);
 
       EdgeInsets childOverflowBounds{};
       bool grandChanged = false;
@@ -870,14 +874,15 @@ CssViewShadowNode::CssViewShadowNode(
     const ShadowNodeFragment& fragment,
     const ShadowNodeFamily::Shared& family,
     ShadowNodeTraits traits)
-    : ConcreteViewShadowNode(fragment, family, traits) {
+    : ConcreteViewShadowNode(fragment, family, traits), familyWeak_(family) {
   initialize(false);
 }
 
 CssViewShadowNode::CssViewShadowNode(
     const ShadowNode& sourceShadowNode,
     const ShadowNodeFragment& fragment)
-    : ConcreteViewShadowNode(sourceShadowNode, fragment) {
+    : ConcreteViewShadowNode(sourceShadowNode, fragment),
+      familyWeak_(static_cast<const CssViewShadowNode&>(sourceShadowNode).familyWeak_) {
   const auto& src = static_cast<const CssViewShadowNode&>(sourceShadowNode);
   lastMeasuredBorderBoxBits_.store(
       src.lastMeasuredBorderBoxBits_.load(std::memory_order_relaxed),
@@ -895,8 +900,8 @@ CssViewShadowNode::CssViewShadowNode(
     const auto& dstView = static_cast<const ViewProps&>(*getProps());
     yogaStyleChanged = (srcView.yogaStyle != dstView.yogaStyle);
   }
-  const auto& srcSt = src.getStateData();
-  const auto& dstSt = getStateData();
+  const auto& srcSt = src.stateDataOrDefault();
+  const auto& dstSt = stateDataOrDefault();
   measurementInvalidated_ = nucss::rnlite::shouldInvalidateCssViewMeasurement(
       static_cast<bool>(fragment.children),
       yogaStyleChanged,
@@ -932,7 +937,8 @@ CssViewShadowNode::CssViewShadowNode(
     return;
   }
   const bool dynamicPassthroughFlip =
-      srcSt.initialized && !srcSt.yogaPassthrough && dstSt.yogaPassthrough;
+      (src.getState() != nullptr) && srcSt.initialized && !srcSt.yogaPassthrough &&
+      dstSt.yogaPassthrough;
   initialize(dynamicPassthroughFlip);
 }
 
@@ -945,9 +951,27 @@ CssViewState CssViewShadowNode::initialStateData(
   return CssViewState{};
 }
 
+const CssViewState& CssViewShadowNode::stateDataOrDefault() const noexcept {
+  if (!state_) {
+    return CssViewState::defaultPassthrough();
+  }
+  return static_cast<const ConcreteState&>(*state_).getData();
+}
+
 State::Shared CssViewShadowNode::makeNextState(CssViewState&& nextData) const {
-  return std::make_shared<const ConcreteState>(
-      std::make_shared<const CssViewState>(std::move(nextData)), *state_);
+  auto data = std::make_shared<const CssViewState>(std::move(nextData));
+  if (state_) {
+    return std::make_shared<const ConcreteState>(std::move(data), *state_);
+  }
+  if (auto mostRecent = getFamily().getMostRecentState()) {
+    return std::make_shared<const ConcreteState>(std::move(data), *mostRecent);
+  }
+  return std::make_shared<const ConcreteState>(std::move(data), familyWeak_);
+}
+
+void CssViewShadowNode::assignStateData(CssViewState&& nextData) {
+  ensureUnsealed();
+  state_ = makeNextState(std::move(nextData));
 }
 
 void CssViewShadowNode::storeLastMeasuredBorderBox(Size size) const noexcept {
@@ -977,7 +1001,7 @@ Size CssViewShadowNode::loadLastMeasuredBorderBox(Size fallback) const noexcept 
 
 void CssViewShadowNode::initialize(bool cloneChildrenOnPassthroughFlip) noexcept {
   const auto& viewProps = static_cast<const ViewProps&>(*props_);
-  const auto& st = getStateData();
+  const auto& st = stateDataOrDefault();
 
   auto hasBorder = [&]() {
     for (auto edge : yoga::ordinals<yoga::Edge>()) {
@@ -1118,7 +1142,7 @@ bool CssViewShadowNode::shouldNewRevisionDirtyMeasurement(
 Size CssViewShadowNode::measureContent(
     const LayoutContext& layoutContext,
     const LayoutConstraints& layoutConstraints) const {
-  const auto& st = getStateData();
+  const auto& st = stateDataOrDefault();
   if (st.yogaPassthrough || !st.isIslandRoot || !isFullEngineReady()) {
     return Size{0.0f, 0.0f};
   }
@@ -1263,7 +1287,7 @@ Size CssViewShadowNode::measureContent(
 void CssViewShadowNode::layout(LayoutContext layoutContext) {
   ensureUnsealed();
 
-  const auto& st = getStateData();
+  const auto& st = stateDataOrDefault();
   if (st.yogaPassthrough) {
     YogaLayoutableShadowNode::layout(layoutContext);
     return;
@@ -1299,7 +1323,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     activeCache = std::make_shared<CssViewMeasureCache>();
     CssViewState initCacheState = st;
     initCacheState.measureCache = activeCache;
-    setStateData(std::move(initCacheState));
+    assignStateData(std::move(initCacheState));
   }
 
   const LayoutMetrics myMetrics = getLayoutMetrics();
@@ -1312,7 +1336,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
       lastLayoutCache_.valid &&
       lastLayoutCache_.childrenPtr == children_.get() &&
       lastLayoutCache_.propsPtr == props_.get() &&
-      lastLayoutCache_.layoutVersion == getStateData().layoutVersion &&
+      lastLayoutCache_.layoutVersion == stateDataOrDefault().layoutVersion &&
       std::abs(lastLayoutCache_.frameSize.width - rootW) < 1e-4f &&
       std::abs(lastLayoutCache_.frameSize.height - rootH) < 1e-4f &&
       std::abs(lastLayoutCache_.pointScaleFactor - scale) < 1e-4f &&
@@ -1422,7 +1446,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
           if (cssNode == nullptr) {
             continue;
           }
-          const CssViewState& curSt = cssNode->getStateData();
+          const CssViewState& curSt = cssNode->stateDataOrDefault();
           const bool needPaint = (f.paint_rev > curSt.paintRev);
           const bool needMotion = (f.motion_rev > curSt.motionRev);
           if (!needPaint && !needMotion) {
@@ -1564,8 +1588,8 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
     CssViewState nextRootState{};
     if (computeUpdatedCssViewState(
-            getStateData(), rf, rootUpd, /*isIslandRoot=*/true, nextRootState)) {
-      setStateData(std::move(nextRootState));
+            stateDataOrDefault(), rf, rootUpd, /*isIslandRoot=*/true, nextRootState)) {
+      assignStateData(std::move(nextRootState));
       initialize();
     }
 
@@ -1617,7 +1641,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
   lastLayoutCache_.childrenPtr = children_.get();
   lastLayoutCache_.propsPtr = props_.get();
-  lastLayoutCache_.layoutVersion = getStateData().layoutVersion;
+  lastLayoutCache_.layoutVersion = stateDataOrDefault().layoutVersion;
   lastLayoutCache_.frameSize = Size{.width = rootW, .height = rootH};
   lastLayoutCache_.pointScaleFactor = scale;
   lastLayoutCache_.fontSizeMultiplier = layoutContext.fontSizeMultiplier;

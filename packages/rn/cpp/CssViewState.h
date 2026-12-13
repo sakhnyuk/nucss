@@ -205,6 +205,27 @@ class CssViewState final {
 
   CssViewState() = default;
 
+  // Implicit state for `<CssView>` nodes whose `ShadowNode::state_` is `nullptr` (the default for
+  // newly created `YogaPassthrough + NativePaint` views until `CssPaint`, `CssMotion`, Taffy,
+  // `display: contents`, or explicit `z-index` requires materializing a `ConcreteState`).
+  static const CssViewState& defaultPassthrough() noexcept {
+    static const CssViewState kDefault = [] {
+      CssViewState s{};
+      s.initialized = false;
+      s.needsView = false;
+      s.isIslandRoot = false;
+      s.yogaPassthrough = true;
+      s.nativePaint = true;
+      s.hasZIndex = false;
+      s.hidden = false;
+      s.isContents = false;
+      s.zIndex = 0;
+      s.layoutVersion = 0;
+      return s;
+    }();
+    return kDefault;
+  }
+
 #ifdef RN_SERIALIZABLE_STATE
   CssViewState(const CssViewState& previousState, folly::dynamic data)
       : paintRev(previousState.paintRev),

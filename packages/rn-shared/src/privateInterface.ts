@@ -31,6 +31,7 @@ export interface RnFabricUIManager {
     updatePayload: Record<string, unknown> | null,
   ) => unknown
   cloneNodeWithNewChildrenAndProps?: (...args: unknown[]) => unknown
+  completeRoot?: (surfaceId: number, rootChildSet: unknown) => void
   [key: string]: unknown
 }
 

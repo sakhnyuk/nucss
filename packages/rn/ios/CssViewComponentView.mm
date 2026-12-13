@@ -661,12 +661,49 @@ void encodeInlineVisualsFromViewProps(
   }
 }
 
+- (void)_nucResetCssPaintToNativeLayer
+{
+  // M-1: Transition YES -> NO: reset `CssPaint` (including `inline` and `layer.backgroundColor`),
+  // hand ownership back to `RCTViewComponentView`, resync all host-layer inline props from
+  // `_props`, and trigger `[super invalidateLayer]`.
+  [NucRnCssPaintBridge reset:self];
+  _cssBackgroundColor = nil;
+  _hasCssPaint = NO;
+  _hasBoundsDependentInline = NO;
+  _cssHitMode = 0;
+  if (_props) {
+    const auto &vp = *std::static_pointer_cast<const ViewProps>(_props);
+    [super setBackgroundColor:RCTUIColorFromSharedColor(vp.backgroundColor)];
+    self.layer.opacity = static_cast<float>(vp.opacity);
+    self.layer.transform = RCTCATransform3DFromTransformMatrix(BaseViewProps::resolveTransform(
+        facebook::react::Size{
+            static_cast<Float>(self.bounds.size.width),
+            static_cast<Float>(self.bounds.size.height)},
+        vp.transform,
+        vp.transformOrigin));
+    self.clipsToBounds = vp.getClipsContentToBounds();
+    self.layer.doubleSided = (vp.backfaceVisibility != BackfaceVisibility::Hidden);
+    UIColor *shadowColor = RCTUIColorFromSharedColor(vp.shadowColor);
+    self.layer.shadowColor = shadowColor.CGColor;
+    self.layer.shadowOffset = RCTCGSizeFromSize(vp.shadowOffset);
+    self.layer.shadowOpacity = static_cast<float>(vp.shadowOpacity);
+    self.layer.shadowRadius = static_cast<CGFloat>(vp.shadowRadius);
+    self.layer.compositingFilter = mapBlendModeCompositingFilter(vp.mixBlendMode);
+  }
+  [super invalidateLayer];
+}
+
 - (void)updateState:(const State::Shared &)state oldState:(const State::Shared &)oldState
 {
   [super updateState:state oldState:oldState];
 
   _state = std::static_pointer_cast<const CssViewShadowNode::ConcreteState>(state);
   if (!_state) {
+    if (_hasCssPaint) {
+      [self _nucResetCssPaintToNativeLayer];
+    }
+    _lastPaintRev = 0;
+    _lastMotionRev = 0;
     return;
   }
 
@@ -702,34 +739,7 @@ void encodeInlineVisualsFromViewProps(
       appliedPaint = true;
       [self _nucSyncBackfaceVisibilityFromProps];
     } else if (_hasCssPaint) {
-      // M-1: Transition YES -> NO: reset `CssPaint` (including `inline` and `layer.backgroundColor`),
-      // hand ownership back to `RCTViewComponentView`, resync all host-layer inline props from
-      // `_props`, and trigger `[super invalidateLayer]`.
-      [NucRnCssPaintBridge reset:self];
-      _cssBackgroundColor = nil;
-      _hasCssPaint = NO;
-      _hasBoundsDependentInline = NO;
-      _cssHitMode = 0;
-      if (_props) {
-        const auto &vp = *std::static_pointer_cast<const ViewProps>(_props);
-        [super setBackgroundColor:RCTUIColorFromSharedColor(vp.backgroundColor)];
-        self.layer.opacity = static_cast<float>(vp.opacity);
-        self.layer.transform = RCTCATransform3DFromTransformMatrix(BaseViewProps::resolveTransform(
-            facebook::react::Size{
-                static_cast<Float>(self.bounds.size.width),
-                static_cast<Float>(self.bounds.size.height)},
-            vp.transform,
-            vp.transformOrigin));
-        self.clipsToBounds = vp.getClipsContentToBounds();
-        self.layer.doubleSided = (vp.backfaceVisibility != BackfaceVisibility::Hidden);
-        UIColor *shadowColor = RCTUIColorFromSharedColor(vp.shadowColor);
-        self.layer.shadowColor = shadowColor.CGColor;
-        self.layer.shadowOffset = RCTCGSizeFromSize(vp.shadowOffset);
-        self.layer.shadowOpacity = static_cast<float>(vp.shadowOpacity);
-        self.layer.shadowRadius = static_cast<CGFloat>(vp.shadowRadius);
-        self.layer.compositingFilter = mapBlendModeCompositingFilter(vp.mixBlendMode);
-      }
-      [super invalidateLayer];
+      [self _nucResetCssPaintToNativeLayer];
     }
   }
   if (nucss::rnlite::NucRnMotionStats::instance().isEnabled()) {

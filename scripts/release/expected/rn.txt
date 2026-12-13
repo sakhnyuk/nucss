@@ -92,9 +92,11 @@ cpp/NucRnCssViewLogic.h
 cpp/NucRnEngineUndo.h
 cpp/NucRnEventListener.cpp
 cpp/NucRnEventListener.h
+cpp/NucRnFlatTagMap.h
 cpp/NucRnFlatTagSet.h
 cpp/NucRnJsi.cpp
 cpp/NucRnJsi.h
+cpp/NucRnMetaBatch.h
 cpp/NucRnMotion.cpp
 cpp/NucRnMotion.h
 cpp/NucRnMotionStats.h

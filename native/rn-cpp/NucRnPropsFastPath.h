@@ -244,6 +244,7 @@ struct UpdatePropsDedupKey {
   const void* currentPropsPtr{nullptr};
   const void* baselinePropsPtr{nullptr};
   uint64_t styleHash{0};
+  uint64_t effPresentLayout{0};
   uint64_t effPresentVisual{0};
   uint64_t effPresentText{0};
   uint64_t writeLayout{0};
@@ -263,7 +264,7 @@ struct UpdatePropsDedupKeyHash {
   size_t operator()(const UpdatePropsDedupKey& k) const noexcept {
     uint64_t h = k.styleHash ^ reinterpret_cast<uintptr_t>(k.currentPropsPtr);
     h = (h * 0x9e3779b97f4a7c15ULL) ^ reinterpret_cast<uintptr_t>(k.baselinePropsPtr);
-    h ^= (k.writeLayout ^ (k.resetLayout << 1)) * 0xbf58476d1ce4e5b9ULL;
+    h ^= (k.writeLayout ^ (k.resetLayout << 1) ^ k.effPresentLayout) * 0xbf58476d1ce4e5b9ULL;
     h ^= (k.writeVisual ^ (k.resetVisual << 1) ^ k.effPresentVisual) * 0x94d049bb133111ebULL;
     h ^= (k.writeText ^ (k.resetText << 1) ^ k.effPresentText) * 0x2545f4914f6cdd1dULL;
     h ^= (static_cast<uint64_t>(k.componentKind) << 3) ^
@@ -346,7 +347,8 @@ facebook::react::Props::Shared refreshBaselineProps(
     uint64_t prevAppliedText,
     uint64_t newInlineLayoutMask,
     uint64_t newInlineVisualMask,
-    uint64_t newInlineTextMask);
+    uint64_t newInlineTextMask,
+    bool hasTrackedInlineMasks = true);
 
 // Applies visual motion patch directly onto a cloned C++ ViewProps (used by iOS CADisplayLink
 // direct UI-thread updater: zero folly::dynamic, zero RawPropsParser, zero Yoga).

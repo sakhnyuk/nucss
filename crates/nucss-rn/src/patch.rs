@@ -1018,6 +1018,7 @@ impl Default for NucRnIslandResult {
 pub const NUC_RN_CSS_VIEW_FLAG_NATIVE_PAINT: u32 = 1 << 0;
 pub const NUC_RN_CSS_VIEW_FLAG_YOGA_PASSTHROUGH: u32 = 1 << 1;
 pub const NUC_RN_CSS_VIEW_FLAG_HAS_Z_INDEX: u32 = 1 << 2;
+pub const NUC_RN_CSS_VIEW_FLAG_YOGA_BLOCK: u32 = 1 << 3;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

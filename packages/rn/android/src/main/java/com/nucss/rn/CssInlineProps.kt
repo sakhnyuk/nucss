@@ -856,6 +856,28 @@ internal class CssViewCreateScope {
 }
 
 /**
+ * Handles `CssViewManager.updateState` when `stateWrapper == null` (lazy passthrough state or
+ * teardown back to null state): clears `createdWithCommittedProps` during create, resets active
+ * `CssPaint` back to the native RN layer, and resets monotonic paint/motion revisions to `0L` so
+ * a subsequent re-delivery with the same `paintRev` / `motionRev` is never discarded.
+ */
+internal inline fun handleNullCssViewState(
+  inCreateView: Boolean,
+  hasCssPaint: Boolean,
+  clearCreatedWithCommittedProps: () -> Unit,
+  resetCssPaint: () -> Unit,
+  resetRevisions: () -> Unit,
+) {
+  if (inCreateView) {
+    clearCreatedWithCommittedProps()
+  }
+  if (hasCssPaint) {
+    resetCssPaint()
+  }
+  resetRevisions()
+}
+
+/**
  * One-time reflective lookup for `SurfaceMountingManager.updatePropsSynchronously(int, ReadableMap)`
  * (added in RN 0.83; absent in RN 0.82, which falls back to
  * `FabricUIManager.synchronouslyUpdateViewOnUIThread`). Using `Method` keeps Kotlin bytecode

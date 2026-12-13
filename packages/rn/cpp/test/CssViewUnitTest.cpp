@@ -27,6 +27,7 @@
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
 #include "NucRnEngineUndo.h"
+#include "NucRnFlatTagMap.h"
 #include "NucRnFlatTagSet.h"
 #include "NucRnPendingMeta.h"
 #include "NucRnPhaseMetrics.h"
@@ -1526,6 +1527,495 @@ void testTargetTableLooksUpByView() {
   std::printf("[PASS] testTargetTableLooksUpByView\n");
 }
 
+void testFlatTagMapMatchesUnorderedMap() {
+  using nucss::rnlite::FlatTagMap;
+  FlatTagMap<std::unique_ptr<int>> moveOnly;
+  assert(moveOnly.empty());
+  assert(moveOnly.find(0) == moveOnly.end());
+  moveOnly.reserve(64);
+  for (int32_t t : {0, -1, -42, 1, 2, 1024, std::numeric_limits<int32_t>::min(),
+                    std::numeric_limits<int32_t>::max()}) {
+    auto [it, inserted] = moveOnly.insert_or_assign(t, std::make_unique<int>(t ^ 0x55));
+    assert(inserted);
+    assert(it->first == t && *it->second == (t ^ 0x55));
+  }
+  auto [owIt, owInserted] = moveOnly.insert_or_assign(0, std::make_unique<int>(999));
+  assert(!owInserted && *owIt->second == 999);
+  auto [teIt, teInserted] = moveOnly.try_emplace(0, std::make_unique<int>(1234));
+  assert(!teInserted && *teIt->second == 999);
+  auto [teIt2, teInserted2] = moveOnly.try_emplace(77, std::make_unique<int>(770));
+  assert(teInserted2 && *teIt2->second == 770);
+  assert(moveOnly.size() == 9);
+  assert(moveOnly.contains(0) && moveOnly.contains(-42) && !moveOnly.contains(555));
+
+  FlatTagMap<std::unique_ptr<int>> moved(std::move(moveOnly));
+  assert(moveOnly.empty());
+  assert(moveOnly.find(0) == moveOnly.end());
+  assert(moved.size() == 9 && *moved.find(0)->second == 999);
+
+  FlatTagMap<int> flat;
+  std::unordered_map<int32_t, int> ref;
+  std::mt19937 rng(0xC0FFEEu);
+  std::uniform_int_distribution<int32_t> dist(-5000, 5000);
+  for (int i = 0; i < 6000; ++i) {
+    const int32_t tag = dist(rng);
+    const int val = i * 3 + 7;
+    flat.insert_or_assign(tag, val);
+    ref.insert_or_assign(tag, val);
+  }
+  assert(flat.size() == ref.size());
+  size_t iterated = 0;
+  for (const auto& [k, v] : flat) {
+    auto rIt = ref.find(k);
+    assert(rIt != ref.end() && rIt->second == v);
+    ++iterated;
+  }
+  assert(iterated == ref.size());
+  for (const auto& [k, v] : ref) {
+    auto fIt = flat.find(k);
+    assert(fIt != flat.end() && fIt->second == v);
+  }
+  flat.clear();
+  assert(flat.empty() && flat.size() == 0);
+  assert(flat.find(0) == flat.end());
+  flat.insert_or_assign(42, 84);
+  assert(flat.size() == 1 && flat.find(42)->second == 84);
+  std::printf("[PASS] testFlatTagMapMatchesUnorderedMap\n");
+}
+
+void testLazyCssViewStatePredicateAndDefaults() {
+  using nucss::rnlite::needsCssViewState;
+  const auto& def = facebook::react::CssViewState::defaultPassthrough();
+  assert(!def.initialized);
+  assert(!def.needsView);
+  assert(!def.isIslandRoot);
+  assert(def.yogaPassthrough);
+  assert(def.nativePaint);
+  assert(!def.hasZIndex);
+  assert(!def.hidden);
+  assert(!def.isContents);
+  assert(def.zIndex == 0);
+  assert(def.layoutVersion == 0);
+
+  // Pure YogaPassthrough + NativePaint without z-index/contents/paint/motion stays nullptr.
+  assert(!needsCssViewState(
+      /*hasExistingState=*/false,
+      /*yogaPassthrough=*/true,
+      /*nativePaint=*/true,
+      /*isIslandRoot=*/false,
+      /*isContents=*/false,
+      /*hasZIndex=*/false,
+      /*zIndex=*/0,
+      /*paintRev=*/0,
+      /*motionRev=*/0));
+
+  // Any Taffy, CssPaint, CssMotion, contents, or z-index materializes ConcreteState.
+  assert(needsCssViewState(false, false, true, false, false, false, 0, 0, 0));
+  assert(needsCssViewState(false, false, true, true, false, false, 0, 0, 0));
+  assert(needsCssViewState(false, true, false, false, false, false, 0, 0, 0));
+  assert(needsCssViewState(false, true, true, true, false, false, 0, 0, 0));
+  assert(needsCssViewState(false, true, true, false, true, false, 0, 0, 0));
+  assert(needsCssViewState(false, true, true, false, false, true, 0, 0, 0));
+  assert(needsCssViewState(false, true, true, false, false, false, 5, 0, 0));
+  assert(needsCssViewState(false, true, true, false, false, false, 0, 1, 0));
+  assert(needsCssViewState(false, true, true, false, false, false, 0, 0, 1));
+
+  // Once state exists, returning to YogaPassthrough + NativePaint keeps state materialized so
+  // incremented paintRev (empty bytes) reaches iOS/Android to clear CssPaint layers.
+  assert(needsCssViewState(true, true, true, false, false, false, 0, 0, 0));
+  assert(needsCssViewState(true, true, true, false, false, false, 0, 2, 0));
+
+  // Transition from defaultPassthrough -> Taffy invalidates measurement.
+  assert(nucss::rnlite::shouldInvalidateCssViewMeasurement(
+      /*childrenChanged=*/false,
+      /*yogaStyleChanged=*/false,
+      /*stateChanged=*/true,
+      /*srcLayoutVersion=*/def.layoutVersion,
+      /*dstLayoutVersion=*/1,
+      /*srcIsIslandRoot=*/def.isIslandRoot,
+      /*dstIsIslandRoot=*/true,
+      /*srcHidden=*/def.hidden,
+      /*dstHidden=*/false,
+      /*srcIsContents=*/def.isContents,
+      /*dstIsContents=*/false,
+      /*srcYogaPassthrough=*/def.yogaPassthrough,
+      /*dstYogaPassthrough=*/false));
+  std::printf("[PASS] testLazyCssViewStatePredicateAndDefaults\n");
+}
+
+void testYogaBlockContainerOverridesAndChildSuppression() {
+  using nucss::rnlite::applyYogaBlockChildSuppression;
+  using nucss::rnlite::applyYogaBlockContainerOverrides;
+  using nucss::rnlite::kYogaBlockChildFlexItemMask;
+  using nucss::rnlite::kYogaBlockContainerMask;
+
+  // 1. Container overrides: CSS/inline flex-direction: row + gap are forced to block column defaults.
+  NucRnStylePatch p{};
+  p.flex_direction = NUC_RN_FLEX_DIR_ROW;
+  p.flex_wrap = NUC_RN_FLEX_WRAP_WRAP;
+  p.justify_content = NUC_RN_JUSTIFY_CENTER;
+  p.align_items = NUC_RN_ALIGN_ITEMS_CENTER;
+  p.align_content = NUC_RN_ALIGN_CONTENT_STRETCH;
+  p.row_gap = NucRnDim{12.0f, NUC_RN_DIM_PT, {0, 0, 0}};
+  p.column_gap = NucRnDim{8.0f, NUC_RN_DIM_PT, {0, 0, 0}};
+  p.present_layout_mask = NUC_RN_LAYOUT_FLEX_DIRECTION | NUC_RN_LAYOUT_ROW_GAP;
+  p.style_hash = 0x12345678ULL;
+  uint64_t effPresent = p.present_layout_mask;
+  uint64_t effChanged = p.present_layout_mask;
+  uint64_t effReset = 0;
+  uint64_t restoredToInline = NUC_RN_LAYOUT_FLEX_DIRECTION;
+  const uint64_t inlineMask = NUC_RN_LAYOUT_FLEX_DIRECTION | NUC_RN_LAYOUT_COLUMN_GAP;
+  applyYogaBlockContainerOverrides(
+      p, effPresent, effChanged, effReset, restoredToInline, /*prevApplied=*/0, inlineMask,
+      /*modeChanged=*/true);
+  assert(p.flex_direction == NUC_RN_FLEX_DIR_COLUMN);
+  assert(p.flex_wrap == NUC_RN_FLEX_WRAP_NOWRAP);
+  assert(p.justify_content == NUC_RN_JUSTIFY_FLEX_START);
+  assert(p.align_items == NUC_RN_ALIGN_ITEMS_STRETCH);
+  assert(p.align_content == NUC_RN_ALIGN_CONTENT_FLEX_START);
+  assert(p.row_gap.unit == NUC_RN_DIM_PT && p.row_gap.value == 0.0f);
+  assert(p.column_gap.unit == NUC_RN_DIM_PT && p.column_gap.value == 0.0f);
+  assert((effPresent & kYogaBlockContainerMask) == kYogaBlockContainerMask);
+  assert((effChanged & kYogaBlockContainerMask) == kYogaBlockContainerMask);
+  assert((restoredToInline & kYogaBlockContainerMask) == 0);
+  assert(p.style_hash != 0x12345678ULL);
+
+  // 2. Direct child suppression for unstyled `<ScrollView style={{ flexGrow: 1, flexShrink: 1 }}>`:
+  NucRnStylePatch svPatch{};
+  uint64_t svPresent = 0;
+  uint64_t svChanged = 0;
+  uint64_t svReset = 0;
+  uint64_t svRestored = 0;
+  assert(applyYogaBlockChildSuppression(
+      /*parentIsYogaBlock=*/true,
+      /*hasBaselineFlexItem=*/true,
+      svPatch,
+      svPresent,
+      svChanged,
+      svReset,
+      svRestored,
+      /*prevApplied=*/0,
+      /*effInlineLayoutMask=*/0));
+  assert(svPatch.flex_grow == 0.0f);
+  assert(svPatch.flex_shrink == 0.0f);
+  assert(svPatch.flex_basis.unit == NUC_RN_DIM_AUTO);
+  assert(svPatch.align_self == NUC_RN_ALIGN_SELF_AUTO);
+  assert((svPresent & kYogaBlockChildFlexItemMask) == kYogaBlockChildFlexItemMask);
+  assert((svChanged & kYogaBlockChildFlexItemMask) == kYogaBlockChildFlexItemMask);
+  assert(svReset == 0 && svRestored == 0);
+
+  // 3. Dynamic `block -> flex` transition restores `<ScrollView>` baselineProps via restoredToInline.
+  NucRnStylePatch svRestorePatch{};
+  svPresent = 0;
+  svChanged = 0;
+  svReset = 0;
+  svRestored = 0;
+  assert(!applyYogaBlockChildSuppression(
+      /*parentIsYogaBlock=*/false,
+      /*hasBaselineFlexItem=*/true,
+      svRestorePatch,
+      svPresent,
+      svChanged,
+      svReset,
+      svRestored,
+      /*prevApplied=*/kYogaBlockChildFlexItemMask,
+      /*effInlineLayoutMask=*/0));
+  assert((svRestored & kYogaBlockChildFlexItemMask) == kYogaBlockChildFlexItemMask);
+  assert((svReset & kYogaBlockChildFlexItemMask) == 0);
+
+  // 4. Child with default flex-item props under `YogaBlock` is a no-op (zero extra props cloned).
+  NucRnStylePatch plainPatch{};
+  uint64_t plPresent = 0, plChanged = 0, plReset = 0, plRestored = 0;
+  assert(!applyYogaBlockChildSuppression(
+      /*parentIsYogaBlock=*/true,
+      /*hasBaselineFlexItem=*/false,
+      plainPatch,
+      plPresent,
+      plChanged,
+      plReset,
+      plRestored,
+      /*prevApplied=*/0,
+      /*effInlineLayoutMask=*/0));
+  assert(plPresent == 0 && plChanged == 0);
+
+  // 5. Child with CSS `flex-1` + `self-center` under `YogaBlock` is suppressed, then resets cleanly
+  // when parent transitions `block -> flex` and CSS drops flex props (no inline baseline).
+  NucRnStylePatch cssChild{};
+  cssChild.flex_grow = 1.0f;
+  cssChild.flex_shrink = 1.0f;
+  cssChild.flex_basis = NucRnDim{0.0f, NUC_RN_DIM_PERCENT, {0, 0, 0}};
+  cssChild.align_self = NUC_RN_ALIGN_SELF_CENTER;
+  cssChild.present_layout_mask = kYogaBlockChildFlexItemMask;
+  uint64_t ccPresent = kYogaBlockChildFlexItemMask;
+  uint64_t ccChanged = kYogaBlockChildFlexItemMask;
+  uint64_t ccReset = 0, ccRestored = 0;
+  assert(applyYogaBlockChildSuppression(
+      true, false, cssChild, ccPresent, ccChanged, ccReset, ccRestored, 0, 0));
+  assert(cssChild.flex_grow == 0.0f && cssChild.flex_shrink == 0.0f &&
+         cssChild.flex_basis.unit == NUC_RN_DIM_AUTO &&
+         cssChild.align_self == NUC_RN_ALIGN_SELF_AUTO);
+
+  ccPresent = 0;
+  ccChanged = 0;
+  ccReset = 0;
+  ccRestored = 0;
+  assert(!applyYogaBlockChildSuppression(
+      false, false, cssChild, ccPresent, ccChanged, ccReset, ccRestored,
+      kYogaBlockChildFlexItemMask, 0));
+  assert((ccReset & kYogaBlockChildFlexItemMask) == kYogaBlockChildFlexItemMask);
+  assert(ccRestored == 0);
+  std::printf("[PASS] testYogaBlockContainerOverridesAndChildSuppression\n");
+}
+
+void testReconcileYogaFlexShorthandPreservesGrowAndShrink() {
+  using nucss::rnlite::kYogaBlockChildFlexItemMask;
+  using nucss::rnlite::reconcileYogaFlexShorthand;
+  // 1. Inline `flex: 1` + CSS `flex-basis: 50px !important` (definite basis):
+  // `style_.flex()` must NOT be cleared (so Yoga keeps `resolveFlexGrow() == 1`).
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        NUC_RN_LAYOUT_FLEX_BASIS, NUC_RN_DIM_PT, /*baseFlexDefined=*/true, 1.0f,
+        /*baseFlexGrowDefined=*/false);
+    assert(!r.clearFlex);
+    assert(r.restoreFlex);
+    assert(!r.materializeFlexGrow);
+    assert(r.restoreFlexGrow);
+  }
+
+  // 2. Inline `flex: 1` + CSS `flex-basis: auto !important` (auto basis, no CSS flex-grow):
+  // Must clear `style_.flex()` AND materialize `flexGrow = 1.0f` so Yoga does not turn
+  // `flexBasis: auto` into `points(0)` while preserving `resolveFlexGrow() == 1.0f`.
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        NUC_RN_LAYOUT_FLEX_BASIS, NUC_RN_DIM_AUTO, /*baseFlexDefined=*/true, 1.0f,
+        /*baseFlexGrowDefined=*/false);
+    assert(r.clearFlex);
+    assert(!r.restoreFlex);
+    assert(r.materializeFlexGrow);
+    assert(r.materializedFlexGrow == 1.0f);
+    assert(!r.restoreFlexGrow);
+  }
+
+  // 3. Inline `flex: 1` + YogaBlock suppression (CSS owns both `flex-basis: auto` and `flex-grow: 0`):
+  // Must clear `style_.flex()` WITHOUT overwriting CSS's `flexGrow = 0`.
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        kYogaBlockChildFlexItemMask, NUC_RN_DIM_AUTO, /*baseFlexDefined=*/true, 1.0f,
+        /*baseFlexGrowDefined=*/false);
+    assert(r.clearFlex);
+    assert(!r.materializeFlexGrow);
+    assert(!r.restoreFlex);
+    assert(!r.restoreFlexGrow);
+  }
+
+  // 4. Inline `flex: 1, flexGrow: 3` + CSS `flex-basis: auto !important`:
+  // Explicit baseline `flexGrow` is preserved (not overwritten by `flex`).
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        NUC_RN_LAYOUT_FLEX_BASIS, NUC_RN_DIM_AUTO, /*baseFlexDefined=*/true, 1.0f,
+        /*baseFlexGrowDefined=*/true);
+    assert(r.clearFlex);
+    assert(!r.materializeFlexGrow);
+  }
+
+  // 5. Inline `flex: -2` + CSS `flex-basis: auto !important`:
+  // Negative `flex` does not affect `Node::processFlexBasis()`, so leave `flex` intact so
+  // `resolveFlexShrink() == 2.0f` stays untouched.
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        NUC_RN_LAYOUT_FLEX_BASIS, NUC_RN_DIM_AUTO, /*baseFlexDefined=*/true, -2.0f,
+        /*baseFlexGrowDefined=*/false);
+    assert(!r.clearFlex && !r.restoreFlex && !r.materializeFlexGrow && !r.restoreFlexGrow);
+  }
+
+  // 6. Reset (`effPresentLayout == 0`) after earlier `flex-basis: auto !important` over `flex: 1`:
+  // Restores both `flex` and baseline `flexGrow` (`undefined`).
+  {
+    const auto r = reconcileYogaFlexShorthand(
+        0, NUC_RN_DIM_UNDEFINED, /*baseFlexDefined=*/true, 1.0f,
+        /*baseFlexGrowDefined=*/false);
+    assert(!r.clearFlex);
+    assert(r.restoreFlex);
+    assert(r.restoreFlexGrow);
+  }
+  std::printf("[PASS] testReconcileYogaFlexShorthandPreservesGrowAndShrink\n");
+}
+
+void testReconcileCssViewStateProgressesNullNodeFromMostRecent() {
+  using nucss::rnlite::CssViewStateReconcileAction;
+  using nucss::rnlite::needsCssViewState;
+  using nucss::rnlite::reconcileCssViewStateAction;
+
+  // 1. Steady-state pure `YogaPassthrough + NativePaint` (both node state and family
+  // mostRecentState are null): stays null (`KeepCurrent`), zero allocation.
+  {
+    const bool want = needsCssViewState(
+        /*hasExistingState=*/false, /*yogaPassthrough=*/true, /*nativePaint=*/true,
+        /*isIslandRoot=*/false, /*isContents=*/false, /*hasZIndex=*/false, 0, 0, 0);
+    assert(!want);
+    assert(reconcileCssViewStateAction(false, false, want, false) ==
+           CssViewStateReconcileAction::KeepCurrent);
+  }
+
+  // 2. M3 scenario: `:active` materialized S1 (`familyHasMostRecentState == true`, `paintRev=1`),
+  // then a sibling React commit reuses the pre-materialization node (`nodeHasState == false`).
+  // Even though S1 already has up-to-date `paintRev` and meta (`stateNeedsUpdate == false`),
+  // reconciliation MUST re-attach `mostRecentState` (`ReuseMostRecent`) so Fabric never mounts
+  // `S1 -> nullptr`.
+  {
+    const bool want = needsCssViewState(
+        /*hasExistingState=*/true, /*yogaPassthrough=*/true, /*nativePaint=*/false,
+        /*isIslandRoot=*/false, /*isContents=*/false, /*hasZIndex=*/false, 0, 1, 0);
+    assert(want);
+    assert(reconcileCssViewStateAction(
+               /*nodeHasState=*/false, /*familyHasMostRecentState=*/true, want,
+               /*stateNeedsUpdate=*/false) == CssViewStateReconcileAction::ReuseMostRecent);
+  }
+
+  // 3. Same stale null node, but `paintRev` or meta also changed since `mostRecentState`:
+  // must build an updated state chained from `mostRecentState` (`UpdateState`).
+  {
+    assert(reconcileCssViewStateAction(
+               /*nodeHasState=*/false, /*familyHasMostRecentState=*/true, /*wantState=*/true,
+               /*stateNeedsUpdate=*/true) == CssViewStateReconcileAction::UpdateState);
+  }
+
+  // 4. Node already carries its own state (`nodeHasState == true`) and nothing changed:
+  // no clone needed (`KeepCurrent`).
+  {
+    assert(reconcileCssViewStateAction(
+               /*nodeHasState=*/true, /*familyHasMostRecentState=*/true, /*wantState=*/true,
+               /*stateNeedsUpdate=*/false) == CssViewStateReconcileAction::KeepCurrent);
+  }
+  std::printf("[PASS] testReconcileCssViewStateProgressesNullNodeFromMostRecent\n");
+}
+
+void testBaselineRefreshMasksForUnstyledYogaBlockChildren() {
+  using nucss::rnlite::applyYogaBlockChildSuppression;
+  using nucss::rnlite::computeBaselineRefreshLayoutMasks;
+  using nucss::rnlite::kYogaBlockChildFlexItemMask;
+
+  // Model of a non-exact ViewProps subclass (`ScrollViewProps`) with `scrollEnabled` + flex-item
+  // Yoga fields going through the full M4 + L1 lifecycle under `YogaBlock`.
+  struct MockFlexProps {
+    bool scrollEnabled{true};
+    std::optional<float> flex{};
+    std::optional<float> flexGrow{};
+    std::optional<float> flexShrink{};
+    uint8_t flexBasisUnit{NUC_RN_DIM_AUTO};
+    uint8_t alignSelf{NUC_RN_ALIGN_SELF_AUTO};
+  };
+
+  auto refreshMock = [](const MockFlexProps& prevBase,
+                        const MockFlexProps& lastApplied,
+                        const MockFlexProps& incoming,
+                        uint64_t prevAppliedLayout,
+                        uint64_t newInlineLayoutMask,
+                        bool hasTrackedInlineMasks) -> MockFlexProps {
+    const auto masks = computeBaselineRefreshLayoutMasks(
+        prevAppliedLayout, newInlineLayoutMask, hasTrackedInlineMasks, /*hasLastApplied=*/true);
+    uint64_t preserve = masks.unconditionalPreserve;
+    if ((masks.compareOverlap & NUC_RN_LAYOUT_FLEX_GROW) != 0 &&
+        incoming.flexGrow == lastApplied.flexGrow) {
+      preserve |= NUC_RN_LAYOUT_FLEX_GROW;
+    }
+    if ((masks.compareOverlap & NUC_RN_LAYOUT_FLEX_SHRINK) != 0 &&
+        incoming.flexShrink == lastApplied.flexShrink) {
+      preserve |= NUC_RN_LAYOUT_FLEX_SHRINK;
+    }
+    if ((masks.compareOverlap & NUC_RN_LAYOUT_FLEX_BASIS) != 0 &&
+        incoming.flexBasisUnit == lastApplied.flexBasisUnit &&
+        incoming.flex == lastApplied.flex) {
+      preserve |= NUC_RN_LAYOUT_FLEX_BASIS;
+    }
+    if ((masks.compareOverlap & NUC_RN_LAYOUT_ALIGN_SELF) != 0 &&
+        incoming.alignSelf == lastApplied.alignSelf) {
+      preserve |= NUC_RN_LAYOUT_ALIGN_SELF;
+    }
+    MockFlexProps nextBase = incoming; // keeps subclass field `scrollEnabled`
+    if ((preserve & NUC_RN_LAYOUT_FLEX_GROW) != 0) nextBase.flexGrow = prevBase.flexGrow;
+    if ((preserve & NUC_RN_LAYOUT_FLEX_SHRINK) != 0) nextBase.flexShrink = prevBase.flexShrink;
+    if ((preserve & NUC_RN_LAYOUT_FLEX_BASIS) != 0) {
+      nextBase.flexBasisUnit = prevBase.flexBasisUnit;
+      nextBase.flex = prevBase.flex;
+    }
+    if ((preserve & NUC_RN_LAYOUT_ALIGN_SELF) != 0) nextBase.alignSelf = prevBase.alignSelf;
+    return nextBase;
+  };
+
+  // 1. M4: Unstyled `<ScrollView>` (`flexGrow=1, flexShrink=1, scrollEnabled=true`) under YogaBlock.
+  //    Commit 1 suppresses to `0/0/auto`; Commit 2 toggles `scrollEnabled=false` (inheriting
+  //    suppressed `0/0/auto` from `lastApplied`); Commit 3 switches parent `block -> flex`.
+  //    Baseline MUST retain `flexGrow=1, flexShrink=1` AND accept `scrollEnabled=false`.
+  {
+    MockFlexProps baseline{.scrollEnabled = true, .flexGrow = 1.0f, .flexShrink = 1.0f};
+    MockFlexProps lastApplied = baseline;
+    lastApplied.flexGrow = 0.0f;
+    lastApplied.flexShrink = 0.0f;
+    lastApplied.flexBasisUnit = NUC_RN_DIM_AUTO;
+    lastApplied.alignSelf = NUC_RN_ALIGN_SELF_AUTO;
+
+    // React toggles `scrollEnabled=false` on top of `lastApplied`:
+    MockFlexProps incoming = lastApplied;
+    incoming.scrollEnabled = false;
+
+    const MockFlexProps nextBase = refreshMock(
+        baseline, lastApplied, incoming, kYogaBlockChildFlexItemMask, /*newInline=*/0,
+        /*hasTrackedInlineMasks=*/false);
+    assert(!nextBase.scrollEnabled);
+    assert(nextBase.flexGrow.has_value() && *nextBase.flexGrow == 1.0f);
+    assert(nextBase.flexShrink.has_value() && *nextBase.flexShrink == 1.0f);
+
+    // Parent transitions `block -> flex`: suppression sees baseline still has flex-item props and
+    // marks them `restoredToInlineLayout` so `cloneFromBaseline` restores `flexGrow=1, flexShrink=1`.
+    NucRnStylePatch restorePatch{};
+    uint64_t effP = 0, effC = 0, effR = 0, restored = 0;
+    const bool hasBaseFlex = nextBase.flexGrow.has_value() || nextBase.flexShrink.has_value();
+    assert(!applyYogaBlockChildSuppression(
+        /*parentIsYogaBlock=*/false, hasBaseFlex, restorePatch, effP, effC, effR, restored,
+        kYogaBlockChildFlexItemMask, /*effInlineLayoutMask=*/0));
+    assert((restored & kYogaBlockChildFlexItemMask) == kYogaBlockChildFlexItemMask);
+  }
+
+  // 2. L1: Unstyled child (`hasTrackedInlineMasks=false`) with `style={{ flex: 1 }}` under
+  //    `YogaBlock`; React updates `style={{ flex: 2 }}` while parent is still `YogaBlock`.
+  //    `refreshBaselineProps` MUST accept the new `flex: 2` (NOT overwrite with stale `flex: 1`)
+  //    while keeping `flexGrow/flexShrink` restored to `std::nullopt` (not poisoned `0`).
+  {
+    MockFlexProps baseline{.flex = 1.0f};
+    MockFlexProps lastApplied{};
+    lastApplied.flex = std::nullopt;
+    lastApplied.flexGrow = 0.0f;
+    lastApplied.flexShrink = 0.0f;
+    lastApplied.flexBasisUnit = NUC_RN_DIM_AUTO;
+    lastApplied.alignSelf = NUC_RN_ALIGN_SELF_AUTO;
+
+    MockFlexProps incoming = lastApplied;
+    incoming.flex = 2.0f; // React updated inline `flex: 1 -> 2`
+
+    const MockFlexProps nextBase = refreshMock(
+        baseline, lastApplied, incoming, kYogaBlockChildFlexItemMask, /*newInline=*/0,
+        /*hasTrackedInlineMasks=*/false);
+    assert(nextBase.flex.has_value() && *nextBase.flex == 2.0f);
+    assert(!nextBase.flexGrow.has_value());
+    assert(!nextBase.flexShrink.has_value());
+  }
+
+  // 3. Styled node (`hasTrackedInlineMasks=true`) retains exact existing behavior: non-inline
+  //    CSS-applied bits stay in `unconditionalPreserve`, inline-overridden bits in `compareOverlap`.
+  {
+    const auto m = computeBaselineRefreshLayoutMasks(
+        NUC_RN_LAYOUT_PADDING_TOP | NUC_RN_LAYOUT_FLEX_GROW,
+        NUC_RN_LAYOUT_FLEX_GROW,
+        /*hasTrackedInlineMasks=*/true,
+        /*hasLastApplied=*/true);
+    assert(m.unconditionalPreserve == NUC_RN_LAYOUT_PADDING_TOP);
+    assert(m.compareOverlap == NUC_RN_LAYOUT_FLEX_GROW);
+  }
+
+  std::printf("[PASS] testBaselineRefreshMasksForUnstyledYogaBlockChildren\n");
+}
+
 } // namespace
 
 int main() {
@@ -1554,6 +2044,12 @@ int main() {
   testFlatTagSetMatchesUnorderedSet();
   testWritableStylePatchCopiesScalarsOnly();
   testTargetTableLooksUpByView();
-  std::printf("ALL CssViewUnitTest PASSED (25/25)\n");
+  testFlatTagMapMatchesUnorderedMap();
+  testLazyCssViewStatePredicateAndDefaults();
+  testYogaBlockContainerOverridesAndChildSuppression();
+  testReconcileYogaFlexShorthandPreservesGrowAndShrink();
+  testReconcileCssViewStateProgressesNullNodeFromMostRecent();
+  testBaselineRefreshMasksForUnstyledYogaBlockChildren();
+  std::printf("ALL CssViewUnitTest PASSED (31/31)\n");
   return 0;
 }
