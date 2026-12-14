@@ -1,14 +1,11 @@
-// Android: no view is left asking for a layout. NitroUI's splash screen holds a new Activity's window while any view
-// under it has a layout request (HybridWindow.shouldKeepSplashScreen), so a request no layout pass answers leaves the
-// window black after the Activity is made again (a color scheme switch: docs/internals/ANDROID.md).
+// Android: a frame applied outside the platform layout pass must preserve descendant layout requests.
 // The tree is the gallery's tab bar: buttons with labels in a wrapping row, under a container whose position changes
 // in a second commit before the platform's first layout pass (a layout effect setting state, as a safe area inset
 // arriving does). iOS has no layout requests: `pendingLayout` is always empty there.
-// The last tests are the same trees with NitroUI's own components: what NitroUI itself leaves (gap 32).
+// The last tests are the same trees with NitroUI's own components: both containers must answer pending requests.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { Platform } from 'nitro-ui-core'
 import { Text as NitroText, View as NitroView } from 'nitro-ui-renderer'
 import { useLayoutEffect, useState } from 'react'
 import './layout-requests-probe.css'
@@ -74,8 +71,6 @@ it('a label that changes its text in the commit that moves its container leaves 
 })
 
 const NITRO_TABS = { flexDirection: 'row', flexWrap: 'wrap', rowGap: 6, columnGap: 6, padding: 8 } as const
-/** Long enough for every request a layout pass can answer. */
-const passes = () => new Promise<void>((resolve) => setTimeout(resolve, 700))
 
 function NitroTabs({ moveTo }: { moveTo: number }) {
   const [top, setTop] = useState(0)
@@ -113,14 +108,10 @@ it("NitroUI's own views: a container moved by a second commit before the first l
   await waitFor(() => expect(pending()).toEqual([]), { timeout: 1500 })
 })
 
-// What is left of gap 32 in NitroUI itself (docs/internals/NITRO-UI.md): `ViewState.setFrame` lays the moved container
-// out, which clears the unchanged tab's request without laying it out, and the label under it keeps its own. When
-// this fails on Android NitroUI answers that request, and nucss's `View` may not need its workaround (CssViewGroup.kt).
-it("NitroUI's own views: a label that changes its text under a moving container keeps asking (Android)", async () => {
+it("NitroUI's own views: a label that changes its text under a moving container leaves no pending request", async () => {
   const r = await render(<NitroRelabel top={0} title="one" />)
   await waitFor(() => expect(root).toBeDefined())
   await waitFor(() => expect(pending()).toEqual([]), { timeout: 1500 })
   await r.rerender(<NitroRelabel top={24} title="two" />)
-  await passes()
-  expect(pending().map((p) => p.text)).toEqual(Platform.OS === 'android' ? ['two'] : [])
+  await waitFor(() => expect(pending()).toEqual([]), { timeout: 1500 })
 })

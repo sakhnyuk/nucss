@@ -85,14 +85,14 @@ needed at run time are each small ([Known savings not taken](#known-savings-not-
 
 ## The npm tarballs
 
-Local 0.3.0 packages, measured with Bun 1.4.4 and the NitroUI 0.5.0 pin. Packed is the size of
+Local 0.3.0 packages, measured with Bun 1.4.4 and the NitroUI 0.6.1 pin. Packed is the size of
 each compressed tarball. Unpacked is the sum of its file sizes, excluding dependencies and filesystem
 overhead. Values are rounded to 0.01 MB (1 MB = 1,000,000 bytes). The native archives include iOS
 device arm64, simulator arm64 and x86_64, and Android arm64-v8a and x86_64.
 
 | Tarball | Packed | Unpacked | Contents |
 |---|---:|---:|---|
-| `@nucss/layout` | 9.54 MB | 31.14 MB | NitroUI layout engine and headers |
+| `@nucss/layout` | 9.54 MB | 31.15 MB | NitroUI layout engine and headers |
 | `@nucss/core` | 0.97 MB | 3.50 MB | NitroUI bindings, painters and `bundler/nuc_css.wasm` |
 | `@nucss/tailwind` | 0.02 MB | 0.07 MB | Stylesheets, bundler and Metro plugins |
 | `@nucss/rn-shared` | 0.63 MB | 2.10 MB | Shared JS, types, Metro and `metro/nuc_css.wasm` |

@@ -6,7 +6,7 @@ import { createElement, useRef, type ReactElement } from 'react'
 import { fakeNative, type FakeNative } from './native'
 
 const { createNitroRenderer } = await import('../node_modules/nitro-ui-renderer/src/NitroRendererHostConfig.ts')
-const { RootLayoutContext } = await import('../node_modules/nitro-ui-renderer/src/contexts/RootLayoutContext.ts')
+const { RootProviders } = await import('nitro-ui-renderer/testing')
 const { Application } = await import('../node_modules/nitro-ui-renderer/src/hybrids.ts')
 const { viewPropsSetters } = await import('../node_modules/nitro-ui-renderer/src/index.ts')
 ;(Application as unknown as { createTextInput: () => FakeNative }).createTextInput = () => {
@@ -112,7 +112,7 @@ function mount(element: ReactElement) {
     null,
   )
   const render = (next: ReactElement | null) => {
-    const wrapped = next === null ? null : createElement(RootLayoutContext.Provider, { value: () => {} }, next)
+    const wrapped = next === null ? null : createElement(RootProviders, { renderer, children: next })
     renderer.flushSync(() => renderer.reconciler.updateContainer(wrapped, container))
   }
   render(element)

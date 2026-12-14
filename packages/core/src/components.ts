@@ -27,6 +27,7 @@ import {
   newRichText,
   onPress,
   richTextSetters,
+  textInteractionSetters,
   runInline,
   split,
   TextRunHost,
@@ -276,12 +277,7 @@ const CssText = registerView(
     ellipsizeMode(view, value) {
       view.ellipsizeMode = value ?? 'tail'
     },
-    gestureRecognizers(view, propValue) {
-      const enableInteractions = propValue !== undefined && propValue != null
-      // UILabel has gesture recognizers but its user interaction must be enabled explicitly.
-      view.isUserInteractionEnabled = enableInteractions
-      viewPropsSetters.gestureRecognizers?.(view, propValue)
-    },
+    ...textInteractionSetters,
     onPress,
   }, engine, accessibility),
 )

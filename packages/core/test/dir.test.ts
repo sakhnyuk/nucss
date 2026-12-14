@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from 'react'
 import { fakeNative, type FakeNative } from './native'
 
 const { createNitroRenderer } = await import('../node_modules/nitro-ui-renderer/src/NitroRendererHostConfig.ts')
-const { RootLayoutContext } = await import('../node_modules/nitro-ui-renderer/src/contexts/RootLayoutContext.ts')
+const { RootProviders } = await import('nitro-ui-renderer/testing')
 const { Application } = await import('../node_modules/nitro-ui-renderer/src/hybrids.ts')
 const { Flag, isAttribute } = await import('../src/attributes')
 const { firstStrongRtl, textDirAutoRtl } = await import('../src/dir')
@@ -24,7 +24,7 @@ function mount() {
   return {
     render(el: ReactNode) {
       renderer.flushSync(() =>
-        renderer.reconciler.updateContainer(createElement(RootLayoutContext.Provider, { value: () => {} }, el), container),
+        renderer.reconciler.updateContainer(createElement(RootProviders, { renderer, children: el }), container),
       )
     },
   }

@@ -16,7 +16,6 @@ const STYLE: Record<string, string[]> = {
   scale: ['transform', 'scale'],
   scaleX: ['transform', 'scale'],
   scaleY: ['transform', 'scale'],
-  scaleZ: ['transform', 'scale'],
   rotate: ['transform', 'rotate'],
   boxShadow: ['box-shadow'],
 }

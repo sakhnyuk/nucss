@@ -91,10 +91,10 @@ A `ScrollView` creates and lays out every child, on screen or not. For many item
 recycles its cells and scrolls along either axis; nucss's components work as its cells:
 
 ```tsx
-import { createListDataSource, List } from 'nitro-ui-renderer'
+import { List, ListDataSource } from 'nitro-ui-renderer'
 import { Text, View } from '@nucss/core'
 
-const source = createListDataSource<{ card: { title: string } }>()
+const source = new ListDataSource<{ card: { title: string } }>()
 source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))
 
 <View className="shelf">

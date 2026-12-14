@@ -6,7 +6,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Image, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { createListDataSource, List, type ListRenderers } from 'nitro-ui-renderer'
+import { List, ListDataSource, type ListRenderers } from 'nitro-ui-renderer'
 import type { NativeView } from '../../../conformance/css/values'
 import { imageLoader } from '../../../packages/core/src/images'
 import '../../src/kit.css'
@@ -36,7 +36,7 @@ const inked = (key: string) => (probe.sample(icons[key] as never, 20, 20) >>> 24
 
 it('a cell that scrolls into view draws its own icon, a reused cell too', async () => {
   for (const k of Object.keys(icons)) delete icons[k]
-  const source = createListDataSource<Rows>()
+  const source = new ListDataSource<Rows>()
   source.replaceData(Array.from({ length: COUNT }, (_, index) => ({ key: String(index), type: 'cell' as const, data: { index } })))
   let wrap: unknown
   await render(
@@ -71,7 +71,7 @@ const KEY = 'src/showcase/assets/kit/plus.svg'
 it("a styled image in a cell laid out ahead of a fling has its CSS, with nothing solved after", async () => {
   for (const k of Object.keys(pictures)) delete pictures[k]
   const image = imageLoader(KEY)!
-  const source = createListDataSource<Pictures>()
+  const source = new ListDataSource<Pictures>()
   source.replaceData(Array.from({ length: 7 }, (_, index) => ({ key: String(index), type: 'picture' as const, data: { index } })))
   const renderers: ListRenderers<Pictures> = {
     picture: ({ item }) => (

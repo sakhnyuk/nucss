@@ -244,6 +244,26 @@ export const TextRunHost = registerView(
   ),
 )
 
+type TextView = Parameters<NonNullable<typeof viewPropsSetters.gestureRecognizers>>[0]
+const interactions = new WeakMap<TextView, { explicit?: boolean; hasGestures: boolean }>()
+
+// Both label hosts default to taking touches only while they have gestures.
+// Keep the explicit override across updates, regardless of setter order.
+export const textInteractionSetters = {
+  isUserInteractionEnabled(view: TextView, value: boolean | undefined) {
+    const hasGestures = interactions.get(view)?.hasGestures ?? false
+    interactions.set(view, { explicit: value, hasGestures })
+    view.isUserInteractionEnabled = value ?? hasGestures
+  },
+  gestureRecognizers(view: TextView, value: Parameters<NonNullable<typeof viewPropsSetters.gestureRecognizers>>[1]) {
+    const explicit = interactions.get(view)?.explicit
+    const hasGestures = (value?.length ?? 0) > 0
+    interactions.set(view, { explicit, hasGestures })
+    view.isUserInteractionEnabled = explicit ?? hasGestures
+    viewPropsSetters.gestureRecognizers?.(view, value)
+  },
+}
+
 /** The setters of the label that takes run children: NitroUI's label's, by the same names. */
 export const richTextSetters = {
   content(view: CssRichText, value: string[] | undefined) {
@@ -274,11 +294,7 @@ export const richTextSetters = {
   ellipsizeMode(view: CssRichText, value: CssRichText['ellipsizeMode'] | undefined) {
     view.ellipsizeMode = value ?? 'tail'
   },
-  gestureRecognizers(view: CssRichText, value: Parameters<NonNullable<typeof viewPropsSetters.gestureRecognizers>>[1]) {
-    // A UILabel takes touches only when told to.
-    view.isUserInteractionEnabled = value != null
-    viewPropsSetters.gestureRecognizers?.(view, value)
-  },
+  ...textInteractionSetters,
   onPress,
 }
 

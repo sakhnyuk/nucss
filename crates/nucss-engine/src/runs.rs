@@ -653,7 +653,7 @@ pub(crate) unsafe fn touch(t: *mut Node, offset: i32, phase: u8) -> bool {
     if restyle {
         // The renderer doesn't know of the change: the text's tree is laid out again, as for a view's state.
         // SAFETY: the caller's contract.
-        unsafe { css::relayout_root_of(t) };
+        unsafe { css::relayout_root_of(t, false) };
     }
     if let (Some(id), Some(listener)) = (fire, listener) {
         // SAFETY: the package registered the function for exactly this call; no borrow of the engine is held.

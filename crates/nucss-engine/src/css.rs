@@ -925,7 +925,7 @@ pub(crate) unsafe fn relayout() {
 /// # Safety
 ///
 /// `n` and its ancestors are live, on the UI thread, outside a layout.
-pub(crate) unsafe fn relayout_root_of(n: *mut Node) {
+pub(crate) unsafe fn relayout_root_of(n: *mut Node, only_if_dirty: bool) {
     if crate::ffi::drain_destroys().contains(&(n as usize)) {
         return;
     }
@@ -935,6 +935,11 @@ pub(crate) unsafe fn relayout_root_of(n: *mut Node) {
         while !node::at(root).parent.is_null() {
             root = node::at(root).parent;
         }
+    }
+    // Native size changes require a dirty layout. CSS state changes can need a
+    // restyle before the layout cache is invalidated.
+    if only_if_dirty && !unsafe { node::at(root) }.dirty() {
+        return;
     }
     let key = root as usize;
     let solved = ENGINE.with(|e| {

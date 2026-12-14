@@ -146,29 +146,15 @@ JVM (`packages/core/android/jvm-tests`). The wire reader and the color math are 
 tests write (`crates/css-paint/tests/vectors`, `crates/css-compiler/tests/vectors`). The Swift tests read the same
 files.
 
-## The black window after a color scheme switch
+## Layout requests during a frame update
 
-NitroUI recreates the Activity when the system's dark mode changes. With NitroUI's own components the new window
-can stay black. nucss's `View` avoids it for its own children.
+NitroUI applies frames parent first. Laying out a container can clear a child's layout request before Android
+measures the descendants. `NitroViewGroup` records those children and `ViewState.setFrame` requests their layout
+again. nucss's `CssViewGroup` inherits this behavior. The splash screen checks the root's layout request and
+pending NitroUI work. An arbitrary descendant can have a request that its native parent never services.
 
-- **Why the window waits.** `NitroActivity` keeps its splash screen while any visible view has a pending layout
-  request, and cancels every frame until then.
-- **Why a view keeps a request forever.** NitroUI's `ViewState.setFrame` lays a view out outside Android's layout
-  pass: it measures the view alone and lays out its children at their last measured sizes. A child whose box
-  stays the same skips its `onLayout` while its own request is cleared. Its children's requests are then left
-  under an ancestor that has none, and no layout pass reaches them again. It takes two solves before Android's
-  first layout pass, the second one moving a container but not its children: a safe-area inset that arrives in a
-  second commit is enough.
-- **What nucss does.** `CssViewGroup.onLayout`: when NitroUI lays the view out outside Android's pass, a child
-  that was laid out before, has a layout request and keeps its box is measured at its size first, so that it lays
-  out its own children. New children are left alone, because the frame that NitroUI gives each one next measures
-  it. Measuring them too makes a mount of 1000 cards about 32 % slower on a phone.
-- **Cost.** None measured: an interleaved A/B on a Galaxy A23 and the emulator shows no step slower.
-- **Limit.** A parent that is one of NitroUI's own classes (its `View`, a scroll view's content view) still lays
-  out its children the old way, and a screen whose views sit directly in such parents can still be held black.
-  [NITRO-UI.md](NITRO-UI.md) lists it among the gaps.
-- **Test.** `bench/harness/layout-requests.harness.tsx` moves a container by a second commit before the first
-  layout pass, and `CssProbe.pendingLayout` must come back empty.
+`bench/harness/layout-requests.harness.tsx` checks both containers with a move before the first layout pass and
+a label that changes text while an ancestor moves. In both cases `CssProbe.pendingLayout` must come back empty.
 
 ## Motion
 

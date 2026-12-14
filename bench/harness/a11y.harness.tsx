@@ -2,7 +2,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Image, ScrollView, Text, TextInput, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { createListDataSource, List, type ListRenderers, type TextInputRef } from 'nitro-ui-renderer'
+import { List, ListDataSource, type ListRenderers, type TextInputRef } from 'nitro-ui-renderer'
 import { useState } from 'react'
 import { nativeFrame, snappedFrame, type NativeView } from '../../conformance/css/values'
 import './a11y-probe.css'
@@ -665,7 +665,7 @@ it('resets native properties and delegates on prop removal and during List cell 
       )
     },
   }
-  const source = createListDataSource<Rows>()
+  const source = new ListDataSource<Rows>()
   source.replaceData(Array.from({ length: 40 }, (_, idx) => ({ key: String(idx), type: 'row' as const, data: { idx } })))
   let listWrap: unknown
   await render(

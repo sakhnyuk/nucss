@@ -4,7 +4,7 @@
 // by `@starting-style`, and "typing" is three dots on staggered `@keyframes`. "Me" is a gradient in oklch. The photo
 // is CC0 (LICENSE.md). Generated people and messages (data.ts).
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
-import { createListDataSource, List, useKeyboardInset, useSafeAreaInsets, type ListItem } from 'nitro-ui-renderer'
+import { List, ListDataSource, useKeyboardInset, useSafeAreaInsets, type ListItem } from 'nitro-ui-renderer'
 import { ScrollView, Text, TextInput, View } from '@nucss/core'
 import { useMemo, useRef, useState } from 'react'
 import { Icon } from '../../kit/icon'
@@ -238,7 +238,7 @@ export function Thread() {
   const typing = group ? chat.with[1] : undefined
 
   const votes: VoteState = { chosen, vote: (i) => setChosen((c) => (c === i ? undefined : i)) }
-  const source = useMemo(() => createListDataSource<Rows>(), [])
+  const source = useMemo(() => new ListDataSource<Rows>(), [])
   const data: ListItem<Rows>[] = rows([...chat.items, ...sent.map((m) => ({ ...m, isNew: true }))]).map((r) =>
     r.type === 'day'
       ? { key: r.key, type: 'day', data: { label: (r.item as { label: string }).label } }

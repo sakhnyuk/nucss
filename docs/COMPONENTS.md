@@ -95,7 +95,7 @@ What a `style` field overrides:
 | `cornerCurve` | `corner-shape` |
 | `opacity` | `opacity` |
 | `translateX`, `translateY`, `translateZ` | `transform`, `translate` |
-| `scale`, `scaleX`, `scaleY`, `scaleZ` | `transform`, `scale` |
+| `scale`, `scaleX`, `scaleY` | `transform`, `scale` |
 | `rotate` | `transform`, `rotate` |
 | `boxShadow` (`View`) | `box-shadow` |
 | `filter` (`Image`) | `filter` |

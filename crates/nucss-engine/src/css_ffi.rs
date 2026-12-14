@@ -615,7 +615,7 @@ pub unsafe extern "C" fn nuc_node_set_state(n: *mut Node, bit: u8, on: bool) {
     // SAFETY: as above.
     unsafe {
         nuc_node_set_states(n, next);
-        css::relayout_root_of(n);
+        css::relayout_root_of(n, false);
     }
 }
 
