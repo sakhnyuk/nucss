@@ -53,6 +53,18 @@ bool needsFirstPreallocDelta(const Root& base, const Family& family) {
   return base && family.getAncestors(*base).empty();
 }
 
+// Keep recursion outside the generic lambda that crashes Clang 18 during capture.
+template <typename Node, typename Family>
+void erasePulledFamilies(const Node& parent, std::unordered_map<const Family*, bool>& paths) {
+  for (const auto& child : parent.getChildren()) {
+    auto it = paths.find(&child->getFamily());
+    if (it == paths.end()) continue;
+    const bool descend = it->second;
+    paths.erase(it);
+    if (descend) erasePulledFamilies(*child, paths);
+  }
+}
+
 // getAncestors starts each search at the first sibling. For multiple first
 // styles, follow only the branches collected during cloning and scan each
 // sibling list once. A family has one immutable parent, even across revisions.
@@ -71,17 +83,8 @@ void filterFirstPreallocStyles(
   paths.reserve(branches.size() + candidates.size());
   for (auto* family : branches) paths.emplace(family, true);
   for (auto& item : candidates) paths.emplace(item.family, false);
-  auto visit = [&](auto& self, const auto& parent) -> void {
-    for (const auto& child : parent.getChildren()) {
-      auto it = paths.find(&child->getFamily());
-      if (it == paths.end()) continue;
-      const bool descend = it->second;
-      paths.erase(it);
-      if (descend) self(self, *child);
-    }
-  };
-  visit(visit, *base);
-  std::erase_if(candidates, [&](const auto& item) { return !paths.contains(item.family); });
+  erasePulledFamilies(*base, paths);
+  std::erase_if(candidates, [&paths](const auto& item) { return !paths.contains(item.family); });
 }
 
 template <typename SurfaceId, typename Tag, typename Payload>
