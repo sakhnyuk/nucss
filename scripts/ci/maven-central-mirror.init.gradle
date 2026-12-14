@@ -45,6 +45,10 @@ gradle.beforeSettings { settings ->
     throughMirror(settings.pluginManagement.repositories)
     throughMirror(settings.dependencyResolutionManagement.repositories)
     throughMirror(settings.buildscript.repositories)
+    // A settings plugin supplied by includeBuild (React Native) gets its own classpath.
+    // With no explicit plugin repositories Gradle uses the Plugin Portal, which redirects
+    // ordinary dependencies to Maven Central. Keep the portal for plugin-only artifacts.
+    settings.buildscript.repositories.maven { url = mirror }
 }
 
 gradle.beforeProject { project ->

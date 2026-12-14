@@ -1,3 +1,16 @@
+// React Native's settings plugin is an included build. Its runtime dependencies must
+// reach the mirror before the Plugin Portal can redirect them to Maven Central.
+gradle.settingsEvaluated { settings ->
+    if (gradle.parent != null || !(System.getenv('CI') == 'true' || System.getenv('NUC_MAVEN_MIRROR') == '1')) return
+    def hosts = settings.buildscript.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository)
+        .collect { it.url.host }
+    def mirror = hosts.indexOf('maven-central.storage-download.googleapis.com')
+    def portal = hosts.indexOf('plugins.gradle.org')
+    if (mirror < 0 || (portal >= 0 && mirror > portal)) {
+        throw new GradleException("Expected the Maven Central mirror before the Plugin Portal on the settings classpath, got ${hosts}")
+    }
+}
+
 // AGP invokes Ninja directly. Gradle's worker limit alone does not bound the C++ compiles.
 gradle.beforeProject { project ->
     if (gradle.parent != null) return
