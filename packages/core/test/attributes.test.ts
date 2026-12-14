@@ -262,7 +262,7 @@ describe('accessibility bridge routing', () => {
   test('TextInput diffs a11y props/flags and re-applies aria-label when placeholder changes', async () => {
     const a11yModule = await import('../src/accessibility')
     const { TextInput } = await import('../src/TextInput')
-    const { RootLayoutContext } = await import('../node_modules/nitro-ui-renderer/src/contexts/RootLayoutContext.ts')
+    const { RootProviders } = await import('nitro-ui-renderer/testing')
     const { spyOn } = await import('bun:test')
 
     const calls: [number, string | undefined][] = []
@@ -294,7 +294,7 @@ describe('accessibility bridge routing', () => {
     const renderInput = (props: Record<string, unknown>) =>
       renderer.flushSync(() =>
         renderer.reconciler.updateContainer(
-          createElement(RootLayoutContext.Provider, { value: () => {} }, createElement(TextInput, props)),
+          createElement(RootProviders, { renderer, children: createElement(TextInput, props) }),
           container,
         ),
       )

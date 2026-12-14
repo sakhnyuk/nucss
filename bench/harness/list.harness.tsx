@@ -6,7 +6,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { documentElement, Text, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
-import { createListDataSource, List, type ListRenderers, type ScrollEvent } from 'nitro-ui-renderer'
+import { List, ListDataSource, type ListRenderers, type ScrollEvent } from 'nitro-ui-renderer'
 import { useState } from 'react'
 import './list-probe.css'
 
@@ -36,7 +36,7 @@ const renderers: ListRenderers<Rows> = {
 
 async function mount(onScroll?: (event: ScrollEvent) => void) {
   for (const k of Object.keys(cards)) delete cards[k]
-  const source = createListDataSource<Rows>()
+  const source = new ListDataSource<Rows>()
   source.replaceData(Array.from({ length: 12 }, (_, i) => ({ key: String(i), type: 'card' as const, data: { title: `Card ${i}` } })))
   let wrap: unknown
   await render(

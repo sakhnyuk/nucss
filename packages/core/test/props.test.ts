@@ -46,6 +46,23 @@ describe("NitroUI's props on nucss's components", () => {
     }
   }
 
+  for (const host of ['CssText', 'CssRichText']) {
+    test(`${host}: explicit interaction wins over gestures in either setter order`, () => {
+      const view = fakeNative()
+      const props = setters[host]!
+      props.isUserInteractionEnabled!(view, false)
+      props.gestureRecognizers!(view, [{}])
+      expect(view.isUserInteractionEnabled).toBe(false)
+      props.isUserInteractionEnabled!(view, undefined)
+      expect(view.isUserInteractionEnabled).toBe(true)
+      props.gestureRecognizers!(view, [])
+      expect(view.isUserInteractionEnabled).toBe(false)
+      props.isUserInteractionEnabled!(view, true)
+      props.gestureRecognizers!(view, undefined)
+      expect(view.isUserInteractionEnabled).toBe(true)
+    })
+  }
+
   test("the style tables are NitroUI's style setters", () => {
     const keys = (map: ReadonlyMap<unknown, unknown>) => [...map.keys()].map(String).sort()
     expect(keys(nitroStyles.containerStylePropSetters)).toEqual(Object.keys(tables.viewStyle).sort())

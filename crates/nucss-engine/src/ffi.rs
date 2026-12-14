@@ -497,6 +497,14 @@ pub unsafe extern "C" fn NLApplyLayout(root: NLNodeRef) {
     unsafe { apply::apply(root) };
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn NLLayoutIfNeeded(n: NLNodeRef) {
+    if !n.is_null() {
+        // SAFETY: the contract's precondition, for the tree containing n.
+        unsafe { crate::css::relayout_root_of(n, true) };
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Style setters: NitroUI's `layout` prop, one property at a time.
 

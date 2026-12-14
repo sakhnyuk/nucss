@@ -3,7 +3,7 @@
 // light mode is the day and dark mode the night. A press on an hour shows its sky. The ten-day bars are windows onto
 // one gradient spanning the week's range, so a color is the same temperature on every row. Positions that come from
 // data (the sun on its arc, the bars) are inline `layout` values; everything drawn is CSS.
-import { createListDataSource, List, useSafeAreaInsets } from 'nitro-ui-renderer'
+import { List, ListDataSource, useSafeAreaInsets } from 'nitro-ui-renderer'
 import { ScrollView, Text, View } from '@nucss/core'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Pressable } from '../../kit/pressable'
@@ -39,7 +39,7 @@ function HourCell({ hour, active, onPress }: { hour: Hour; active: boolean; onPr
 type HourItem = { hour: { hour: Hour; active: boolean; onPress: () => void } }
 
 function Hours({ selected, onSelect }: { selected: number; onSelect: (i: number) => void }) {
-  const source = useMemo(() => createListDataSource<HourItem>(), [])
+  const source = useMemo(() => new ListDataSource<HourItem>(), [])
   source.replaceData(hours.map((hour, i) => ({ key: String(i), type: 'hour', data: { hour, active: i === selected, onPress: () => onSelect(i) } })))
   return (
     <List

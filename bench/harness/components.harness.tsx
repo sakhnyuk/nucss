@@ -5,7 +5,7 @@ import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Image, Text, TextInput, View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
-import { MaskedView, Text as NitroText, View as NitroView } from 'nitro-ui-renderer'
+import { MaskedView, Text as NitroText, View as NitroView, type TextInputRef } from 'nitro-ui-renderer'
 import type { ImageView, Label, View as NativeView } from 'nitro-ui-renderer/hybrids'
 import landscape from '../src/assets/images/landscape.jpg'
 import './components-probe.css'
@@ -173,6 +173,21 @@ it("a TextInput's layout prop is its inline style: it beats the class", async ()
   await waitFor(() => expect(field).not.toBe(null))
   await waitFor(() => expect(Math.round(field!.getFrame().height)).toBe(60))
   expect(Math.round(field!.getFrame().width)).toBe(120)
+})
+
+it('a native text edit resizes an intrinsic TextInput without a React update', async () => {
+  let field: TextInputRef | null = null
+  await render(
+    <View className="cp-input-row">
+      <TextInput defaultValue="i" layout={{ flexShrink: 1, padding: 8 }} ref={(r) => { field = r }} />
+    </View>,
+  )
+  await waitFor(() => expect(field!.getFrame().width).toBeGreaterThan(0))
+  const initial = field!.getFrame().width
+  field!.setText('a longer line of text')
+  await waitFor(() => expect(field!.getFrame().width).toBeGreaterThan(initial))
+  field!.setText('i')
+  await waitFor(() => expect(field!.getFrame().width).toBe(initial))
 })
 
 it("NitroUI's MaskedView shows nucss's views through a mask that is one of nucss's views", async () => {

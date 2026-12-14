@@ -4,7 +4,11 @@ Adding nucss to a NitroUI app. For a new app from nothing, see [Install in the R
 
 ## Install
 
-nucss is built for NitroUI `0.5`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
+nucss is built for NitroUI `~0.6.1`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
+
+For an existing app, update the NitroUI SDK packages together. Replace `createListDataSource<T>()` with
+`new ListDataSource<T>()` from `nitro-ui-renderer` and remove `scaleZ` from NitroUI style props. CSS
+`transform: scaleZ(...)` still works. Rebuild the native app so Hermes and the layout provider match the SDK.
 
 ```sh
 bun add @nucss/core @nucss/layout     # npm: npm install @nucss/core @nucss/layout

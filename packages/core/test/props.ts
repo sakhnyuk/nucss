@@ -70,7 +70,6 @@ const sharedStyle = {
   scale: 'setter',
   scaleX: 'setter',
   scaleY: 'setter',
-  scaleZ: 'setter',
   rotate: 'setter',
   borderColor: 'setter',
   background: 'setter',

@@ -6,7 +6,7 @@
 
 | Dimension | `@nucss/rn` (`full`) | `@nucss/rn-lite` (`lite`) | `@nucss/core` (NitroUI) |
 |---|---|---|---|
-| Host runtime | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | NitroUI (`~0.5.0`) |
+| Host runtime | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | NitroUI (`~0.6.1`) |
 | Layout engine | Rust Taffy (`css-layout` + `nucss-rn --features full`) on `<CssView>` islands, Yoga on foreign views | Stock React Native Yoga | Rust Taffy via NitroUI `Layout.h` |
 | CSS Grid, Block, `order`, `calc()` mix, `@container`, `cq*` | Yes | Dropped with build warning | Yes |
 | Native `CssPaint` (gradients, inset shadows, `mask-image`, `clip-path`, elliptical radii) | Yes (`clip-path` on iOS only) | Dropped with build warning (uses RN `BaseViewProps`) | Yes (`HybridCssView`) |

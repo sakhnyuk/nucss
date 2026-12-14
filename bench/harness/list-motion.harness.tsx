@@ -10,7 +10,7 @@ import { View } from '@nucss/core'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { createListDataSource, List, type ListRenderers } from 'nitro-ui-renderer'
+import { List, ListDataSource, type ListRenderers } from 'nitro-ui-renderer'
 import type { NativeView } from '../../conformance/css/values'
 import './list-motion-probe.css'
 
@@ -57,7 +57,7 @@ const rows = (motion: string, prefix = 'r', late = false) =>
 
 async function mount(motion: string, count = 40, late = false) {
   for (const k of Object.keys(dots)) delete dots[k]
-  const source = createListDataSource<Rows>()
+  const source = new ListDataSource<Rows>()
   source.replaceData(rows(motion, 'r', late).slice(0, count))
   let wrap: unknown
   await render(
@@ -116,7 +116,7 @@ let plain: unknown
 function First() {
   return <View className="lm-wrap" />
 }
-const pushedSource = createListDataSource<Rows>()
+const pushedSource = new ListDataSource<Rows>()
 function Pushed() {
   return (
     <View className="lm-wrap">

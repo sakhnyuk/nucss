@@ -225,3 +225,33 @@ fn rows_of_padded_labels_snap_like_yoga() {
     // Never below the unrounded 44.33: the top edge is floored and the bottom ceiled.
     assert!(hs.iter().all(|h| *h >= 45.0), "{hs:?}");
 }
+
+#[test]
+fn native_layout_requests_use_the_last_root_viewport_only_when_dirty() {
+    let root = node(1);
+    let child = node(2);
+    unsafe {
+        NLAppendChild(root, child);
+        NLSetHeight(child, 20.0, POINT);
+        NLLayoutIfNeeded(child);
+        assert!(NLIsDirty(root));
+        assert!(take_frames().is_empty());
+
+        layout(root, 100.0, 200.0);
+        take_frames();
+        NLSolve(root, 150.0, f32::NAN);
+        // A clean root must not deliver even pending frames from a renderer pass.
+        NLLayoutIfNeeded(child);
+        assert!(take_frames().is_empty());
+        NLApplyLayout(root);
+        assert!(!take_frames().is_empty());
+
+        NLSetHeight(child, 40.0, POINT);
+        NLLayoutIfNeeded(child);
+        assert_eq!(frame(root), [0.0, 0.0, 150.0, 40.0]);
+        assert_eq!(take_frames().len(), 2);
+        assert!(!NLIsDirty(root));
+        NLDestroy(child);
+        NLDestroy(root);
+    }
+}

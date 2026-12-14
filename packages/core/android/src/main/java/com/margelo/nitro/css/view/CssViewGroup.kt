@@ -8,12 +8,10 @@ import android.view.View
 import com.margelo.nitro.css.NodeViews
 import com.margelo.nitro.css.NucNative
 import com.margelo.nitro.renderer.NitroViewGroup
-import com.margelo.nitro.renderer.ViewState
 import com.nucss.paint.CssContainerView
 import com.nucss.paint.CssHitTarget
 import com.nucss.paint.DropShadowDrawer
 import com.nucss.paint.ViewPaint
-import kotlin.math.roundToInt
 
 /**
  * The Android view of nucss's `View` (`HybridCssView`): NitroUI's container view group, which draws,
@@ -127,34 +125,6 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssContainerView
     canvas.clipPath(clip)
     super.dispatchDraw(canvas)
     canvas.restoreToCount(save)
-  }
-
-  /**
-   * NitroUI applies a frame outside Android's layout pass (`ViewState.setFrame`): it measures this view alone and lays
-   * out its children at the sizes they were last measured at. A child whose box stays the same then skips its
-   * `onLayout` while `layout` clears its layout request, so its own children's requests are left with no request
-   * above them, and no layout pass answers them any more (NitroUI's splash screen then holds a new Activity's window:
-   * black after a color scheme switch; docs/internals/NITRO-UI.md, gap 32). Such a child is measured at its size first, as
-   * Android's own pass would measure it, so that it lays its children out. Inside Android's pass this view's
-   * `onMeasure` measured the children already; a child that moves or resizes lays out its children anyway, and a new
-   * one is measured by the frame NitroUI gives it next.
-   */
-  override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-    if (!isInLayout) {
-      for (index in 0 until childCount) {
-        val child = getChildAt(index)
-        // A child never laid out yet (a new view) gets its own frame next, which measures and lays it out.
-        if (!child.isLayoutRequested || !child.isLaidOut || child.visibility == View.GONE) continue
-        val state = child.tag as? ViewState ?: continue
-        val x = (state.layoutFrame.x * state.density).roundToInt()
-        val y = (state.layoutFrame.y * state.density).roundToInt()
-        val width = child.measuredWidth
-        val height = child.measuredHeight
-        if (child.left != x || child.top != y || child.width != width || child.height != height) continue
-        child.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
-      }
-    }
-    super.onLayout(changed, l, t, r, b)
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
