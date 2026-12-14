@@ -144,15 +144,14 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 | React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
 | React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |
 
-Every job runs on a pull request, on a push to `main` (a merged pull request), on a tag, and when the workflow is
-started by hand. A push to another branch starts nothing: a branch is checked through its pull request. A new push
-to a pull request cancels its older run. No job reads a secret or writes to the repository, so a pull request from
-a fork runs the same jobs.
+Pull requests run three required Linux checks after change detection. Configure the branch ruleset with
+`Rust tests`, `Compiler, plugins, types` and `Licences and workflow lint`. The last check runs even for prose alone.
+For a prose-only change, GitHub counts the skipped Rust and compiler checks as passing. `changes.sh` treats Markdown
+and pictures under `docs/screens/` as prose, except for `docs/CSS-SUPPORT.md`, `THIRD-PARTY-NOTICES.md` and files
+under `vendor/`. If change detection fails, both build checks run.
 
-A pull request that changes prose only runs the licences and lint job alone: `changes.sh` finds every changed file
-to be Markdown or a picture under `docs/screens/`, and the build and test jobs are skipped. A skipped job counts as
-passed for a required check. Markdown that code reads or checks needs the build: `docs/CSS-SUPPORT.md`, a
-`THIRD-PARTY-NOTICES.md`, anything under `vendor/`. If `changes.sh` fails, every job runs.
+Pushes to `main` and manual CI runs on any branch run the entire table. A newer push supersedes an older run on
+the same pull request or on `main`. Manual runs are independent. Tags do not start CI.
 
 The Android job's Gradle resolves Maven Central through Google's mirror of it: Maven Central refuses a shared
 runner's address at random (`429 Too Many Requests`), and one refused file fails a build. A CI script that runs
@@ -177,7 +176,7 @@ skipped harness file fails the run unless explicitly allowed: CI passes `--allow
 `bench main` (which needs Chrome's `tailwind-record.json` export) and surfaces the skip in `$GITHUB_STEP_SUMMARY`.
 
 The Packages job ends with `install.sh`: the clean install's steps up to the type check (`--platform none`), with
-bun and with npm, from the tarballs the job has just packed and NitroUI from npm. So every pull request shows that
+bun and with npm, from the tarballs the job has just packed and NitroUI from npm. Each full run checks that
 an app made by the README's commands installs, prepares and type-checks. The app jobs build the showcase against
 the pinned checkout; a native build against NitroUI from npm is the clean install with a platform, run before a
 release.
@@ -206,12 +205,14 @@ new names as well as the four existing packages. Local checks cannot establish r
 or OIDC authorization. Stop if any package lacks a token in the remote dry run, a version is already
 taken, or an archive fails its version or checksum check.
 
-1. Tag `v<version>` on a commit of `main` (a version change lands there as a pull request) and push the tag.
-   `.github/workflows/release.yml` builds everything from scratch and attaches the tarballs, `SHA256SUMS` and the
+1. Merge the version change and wait for the CI push run on `main` to succeed. Tag that commit as `v<version>`
+   and push the tag. Release and Publish both require the latest CI push run on `main` for that exact SHA to have
+   succeeded. A manual run cannot qualify. If the tag arrived early, rerun Release once the push run succeeds.
+   `.github/workflows/release.yml` builds everything from scratch and attaches the tarballs, `COMMIT`, `SHA256SUMS` and the
    engine archives with debug information to a draft GitHub release.
-2. Start `.github/workflows/publish.yml` by hand with the tag, "dry run" on. Its first job downloads the draft's
+2. Start `.github/workflows/publish.yml` from `main` with the tag, "dry run" on. Its first job downloads the draft's
    tarballs and checks them against `SHA256SUMS`; its second job, in the environment `npm`, runs
-   `scripts/ci/publish.sh`. The dry run contacts npm without staging a release. Verify each archive against
+   `scripts/ci/publish.sh` only after matching the tag to the draft’s `COMMIT` and checking CI again. The dry run contacts npm without staging a release. Verify each archive against
    the release, confirm that each version is available and check that the workflow received all six tokens.
 3. Start it again with "dry run" off: `npm stage publish <tarball>` for `layout`, `core`, `tailwind`, `rn-shared`,
    `rn-lite`, and `rn`. npm is given each tarball's path and sends its bytes; nothing is packed or built in the

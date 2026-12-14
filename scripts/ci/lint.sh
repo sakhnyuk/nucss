@@ -10,6 +10,8 @@ step "the docs' links and pages"
 bun scripts/check-docs.ts
 step "native shared boundaries"
 bun scripts/sync-native-shared.ts --check-boundaries
+step "release CI checks"
+scripts/ci/green-main.test.sh
 step "harness quarantine and reporters"
 bun scripts/ci/harness-report.ts --validate bench/harness/quarantine.json
 bun test ./scripts/ci/harness-report.test.ts ./scripts/ci/rn-smoke-report.test.ts ./scripts/ci/rn-compat/verify.test.ts ./scripts/ci/rn-install/verify.test.ts ./scripts/rn-bench-1000-report.test.ts

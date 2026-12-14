@@ -13,15 +13,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $# -eq 2 ]] || { echo "usage: scripts/ci/changes.sh <base> <head>" >&2; exit 2; }
 
+# Propagate git errors so an unavailable merge base cannot look like a prose-only change.
+files="$(mktemp)"
+trap 'rm -f "$files"' EXIT
+git diff --name-only --no-renames -z "$1...$2" > "$files"
 code=false
-while IFS= read -r file; do
+while IFS= read -r -d '' file; do
   case "$file" in
     docs/CSS-SUPPORT.md | THIRD-PARTY-NOTICES.md | */THIRD-PARTY-NOTICES.md | vendor/*) code=true ;;
     *.md | docs/screens/*) ;;
     *) code=true ;;
   esac
   [[ "$code" == true ]] && { echo "needs the build: $file"; break; }
-done < <(git diff --name-only --no-renames "$1...$2")
+done < "$files"
 
 echo "code=$code"
 [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "code=$code" >> "$GITHUB_OUTPUT"
