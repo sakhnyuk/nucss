@@ -16,6 +16,7 @@ kotlin {
       srcDir("../src/main/java/com/margelo/nitro/css/paint")
       // Platform-independent `@nucss/rn` Android inline-prop & hit-mode logic.
       srcDir("../../../rn/android/src/main/java/com/nucss/rn")
+      srcDir("../../../rn-lite/android/src/main/java/com/nucss/rnlite")
       // Explicit allow-list because `com/nucss/{paint,motion}` also holds Android-dependent UI files.
       // Add any new pure-JVM file under `com/nucss/{paint,motion,util}` here so JVM tests compile it.
       include(
@@ -53,6 +54,7 @@ kotlin {
         "AccessibilitySpec.kt",
         "CompatAliases.kt",
         "CssInlineProps.kt",
+        "PreallocOwners.kt",
       )
     }
   }

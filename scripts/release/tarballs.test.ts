@@ -252,16 +252,19 @@ test('the manifests: one version, exact dependencies between the packages, nothi
   expect(tailwind.manifest.peerDependencies?.[main.manifest.name]).toBe(version)
   expect(rnShared.manifest.dependencies).toBeUndefined()
   expect(rnShared.manifest.peerDependencies?.react).toBe('*')
-  expect(rnShared.manifest.peerDependencies?.['react-native']).toBe('>=0.82.0')
   expect(rnShared.manifest.peerDependenciesMeta?.['react-native']?.optional).toBe(true)
   for (const pkg of [rnLite, rn]) {
     expect(pkg.manifest.dependencies).toEqual({ [rnShared.manifest.name]: version })
     expect(pkg.manifest.peerDependencies?.[tailwind.manifest.name]).toBe(version)
     expect(pkg.manifest.peerDependenciesMeta?.[tailwind.manifest.name]?.optional).toBe(true)
     expect(pkg.manifest.peerDependencies?.react).toBe('*')
-    expect(pkg.manifest.peerDependencies?.['react-native']).toBe('>=0.82.0')
+    expect(pkg.manifest.peerDependenciesMeta?.['react-native']?.optional).not.toBe(true)
   }
   for (const pkg of [rnShared, rnLite, rn]) {
+    const range = pkg.manifest.peerDependencies?.['react-native'] ?? ''
+    expect(range).toBe('>=0.86.3 <0.89.0')
+    for (const version of ['0.86.3', '0.87.0', '0.88.2']) expect(Bun.semver.satisfies(version, range)).toBe(true)
+    for (const version of ['0.85.0', '0.86.2', '0.89.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
     for (const dep of Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies })) {
       expect([layout.manifest.name, main.manifest.name, 'nitro-core']).not.toContain(dep)
       expect(dep.startsWith('nitro-ui-')).toBe(false)

@@ -316,6 +316,48 @@ fn group_of(layer: Option<u16>) -> Group {
     2 + layer.map_or(u64::from(u32::MAX), u64::from)
 }
 
+/// Check host support after substitution and before replacing each earlier
+/// longhand. An unsupported shorthand component need not invalidate its peers.
+pub(crate) fn resolve_fabric<'a>(
+    decls: &'a [Decl], vars: &Vars, dark: bool, rtl: bool,
+) -> css_vars::Resolved<'a> {
+    use schema::background::Image;
+    let mut resolved = css_vars::resolve_with_dir_filtered(decls, vars, dark, rtl, |prop, value, styles| {
+        for st in styles {
+            match st {
+                Decl::Shadows(StyleProp::TextShadow, list) if list.len() > 1 => return false,
+                Decl::InterpolateSize(true) => return false,
+                Decl::TextDecorationStyle(schema::TextDecorationStyle::Wavy)
+                    if prop == StyleProp::TextDecorationStyle => return false,
+                Decl::TextDecorationLine(bits) if prop == StyleProp::TextDecorationLine
+                    && bits & schema::TextDecorationLine::OVERLINE != 0 => return false,
+                Decl::BackgroundImage(layers) | Decl::MaskImage(layers)
+                    if layers.iter().any(|l| matches!(l, Image::Url(_) | Image::Set(_))) =>
+                {
+                    return prop == StyleProp::BackgroundColor && css_vars::has_background_color(value);
+                }
+                // Lite compiles only the color slot of a pending background.
+                // The substituted grammar result still includes every layer.
+                #[cfg(not(feature = "full"))]
+                _ if prop == StyleProp::BackgroundColor && st.prop() != prop
+                    && !css_vars::is_default_bg_layer_style(st) =>
+                {
+                    return css_vars::has_background_color(value);
+                }
+                _ => {}
+            }
+        }
+        true
+    });
+    // Invalid at computed-value time means unset. Like an authored unset
+    // on this non-inherited property it requests auto, including when the
+    // declaration is important. Absence of the property stays unstyled.
+    if resolved.invalid.contains(&StyleProp::UserSelect) {
+        resolved.decls.to_mut().push(Decl::UserSelect(schema::UserSelect::Auto));
+    }
+    resolved
+}
+
 /// Resolves a single node's variables, inherited state, and `ResolvedStyle`.
 pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
     let mut normal_rules: Vec<u32> = Vec::new();
@@ -466,7 +508,7 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
         }
     }
     let rolled = rollback(&raw_decls, &raw_groups);
-    let mut resolved_vars = resolve_with_dir(&rolled, &vars, initial_used_dark, rtl);
+    let mut resolved_vars = resolve_fabric(&rolled, &vars, initial_used_dark, rtl);
 
     // Re-check `used_dark` if `color-scheme` came from a `var()`; re-resolve if it changed.
     let used_dark =
@@ -479,7 +521,7 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             used_dark,
             Some(&len_fn),
         );
-        resolved_vars = resolve_with_dir(&rolled, &vars, used_dark, rtl);
+        resolved_vars = resolve_fabric(&rolled, &vars, used_dark, rtl);
     }
     let decls: &[Decl] = &resolved_vars.decls;
 
@@ -676,7 +718,7 @@ pub fn resolve_node(ctx: &ResolveCtx<'_>) -> NodeResolution {
             &vars,
             used_dark,
             rtl,
-            &patch,
+            &mut patch,
         );
         #[cfg(feature = "full")]
         {
@@ -2191,6 +2233,21 @@ fn extract_text(
         return;
     }
 
+    // `none` has paint code zero and is omitted from visual_props. An
+    // explicit `auto` without a parent constraint means selectable text,
+    // whereas an unstyled Paragraph must retain its native selectable prop.
+    if kind == ComponentKind::Text {
+        let selection = inherited.selection_constraint();
+        if selection.is_some() || decls.iter().any(|d| d.prop() == StyleProp::UserSelect) {
+            patch.user_select = match selection {
+                Some(schema::UserSelect::None) => NUC_RN_USER_SELECT_NONE,
+                Some(schema::UserSelect::All) => NUC_RN_USER_SELECT_ALL,
+                _ => NUC_RN_USER_SELECT_TEXT,
+            };
+            patch.present_text_mask |= NUC_RN_TEXT_USER_SELECT;
+        }
+    }
+
     let mut font_variant: u32 = 0;
 
     for (prop, val) in visual_props {
@@ -2359,17 +2416,6 @@ fn extract_text(
                         color,
                     };
                     patch.present_text_mask |= NUC_RN_TEXT_TEXT_SHADOW;
-                }
-            }
-            StyleProp::UserSelect => {
-                if let StyleValue::Keyword(code) = val {
-                    patch.user_select = match schema::UserSelect::from_code(*code) {
-                        schema::UserSelect::Text => NUC_RN_USER_SELECT_TEXT,
-                        schema::UserSelect::None => NUC_RN_USER_SELECT_NONE,
-                        schema::UserSelect::All => NUC_RN_USER_SELECT_ALL,
-                        _ => NUC_RN_USER_SELECT_AUTO,
-                    };
-                    patch.present_text_mask |= NUC_RN_TEXT_USER_SELECT;
                 }
             }
             StyleProp::LineClamp => {
@@ -2687,7 +2733,7 @@ fn compute_important_masks(
     vars: &Vars,
     used_dark: bool,
     rtl: bool,
-    patch: &NucRnStylePatch,
+    patch: &mut NucRnStylePatch,
 ) -> (u64, u64, u64, u64, u64) {
     let rules = &sheet.stylesheet().rules;
     let mut imp_l = 0u64;
@@ -2726,7 +2772,7 @@ fn compute_important_masks(
         }
         if !raw_decls.is_empty() {
             let rolled = rollback(&raw_decls, &raw_groups);
-            let resolved = resolve_with_dir(&rolled, vars, used_dark, rtl);
+            let resolved = resolve_fabric(&rolled, vars, used_dark, rtl);
             for d in resolved.decls.iter() {
                 if matches!(
                     d,
@@ -2741,6 +2787,16 @@ fn compute_important_masks(
                 map_prop_to_important_bit(d.prop(), kind, &mut imp_l, &mut imp_v, &mut imp_t);
             }
         }
+    }
+
+    // Paint omits an empty shadow. An important none must still replace
+    // an inline RN shadow. The zeroed patch clears color, offset and blur
+    // until removal restores the native baseline via reset_text_mask.
+    if kind.is_text_like() && imp_t & NUC_RN_TEXT_TEXT_SHADOW != 0
+        && patch.present_text_mask & NUC_RN_TEXT_TEXT_SHADOW == 0
+    {
+        patch.text_shadow = NucRnTextShadow::default();
+        patch.present_text_mask |= NUC_RN_TEXT_TEXT_SHADOW;
     }
 
     if kind == ComponentKind::TextInput && !placeholder_important.is_empty() {

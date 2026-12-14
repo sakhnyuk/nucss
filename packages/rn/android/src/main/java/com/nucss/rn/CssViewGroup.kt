@@ -536,7 +536,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     /** Main-thread-only scratch buffer for `TransformHelper.processTransform` (avoids per-view DoubleArray(16)). */
     val sharedTransformScratch = DoubleArray(16)
 
-    /** `R.id.skew_animation_matrix` was introduced in React Native 0.87+; resolve lazily for 0.82–0.86 compatibility. */
+    /** `R.id.skew_animation_matrix` was introduced in React Native 0.87+; resolve lazily for RN 0.86.3. */
     val skewAnimationMatrixTagId: Int =
         runCatching { R.id::class.java.getField("skew_animation_matrix").getInt(null) }
             .getOrDefault(0)

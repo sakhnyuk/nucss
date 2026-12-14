@@ -1,6 +1,8 @@
 # React Native Fabric (`@nucss/rn-lite`)
 
-`@nucss/rn-lite` brings real CSS and Tailwind CSS 4 to stock React Native Fabric (`>= 0.82.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
+`@nucss/rn-lite` brings real CSS and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
+
+[Install and configure](#setup) · [Compatibility](#compatibility) · [Updating Lite or switching to Full](#updating-lite)
 
 ## Architecture
 
@@ -31,37 +33,84 @@
 
 | Dimension | Support |
 |---|---|
-| React Native | `>= 0.82.0`, New Architecture (Fabric) required; tested on `0.88.2` |
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on iOS and Android |
 | iOS | `15.1+`; prebuilt `NucssRnLite.xcframework` (`ios-arm64` + universal `ios-arm64_x86_64-simulator`) |
-| Android | API `24+`, NDK `29` / C++20; prebuilt `libnucss_rn.a` for `arm64-v8a` and `x86_64` |
-| Expo | Development Builds with React Native `0.82+` (`npx expo prebuild` / `expo run:*` / EAS Build); Expo Go is not supported |
-| Web & SSR | Automatic zero-native pass-through via package conditional exports (`browser` / `default`) |
-| Build runtime | Stock Node.js `>= 22.18.0` or Bun |
+| Android | API 24+, C++20 and the app's NDK. Prebuilt archives cover only `arm64-v8a` and `x86_64`. |
+| Expo | Native development or release build. Expo Go lacks the native module. |
+| Web & SSR | Pass-through via package conditional exports (`browser` / `default`) |
+| Metro | Node.js 22.18.0 or newer. Respect any higher requirement from your app's toolchain. |
+
+The [release matrix](../scripts/ci/rn-install/README.md) targets 0.86.3, 0.87.0 and 0.88.2.
+CI builds both profiles on the minimum and runs [runtime smoke tests](internals/BENCH.md#react-native-runtime-smoke)
+on 0.88.2. Individual patches between these versions may differ.
+
+## iOS 27 hosts
+
+For both profiles, check the [UIKit scene lifecycle](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle)
+when building with the iOS 27 SDK for iOS 27. This is a requirement on the host app, independent of the
+deployment target. The bare 0.86.3 and 0.87.0 templates lack scene setup. The 0.88.2 template includes it.
+Keep an existing scene setup if your app already has one.
+
+For a single-window app, check the built Info.plist for `UIApplicationSceneManifest` and a window scene
+configuration for `UIWindowSceneSessionRoleApplication` with a delegate such as `$(PRODUCT_MODULE_NAME).SceneDelegate`.
+In `scene(_:willConnectTo:options:)`, create `UIWindow(windowScene:)` and retain the window, React Native
+delegate and factory. Start the root module once in that window using the factory API for your RN version.
+Remove the old start from `application(_:didFinishLaunchingWithOptions:)`. Route deep links and other launch
+events through your app's scene handlers. Installing the package does not migrate the host.
+
+## Updating Lite
+
+Lite 0.2.0 declared a wider React Native range than its native APIs allow. On older Android builds,
+Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms now require Fabric with
+`>=0.86.3 <0.89.0`. Update the host first, including its matching React version, native template changes
+and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
+
+1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.3.0`.
+   If you use Tailwind, update both nucss packages together instead.
+
+   ```sh
+   npm install --save-exact @nucss/rn-lite@0.3.0 @nucss/tailwind@0.3.0 tailwindcss@4
+   ```
+
+2. Check `npm ls @nucss/rn-lite @nucss/rn-shared`
+   for matching versions. Keep the lockfile changes and check [Metro and TypeScript](#setup).
+3. For bare apps check Android ABIs, run `(cd ios && pod install)` and rebuild both native apps.
+   For Expo regenerate the native projects with the config plugin and rebuild. Restart Metro.
+   Check a cold start, an edit to an imported stylesheet and removal of a class on each platform.
+
+### Switching from Lite to Full
+
+Remove Lite with `npm uninstall @nucss/rn-lite` before [installing Full](RN-FULL.md#setup).
+Keep Tailwind at the same version as Full. Replace the package name in JS imports, Metro, JSX and CSS types,
+the Expo plugin and Jest mappings. Raise the iOS target to at least 16.0. Repeat the native setup and rebuild.
+Full substitutes React Native's JSX `View` even without a class. Review [inline gaps](RN-FULL.md#inline-gaps-in-full) and
+[scrollable children](RN-FULL.md#sizing-a-scrollview) when switching. An app can link only one of Lite, Full and NitroUI's Core.
 
 ## Setup
 
+Install one native runtime in your app. npm brings in `@nucss/rn-shared` at the same version,
+including Metro's build-time compiler (`metro/nuc_css.wasm`). No direct Shared dependency, overrides,
+NitroUI packages or Rust toolchain are needed.
+
+```sh
+npm install --save-exact @nucss/rn-lite@0.3.0
+```
+
+For [Tailwind CSS 4](../packages/tailwind/README.md#react-native-fabric), also run
+`npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4`. The profile and the Tailwind plugin
+must have the same nucss version. With Expo, skip the manual native project edits and use the
+[config plugin](#expo-development-builds).
+
 ### Bare React Native
 
-```sh
-npm install @nucss/rn-lite
-cd ios && pod install
-```
+- **Android** — In `android/gradle.properties` set `reactNativeArchitectures=arm64-v8a,x86_64`.
+  Remove any 32-bit ABI overrides from your build commands.
+- **iOS** — Use at least 15.1 for `platform :ios` in the Podfile and `IPHONEOS_DEPLOYMENT_TARGET`
+  in Xcode. Keep any higher minimum required by the app or React Native. Check the
+  [scene lifecycle](#ios-27-hosts) and run `(cd ios && pod install)` from the app root.
 
-Optional Tailwind CSS 4 support (`@nucss/tailwind` ships `@tailwindcss/node` and `@tailwindcss/oxide` `^4.3.5`; installing `tailwindcss` v4 directly in the app is optional):
-
-```sh
-npm install @nucss/tailwind tailwindcss
-```
-
-Keep the stock `babel.config.js` — no Babel plugin or `jsxImportSource` setup is required under Metro:
-
-```js
-module.exports = {
-  presets: ['module:@react-native/babel-preset'],
-}
-```
-
-Configure `metro.config.js`:
+Keep the stock Babel preset. Wrap `metro.config.js` to compile imported styles and redirect JSX
+in application files.
 
 ```js
 const { getDefaultConfig } = require('@react-native/metro-config')
@@ -70,7 +119,10 @@ const { withNucss } = require('@nucss/rn-lite/metro')
 module.exports = withNucss(getDefaultConfig(__dirname))
 ```
 
-In `tsconfig.json`, enable `@nucss/rn-lite`'s React Native JSX prop augmentations and `*.css` module types (or import `@nucss/rn-lite/css` in an ambient `.d.ts` file; `"jsxImportSource": "@nucss/rn-lite"` is also used for non-Metro bundlers):
+### TypeScript and a first stylesheet
+
+Merge the following into `tsconfig.json`, preserving other type entries. Expo projects extend
+`expo/tsconfig.base` instead.
 
 ```json
 {
@@ -83,36 +135,41 @@ In `tsconfig.json`, enable `@nucss/rn-lite`'s React Native JSX prop augmentation
 }
 ```
 
-### Expo Development Builds
+Create `styles.css` beside `App.tsx`. With Tailwind, put `@import "@nucss/tailwind";` first.
 
-Add `"@nucss/rn-lite"` to `plugins` in `app.json` or `app.config.js`:
+```css
+.base { width: 80px; height: 32px; background-color: blue; }
+```
 
-```json
-{
-  "expo": {
-    "plugins": [
-      [
-        "@nucss/rn-lite",
-        {
-          "tailwind": true
-        }
-      ]
-    ]
-  }
+```tsx
+import './styles.css'
+import { View } from 'react-native'
+
+export default function App() {
+  return <View className="base" />
 }
 ```
 
-No `babel.config.js` edits are required (stock `babel-preset-expo` works out of the box).
+Run `npx tsc --noEmit`, restart Metro and rebuild the native app. Look for a blue rectangle.
+The JSX runtime handles `className` automatically. For explicit wrappers, `withCss(View)` from
+`@nucss/rn-lite` accepts an object or callback ref to `React.ElementRef<typeof View>`.
+A wrapped function component must accept or forward a ref to expose one.
 
-Configure `metro.config.js` with `expo/metro-config`:
+### Expo Development Builds
+
+For example, use Expo SDK 58 with React Native 0.88.2. Add `"@nucss/rn-lite"` to `expo.plugins` in
+`app.json`. For Tailwind use `["@nucss/rn-lite", { "tailwind": true }]` instead. To follow the system
+theme, install `expo-system-ui` with `npx expo install expo-system-ui` and set
+`expo.userInterfaceStyle` to `"automatic"`.
+
+Use the [same TypeScript settings and stylesheet](#typescript-and-a-first-stylesheet) and wrap Expo's
+Metro config yourself. The plugin filters Android ABIs during prebuild and leaves Metro and Babel alone.
 
 ```js
 const { getDefaultConfig } = require('expo/metro-config')
 const { withNucss } = require('@nucss/rn-lite/metro')
 
-const config = getDefaultConfig(__dirname)
-
-module.exports = withNucss(config)
+module.exports = withNucss(getDefaultConfig(__dirname))
 ```
 
 `withNucss` runs `@nucss/rn-lite/bootstrap` right after React Native's setup, before the modules Expo runs ahead of
@@ -194,6 +251,11 @@ On Web and SSR, zero native code is bundled and zero `__nuc*` props are emitted 
 - **Inline style priority:** Explicit inline `style` properties and direct JSX props (`color`, `tintColor`, `placeholderTextColor`, `resizeMode`, `trackColor`, `thumbColor`) override normal stylesheet rules, while CSS `!important` declarations override inline styles. This holds for elements created by code that the JSX runtime does not compile, such as a library built with React's own JSX runtime: the runtime reads their inline style from the props React hands Fabric, so a rule that reaches every element (Tailwind's preflight sets `border-width`, `margin` and `padding` to `0`) does not replace a library's inline `borderWidth` or `padding`.
 - **Tailwind CSS 4 and safe-area utilities:** Write `@import "@nucss/tailwind";` inside an entry `.css` file, or `@import "@nucss/tailwind/react-native-web.css";` when the app also runs on the web. `@nucss/rn-lite/metro` automatically detects `@nucss/tailwind`, runs Tailwind's oxide scanner over the project, and enables the `ios:`, `android:`, `native:` (iOS or Android) and `web:` variants alongside standard Tailwind CSS 4 utilities and safe-area utilities (`p/m/inset-*-safe` including RTL-aware `ps`/`pe`/`ms`/`me`/`start`/`end`, `*-safe-offset-*`, and `*-safe-or-*` over `env(safe-area-inset-*)`). Platform variants are `@media (platform: …)` queries: the compiler evaluates them on iOS and Android, and on web the Metro plugin does before the CSS reaches the browser, so `web:` needs no class on the page. See [TAILWIND.md](TAILWIND.md) for details.
 
+On Android 16 with RN 0.88.2, an `Animated.View` can retain the last native-driven opacity after
+`Animated.timing` with `useNativeDriver: true` gives way to a number. This also occurs in stock RN.
+Use a single source for opacity on that view. CSS `!important` controls the cascade and cannot
+prevent a later write by the native driver.
+
 ## Inheritance, selectors, and interactive states
 
 `@nucss/rn-lite` evaluates standard CSS inheritance (`color`, `font-*`, `line-height`, `letter-spacing`, `text-align`, `text-transform`, `visibility`, `pointer-events`, `direction`, and all `--*` custom properties) down the Fabric tree, including across `<Text>` spans and `<ActivityIndicator>` / SVG components.
@@ -269,7 +331,11 @@ On React Native `0.88+`, `VirtualizedListProps` is generated as a `type` alias, 
 
 ## Supported and dropped CSS (`TargetProfile::RnLite`)
 
-Invalid CSS syntax or unknown properties in the app's CSS fail compilation with an error. Valid CSS outside stock Fabric's capabilities emits a warning pointing to `@nucss/rn` (full profile) and is dropped cleanly.
+Invalid CSS syntax or unknown properties in the app's CSS fail compilation with an error. Unsupported valid CSS produces a warning and the compiler drops the unsupported declaration.
+Full adds Grid, container queries and custom paint. The [limits shared by both profiles](RN-FULL.md#current-boundaries)
+include font files, URL images, advanced text properties and interpolation to `auto`.
+Use `@supports (display: grid)` to guard Full-only rules in a shared stylesheet. Lite skips the same
+condition on `@import`, including on high-density screens.
 
 A Tailwind class whose CSS is not CSS is a warning when the class brings that CSS itself (an arbitrary value, property or variant: `w-[12ppx]`, `bg-[--x]`) and Tailwind found it in a scanned file. The warning names the class and the file, line and column it was found at, and the class is left out of the stylesheet; Tailwind runs again without it. A class from an `@utility` or the theme, an `@apply`, and any other CSS the app writes stay errors. To keep notes and fixtures out of the scan, use `source()` on the import or `@source not` (see the [Tailwind README](../packages/tailwind/README.md#which-files-are-scanned)).
 
@@ -287,8 +353,7 @@ A Tailwind class whose CSS is not CSS is a warning when the class brings that CS
 
 `@nucss/rn-lite` lays out with Yoga, where a native view is always a flex container. `display: block`, `flow-root`,
 `inline`, `inline-block` and `inline-flex` are web-only: the web keeps them, and iOS and Android drop them with a
-warning. To show a view hidden with `hidden`, use `flex`: `hidden md:flex`, not `hidden md:block`. Flow layout is
-planned for a separate library, not for `@nucss/rn-lite`.
+warning. To show a view hidden with `hidden`, use `flex`: `hidden md:flex`, not `hidden md:block`. For native block layout, use [Full](RN-FULL.md#layout-taffy-via-css-layout).
 
 React Native draws a `dashed` or `dotted` border only when the four sides have one color: with different colors per
 side, iOS draws no such border and Android draws it solid. `@nucss/rn-lite` gives the sides without a width the color
@@ -296,7 +361,15 @@ of the others, so `border-t-2 border-dashed` is dashed on iOS. On Android, a `da
 corners also needs one width for the four sides (`border-2 border-dashed rounded-lg`); with different widths per side,
 it is drawn solid.
 
-### Dropped with a build warning (requires `@nucss/rn`)
+### Known issues on Android
+
+- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
+  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
+- **Hairline borders.** Switching a container to RTL can swap `border-l-hairline` and
+  `border-r-hairline` while keeping `border-s-hairline` on the left and `border-e-hairline`
+  on the right. Check asymmetric borders in both directions.
+
+### Dropped with a build warning
 
 | Category | Dropped properties / values |
 |---|---|

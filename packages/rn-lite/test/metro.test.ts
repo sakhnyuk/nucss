@@ -63,7 +63,7 @@ const tailwindCssPkg = resolve(tailwindPkgRoot, 'node_modules/tailwindcss')
 
 const tempDirs: string[] = []
 
-function makeTempProject(files: Record<string, string>, opts?: { rnVersion?: '0.88' | '0.82' | 'none'; withTailwind?: boolean }): string {
+function makeTempProject(files: Record<string, string>, opts?: { rnVersion?: '0.88' | '0.86' | 'none'; withTailwind?: boolean }): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'nucss-rn-lite-metro-')))
   tempDirs.push(dir)
 
@@ -91,13 +91,13 @@ function makeTempProject(files: Record<string, string>, opts?: { rnVersion?: '0.
     )
     writeFileSync(join(rnDir, 'react-private-interface.js'), 'module.exports = { fabricUIManager: {} };\n')
     writeFileSync(join(coreDir, 'InitializeCore.js'), '// InitializeCore stub\n')
-  } else if (rnMode === '0.82') {
+  } else if (rnMode === '0.86') {
     const rnDir = join(dir, 'node_modules/react-native')
     const privDir = join(rnDir, 'Libraries/ReactPrivate')
     const coreDir = join(rnDir, 'Libraries/Core')
     mkdirSync(privDir, { recursive: true })
     mkdirSync(coreDir, { recursive: true })
-    writeFileSync(join(rnDir, 'package.json'), JSON.stringify({ name: 'react-native', version: '0.82.0' }))
+    writeFileSync(join(rnDir, 'package.json'), JSON.stringify({ name: 'react-native', version: '0.86.3' }))
     writeFileSync(
       join(privDir, 'ReactNativePrivateInterface.js'),
       'module.exports = { fabricUIManager: {} };\n',
@@ -438,7 +438,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     expect(bootstrapInsertIndex([], undefined)).toBe(0)
   })
 
-  test('withNucss configures sourceExts/assetExts, getModulesRunBeforeMainModule order, and RN 0.88+ vs 0.82–0.87 private interface resolution', () => {
+  test('withNucss configures sourceExts/assetExts, getModulesRunBeforeMainModule order, and RN 0.88+ vs 0.86–0.87 private interface resolution', () => {
     // RN 0.88+ project
     const dir88 = makeTempProject({}, { rnVersion: '0.88' })
     const resolved88 = resolveRnPrivateInterfacePath(dir88)
@@ -507,15 +507,15 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     )
     expect(keptPublic).toEqual(fallbackSentinel)
 
-    // RN 0.82–0.87 project
-    const dir82 = makeTempProject({}, { rnVersion: '0.82' })
-    const resolved82 = resolveRnPrivateInterfacePath(dir82)
-    expect(resolved82).toBe(
-      join(dir82, 'node_modules/react-native/Libraries/ReactPrivate/ReactNativePrivateInterface.js'),
+    // RN 0.86–0.87 project
+    const dir86 = makeTempProject({}, { rnVersion: '0.86' })
+    const resolved86 = resolveRnPrivateInterfacePath(dir86)
+    expect(resolved86).toBe(
+      join(dir86, 'node_modules/react-native/Libraries/ReactPrivate/ReactNativePrivateInterface.js'),
     )
 
-    const cfg82 = withNucss({ projectRoot: dir82 }, { watch: false })
-    const redirected82 = cfg82.resolver!.resolveRequest!(
+    const cfg86 = withNucss({ projectRoot: dir86 }, { watch: false })
+    const redirected86 = cfg86.resolver!.resolveRequest!(
       {
         originModulePath: sharedRuntimePath,
         resolveRequest: () => ({ type: 'empty' }),
@@ -523,11 +523,11 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       './privateInterfaceTarget',
       'android',
     )
-    expect(redirected82).toEqual({ type: 'sourceFile', filePath: resolved82 })
+    expect(redirected86).toEqual({ type: 'sourceFile', filePath: resolved86 })
 
     // Missing react-native private interface gives clear diagnostic
     const dirMissing = makeTempProject({}, { rnVersion: 'none' })
-    expect(() => resolveRnPrivateInterfacePath(dirMissing)).toThrow(/React Native >=0\.82\.0/)
+    expect(() => resolveRnPrivateInterfacePath(dirMissing)).toThrow(/React Native >=0\.86\.3 <0\.89\.0/)
   })
 
   test('Hot CSS reload watcher deduplicates unchanged stylesheet hashes and updates on CSS/class changes', async () => {
@@ -1302,6 +1302,28 @@ describe('compiler warnings in a Metro session', () => {
     expect(out[1]).toContain('1 warning (3 shown before)')
     expect(out[1]).toContain('`scroll-snap-align` is dropped')
     expect(out[1]).not.toContain('`cursor`')
+  })
+
+  test('a shared message retains distinct image hints in either order and across rebuilds', () => {
+    for (const prop of ['mask', 'mask-image', 'background-image']) {
+      for (const reverse of [false, true]) {
+        const rules = [`.a { ${prop}:linear-gradient(red,blue) }`, `.b { ${prop}:var(--i,url(a.png)) }`]
+        const css = (reverse ? rules.reverse() : rules).join('\n')
+        const { warnings } = compileRnLite([{ name: 'global.css', css }])
+        expect(warnings).toHaveLength(2)
+        expect(warnings[0].message).toBe(warnings[1].message)
+        expect(warnings[0].help).not.toBe(warnings[1].help)
+        for (const verboseWarnings of [false, true]) {
+          resetShownWarnings()
+          const out: string[] = []
+          const options = { verboseWarnings, warn: (m: string) => out.push(m) }
+          reportCompileWarnings('global.css', warnings, options)
+          for (const w of warnings) expect(out.join('\n')).toContain(w.help!)
+          reportCompileWarnings('global.css', warnings, options)
+          expect(out).toHaveLength(verboseWarnings ? 2 : 1)
+        }
+      }
+    }
   })
 
   test('verboseWarnings prints each new warning with its source', () => {

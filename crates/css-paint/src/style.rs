@@ -215,6 +215,9 @@ pub struct Inherited {
     /// `cursor` and the used `user-select` (`none` at the root); 0 is each one's
     /// initial value.
     pub(crate) behaviour: [u16; 4],
+    /// The paint wire omits both the root default and `user-select: none`
+    /// (code zero). A host with native selection needs to distinguish them.
+    selection_disabled: bool,
     /// The node's computed font size in pt: what `em` in a child's `font-size` is of.
     pub(crate) em: f32,
     /// The node's last declaration of each visual property that doesn't inherit, `em` made
@@ -352,6 +355,18 @@ impl Inherited {
         self.behaviour[1] == schema::PointerEvents::None.code()
     }
 
+    /// Only `none` and `all` constrain descendants whose `user-select` is auto.
+    /// With no authored constraint a host can preserve its native default.
+    pub fn selection_constraint(&self) -> Option<schema::UserSelect> {
+        if self.selection_disabled {
+            Some(schema::UserSelect::None)
+        } else if self.behaviour[3] == schema::UserSelect::All.code() {
+            Some(schema::UserSelect::All)
+        } else {
+            None
+        }
+    }
+
     /// `rem` is the root font size in pt: what `em` in the root's `font-size` is of (CSS's
     /// initial `medium`).
     pub fn root(rem: f32) -> Inherited {
@@ -368,6 +383,7 @@ impl Inherited {
             interpolate_keywords: false,
             text_shadow: None,
             behaviour: [0; 4],
+            selection_disabled: false,
             em: rem,
             own: None,
         }
@@ -2073,6 +2089,10 @@ fn compute_visual_full(
             .unwrap_or_else(|| parent.accent_color.clone()),
         text_shadow,
         behaviour,
+        selection_disabled: match user_select {
+            None | Some(schema::UserSelect::Auto) => parent.selection_disabled,
+            Some(k) => k == schema::UserSelect::None,
+        },
         em: units.em,
         own,
     };

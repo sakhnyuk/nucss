@@ -109,7 +109,7 @@ pub(crate) fn parse(text: &str) -> Result<MediaQuery, Problem> {
 }
 
 /// The condition of an `@media` prelude, with what is CSS and false here said in `notes`.
-/// `resolution`: the engine knows the device pixel ratio (`@nucss/rn-lite`'s does); without it,
+/// `resolution`: the engine knows the device pixel ratio (both React Native profiles do); without it,
 /// a query that reads `resolution` is false, with a note.
 pub(crate) fn parse_noting(
     text: &str,

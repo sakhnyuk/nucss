@@ -128,6 +128,59 @@ describe('motion props identity & React.memo preservation', () => {
 })
 
 describe('Fabric runtime motion wiring & zero JS function RawProps guarantee', () => {
+  for (const arity of [2, 3]) {
+    test(`Android capture follows a motion-only children and props clone (${arity} arguments)`, () => {
+      const { runtime, maskCalls } = createMotionMockRuntime()
+      const captures: unknown[][] = []
+      const forwarded: unknown[][] = []
+      const handled: string[] = []
+      Object.assign(runtime, { __captureMount: (...args: unknown[]) => captures.push(args) })
+      const childrenOnly = (previous: unknown) => ({ previous, tag: 42, surfaceId: 7 })
+      const rpi: RnPrivateInterface = {
+        fabricUIManager: {
+          createNode: (tag, _name, surfaceId) => ({ tag, surfaceId }),
+          cloneNodeWithNewChildren: childrenOnly,
+          cloneNodeWithNewChildrenAndProps: (...args) => {
+            forwarded.push(args)
+            return { tag: 42, surfaceId: 7 }
+          },
+          cloneNodeWithNewProps: () => {
+            throw new Error('motion alone must reuse the existing props wrapper')
+          },
+        },
+      }
+      expect(installRnLiteRuntime({ privateInterface: rpi, runtime })).toBe(true)
+      const fabric = rpi.fabricUIManager!
+      const source = fabric.createNode!(42, 'RCTView', 7, { testID: 'sample' }, null)
+      const cloneChildren = fabric.cloneNodeWithNewChildren
+      expect(cloneChildren).toBe(childrenOnly)
+      if (typeof cloneChildren !== 'function') throw new Error('missing children clone')
+      const prev: unknown = cloneChildren(source)
+      expect(fabric.cloneNodeWithNewProps!(prev, {
+        onAnimationStart: () => handled.push('start'),
+      })).toBe(prev)
+      expect(captures).toEqual([[source]])
+      const children = [{}]
+      const args = arity === 2 ? [prev] : [prev, children]
+      const next = fabric.cloneNodeWithNewChildrenAndProps!(...args, {
+        onAnimationEnd: () => handled.push('end'),
+      })
+      expect(forwarded).toEqual([[...args, {}]])
+      if (arity === 3) expect(forwarded[0]![1]).toBe(children)
+      expect(maskCalls[1]!.wrapper).toBe(next)
+      expect(maskCalls[1]!.mask).toBe(NucMotionEventKind.AnimationStart | NucMotionEventKind.AnimationEnd)
+      invokeGlobalMotionBatch([
+        { surfaceId: 7, tag: 42, kind: NucMotionEventKind.AnimationStart, name: 'a', elapsedTime: 0 },
+        { surfaceId: 7, tag: 42, kind: NucMotionEventKind.AnimationEnd, name: 'a', elapsedTime: 1 },
+      ])
+      expect(handled).toEqual(['start', 'end'])
+      expect(captures).toHaveLength(2)
+      expect(captures[1]![0]).toBe(next)
+      expect(captures[1]![1]).toBe(prev)
+      expect(captures[1]![2]).toBe(forwarded[0]![arity - 1])
+    })
+  }
+
   test('never forwards JS functions into Fabric createNode/cloneNode and merges partial updates', () => {
     const receivedPayloads: Array<Record<string, unknown> | null> = []
     const { runtime, maskCalls, listenerActiveStates } = createMotionMockRuntime()

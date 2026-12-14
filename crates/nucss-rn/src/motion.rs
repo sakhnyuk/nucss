@@ -1833,7 +1833,7 @@ fn resolve_node_keyframes(
                     .filter_map(|d| d.known().cloned())
                     .map(|d| d.resolve_logical(rtl))
                     .collect();
-                let own = css_vars::resolve_with_dir(&own, vars, used_dark, rtl)
+                let own = crate::resolve::resolve_fabric(&own, vars, used_dark, rtl)
                     .decls
                     .into_owned();
 

@@ -10,6 +10,31 @@ import kotlin.test.assertTrue
 class RnHostHelpersTests {
 
   @Test
+  fun preallocRequiresAnUnambiguousPhysicalOwner() {
+    // Deliberately equal objects. Neither view nor manager equality is identity.
+    data class Token(val value: Int)
+    val full = PreallocOwners()
+    val lite = com.nucss.rnlite.PreallocOwners()
+    for (bind in listOf(full::bind, lite::bind)) {
+      val manager = Token(1)
+      val nextManager = Token(1)
+      val view = Token(2)
+      val other = Token(2)
+      assertFalse(bind(view, manager, 1, 22, 1L, 0L)) // native claim rejected
+      assertTrue(bind(view, manager, 1, 22, 1L, 1L))
+      assertFalse(bind(view, manager, 1, 22, 1L, 1L)) // setter reentry
+      assertFalse(bind(view, manager, 1, 22, 1L, 3L)) // Delete may still be queued
+      assertFalse(bind(view, nextManager, 1, 22, 1L, 3L))
+      assertFalse(bind(view, manager, 1, 22, 2L, 3L))
+      assertTrue(bind(other, manager, 1, 22, 1L, 3L)) // remount
+      assertTrue(bind(view, nextManager, 1, 22, 2L, 3L))
+      assertFalse(bind(view, manager, 1, 22, 1L, 1L))
+      assertTrue(bind(view, nextManager, 1, 24, 2L, 4L)) // recycled
+      assertTrue(bind(view, nextManager, 11, 26, 3L, 5L))
+    }
+  }
+
+  @Test
   fun platformClipsToBoundsDisabledWhileCssPaintOwnsView() {
     // Under CssPaint ownership, inline overflow flows through InlineCascade so BoxStyle.platformClips
     // must not latch true and stick after inline overflow is removed.

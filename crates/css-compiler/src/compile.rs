@@ -206,20 +206,23 @@ fn reads_author_var(ts: &[value::T], declared: Option<&std::collections::HashSet
     })
 }
 
-/// The author properties a value reads without a fallback, with where each `var()` is. A role's
-/// name is not one: where no author's value reaches, the role does.
+/// Only references that must be read can make the entire declaration unset.
+/// css-vars chooses a var() fallback and a light-dark() arm on the node.
+/// This walk is independent of cycle detection in custom properties.
 fn bare_vars(ts: &[value::T], out: &mut Vec<(String, usize, usize)>) {
     for t in ts {
         if let value::Tok::Func(name, args) = &t.tok {
-            if name == "var"
-                && let Some(n) = args
-                    .first()
-                    .and_then(|a| a.first())
-                    .and_then(value::T::ident)
-                && !is_role(n)
-                && args.len() == 1
-            {
-                out.push((n.to_owned(), t.at, t.len));
+            if name == "var" {
+                if let [arg] = args.as_slice()
+                    && let Some(n) = arg.first().and_then(value::T::ident)
+                    && !is_role(n)
+                {
+                    out.push((n.to_owned(), t.at, t.len));
+                }
+                continue;
+            }
+            if name == "light-dark" {
+                continue;
             }
             for a in args {
                 bare_vars(a, out);
@@ -345,8 +348,8 @@ impl Reader<'_> {
     /// `@media`'s condition, with what is CSS and false here as warnings.
     fn media_query(&mut self, p: &Prelude<'_>) -> Result<MediaQuery, Problem> {
         let mut notes = Vec::new();
-        // `resolution` reads the device pixel ratio, which `@nucss/rn-lite`'s engine has.
-        let resolution = self.profile == TargetProfile::RnLite;
+        // Both Fabric engines receive the device pixel ratio.
+        let resolution = self.profile.is_rn();
         let q = media::parse_noting(p.text, &mut notes, resolution)?;
         for note in notes {
             self.warn(p.at + note.offset, note.len, note.message, note.help);
@@ -976,7 +979,9 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
         if let AtKind::FontFace(at) = prelude {
             // Inside `@media` / `@supports`: CSS, a face that holds under a condition; an app's fonts don't change
             // with one here, so the face is dropped with a warning.
-            if !self.media.is_empty() && !self.starting {
+            // Fabric validates the descriptors first and reports the same
+            // native registration requirement inside and outside conditions.
+            if !self.profile.is_rn() && !self.media.is_empty() && !self.starting {
                 self.warn(
                     at,
                     "@font-face".len(),
@@ -1518,8 +1523,8 @@ fn keyframes(
                 let Some(mut variants) = parse_decl(ctx, k.file, d, defs, Some(declared)) else {
                     continue;
                 };
-                if profile == TargetProfile::RnLite
-                    && !crate::profile::filter_rn_lite_decl(ctx, k.file, d, &mut variants)
+                if profile.is_rn()
+                    && !crate::profile::filter_rn_decl(ctx, k.file, d, &mut variants)
                 {
                     continue;
                 }
@@ -1906,7 +1911,7 @@ fn top_comma(s: &str) -> Option<usize> {
     None
 }
 
-fn is_role(name: &str) -> bool {
+pub(crate) fn is_role(name: &str) -> bool {
     value::color_role(name).is_some() || value::text_style_role(name).is_some()
 }
 
@@ -2100,7 +2105,7 @@ pub(crate) struct Ctx<'a> {
     images: Vec<ImageDecl>,
     /// `(path, normalized scale bits)` already present in `images`.
     image_seen: HashSet<(String, u32)>,
-    profile: TargetProfile,
+    pub(crate) profile: TargetProfile,
 }
 
 #[inline]
@@ -2185,7 +2190,7 @@ fn image_files(ts: &[value::T], base: usize, out: &mut Vec<(String, f32, usize, 
 impl Ctx<'_> {
     /// Notes the image files a value of `file` names, resolved against the stylesheet.
     fn note_images(&mut self, file: usize, base: usize, ts: &[value::T]) {
-        if self.profile == TargetProfile::RnLite {
+        if self.profile.is_rn() {
             return;
         }
         let mut found = Vec::new();
@@ -2344,11 +2349,9 @@ fn pending_styles(
     name: &str,
     value: Vec<css_schema::Component>,
 ) -> Vec<Style> {
-    let from = if name.bytes().any(|b| b.is_ascii_uppercase()) {
-        props::kebab(name)
-    } else {
-        name.to_owned()
-    };
+    // Match lookup's ASCII case folding. Only the property name is
+    // insensitive to case, not the custom property references in its value.
+    let from = name.to_ascii_lowercase();
     let longhands = props::longhands_of(prop);
     let slice = longhands.as_slice();
     match slice {
@@ -2773,7 +2776,7 @@ pub fn stylesheet_files(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<String> {
-    let (sources, _, _) = crate::imports::expand(roots, locate, load, false);
+    let (sources, _, _) = crate::imports::expand(roots, locate, load, TargetProfile::Nitro);
     sources.into_iter().map(|s| s.name.into_owned()).collect()
 }
 
@@ -2785,7 +2788,7 @@ pub fn stylesheet_images(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<ImageDecl> {
-    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, false);
+    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, TargetProfile::Nitro);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -2830,7 +2833,7 @@ pub fn stylesheet_fonts(
     locate: crate::imports::Locator<'_>,
     load: crate::imports::Loader<'_>,
 ) -> Vec<FontFaceDecl> {
-    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, false);
+    let (sources, mut errors, _) = crate::imports::expand(roots, locate, load, TargetProfile::Nitro);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -2879,7 +2882,7 @@ pub fn compile_locating_for(
     profile: TargetProfile,
 ) -> Result<Compiled, Vec<CssError>> {
     let (sources, mut errors, mut read_warnings) =
-        crate::imports::expand(roots, locate, load, profile == TargetProfile::RnLite);
+        crate::imports::expand(roots, locate, load, profile);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
     let texts: Vec<&str> = sources.iter().map(|s| s.text.as_ref()).collect();
     let mut lines: Vec<Option<LineIndex>> = (0..sources.len()).map(|_| None).collect();
@@ -3033,13 +3036,18 @@ pub fn compile_locating_for(
         parsed.push(Decls { items });
     }
 
-    // What compiles and does nothing here: warnings (and drops in `RnLite`).
+    // Check the host after syntax validation, before the cascade.
     if profile == TargetProfile::RnLite {
         for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
             crate::profile::filter_rn_lite_rule(&mut ctx, r, s, p);
         }
     } else {
-        for ((r, s), p) in raw.iter().zip(&sels).zip(&parsed) {
+        for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
+            if profile == TargetProfile::RnFull {
+                p.items.retain_mut(|(i, variants)| {
+                    crate::profile::filter_rn_decl(&mut ctx, r.file, &r.decls[*i], variants)
+                });
+            }
             rule_warnings(&mut ctx, r, s, p);
         }
     }
@@ -3114,8 +3122,8 @@ pub fn compile_locating_for(
                 let (owners, write) = match part {
                     P::Selection => ("a `Text`", "`Text::selection`, or a class of a text"),
                     P::Placeholder => (
-                        "a `TextField`",
-                        "`TextField::placeholder`, or a class of a field",
+                        "a `TextInput`",
+                        "`TextInput::placeholder`, or a class on a `TextInput`",
                     ),
                     _ => (
                         "a `Toggle` or a `Slider`",
@@ -3132,18 +3140,18 @@ pub fn compile_locating_for(
                     );
                 }
                 let takes = |st: StyleProp| {
-                    if profile == TargetProfile::RnLite && part == P::Placeholder {
+                    if profile.is_rn() && part == P::Placeholder {
                         st == StyleProp::Color
                     } else {
                         part.takes(st)
                     }
                 };
                 if let Some(st) = p.styles().map(Style::prop).find(|st| !takes(*st)) {
-                    let (what, help) = if profile == TargetProfile::RnLite && part == P::Placeholder
+                    let (what, help) = if profile.is_rn() && part == P::Placeholder
                     {
                         (
-                            "`::placeholder` in `@nucss/rn-lite` only takes `color`",
-                            "use `color` on `::placeholder`, or upgrade to `@nucss/rn` (full profile)",
+                            "`::placeholder` on React Native only takes `color`",
+                            "use `color` on `::placeholder` or set `placeholderTextColor` on TextInput",
                         )
                     } else {
                         match part {
@@ -3452,7 +3460,15 @@ fn rule_warnings(ctx: &mut Ctx<'_>, r: &RawRule<'_>, sels: &[Sel], p: &Decls) {
         let styles: Vec<&Style> = variants.iter().flat_map(|(_, st)| st.iter()).collect();
         let mut props: Vec<StyleProp> = styles.iter().map(|st| st.prop()).collect();
         props.dedup();
-        if let Some(why) = crate::noeffect::declaration(&props) {
+        // These NitroUI limitations don't apply to Fabric's Paragraph,
+        // View and tintable controls. RN-specific limits were checked above.
+        let fabric_prop = ctx.profile.is_rn() && matches!(props.as_slice(), [
+            StyleProp::TextShadow | StyleProp::UserSelect
+            | StyleProp::BackfaceVisibility | StyleProp::AccentColor
+        ]);
+        if !fabric_prop
+            && let Some(why) = crate::noeffect::declaration(&props)
+        {
             ctx.warn(
                 r.file,
                 d.name_at,
@@ -3829,10 +3845,6 @@ pub fn parse_inline_all(
 /// — do I know these declarations — so it carries them, compiled; one this build can't
 /// compile is false. `selector(…)` is answered here. `not`, `and`, `or` and parentheses as
 /// in `@media`.
-pub(crate) fn supports(text: &str) -> Result<MediaQuery, Problem> {
-    supports_for(text, TargetProfile::Nitro)
-}
-
 pub(crate) fn supports_for(text: &str, profile: TargetProfile) -> Result<MediaQuery, Problem> {
     let ts = value::tokens(text)?;
     if ts.is_empty() {
@@ -3929,8 +3941,8 @@ fn supports_in_parens(
                 return Ok(MediaQuery::Any(Vec::new()));
             };
             if reads_author_var(&vts, None) {
-                if profile == TargetProfile::RnLite
-                    && !crate::profile::supports_rn_lite_prop(props::longhands_of(p).as_slice())
+                if profile.is_rn()
+                    && !crate::profile::supports_prop(profile, props::longhands_of(p).as_slice())
                 {
                     return Ok(MediaQuery::Any(Vec::new()));
                 }
@@ -3939,8 +3951,8 @@ fn supports_in_parens(
             }
             Ok(match props::declaration(p, &vts) {
                 Ok(styles) => {
-                    if profile == TargetProfile::RnLite
-                        && !crate::profile::supports_rn_lite_styles(prop, &styles)
+                    if profile.is_rn()
+                        && !crate::profile::supports_styles(profile, prop, &styles)
                     {
                         MediaQuery::Any(Vec::new())
                     } else {

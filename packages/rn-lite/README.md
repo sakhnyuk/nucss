@@ -1,6 +1,92 @@
 # @nucss/rn-lite
 
-Real CSS and Tailwind CSS 4 on stock React Native Fabric (0.82+): cascade, inheritance, CSS custom properties, `:has()`, interactive states, CSS motion, and Hot CSS reload — with zero Rust toolchain and zero dependency on `@nucss/core` or NitroUI.
+Lite keeps React Native's Yoga layout and native views. Use CSS for flexbox, variables, selectors, themes and motion.
+The native libraries are prebuilt. You need neither Rust nor NitroUI.
+
+## Compatibility
+
+| Target | Requirement |
+|---|---|
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on both iOS and Android |
+| iOS | 15.1+ (arm64 device, arm64 or x86_64 simulator) |
+| Android | API 24+, `arm64-v8a` and `x86_64` only |
+| Metro | Node.js 22.18.0 or newer, subject to the app's own requirements |
+| Expo | A native build, for example SDK 58 with React Native 0.88.2. Expo Go lacks the native module. |
+| Web / SSR | Browser and default exports pass CSS through to the web |
+
+## Installation
+
+Install one native runtime per app. Remove `@nucss/rn` or `@nucss/core` before switching.
+npm installs the matching `@nucss/rn-shared` automatically, including the CSS compiler that runs in Metro.
+See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#updating-lite).
+
+```sh
+npm install --save-exact @nucss/rn-lite@0.3.0
+```
+
+### Bare React Native
+
+- **Android** — Set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties` before building.
+- **iOS** — Set the deployment target to at least 15.1 in the Podfile and Xcode. Keep higher app minimums.
+  Run `(cd ios && pod install)` from the app root. With the iOS 27 SDK on iOS 27, check the
+  [host's scene lifecycle](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#ios-27-hosts).
+
+### Metro and TypeScript
+
+Wrap the app's `metro.config.js`. In Expo use `expo/metro-config` for `getDefaultConfig`.
+
+```js
+const { getDefaultConfig } = require('@react-native/metro-config')
+const { withNucss } = require('@nucss/rn-lite/metro')
+
+module.exports = withNucss(getDefaultConfig(__dirname))
+```
+
+Keep the stock Babel preset. Lite uses Yoga. For Grid, block layout or gradients, choose [Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md).
+Merge these options into `tsconfig.json`, keeping any other required types and the app's base config.
+
+```json
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@nucss/rn-lite",
+    "types": ["react-native", "@nucss/rn-lite/css"]
+  }
+}
+```
+
+### Expo Development Builds
+
+Add `"@nucss/rn-lite"` to `expo.plugins` in `app.json`. With Tailwind installed, use
+`["@nucss/rn-lite", { "tailwind": true }]` instead. The plugin filters Android ABIs during prebuild.
+Configure Metro yourself, then run `npx expo prebuild` and `npx expo run:ios` or `npx expo run:android`.
+
+## Quick start
+
+Create `global.css` beside `App.tsx` and import it from the app. Restart Metro and rebuild the native app
+after installing the package. The sample should render a blue rectangle.
+
+```css
+.base { width: 80px; height: 32px; background-color: blue; }
+```
+
+```tsx
+import './global.css'
+import { View } from 'react-native'
+
+export default function App() {
+  return <View className="base" />
+}
+```
+
+### Adding Tailwind CSS 4 (optional)
+
+Use the same nucss version as the profile. Add `@import "@nucss/tailwind";` at the top of `global.css`
+and restart Metro to use utilities like these.
+
+```sh
+npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4
+```
 
 ```tsx
 import './global.css'
@@ -16,128 +102,7 @@ export function Card() {
 }
 ```
 
-## Compatibility
-
-| Target | Requirement |
-|---|---|
-| React Native | `>= 0.82.0` with New Architecture (Fabric) enabled (verified on `0.88.2`) |
-| iOS | `15.1+` (`ios-arm64` device + universal `ios-arm64_x86_64-simulator` xcframework) |
-| Android | API `24+` (`arm64-v8a` and `x86_64` prebuilt static archives) |
-| Expo | Development Builds with React Native `0.82+` (`npx expo prebuild` / `expo run:*` / EAS Build); not supported in Expo Go |
-| Web / SSR | Expo Web, `react-native-web`, Vite, Next.js via automatic pass-through (`browser` / `default` exports) |
-| Metro / Tooling | Node.js `>= 22.18.0` or Bun |
-
-## Installation
-
-### Bare React Native
-
-```sh
-npm install @nucss/rn-lite
-cd ios && pod install
-```
-
-Autolinking (`NucssRnLite.podspec` and `react-native.config.cjs`) wires iOS and Android automatically without editing `AppDelegate.swift`, `MainApplication.kt`, or `index.js`.
-
-### Adding Tailwind CSS 4 (optional)
-
-Install `@nucss/tailwind` (optionally alongside `tailwindcss` `^4.0.0` for editor IntelliSense):
-
-```sh
-npm install @nucss/tailwind tailwindcss
-```
-
-### Expo Development Builds
-
-Register the config plugin in `app.json` (or `app.config.js`) and generate native projects with `npx expo prebuild`:
-
-```json
-{
-  "expo": {
-    "plugins": [
-      [
-        "@nucss/rn-lite",
-        {
-          "tailwind": true,
-          "cssInput": "./src/global.css"
-        }
-      ]
-    ]
-  }
-}
-```
-
-The plugin validates prebuild configuration without rewriting `metro.config.js` or `babel.config.js`: it rejects `newArchEnabled: false`, checks iOS `deploymentTarget >= 15.1` and Android `minSdkVersion >= 24`, restricts Android `reactNativeArchitectures` to 64-bit ABIs, and uses `tailwind` and `cssInput` for prebuild setup diagnostics (missing or unwrapped Metro config and missing `@nucss/tailwind`).
-
-## Configuration
-
-### Metro (`metro.config.js`)
-
-**Expo (`expo/metro-config`):**
-
-```js
-const { getDefaultConfig } = require('expo/metro-config')
-const { withNucss } = require('@nucss/rn-lite/metro')
-
-const config = getDefaultConfig(__dirname)
-
-module.exports = withNucss(config)
-```
-
-**Bare React Native (`@react-native/metro-config`):**
-
-```js
-const { getDefaultConfig } = require('@react-native/metro-config')
-const { withNucss } = require('@nucss/rn-lite/metro')
-
-const config = getDefaultConfig(__dirname)
-
-module.exports = withNucss(config)
-```
-
-`withNucss` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` for app files automatically (`jsxRuntime: 'auto'`), so no edits to `babel.config.js` are required on Expo or bare React Native 0.82+. Pass `{ jsxRuntime: false }` to opt out and use `withCss()` or explicit `jsxImportSource: '@nucss/rn-lite'` instead.
-
-### TypeScript (`tsconfig.json`)
-
-Add `"@nucss/rn-lite/css"` to `compilerOptions.types` (or import `@nucss/rn-lite/css` in an ambient `.d.ts` file) and set `"jsxImportSource": "@nucss/rn-lite"` for `className`, `data-*`, `--*`, `contentContainerClassName`, `columnWrapperClassName`, `imageClassName`, `ListHeaderComponentClassName`, and `ListFooterComponentClassName` typings (and for non-Metro bundlers).
-
-## Quick start
-
-Import CSS from your root entry or directly from any component — Metro merges all imported app stylesheets into one stylesheet in module-graph order:
-
-```css
-/* src/global.css */
-@import "@nucss/tailwind";
-
-:root {
-  --brand: #0a84ff;
-}
-
-.dark {
-  --brand: #64d2ff;
-}
-
-.card {
-  background-color: var(--brand);
-  padding: 16px;
-  border-radius: 12px;
-}
-```
-
-```tsx
-// src/App.tsx
-import './global.css'
-import { Text, View } from 'react-native'
-
-export default function App() {
-  return (
-    <View className="card">
-      <Text className="text-white font-semibold">Styled with real CSS</Text>
-    </View>
-  )
-}
-```
-
-When `jsxImportSource` is not enabled globally, wrap individual components explicitly with `withCss()`:
+With automatic JSX redirection disabled (`jsxRuntime: false`), wrap individual components with `withCss()`:
 
 ```tsx
 import { View } from 'react-native'
@@ -155,23 +120,15 @@ const StyledView = withCss(View)
 - **CSS motion:** Native-driven `transition`, `@keyframes`, `@starting-style`, `-nuc-spring()`, and `onTransitionRun` / `onTransitionStart` / `onTransitionEnd` / `onTransitionCancel` / `onAnimationStart` / `onAnimationEnd` / `onAnimationIteration` / `onAnimationCancel` handlers.
 - **Web pass-through:** On Web and SSR (`browser` and `default` package export conditions), `@nucss/rn-lite` resolves to a zero-native pure-ESM pass-through (`@nucss/rn-lite/web`) that lets the browser evaluate CSS directly, forwards DOM JSX props untouched, adapts `className` and `data-*` for `react-native-web` components (`$$css` / `dataSet`), passes standard CSS through Metro Web (`platform: 'web'`), and implements `documentElement`, `getCSSVariable`, `useCSSVariable`, `<CSSScope>`, and `useColorScheme` over DOM APIs.
 
-## Scope compared with full CSS (`@nucss/core` / planned `@nucss/rn`)
+## Choosing a layout engine
 
-`@nucss/rn-lite` targets stock React Native Fabric (Yoga layout and native `BaseViewProps` / `ParagraphProps`). Valid CSS that requires Taffy or a custom painter emits a build-time compiler warning and is dropped cleanly:
+Both profiles support the cascade, variables, selectors, interactive states and CSS motion.
+Lite warns and drops unsupported declarations such as `display: grid`. Use `hidden md:flex` to
+show an element at a breakpoint. Full adds Grid, block layout, container queries and native gradients.
+Both use React Native text and require native registration for custom fonts. Neither bundles CSS asset URLs.
 
-| Capability | `@nucss/rn-lite` (stock Fabric) | `@nucss/core` (NitroUI) / planned `@nucss/rn` |
-|---|---|---|
-| Flexbox, logical properties, `gap`, `aspect-ratio`, `z-index` | Yes | Yes |
-| Cascade, specificity, `@layer`, `:has()`, `:is()`, `:where()`, states | Yes | Yes |
-| Custom properties (`--*`), `var()`, `calc()`, `light-dark()`, 26 platform color roles | Yes | Yes |
-| `outline`, `box-shadow` (outer), `filter`, `mix-blend-mode`, `transform` | Yes | Yes |
-| CSS `transition`, `@keyframes`, `@starting-style`, `-nuc-spring()` | Yes | Yes |
-| CSS Grid, `order`, `position: fixed/sticky`, intrinsic `min/max/fit-content` | Dropped with warning | Yes |
-| `display: block`, `inline-block`, `inline-flex`, `inline`, `flow-root` | Web only: a native view is always a flex container, so write `hidden md:flex`, not `hidden md:block` | Yes |
-| `@container` queries and `cq*` units | Dropped with warning | Yes |
-| `background-image` gradients, `mask-*`, `clip-path`, `backdrop-filter`, inset shadows | Dropped with warning | Yes |
-
-See the complete guide and property matrix in [docs/RN-LITE.md](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md).
+See the [Lite property matrix](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md)
+and [Full layout and painting](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md).
 
 ## Measured release performance
 

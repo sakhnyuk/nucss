@@ -3,6 +3,10 @@
 How Tailwind CSS 4 works on nucss, how closely its classes match Chrome, and what the limits are. Setup and the
 variants are in the [package's README](../packages/tailwind/README.md).
 
+For React Native, follow the [Fabric setup](../packages/tailwind/README.md#react-native-fabric).
+[Full](RN-FULL.md) supports Grid and container queries. [Lite](RN-LITE.md) uses Yoga.
+The Chrome comparison below measures the NitroUI engine.
+
 ## How it works
 
 Tailwind is a compiler from class names to CSS, and nucss executes CSS. So nothing translates utilities: Tailwind's
@@ -127,13 +131,13 @@ as uncompared, because Chrome has no such color.
 | `mask-*` composed of several gradients | Not drawn: the engine sends no mask |
 | `overflow-x-auto` alone | The other axis stays `visible`; CSS makes it `auto` |
 | Negative conic gradients | Paint differs from Chrome |
-| `checked:`, `invalid:` | In `@nucss/rn-lite`, match checked and invalid control states (`:checked`, `:invalid`, including `not-checked:`, `peer-checked:`, `group-checked:`, `has-checked:`). In NitroUI (`@nucss/core`), select nothing with a warning; use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
+| `checked:`, `invalid:` | In both Fabric profiles, match checked and invalid control states (`:checked`, `:invalid`, including `not-checked:`, `peer-checked:`, `group-checked:`, `has-checked:`). In NitroUI (`@nucss/core`), select nothing with a warning; use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
 | `indeterminate:` | Selects nothing, with a warning. Use `aria-checked="mixed"` or `data-[state=indeterminate]:` |
 | `disabled:`, `enabled:`, `read-only:`, `read-write:` | Follow a `View` given `disabled` and a `TextInput` ([selectors](SELECTORS.md#form-states)) |
 | `aria-*:`, `inert:` | Match the props, forward supported `aria-*` attributes and `role` to VoiceOver and TalkBack, and `inert` hides the subtree from screen readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)) |
 | `hover:` | Never applies on a touch screen, as Tailwind writes it |
 | `contrast-more:`, `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS. On Android, and for `contrast-less:`, never applies |
-| `border-hairline` (`@nucss/tailwind`), `min-resolution:` queries | 1px, with a warning: NitroUI's engine has no device pixel ratio. `@nucss/rn-lite` answers `resolution` |
+| `border-hairline` (`@nucss/tailwind`), `min-resolution:` queries | 1px, with a warning: NitroUI's engine has no device pixel ratio. Both Fabric profiles answer `resolution` |
 | Preflight (`@import "tailwindcss"`) | Its universal rule applies to every view. Its cost on a device is not measured |
 | Tailwind versions | Tailwind CSS 4 (`^4.3.5`; tested with 4.3.5). `@nucss/tailwind` bundles `@tailwindcss/node` and `@tailwindcss/oxide` (`^4.3.5`) and resolves Tailwind CSS files from `@tailwindcss/node`; installing `tailwindcss` v4 in the app is optional (minor/patch skew logs a one-time warning; non-v4 major is an error) |
 

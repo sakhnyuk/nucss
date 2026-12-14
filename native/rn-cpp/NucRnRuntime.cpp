@@ -39,7 +39,7 @@ using namespace facebook::react;
 // callbacks or triggerSurfaceCommit (eliminates concurrent install/uninstall races).
 std::mutex gLifecycleMutex;
 
-// Independent mutex (Req #4): NEVER held while acquiring registryMutex_, preallocMutex_,
+// Independent mutex (Req #4): NEVER held while acquiring registryMutex_
 // or invoking UIManager register/unregister/addEventListener/removeEventListener/commit/log.
 std::mutex gRuntimeMutex;
 std::weak_ptr<UIManager> gUiManager;
@@ -237,6 +237,12 @@ void NucRnRuntime::uninstall() {
   {
     std::lock_guard<std::mutex> lifecycleLock(gLifecycleMutex);
     uninstallHooksUnderLifecycleLock();
+#ifdef __ANDROID__
+    auto& reg = NucRnRegistry::instance();
+    std::lock_guard lock(reg.mutex());
+    ++reg.mountBinding;
+    for (auto& surface : reg.surfaces_) revokeAndroidMountPairs(surface.second.mountPairs);
+#endif
   }
   notifyWatchedStates(0);
 }

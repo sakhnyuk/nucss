@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "NucRnMotion.h"
+#include "NucRnPrealloc.h"
 /* === rn-targets-states === */
 #include "NucRnTargetRegistry.h"
 /* === /rn-targets-states === */
@@ -505,6 +506,9 @@ void NucRnRegistry::resetForNewSession() {
       nuc_rn_destroy(engine_);
       engine_ = nullptr;
     }
+#ifdef __ANDROID__
+    for (auto& surface : surfaces_) revokeAndroidMountPairs(surface.second.mountPairs);
+#endif
     surfaces_.clear();
     pureMetaIntern_.clear();
     classMetaTable_.clear();
@@ -522,11 +526,10 @@ void NucRnRegistry::resetForNewSession() {
     replaySessionToEngineLocked();
     resetSeq = NucRnMotion::instance().nextScheduleSeq();
 
-    {
-      std::lock_guard<std::mutex> pLock(preallocMutex_);
-      pendingPreallocBySurface_.clear();
-      hasPendingPrealloc_.store(false, std::memory_order_release);
-    }
+#ifdef __ANDROID__
+    preallocTargets_.clear();
+    hasPendingPrealloc_.store(false, std::memory_order_release);
+#endif
     {
       std::lock_guard<std::mutex> sLock(svgInvalidationMutex_);
       pendingSvgInvalidations_.clear();
@@ -1261,10 +1264,6 @@ void NucRnRegistry::finalizePendingCommitLocked(
   }
 #endif
 
-  // Build evicted prealloc set: removed tags + ALL updated non-new tags (Fabric emits
-  // UpdatePropsMountItem for them, so any earlier queued prealloc patch is stale).
-  FlatTagSet evictedPreallocTags = pending->removedTags;
-
   // Commit staged nodes and clear consumed/matching speculative entries from latestJsMetaByTag
   // (committedNodes is the authoritative store once committed, avoiding 2x mirror churn).
   // Live speculative entries with a different version (e.g. a newer concurrent render N3 created
@@ -1275,10 +1274,6 @@ void NucRnRegistry::finalizePendingCommitLocked(
   bool hasLatestJsMeta = !surface.latestJsMetaByTag.empty();
   const bool hasMotionEventMasks = !surface.motionEventMasks.empty();
   for (auto& [tag, state] : pending->stagedNodes) {
-    if (!pending->newNodeTags.contains(tag)) {
-      evictedPreallocTags.insert(tag);
-    }
-    state.lastUpdatedCommit = pending->commitIndex;
     if (hasLatestJsMeta) {
       auto lIt = surface.latestJsMetaByTag.find(tag);
       if (lIt != surface.latestJsMetaByTag.end() &&
@@ -1300,6 +1295,9 @@ void NucRnRegistry::finalizePendingCommitLocked(
     }
     surface.committedNodes.insert_or_assign(tag, std::move(state));
   }
+#ifdef __ANDROID__
+  commitSvgColors(surface.svgReactColors, pending->stagedSvgColors);
+#endif
 
   /* === rn-targets-states === */
   if (pending->pointerPromotionUpdated) {
@@ -1326,6 +1324,9 @@ void NucRnRegistry::finalizePendingCommitLocked(
     const bool hasMotionMasks = !surface.motionEventMasks.empty();
     for (Tag removedTag : pending->removedTags) {
       surface.committedNodes.erase(removedTag);
+#ifdef __ANDROID__
+      if (!surface.svgReactColors.empty()) surface.svgReactColors.erase(removedTag);
+#endif
       if (hasLatest) {
         surface.latestJsMetaByTag.erase(removedTag);
       }
@@ -1431,11 +1432,12 @@ void NucRnRegistry::finalizePendingCommitLocked(
     surface.pendingMeta.shrinkNodeBuckets();
   }
 
-  // Publish Android preallocation patches and evict stale/unmounted tags under leaf preallocMutex_.
-  if (!pending->stagedPreallocPatches.empty() || !evictedPreallocTags.empty()) {
-    publishPreallocPatchesLocked(
-        surfaceId, std::move(pending->stagedPreallocPatches), evictedPreallocTags);
+#ifdef __ANDROID__
+  publishPreallocPatches(surface, *pending);
+  if (!surface.waitingPrealloc.empty()) {
+    notePreallocLocked(surfaceId, surface);
   }
+#endif
 
   outSvgInvalidations = std::move(pending->stagedSvgInvalidations);
 
@@ -1869,14 +1871,14 @@ void NucRnRegistry::onSurfaceUnmounted(SurfaceId surfaceId) {
       nextSchedSeq = NucRnMotion::instance().nextScheduleSeq();
       hasSchedule = true;
     }
+#ifdef __ANDROID__
+    if (sIt != surfaces_.end()) revokeAndroidMountPairs(sIt->second.mountPairs);
+#endif
     surfaces_.erase(surfaceId);
-
-    // Leaf lock strictly inside registryMutex_.
-    {
-      std::lock_guard<std::mutex> pLock(preallocMutex_);
-      pendingPreallocBySurface_.erase(surfaceId);
-      hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
-    }
+#ifdef __ANDROID__
+    preallocTargets_.erase(surfaceId);
+    hasPendingPrealloc_.store(!preallocTargets_.empty(), std::memory_order_release);
+#endif
   }
   // Update ticker & enqueue JS cleanup strictly outside registryMutex_.
   if (hasSchedule) {
@@ -1887,93 +1889,89 @@ void NucRnRegistry::onSurfaceUnmounted(SurfaceId surfaceId) {
   }
 }
 
-void NucRnRegistry::publishPreallocPatchesLocked(
-    SurfaceId surfaceId,
-    std::vector<PendingPreallocPatch>&& patches,
-    const FlatTagSet& evictedTags) {
-  std::lock_guard<std::mutex> pLock(preallocMutex_);
-  if (!evictedTags.empty()) {
-    auto sIt = pendingPreallocBySurface_.find(surfaceId);
-    if (sIt != pendingPreallocBySurface_.end()) {
-      for (Tag t : evictedTags) {
-        sIt->second.erase(t);
-      }
-      if (sIt->second.empty()) {
-        pendingPreallocBySurface_.erase(sIt);
-      }
-    }
+#ifdef __ANDROID__
+void NucRnRegistry::bindPreallocTargetLocked(
+    SurfaceId id, SurfaceState& surface,
+    const std::weak_ptr<const MountingCoordinator>& mountingCoordinator) {
+  auto& target = surface.preallocTarget;
+  if (!target.mountingCoordinator.owner_before(mountingCoordinator) && !mountingCoordinator.owner_before(target.mountingCoordinator)) {
+    return;
   }
-  if (!patches.empty()) {
-    auto& map = pendingPreallocBySurface_[surfaceId];
-    for (auto& item : patches) {
-      map[item.tag] = StoredPreallocPatch{
-          .commitIndex = item.commitIndex,
-          .retries = item.retries,
-          .props = std::move(item.props),
-      };
-    }
+  if (target.generation != 0) {
+    clearPreallocTargetLocked(id, surface);
   }
-  hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
+  target = {mountingCoordinator, ++nextPreallocGeneration_};
+}
+
+void NucRnRegistry::clearPreallocTargetLocked(SurfaceId id, SurfaceState& surface) {
+  revokeAndroidMountPairs(surface.mountPairs);
+  for (auto& commit : surface.inFlightCommits) {
+    if (commit) commit->stagedPreallocPatches.clear();
+  }
+  surface.waitingPrealloc.clear();
+  surface.preallocHistory = {};
+  preallocTargets_.erase(id);
+  hasPendingPrealloc_.store(!preallocTargets_.empty(), std::memory_order_release);
 }
 
 std::vector<PendingPreallocPatch> NucRnRegistry::drainPreallocPatches() {
   std::vector<PendingPreallocPatch> out;
-  std::lock_guard<std::mutex> pLock(preallocMutex_);
-  for (auto& [sid, tagMap] : pendingPreallocBySurface_) {
-    for (auto& [tag, entry] : tagMap) {
-      out.push_back(PendingPreallocPatch{
-          .surfaceId = sid,
-          .tag = tag,
-          .commitIndex = entry.commitIndex,
-          .retries = entry.retries,
-          .props = std::move(entry.props),
-      });
+  decltype(preallocTargets_) targets;
+  {
+    std::lock_guard<std::mutex> lock(registryMutex_);
+    targets = preallocTargets_;
+  }
+  // Fabric locks and the last strong reference to a snapshot stay outside
+  // registryMutex_. Only surfaces with outstanding work need a snapshot.
+  const auto roots = snapshotPulledRoots(targets);
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  for (const auto& [sid, target] : targets) {
+    auto it = surfaces_.find(sid);
+    if (it == surfaces_.end() || it->second.preallocTarget.generation != target.generation) {
+      continue;
+    }
+    auto& surface = it->second;
+    const auto base = roots.find(sid);
+    if (base == roots.end() || target.mountingCoordinator.expired()) {
+      clearPreallocTargetLocked(sid, surface);
+      continue;
+    }
+    if (!takePulledPreallocPatches<needsPulledPrealloc>(surface, base->second, out)) {
+      preallocTargets_.erase(sid);
     }
   }
-  pendingPreallocBySurface_.clear();
-  hasPendingPrealloc_.store(false, std::memory_order_release);
+  hasPendingPrealloc_.store(!preallocTargets_.empty(), std::memory_order_release);
   return out;
 }
 
-void NucRnRegistry::requeueUnresolvedPreallocPatches(
-    std::vector<PendingPreallocPatch>&& unresolved) {
-  if (unresolved.empty()) {
-    return;
-  }
-  // Lock hierarchy (Req #4): Level-1 registryMutex_ -> Level-2 leaf preallocMutex_.
-  std::lock_guard<std::mutex> regLock(registryMutex_);
-  std::lock_guard<std::mutex> pLock(preallocMutex_);
-  for (auto& item : unresolved) {
-    if (item.retries >= kMaxPreallocRetries) {
-      continue;
-    }
-    auto surfIt = surfaces_.find(item.surfaceId);
-    if (surfIt == surfaces_.end()) {
-      continue;
-    }
-    auto nodeIt = surfIt->second.committedNodes.find(item.tag);
-    if (nodeIt == surfIt->second.committedNodes.end()) {
-      // Tag was unmounted; drop patch.
-      continue;
-    }
-    if (nodeIt->second.lastUpdatedCommit > item.commitIndex) {
-      // A newer commit already updated this node (UpdatePropsMountItem); drop stale patch.
-      continue;
-    }
-    auto& tagMap = pendingPreallocBySurface_[item.surfaceId];
-    // Never overwrite a newer prealloc patch queued concurrently.
-    if (tagMap.find(item.tag) == tagMap.end()) {
-      tagMap.emplace(
-          item.tag,
-          StoredPreallocPatch{
-              .commitIndex = item.commitIndex,
-              .retries = item.retries,
-              .props = std::move(item.props),
-          });
-    }
-  }
-  hasPendingPrealloc_.store(!pendingPreallocBySurface_.empty(), std::memory_order_release);
+uint64_t NucRnRegistry::claimPrealloc(
+    SurfaceId surfaceId, Tag tag, uint64_t generation, uint64_t ticket) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  auto it = surfaces_.find(surfaceId);
+  if (it == surfaces_.end() || it->second.preallocTarget.mountingCoordinator.expired()) return 0;
+  if (ownsAndroidMountTag(it->second.mountPairs, tag)) return 0;
+  return claimPreallocPatch(it->second, tag, generation, ticket);
 }
+
+void NucRnRegistry::finishPreallocPatches(const std::vector<PendingPreallocPatch>& items) {
+  std::lock_guard<std::mutex> lock(registryMutex_);
+  for (const auto& item : items) {
+    auto it = surfaces_.find(item.surfaceId);
+    if (it == surfaces_.end()) continue;
+    auto& surface = it->second;
+    finishPreallocPatch(surface, item);
+    if (!surface.waitingPrealloc.empty()) continue;
+    if constexpr (needsPulledPrealloc) {
+      if (std::any_of(surface.inFlightCommits.begin(), surface.inFlightCommits.end(),
+                      [](const auto& c) { return c && !c->stagedPreallocPatches.empty(); })) {
+        continue;
+      }
+    }
+    preallocTargets_.erase(item.surfaceId);
+  }
+  hasPendingPrealloc_.store(!preallocTargets_.empty(), std::memory_order_release);
+}
+#endif
 
 void NucRnRegistry::enqueueSvgInvalidations(SurfaceId surfaceId, const std::vector<Tag>& tags) {
   if (tags.empty()) {

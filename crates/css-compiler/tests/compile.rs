@@ -540,18 +540,15 @@ fn import_resolution_media_query() {
     };
     let app = "@import \"hi.css\" (min-resolution: 2dppx);";
 
-    // Under `TargetProfile::RnLite`: `resolution` is answered, no warning, produces `MinResolution(2.0)`.
-    let rn_lite = css_compiler::compile_with_for(
-        &[("src/app.css", app)],
-        &mut load,
-        css_compiler::TargetProfile::RnLite,
-    )
-    .unwrap();
-    assert!(rn_lite.warnings.is_empty(), "{:?}", rn_lite.warnings);
-    assert_eq!(
-        rn_lite.sheet.media[rn_lite.sheet.rules[0].media.unwrap() as usize],
-        MediaQuery::Feature(Ext::Known(MediaFeature::MinResolution(2.0)))
-    );
+    use css_compiler::TargetProfile::{RnFull, RnLite};
+    for profile in [RnFull, RnLite] {
+        let rn = css_compiler::compile_with_for(&[("src/app.css", app)], &mut load, profile).unwrap();
+        assert!(rn.warnings.is_empty(), "{profile:?}: {:?}", rn.warnings);
+        assert_eq!(
+            rn.sheet.media[rn.sheet.rules[0].media.unwrap() as usize],
+            MediaQuery::Feature(Ext::Known(MediaFeature::MinResolution(2.0)))
+        );
+    }
 
     // Under default (`Nitro`) profile: compiles to `never()` with the expected warning at `min-resolution`.
     let nitro = css_compiler::compile_with(&[("src/app.css", app)], &mut load).unwrap();

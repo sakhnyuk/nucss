@@ -6,7 +6,7 @@ import com.facebook.react.interfaces.ExtraWindowEventListener
 
 /**
  * Safely binds ReactContext ExtraWindowEventListener (Modal / Dialog windows) with LinkageError
- * fallback for older RN 0.82-0.84 versions if the interface is absent.
+ * fallback if the interface is absent at runtime.
  */
 internal class NucExtraWindowHelper(
   private val reactContext: ReactApplicationContext,

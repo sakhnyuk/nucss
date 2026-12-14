@@ -1,21 +1,23 @@
 # React Native Fabric — full CSS (`@nucss/rn`)
 
-`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>= 0.82.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
+`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
 
 ## `@nucss/rn` vs `@nucss/rn-lite` vs `@nucss/core`
 
 | Dimension | `@nucss/rn` (`full`) | `@nucss/rn-lite` (`lite`) | `@nucss/core` (NitroUI) |
 |---|---|---|---|
-| Host runtime | Stock React Native Fabric (`>= 0.82.0`) | Stock React Native Fabric (`>= 0.82.0`) | NitroUI (`~0.5.0`) |
+| Host runtime | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | NitroUI (`~0.5.0`) |
 | Layout engine | Rust Taffy (`css-layout` + `nucss-rn --features full`) on `<CssView>` islands, Yoga on foreign views | Stock React Native Yoga | Rust Taffy via NitroUI `Layout.h` |
 | CSS Grid, Block, `order`, `calc()` mix, `@container`, `cq*` | Yes | Dropped with build warning | Yes |
-| Native `CssPaint` (gradients, inset shadows, `mask-image`, `clip-path`, elliptical radii) | Yes (`CssViewComponentView` / `CssViewGroup`) | Dropped with build warning (uses RN `BaseViewProps`) | Yes (`HybridCssView`) |
+| Native `CssPaint` (gradients, inset shadows, `mask-image`, `clip-path`, elliptical radii) | Yes (`clip-path` on iOS only) | Dropped with build warning (uses RN `BaseViewProps`) | Yes (`HybridCssView`) |
 | Native `CssMotion` (`transition`, `@keyframes`, `@starting-style`, `-nuc-spring()`) | Yes | Yes | Yes |
 | Minimum platforms | iOS `16.0+`, Android API `24+` | iOS `15.1+`, Android API `24+` | iOS `16.0+`, Android API `26+` |
 | Web / SSR pass-through | Automatic (`@nucss/rn/web`) | Automatic (`@nucss/rn-lite/web`) | NitroUI only |
 | Shared JS / Metro / compiler package | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/core` (`bundler/nuc_css.wasm`) |
 
-Choose `@nucss/rn` when a React Native Fabric app needs CSS Grid, Block layout, mixed `calc()`, `@container` queries, gradients, inset shadows, masks, or `clip-path`. Choose [`@nucss/rn-lite`](RN-LITE.md) when stock Yoga layout and React Native's built-in `ViewProps` are enough and a smaller native footprint or iOS `15.1` deployment target is required.
+Choose `@nucss/rn` when a React Native Fabric app needs CSS Grid, Block layout, mixed `calc()`, `@container` queries, gradients, inset shadows, masks, or `clip-path` on iOS. Choose [`@nucss/rn-lite`](RN-LITE.md) when stock Yoga layout and React Native's built-in `ViewProps` are enough and a smaller native footprint or iOS `15.1` deployment target is required.
+
+[Install and configure](#setup) · [Compatibility](#compatibility) · [Updating Lite or switching to Full](RN-LITE.md#updating-lite)
 
 ## Architecture
 
@@ -52,39 +54,42 @@ Choose `@nucss/rn` when a React Native Fabric app needs CSS Grid, Block layout, 
 
 | Dimension | Support |
 |---|---|
-| React Native | `>= 0.82.0` peer range, New Architecture (Fabric) required; CI builds the iOS and Android apps Release on `0.88.2` and runs a runtime smoke on them ([BENCH.md](internals/BENCH.md#react-native-runtime-smoke)); `0.82`–`0.87` are not built in CI |
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on iOS and Android |
 | iOS | `16.0+`; prebuilt `NucssRn.xcframework` (`ios-arm64` + universal `ios-arm64_x86_64-simulator`) |
-| Android | API `24+`, NDK `29` / C++20; prebuilt `libnucss_rn.a` for `arm64-v8a` and `x86_64` |
-| Expo | Development Builds with React Native `0.82+` (`npx expo prebuild` / `expo run:*` / EAS Build); Expo Go is not supported |
-| Web & SSR | Automatic zero-native pass-through via package conditional exports (`browser` / `default`) |
-| Build runtime | Stock Node.js `>= 22.18.0` or Bun |
+| Android | API 24+, C++20 and the app's NDK. Prebuilt archives cover only `arm64-v8a` and `x86_64`. |
+| Expo | Native development or release build. Expo Go lacks the native module. |
+| Web & SSR | Pass-through via package conditional exports (`browser` / `default`) |
+| Metro | Node.js 22.18.0 or newer. Respect any higher requirement from your app's toolchain. |
+
+The [release matrix](../scripts/ci/rn-install/README.md) targets 0.86.3, 0.87.0 and 0.88.2.
+CI builds both profiles on the minimum and runs [runtime smoke tests](internals/BENCH.md#react-native-runtime-smoke)
+on 0.88.2. Individual patches between these versions may differ.
 
 ## Setup
 
+Install one native runtime in your app. npm brings in `@nucss/rn-shared` at the same version,
+including Metro's build-time compiler (`metro/nuc_css.wasm`). No direct Shared dependency, overrides,
+NitroUI packages or Rust toolchain are needed.
+
+```sh
+npm install --save-exact @nucss/rn@0.3.0
+```
+
+For [Tailwind CSS 4](../packages/tailwind/README.md#react-native-fabric), also run
+`npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4`. The profile and the Tailwind plugin
+must have the same nucss version. With Expo, skip the manual native project edits and use the
+[config plugin](#expo-development-builds).
+
 ### Bare React Native
 
-```sh
-npm install @nucss/rn
-cd ios && pod install
-```
+- **Android** — In `android/gradle.properties` set `reactNativeArchitectures=arm64-v8a,x86_64`.
+  Remove any 32-bit ABI overrides from your build commands.
+- **iOS** — Use at least 16.0 for `platform :ios` in the Podfile and `IPHONEOS_DEPLOYMENT_TARGET`
+  in Xcode. Keep any higher minimum required by the app or React Native. Check the
+  [scene lifecycle](RN-LITE.md#ios-27-hosts) and run `(cd ios && pod install)` from the app root.
 
-Set the iOS deployment target to `16.0` or newer in `ios/Podfile` and the Xcode project (`NucssRn.podspec` enforces iOS `16.0+`). Autolinking (`NucssRn.podspec` and `react-native.config.cjs`) wires iOS and Android without editing `AppDelegate.swift`, `MainApplication.kt`, or `index.js`.
-
-Optional Tailwind CSS 4 support (`@nucss/tailwind` ships `@tailwindcss/node` and `@tailwindcss/oxide` `^4.3.5`; installing `tailwindcss` v4 directly in the app is optional):
-
-```sh
-npm install @nucss/tailwind tailwindcss
-```
-
-Keep the stock `babel.config.js` — no Babel plugin is required under Metro:
-
-```js
-module.exports = {
-  presets: ['module:@react-native/babel-preset'],
-}
-```
-
-Configure `metro.config.js`:
+Keep the stock Babel preset. Wrap `metro.config.js` to compile imported styles and redirect JSX
+in application files.
 
 ```js
 const { getDefaultConfig } = require('@react-native/metro-config')
@@ -93,7 +98,10 @@ const { withNucss } = require('@nucss/rn/metro')
 module.exports = withNucss(getDefaultConfig(__dirname))
 ```
 
-In `tsconfig.json`, enable `@nucss/rn`'s React Native JSX prop augmentations and `*.css` module types (or import `@nucss/rn/css` in an ambient `.d.ts` file; `"jsxImportSource": "@nucss/rn"` is also used for non-Metro bundlers):
+### TypeScript and a first stylesheet
+
+Merge the following into `tsconfig.json`, preserving other type entries. Expo projects extend
+`expo/tsconfig.base` instead.
 
 ```json
 {
@@ -106,34 +114,41 @@ In `tsconfig.json`, enable `@nucss/rn`'s React Native JSX prop augmentations and
 }
 ```
 
-### Expo Development Builds
+Create `styles.css` beside `App.tsx`. With Tailwind, put `@import "@nucss/tailwind";` first.
 
-Add `"@nucss/rn"` to `plugins` in `app.json` or `app.config.js`:
+```css
+.base { width: 80px; height: 32px; background-color: blue; }
+```
 
-```json
-{
-  "expo": {
-    "plugins": [
-      [
-        "@nucss/rn",
-        {
-          "tailwind": true
-        }
-      ]
-    ]
-  }
+```tsx
+import './styles.css'
+import { View } from 'react-native'
+
+export default function App() {
+  return <View className="base" />
 }
 ```
 
-Configure `metro.config.js` with `expo/metro-config`:
+Run `npx tsc --noEmit`, restart Metro and rebuild the native app. Look for a blue rectangle.
+The JSX runtime handles `className` automatically. For explicit wrappers, `withCss(View)` from
+`@nucss/rn` accepts an object or callback ref to `React.ElementRef<typeof View>`.
+A wrapped function component must accept or forward a ref to expose one.
+
+### Expo Development Builds
+
+For example, use Expo SDK 58 with React Native 0.88.2. Add `"@nucss/rn"` to `expo.plugins` in
+`app.json`. For Tailwind use `["@nucss/rn", { "tailwind": true }]` instead. To follow the system
+theme, install `expo-system-ui` with `npx expo install expo-system-ui` and set
+`expo.userInterfaceStyle` to `"automatic"`.
+
+Use the [same TypeScript settings and stylesheet](#typescript-and-a-first-stylesheet) and wrap Expo's
+Metro config yourself. The plugin filters Android ABIs during prebuild and leaves Metro and Babel alone.
 
 ```js
 const { getDefaultConfig } = require('expo/metro-config')
 const { withNucss } = require('@nucss/rn/metro')
 
-const config = getDefaultConfig(__dirname)
-
-module.exports = withNucss(config)
+module.exports = withNucss(getDefaultConfig(__dirname))
 ```
 
 `withNucss` inserts `@nucss/rn/bootstrap` immediately after React Native's setup module and before Expo's runtime modules, and wraps `serializer.customSerializer` while delegating to Expo's upstream serializer. Any wrapper applied after `withNucss` that replaces `serializer.getModulesRunBeforeMainModule` or `serializer.customSerializer` must preserve both.
@@ -176,6 +191,35 @@ Invalid CSS syntax or unknown properties fail compilation with a build error. Va
 - **Sizing & math:** `calc()`, `min()`, `max()`, `clamp()` (including mixed `%` and lengths), `min-content`, `max-content`, `fit-content`, `fit-content(...)`, `vw`/`vh`/`dvw`/`dvh`, `rem`, `em`, `env(safe-area-inset-*)`.
 - **Container queries:** `container-type` (`inline-size`, `size`, `normal`), `container-name`, `@container` size and style queries (unnamed, named `@container/card`, and nested containers), and container-relative units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`).
 
+### Sizing a ScrollView
+
+Full's JSX runtime replaces a React Native `View` with `CssView` even when it has no class.
+A width and height alone can leave that parent in block layout, where a stock `ScrollView`
+can grow to the height of its content. Give the parent a height and make it a flex column
+so the scroll viewport fits the parent. Lite keeps the stock Yoga parent.
+
+```css
+.viewport { display: flex; flex-direction: column; }
+```
+
+```tsx
+<View className="viewport" style={{ width: 210, height: 70 }}>
+  <ScrollView>
+    <View style={{ height: 130 }}>
+      <Text>Scroll me</Text>
+    </View>
+  </ScrollView>
+</View>
+```
+
+### Inline gaps in Full
+
+With no explicit `display`, an effective inline `gap`, `rowGap` or `columnGap` can select flex layout.
+For example, on a parent with CSS `flex-direction: row`, changing inline `gap` from 9 to 0 removes
+the space but keeps the row. Removing the property can return the container to block layout.
+Set `display: block` to keep block layout or `display: flex` to keep the row after removing the gap.
+This rule applies only to Full and only to inline gaps.
+
 ### Painting (`CssPaint` on `<CssView>`)
 
 - **Backgrounds & gradients:** `background-color`, `background-image` (`linear-gradient`, `radial-gradient`, `conic-gradient`, `repeating-*-gradient`, multi-layer stacks), `background-size`, `background-position`, `background-repeat`, `background-origin`, `background-clip`, `background-blend-mode`.
@@ -190,13 +234,36 @@ Invalid CSS syntax or unknown properties fail compilation with a build error. Va
 - **Selectors & inheritance:** full cascade, `@layer`, `:root`, `:is()`, `:where()`, `:not()`, `:has()`, `:active`, `:focus`, `:focus-within`, `:disabled`, `:enabled`, `:checked`, `:invalid`, `:hover`, `:dir(ltr|rtl)`, `:nth-child()`, attribute selectors, and inheritance of custom properties (`--*`) and text styles across `<View>` / `<CssView>` / `<Text>` trees.
 - **JS values & theming:** `documentElement`, `setColorScheme`, `getColorSchemePreference`, `useColorScheme`, `getCSSVariable`, `useCSSVariable`, `subscribeCSSValues`, `<CSSScope>` (rendered as `<CssView>` so it stays inside the Taffy island), `setSafeAreaInsets`, `registerCssTarget`, composite `*ClassName` props, and 26 semantic platform color roles (`-nuc-color(...)`). See [JS-VALUES.md](JS-VALUES.md).
 
+On Android 16 with RN 0.88.2, a stock `Animated.View` can retain its last opacity when switching
+from `Animated.timing` with `useNativeDriver: true` to a number, even without nucss.
+Use one source for opacity on that element. A CSS `!important` rule cannot prevent a later native driver write.
+
 ## Current boundaries
+
+Both native Fabric profiles use React Native text. Both apply `resolution` queries using the
+device pixel ratio. For example, `@import "./hi.css" supports(display: grid) (min-resolution: 2dppx);`
+applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
+
+- **Selection and shadows:** `user-select: all` cannot guarantee atomic selection. Use one `text-shadow`.
+  If a later declaration lists multiple shadows, the earlier supported shadow still applies.
+  Some unsupported values can be detected only after `var()` substitution on an element, so build warnings
+  cannot cover every dynamic value.
+- **Animating a background:** Use `background-color` in [keyframes](MOTION.md#react-native-fabric).
+  In an ordinary rule with an unsupported URL, an explicit background color can still apply.
 
 - **Text rendering:** `<Text>` uses stock React Native Fabric `ParagraphProps` (standard color, font family/size/weight/style, line height, letter spacing, decoration, single text shadow, `line-clamp`, `text-overflow`); advanced typography properties that require a custom text host (`text-decoration-style: wavy`, multiple `text-shadow` layers, `font-variation-settings`, `hyphens`) are dropped with a warning.
 - **CSS asset bundling:** `url(...)` images and `@font-face` files referenced directly from `.css` are not packaged through Metro's asset pipeline. Use React Native `<Image>` or CSS gradients for backgrounds and standard platform or Expo font linking for custom fonts.
 - **Keyword size interpolation:** `interpolate-size: allow-keywords` (animating `height: 0` to `height: auto`) is unsupported in `@nucss/rn` and is dropped with a warning.
 - **Platform differences:** `clip-path` is drawn on iOS only (see [PLATFORMS.md](PLATFORMS.md)). On Android, `nativeBackgroundAndroid` ripple feedback under `CssPaint` renders in the view's foreground slot above child views.
 - **One runtime per app:** `@nucss/rn`, `@nucss/rn-lite`, and `@nucss/core` are mutually exclusive in a single native application (`@nucss/rn` and `@nucss/core` both ship the `com.nucss.paint` / `com.nucss.motion` Android classes and Swift `CssPaint` sources).
+
+### Known issues on Android
+
+- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
+  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
+- **Additive blending.** With `mix-blend-mode: plus-lighter`, a blue layer over a red background
+  can appear solid blue where the overlap should be magenta. This affects both bare React Native
+  and Expo. For a fixed background, you can use a precomputed color for the overlap.
 
 ## Tests (Jest)
 

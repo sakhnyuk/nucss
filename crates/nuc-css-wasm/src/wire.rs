@@ -556,6 +556,49 @@ mod tests {
     }
 
     #[test]
+    fn rn_modes_warn_and_drop_assets_before_sizing() {
+        let files = [("src/app.css", ".x { color:red; background-image:url(a.png); hyphens:auto }")];
+        for mode in [Mode::CompileRnLite, Mode::CompileRnFull] {
+            let out = answer(
+                &write_request(mode, &files),
+                &mut nowhere,
+                &mut unread,
+                &mut |path| panic!("unexpected RN asset read: {path}"),
+            );
+            let (header, bytes) = split_response(&out).unwrap();
+            assert!(header.contains(r#""images":[]"#), "{header}");
+            assert!(header.contains("background-image") && header.contains("hyphens"), "{header}");
+            assert!(header.contains(r#""help":""#), "{header}");
+            let sheet: css_schema::StyleSheet = postcard::from_bytes(bytes).unwrap();
+            assert!(sheet.images.is_empty());
+            assert_eq!(sheet.rules[0].decls.len(), 1);
+            assert!(matches!(sheet.rules[0].decls[0].known(), Some(css_schema::Style::Color(_))));
+        }
+    }
+
+    #[test]
+    fn rn_full_keyframe_variable_does_not_request_image_bytes() {
+        let files = [("src/app.css", r#"
+            .box { --bg: url(missing.png); animation: tint 1s linear }
+            @keyframes tint {
+                from { background: red; background: var(--bg); opacity: .25 }
+                to { background-color: blue }
+            }
+        "#)];
+        let out = answer(
+            &write_request(Mode::CompileRnFull, &files),
+            &mut nowhere,
+            &mut unread,
+            &mut |path| panic!("unexpected keyframe image read: {path}"),
+        );
+        let (header, bytes) = split_response(&out).unwrap();
+        assert!(header.contains(r#""images":[]"#), "{header}");
+        let sheet: css_schema::StyleSheet = postcard::from_bytes(bytes).unwrap();
+        assert!(sheet.images.is_empty());
+        assert_eq!(sheet.keyframes.len(), 1);
+    }
+
+    #[test]
     fn rn_lite_mode_filters_unsupported_css_and_preserves_abi() {
         let files = [(
             "global.css",

@@ -17,6 +17,8 @@ import {
   compileCss,
   compileGlobalCss,
   compileRnFull,
+  compileStylesheets,
+  compileStylesheetsAsync,
   generatePlaceholderSheetModuleCode,
   generateSheetModuleCode,
   NUC_RN_METRO_ENV,
@@ -99,6 +101,48 @@ describe('@nucss/rn/metro (TargetProfile::RnFull, mode 4)', () => {
       expect(content).not.toMatch(/['"]@nucss\/core/)
       expect(content).not.toMatch(/\bbridge\b/i)
     }
+  })
+
+  test('compileCss defaults to Full even with a custom loader and accepts explicit targets', async () => {
+    const css = '.g { display: grid; grid-template-columns: 1fr 1fr }'
+    const sources = [{ name: 'grid.css', css }]
+    const full = compileRnFull(sources)
+    expect(full.rules).toBe(1)
+    expect(compileCss(sources)).toEqual(full)
+    expect(compileCss(sources, undefined, 'rn-full')).toEqual(full)
+    expect(compileCss(sources, undefined, 'rn-lite').rules).toBe(0)
+    const files = { locate: () => 'grid.css', load: () => css }
+    const input = [{ name: 'app.css', css: '@import "grid.css";' }]
+    expect(compileCss(input, files)).toEqual(compileRnFull(input, files))
+    const options = { projectRoot: makeTempProject({ 'grid.css': css }), files: ['grid.css'], target: undefined }
+    expect(compileStylesheets(options).bytes).toEqual(full.bytes)
+    expect((await compileStylesheetsAsync(options)).bytes).toEqual(full.bytes)
+    expect(compileStylesheets({ ...options, target: 'rn-lite', silentWarnings: true }).rules).toBe(0)
+    const media = [{ name: 'a.css', css: '@media (resolution: 2x) { .x { color: red } }' }]
+    expect(compileCss(media, undefined, 'nitro').warnings[0].message).toContain('resolution')
+    expect(compileCss(media).warnings).toEqual([])
+  })
+
+  test('reports an unsupported declaration with its location and alternative by default', () => {
+    const projectRoot = makeTempProject({ 'app.css': '.x {\n  hyphens: auto; color: red;\n}' })
+    const messages: string[] = []
+    const options = { projectRoot, files: ['app.css'], warn: (message: string) => messages.push(message) }
+    const silent = compileStylesheets({ ...options, silentWarnings: true })
+    expect(messages).toEqual([])
+    const result = compileStylesheets(options)
+    expect(result.warnings).toEqual(silent.warnings)
+    expect(result.warnings[0]).toMatchObject({ file: 'app.css', line: 2, column: 3, len: 7 })
+    expect(result.warnings[0].help).toBeTruthy()
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toContain('@nucss/rn]')
+    expect(messages[0]).toContain('app.css:2:3')
+    expect(messages[0]).toContain('hyphens')
+    expect(messages[0]).toContain(result.warnings[0].help!)
+    compileStylesheets(options)
+    expect(messages).toHaveLength(1)
+    resetShownWarnings()
+    compileStylesheets({ ...options, verboseWarnings: true })
+    expect(messages[1]).toContain(result.warnings[0].text)
   })
 
   test('compileRnFull & compileGlobalCss compile grid, @container, linear-gradient, mask-image, inset box-shadow with 0 warnings', () => {

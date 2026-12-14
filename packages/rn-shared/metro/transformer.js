@@ -156,18 +156,18 @@ export function resetForeignCssWarnings() {
 
 const shownWarnings = new Set()
 
-/** The identity of a warning across rebuilds: its message and source, not where the source sits. */
+/** The identity of a warning across rebuilds: its message, help and source, regardless of position. */
 function warningKey(warning) {
   const normalized = (warning.text || '')
     .replace(/:\d+:\d+/g, ':#:#')
     .replace(/^\s*\d*\s*\|/gm, ' # |')
-  return `${warning.file}\0${warning.message}\0${normalized}`
+  return `${warning.file}\0${warning.message}\0${warning.help ?? ''}\0${normalized}`
 }
 
 /**
  * Prints a compile's warnings that this process has not printed before. Metro compiles the stylesheet for each
  * platform and the dev watcher again after every saved file, so a warning is shown once, not on every compile.
- * By default the new warnings are grouped by message, with a count and where the first ones are; with
+ * By default the new warnings are grouped by message and help, with a count and where the first ones are; with
  * `verboseWarnings` each is printed with its source.
  */
 export function reportCompileWarnings(relName, warnings, options = {}) {
@@ -189,21 +189,24 @@ export function reportCompileWarnings(relName, warnings, options = {}) {
   }
   const groups = new Map()
   for (const warning of fresh) {
-    const group = groups.get(warning.message)
+    const key = `${warning.message}\0${warning.help ?? ''}`
+    const group = groups.get(key)
     if (group) group.push(warning)
-    else groups.set(warning.message, [warning])
+    else groups.set(key, [warning])
   }
   const lines = [
     `[${pkgName}] ${relName}: ${fresh.length} ${fresh.length === 1 ? 'warning' : 'warnings'}` +
       (fresh.length === warnings.length ? '' : ` (${warnings.length - fresh.length} shown before)`) +
       `: CSS that iOS and Android cannot apply is dropped.`,
   ]
-  for (const [message, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+  for (const list of [...groups.values()].sort((a, b) => b.length - a.length)) {
+    const { message, help } = list[0]
     const at = list
       .slice(0, 3)
       .map((w) => (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
       .join(', ')
     lines.push(`  ${String(list.length).padStart(3)}× ${message} (${at}${list.length > 3 ? ', …' : ''})`)
+    if (help) lines.push(`       ${help}`)
   }
   lines.push(`  Each warning with its source: withNucss(config, { verboseWarnings: true }).`)
   emitWarn(lines.join('\n'))

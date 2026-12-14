@@ -78,6 +78,7 @@ android/src/main/java/com/nucss/rn/NucRnNativeRuntime.kt
 android/src/main/java/com/nucss/rn/NucRnPackage.kt
 android/src/main/java/com/nucss/rn/NucRnPaintHost.kt
 android/src/main/java/com/nucss/rn/NucStateObserver.kt
+android/src/main/java/com/nucss/rn/PreallocOwners.kt
 android/src/main/java/com/nucss/util/WeakRegistry.kt
 app.plugin.d.ts
 app.plugin.js
@@ -100,8 +101,10 @@ cpp/NucRnMetaBatch.h
 cpp/NucRnMotion.cpp
 cpp/NucRnMotion.h
 cpp/NucRnMotionStats.h
+cpp/NucRnMountPair.h
 cpp/NucRnPendingMeta.h
 cpp/NucRnPhaseMetrics.h
+cpp/NucRnPrealloc.h
 cpp/NucRnPropsFastPath.cpp
 cpp/NucRnPropsFastPath.h
 cpp/NucRnPureMetaIntern.h

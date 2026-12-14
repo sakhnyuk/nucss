@@ -6,7 +6,7 @@ import {
   bootstrapInsertIndex,
   closeGlobalCssWatchers,
   collectOrderedCssFiles,
-  compileCss,
+  compileCss as sharedCompileCss,
   compileGlobalCss as sharedCompileGlobalCss,
   compileGlobalCssAsync as sharedCompileGlobalCssAsync,
   compileRnFull,
@@ -59,59 +59,42 @@ export function generatePlaceholderSheetModuleCode() {
   return sharedGeneratePlaceholderSheetModuleCode('@nucss/rn')
 }
 
+export function compileCss(sources, files, target = 'rn-full', packageName) {
+  return sharedCompileCss(sources, files, target, packageName)
+}
+
+function fullOptions({ packageName = '@nucss/rn', target = 'rn-full', ...options } = {}) {
+  return { ...options, packageName, target }
+}
+
 export function compileStylesheets(options) {
-  return sharedCompileStylesheets({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...options,
-  })
+  return sharedCompileStylesheets(fullOptions(options))
 }
 
 export function compileStylesheetsAsync(options) {
-  return sharedCompileStylesheetsAsync({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...options,
-  })
+  return sharedCompileStylesheetsAsync(fullOptions(options))
 }
 
 export function compileGlobalCss(options) {
-  return sharedCompileGlobalCss({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...options,
-  })
+  return sharedCompileGlobalCss(fullOptions(options))
 }
 
 export function compileGlobalCssAsync(options) {
-  return sharedCompileGlobalCssAsync({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...options,
-  })
+  return sharedCompileGlobalCssAsync(fullOptions(options))
 }
 
 export function createGlobalCssWatcher(options) {
-  return sharedCreateGlobalCssWatcher({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...options,
-  })
+  return sharedCreateGlobalCssWatcher(fullOptions(options))
 }
 
 export function createNucssSerializer(config) {
-  return sharedCreateNucssSerializer({
-    packageName: '@nucss/rn',
-    target: 'rn-full',
-    ...config,
-  })
+  return sharedCreateNucssSerializer(fullOptions(config))
 }
 
 export {
   bootstrapInsertIndex,
   closeGlobalCssWatchers,
   collectOrderedCssFiles,
-  compileCss,
   compileRnFull,
   formatDiagnostics,
   getActiveGlobalCssWatcher,

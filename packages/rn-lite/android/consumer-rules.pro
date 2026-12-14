@@ -4,3 +4,9 @@
 -keepclassmembers class com.facebook.react.fabric.mounting.MountingManager {
     public void updatePropsSynchronously(int, com.facebook.react.bridge.ReadableMap);
 }
+
+# Private fbjni batch callback and the per-View claim made before a setter.
+-keep class com.nucss.rnlite.NucRnNativeRuntime {
+    public int[] applyPreallocBatchFromNative(int, int[], long, long, com.facebook.react.bridge.ReadableNativeMap);
+    private native long nativeClaimPrealloc(int, int, long, long);
+}

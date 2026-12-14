@@ -19,6 +19,7 @@ android/src/main/java/com/nucss/rnlite/NucRnLiteModule.kt
 android/src/main/java/com/nucss/rnlite/NucRnLitePackage.kt
 android/src/main/java/com/nucss/rnlite/NucRnNativeRuntime.kt
 android/src/main/java/com/nucss/rnlite/NucStateObserver.kt
+android/src/main/java/com/nucss/rnlite/PreallocOwners.kt
 app.plugin.d.ts
 app.plugin.js
 cpp/NucRnCommitHook.cpp
@@ -35,8 +36,10 @@ cpp/NucRnMetaBatch.h
 cpp/NucRnMotion.cpp
 cpp/NucRnMotion.h
 cpp/NucRnMotionStats.h
+cpp/NucRnMountPair.h
 cpp/NucRnPendingMeta.h
 cpp/NucRnPhaseMetrics.h
+cpp/NucRnPrealloc.h
 cpp/NucRnPropsFastPath.cpp
 cpp/NucRnPropsFastPath.h
 cpp/NucRnPureMetaIntern.h

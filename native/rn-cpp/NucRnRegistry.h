@@ -23,10 +23,14 @@
 #include <react/renderer/core/ShadowNode.h>
 
 #include "nucss_rn.h"
+#ifdef __ANDROID__
+#include "NucRnCommitHook.h"
+#endif
 #include "NucRnEngineUndo.h"
 #include "NucRnFlatTagSet.h"
 #include "NucRnMetaBatch.h"
 #include "NucRnPendingMeta.h"
+#include "NucRnPrealloc.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
 #ifdef NUC_RN_FULL
@@ -145,9 +149,12 @@ struct CommittedNodeState {
   SharedNodeMeta meta{emptyNodeMeta()};
   uint64_t syncedMetaVersion{0};
   uint64_t firstSeenCommit{0};
-  uint64_t lastUpdatedCommit{0};
   facebook::react::Props::Shared baselineProps;
   bool baselineCollapsable{true};
+#ifdef __ANDROID__
+  bool canStartPrealloc{false};
+  bool mountPair{false};
+#endif
   std::weak_ptr<const facebook::react::Props> lastAppliedProps;
   AppliedStyleState applied;
 #ifdef NUC_RN_FULL
@@ -156,13 +163,8 @@ struct CommittedNodeState {
 #endif
 };
 
-struct PendingPreallocPatch {
-  facebook::react::SurfaceId surfaceId{0};
-  facebook::react::Tag tag{0};
-  uint64_t commitIndex{0};
-  uint8_t retries{0};
-  SharedDynamic props;
-};
+using PendingPreallocPatch =
+    PreallocPatch<facebook::react::SurfaceId, facebook::react::Tag, SharedDynamic>;
 
 using EngineUndoOp = EngineUndoOpT<facebook::react::Tag, CommittedNodeState, SharedTagList>;
 
@@ -173,10 +175,14 @@ struct PendingCommitState {
   std::weak_ptr<const facebook::react::RootShadowNode> resultRoot;
   bool activeInEngine{false};
   // True while the owning thread is between `shadowTreeWillCommit` and `shadowTreeDidCommit`
-  // (RN 0.87+). Prevents another thread's `pruneExpiredInFlightLocked` from rolling back a
+  // (RN 0.88.2 in the tested range). Prevents another thread's `pruneExpiredInFlightLocked` from rolling back a
   // commit whose weak `resultRoot` expired immediately because a later commit hook (e.g.
   // Reanimated) replaced nucss's root with a clone.
   bool awaitingDidCommit{false};
+#ifdef __ANDROID__
+  bool preallocPublished{false};
+  std::unordered_map<facebook::react::Tag, folly::dynamic> stagedSvgColors;
+#endif
   std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
   FlatTagSet newNodeTags;
@@ -211,7 +217,33 @@ struct MotionEventMaskEntry {
   bool hasShadowNode{false};
 };
 
+#ifdef __ANDROID__
+class AndroidMountPairs;
+bool supportsAndroidMountPairs();
+void revokeAndroidMountPairs(std::shared_ptr<AndroidMountPairs>& pairs);
+bool ownsAndroidMountTag(const std::shared_ptr<AndroidMountPairs>& pairs, facebook::react::Tag tag);
+void captureAndroidMount(
+    uint64_t binding, const facebook::react::ShadowNode& node,
+    const facebook::react::ShadowNode* previous,
+    const std::function<std::vector<std::string>()>& keys);
+
+struct PreallocTarget {
+  std::weak_ptr<const facebook::react::MountingCoordinator> mountingCoordinator;
+  uint64_t generation{0};
+};
+#endif
+
 struct SurfaceState {
+#ifdef __ANDROID__
+  std::unordered_map<facebook::react::Tag, folly::dynamic> svgReactColors;
+  PreallocTarget preallocTarget;
+  std::shared_ptr<AndroidMountPairs> mountPairs;
+  bool ownsMountTag(facebook::react::Tag tag) const {
+    return ownsAndroidMountTag(mountPairs, tag);
+  }
+  PreallocHistory<const facebook::react::RootShadowNode, PendingPreallocPatch> preallocHistory;
+  std::unordered_map<facebook::react::Tag, PendingPreallocPatch> waitingPrealloc;
+#endif
   std::unordered_map<facebook::react::Tag, CommittedNodeState> committedNodes;
   PendingNodeMetaIndex pendingMeta;
   std::unordered_map<facebook::react::Tag, LatestJsMetaEntry> latestJsMetaByTag;
@@ -329,8 +361,6 @@ void decodeFlatMapIntoAttrs(
 
 class NucRnRegistry {
  public:
-  static constexpr uint8_t kMaxPreallocRetries = 8;
-
   static NucRnRegistry& instance();
 
   std::mutex& mutex() { return registryMutex_; }
@@ -439,16 +469,25 @@ class NucRnRegistry {
   // Surface lifecycle.
   void onSurfaceUnmounted(facebook::react::SurfaceId surfaceId);
 
-  // Android preallocation patch queue (leaf mutex preallocMutex_).
-  void publishPreallocPatchesLocked(
-      facebook::react::SurfaceId surfaceId,
-      std::vector<PendingPreallocPatch>&& patches,
-      const FlatTagSet& evictedTags);
+#ifdef __ANDROID__
+  static constexpr bool needsPulledPrealloc =
+      !HasShadowTreeDidCommit<facebook::react::UIManagerCommitHook>::value;
+  void bindPreallocTargetLocked(
+      facebook::react::SurfaceId id, SurfaceState& surface,
+      const std::weak_ptr<const facebook::react::MountingCoordinator>& mountingCoordinator);
+  void clearPreallocTargetLocked(facebook::react::SurfaceId id, SurfaceState& surface);
+  void notePreallocLocked(facebook::react::SurfaceId id, const SurfaceState& surface) {
+    preallocTargets_.insert_or_assign(id, surface.preallocTarget);
+    hasPendingPrealloc_.store(true, std::memory_order_release);
+  }
   bool hasPendingPreallocPatches() const noexcept {
     return hasPendingPrealloc_.load(std::memory_order_acquire);
   }
   std::vector<PendingPreallocPatch> drainPreallocPatches();
-  void requeueUnresolvedPreallocPatches(std::vector<PendingPreallocPatch>&& unresolved);
+  uint64_t claimPrealloc(facebook::react::SurfaceId surfaceId, facebook::react::Tag tag,
+                         uint64_t generation, uint64_t ticket);
+  void finishPreallocPatches(const std::vector<PendingPreallocPatch>& items);
+#endif
 
   // iOS SVG invalidation queue (leaf mutex svgInvalidationMutex_).
   void enqueueSvgInvalidations(
@@ -501,6 +540,9 @@ class NucRnRegistry {
 
   // Accessed under registryMutex_ by NucRnCommitHook.
   std::unordered_map<facebook::react::SurfaceId, SurfaceState> surfaces_;
+#ifdef __ANDROID__
+  std::atomic<uint64_t> mountBinding{0};
+#endif
   uint64_t commitCounter_{0};
   uint64_t metaVersionCounter_{0};
 
@@ -542,22 +584,16 @@ class NucRnRegistry {
   std::atomic<uint32_t> sheetWatchedStates_{0};
   std::atomic<bool> disableSkip_{false};
 
-  // Level-2 leaf mutex: prealloc patches (Android).
-  struct StoredPreallocPatch {
-    uint64_t commitIndex{0};
-    uint8_t retries{0};
-    SharedDynamic props;
-  };
   static constexpr size_t kMaxPureMetaInternEntries = 2048;
   std::unordered_map<PureMetaInternKey, SharedNodeMeta, PureMetaInternKeyHash, PureMetaInternKeyEqual>
       pureMetaIntern_;
   ClassMetaTable<SharedNodeMeta> classMetaTable_;
-  std::mutex preallocMutex_;
-  std::unordered_map<
-      facebook::react::SurfaceId,
-      std::unordered_map<facebook::react::Tag, StoredPreallocPatch>>
-      pendingPreallocBySurface_;
+#ifdef __ANDROID__
+  // Protected by registryMutex_. Only surfaces with outstanding work need a root snapshot.
+  std::unordered_map<facebook::react::SurfaceId, PreallocTarget> preallocTargets_;
+  uint64_t nextPreallocGeneration_{0}; // Never reset on session change.
   std::atomic<bool> hasPendingPrealloc_{false};
+#endif
 
   // Level-2 leaf mutex: SVG cache invalidations (iOS).
   std::mutex svgInvalidationMutex_;

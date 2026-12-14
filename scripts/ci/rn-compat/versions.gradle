@@ -1,0 +1,39 @@
+// AGP invokes Ninja directly. Gradle's worker limit alone does not bound the C++ compiles.
+gradle.beforeProject { project ->
+    if (gradle.parent != null) return
+    ['com.android.application', 'com.android.library'].each { plugin ->
+        project.pluginManager.withPlugin(plugin) {
+            project.androidComponents.finalizeDsl { android ->
+                android.defaultConfig.externalNativeBuild.cmake.arguments(
+                    '-DCMAKE_JOB_POOLS=nucss=2', '-DCMAKE_JOB_POOL_COMPILE=nucss', '-DCMAKE_JOB_POOL_LINK=nucss')
+            }
+        }
+    }
+}
+
+// Check selected components, since the requested version can be replaced during Gradle resolution.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    // Init scripts also run in the included React Native Gradle plugin build.
+    if (gradle.parent != null) return
+    def app = root.project(':app')
+    def pkg = root.findProperty('nucPackage')
+    def library = root.subprojects.find { it.projectDir.canonicalFile == new File(root.projectDir, "../node_modules/${pkg}/android").canonicalFile }
+    if (!library) throw new GradleException("Missing autolinked project for ${pkg}")
+    app.tasks.register('checkNucReactAndroid') {
+        doLast {
+            def expected = root.findProperty('nucVersion')
+            [app, library].each { project ->
+                def names = project == app ? ['releaseCompileClasspath', 'releaseRuntimeClasspath'] : ['releaseCompileClasspath']
+                names.each { name ->
+                    def components = project.configurations.getByName(name).incoming.resolutionResult.allComponents
+                    def selected = components.collect { it.moduleVersion }.findAll {
+                        it?.group == 'com.facebook.react' && it.name == 'react-android'
+                    }*.version
+                    println "${project.path} ${name} react-android ${selected}"
+                    if (selected != [expected]) throw new GradleException("Expected react-android ${expected}, found ${selected}")
+                }
+            }
+        }
+    }
+}

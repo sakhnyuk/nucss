@@ -17,7 +17,7 @@
 -keep class com.nucss.rn.NucRnNativeRuntime {
     private com.facebook.jni.HybridData mHybridData;
     public void updateWatchedStatesFromNative(int);
-    public int[] applyPreallocBatchFromNative(int, int[], com.facebook.react.bridge.ReadableNativeMap);
+    public int[] applyPreallocBatchFromNative(int, int[], long, long, com.facebook.react.bridge.ReadableNativeMap);
     public void scheduleMotionFromNative(int, double, long);
     public boolean applyMotionVisualPatchFromNative(int, com.facebook.react.bridge.ReadableNativeMap);
     public java.lang.String inspectNativeId(int, int);

@@ -95,7 +95,7 @@ export function resolveRnPrivateInterface(loader?: ModuleLoader): RnPrivateInter
   const pkg = getNucssPackageName()
   throw new Error(
     `[${pkg}] Could not locate React Native's private interface. ` +
-      `${pkg} requires React Native >=0.82.0 with New Architecture (Fabric) enabled.\n` +
+      `${pkg} requires React Native >=0.86.3 <0.89.0 with New Architecture (Fabric) enabled.\n` +
       `Tried:\n  - ${errors.join('\n  - ')}`,
   )
 }

@@ -16,6 +16,7 @@
 #include <react/renderer/scheduler/Scheduler.h>
 
 #include "NucRnMotion.h"
+#include "NucRnPrealloc.h"
 #include "NucRnPropsFastPath.h"
 #include "NucRnRegistry.h"
 #include "NucRnRuntime.h"
@@ -78,6 +79,7 @@ void NucRnAndroidRuntime::registerNatives() {
           NucRnAndroidRuntime::nativeHasPendingPreallocPatches),
       makeNativeMethod(
           "nativeDrainPreallocPatches", NucRnAndroidRuntime::nativeDrainPreallocPatches),
+      makeNativeMethod("nativeClaimPrealloc", NucRnAndroidRuntime::nativeClaimPrealloc),
       makeNativeMethod("nativeSetActiveTags", NucRnAndroidRuntime::nativeSetActiveTags),
       makeNativeMethod(
           "nativeClearActiveSurface", NucRnAndroidRuntime::nativeClearActiveSurface),
@@ -292,48 +294,34 @@ jboolean NucRnAndroidRuntime::nativeHasPendingPreallocPatches() {
   return NucRnRegistry::instance().hasPendingPreallocPatches() ? JNI_TRUE : JNI_FALSE;
 }
 
+jlong NucRnAndroidRuntime::nativeClaimPrealloc(
+    jint surfaceId, jint tag, jlong generation, jlong ticket) {
+  if (state_->destroyed.load(std::memory_order_acquire)) return 0;
+  return static_cast<jlong>(NucRnRegistry::instance().claimPrealloc(
+      surfaceId, tag, static_cast<uint64_t>(generation), static_cast<uint64_t>(ticket)));
+}
+
 void NucRnAndroidRuntime::nativeDrainPreallocPatches() {
   if (state_->destroyed.load(std::memory_order_acquire)) {
-    return;
-  }
-  auto items = NucRnRegistry::instance().drainPreallocPatches();
-  if (items.empty()) {
     return;
   }
   auto javaObj = weakJavaPart_.lockLocal();
   if (!javaObj) {
     return;
   }
+  auto& registry = NucRnRegistry::instance();
+  auto items = registry.drainPreallocPatches();
+  if (items.empty()) {
+    return;
+  }
+  nucss::rnlite::PreallocBatchGuard batch(registry, items);
   static const auto applyBatchMethod =
       NucRnAndroidRuntime::javaClassLocal()
           ->getMethod<local_ref<JArrayInt>(
-              alias_ref<JArrayInt>, alias_ref<ReadableNativeMap::javaobject>)>(
+              jint, alias_ref<JArrayInt>, jlong, jlong, alias_ref<ReadableNativeMap::javaobject>)>(
               "applyPreallocBatchFromNative");
 
-  // Group patches sharing the exact same immutable folly::dynamic payload so identical
-  // views (e.g. 1,000 list cards) allocate 1 ReadableNativeMap and make 1 JNI crossing.
-  struct PreallocGroup {
-    const folly::dynamic* propsPtr{nullptr};
-    std::vector<size_t> itemIndices;
-  };
-  std::vector<PreallocGroup> groups;
-  std::unordered_map<const folly::dynamic*, size_t> groupByPtr;
-  groups.reserve(std::min<size_t>(items.size(), 32));
-
-  for (size_t i = 0; i < items.size(); ++i) {
-    const auto& props = items[i].props;
-    if (!props || !props->isObject() || props->empty()) {
-      continue;
-    }
-    auto [it, inserted] = groupByPtr.emplace(props.get(), groups.size());
-    if (inserted) {
-      groups.push_back(PreallocGroup{.propsPtr = props.get(), .itemIndices = {i}});
-    } else {
-      groups[it->second].itemIndices.push_back(i);
-    }
-  }
-
-  std::vector<PendingPreallocPatch> unresolved;
+  const auto groups = nucss::rnlite::groupPreallocPatches(items);
   for (const auto& group : groups) {
     const size_t n = group.itemIndices.size();
     auto jTags = JArrayInt::newArray(n);
@@ -345,24 +333,19 @@ void NucRnAndroidRuntime::nativeDrainPreallocPatches() {
     }
     folly::dynamic propsCopy = *group.propsPtr;
     auto map = ReadableNativeMap::newObjectCxxArgs(std::move(propsCopy));
-    auto failedIndices = applyBatchMethod(javaObj, jTags, map);
+    // One drain reserves one ticket per surface, including across props groups.
+    const auto& first = items[group.itemIndices.front()];
+    auto failedIndices = applyBatchMethod(
+        javaObj, static_cast<jint>(group.surfaceId), jTags,
+        static_cast<jlong>(first.generation), static_cast<jlong>(first.ticket), map);
     if (failedIndices) {
       auto pinnedFailed = failedIndices->pin();
-      for (size_t f = 0; f < pinnedFailed.size(); ++f) {
-        const jint localIdx = pinnedFailed[f];
-        if (localIdx < 0 || static_cast<size_t>(localIdx) >= n) {
-          continue;
-        }
-        auto& item = items[group.itemIndices[static_cast<size_t>(localIdx)]];
-        if (item.retries + 1 < NucRnRegistry::kMaxPreallocRetries) {
-          item.retries++;
-          unresolved.push_back(std::move(item));
-        }
-      }
+      // Keep fbjni's null check before acknowledging any tag in the group.
+      const auto* failed = pinnedFailed.size() ? &pinnedFailed[0] : nullptr;
+      batch.resolve(group.itemIndices, {failed, pinnedFailed.size()});
+    } else {
+      batch.resolve(group.itemIndices);
     }
-  }
-  if (!unresolved.empty()) {
-    NucRnRegistry::instance().requeueUnresolvedPreallocPatches(std::move(unresolved));
   }
 }
 

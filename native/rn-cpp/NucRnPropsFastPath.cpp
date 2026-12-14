@@ -31,6 +31,9 @@
 
 #ifdef NUC_RN_FULL
 #include "CssViewProps.h"
+#ifdef __ANDROID__
+#include "CssViewShadowNode.h"
+#endif
 #endif
 
 namespace nucss::rnlite {
@@ -80,14 +83,6 @@ constexpr uint64_t kFastPathLayoutMask =
     NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
     NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH |
     NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
-
-constexpr uint64_t kAndroidRawLayoutMask =
-    NUC_RN_LAYOUT_BORDER_TOP_WIDTH |
-    NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
-    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH |
-    NUC_RN_LAYOUT_BORDER_LEFT_WIDTH |
-    NUC_RN_LAYOUT_OVERFLOW |
-    NUC_RN_LAYOUT_Z_INDEX;
 
 constexpr uint64_t kFastPathVisualMask =
     NUC_RN_VISUAL_BACKGROUND_COLOR |
@@ -1546,7 +1541,9 @@ void copyBaselineTextAttributes(
   }
 }
 
-void copyBaselineVisualFields(ViewProps& dst, const ViewProps& prevBase, uint64_t preserveMask) {
+void copyBaselineVisualFields(
+    ViewProps& dst, const ViewProps& prevBase, uint64_t preserveMask,
+    bool preserveBorderColor = true) {
   if (preserveMask == 0) {
     return;
   }
@@ -1565,7 +1562,7 @@ void copyBaselineVisualFields(ViewProps& dst, const ViewProps& prevBase, uint64_
   if ((preserveMask & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) {
     dst.borderColors.left = prevBase.borderColors.left;
   }
-  if ((preserveMask & kBorderColorSidesMask) != 0) {
+  if (preserveBorderColor && (preserveMask & kBorderColorSidesMask) != 0) {
     dst.borderColors.all = prevBase.borderColors.all;
   }
   if ((preserveMask & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
@@ -1624,7 +1621,7 @@ void copyBaselineVisualFields(ViewProps& dst, const ViewProps& prevBase, uint64_
     constexpr uint64_t kAnyBorderRadiusMask =
         NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
         NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS | NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
-    if ((preserveMask & kBorderColorSidesMask) != 0) {
+    if (preserveBorderColor && (preserveMask & kBorderColorSidesMask) != 0) {
       copyOrEraseRawKey(dst.rawProps, srcRaw, "borderColor");
     }
     if ((preserveMask & kAnyBorderRadiusMask) != 0 && srcRaw != nullptr &&
@@ -1706,7 +1703,8 @@ void copyBaselineLayoutFields(
     ViewProps& dst,
     const ViewProps& prevBase,
     uint64_t preserveMask,
-    bool preserveFlexShorthand = true) {
+    bool preserveFlexShorthand = true,
+    bool preserveBorderWidth = true) {
   if (preserveMask == 0) {
     return;
   }
@@ -1758,7 +1756,7 @@ void copyBaselineLayoutFields(
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) ys.setBorder(yg::Edge::Right, bys.border(yg::Edge::Right));
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) ys.setBorder(yg::Edge::Bottom, bys.border(yg::Edge::Bottom));
   if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) ys.setBorder(yg::Edge::Left, bys.border(yg::Edge::Left));
-  if ((preserveMask & kBorderWidthSidesMask) != 0) ys.setBorder(yg::Edge::All, bys.border(yg::Edge::All));
+  if (preserveBorderWidth && (preserveMask & kBorderWidthSidesMask) != 0) ys.setBorder(yg::Edge::All, bys.border(yg::Edge::All));
 #ifdef RN_SERIALIZABLE_STATE
   if ((preserveMask & (kAndroidRawLayoutMask | kYogaBlockChildFlexItemMask)) != 0 &&
       dst.rawProps.isObject()) {
@@ -1767,7 +1765,7 @@ void copyBaselineLayoutFields(
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderRightWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderBottomWidth");
     if ((preserveMask & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderLeftWidth");
-    if ((preserveMask & kBorderWidthSidesMask) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderWidth");
+    if (preserveBorderWidth && (preserveMask & kBorderWidthSidesMask) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "borderWidth");
     if ((preserveMask & NUC_RN_LAYOUT_OVERFLOW) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "overflow");
     if ((preserveMask & NUC_RN_LAYOUT_Z_INDEX) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "zIndex");
     if ((preserveMask & NUC_RN_LAYOUT_ALIGN_SELF) != 0) copyOrEraseRawKey(dst.rawProps, srcRaw, "alignSelf");
@@ -2010,6 +2008,112 @@ uint64_t materializedFlexGrowCarryoverBit(
   return 0;
 }
 
+namespace {
+
+// On Android and Apple Clang the dynamic names use the Itanium ABI. Use
+// these only to exclude substituted classes. Importing the classes' RTTI
+// is not portable across the prebuilt RN binaries (notably on iOS).
+struct StockViewFactory {
+  Props::Shared reference;
+  const Props::Shared* current{nullptr};
+
+  bool accepts(const Props::Shared& value) const {
+    return current && matchesViewReference<ViewProps>(value, reference) &&
+        ((value == reference) == samePropsOwner(value, reference)) &&
+        ((value == *current) == samePropsOwner(value, *current));
+  }
+
+  bool bind(const ShadowNode& node) {
+    const auto& family = node.getFamily();
+    const auto& descriptor = node.getComponentDescriptor();
+    if (family.getComponentName() != ViewComponentName ||
+        family.getComponentHandle() != ViewShadowNode::Handle() ||
+        &family.getComponentDescriptor() != &descriptor ||
+        std::strcmp(typeid(node).name(), "N8facebook5react14ViewShadowNodeE") != 0 ||
+        std::strcmp(typeid(descriptor).name(), "N8facebook5react23ViewComponentDescriptorE") != 0 ||
+        descriptor.getComponentName() != ViewComponentName ||
+        descriptor.getComponentHandle() != ViewShadowNode::Handle()) {
+      return false;
+    }
+    auto container = node.getContextContainer();
+    if (!container) return false;
+    PropsParserContext context{node.getSurfaceId(), *container};
+    // This is the descriptor's shared const default. Never use it as a destination.
+    reference = descriptor.cloneProps(context, nullptr, RawProps{});
+    if (!reference) return false;
+    current = &node.getProps();
+    const Props& expected = *reference;
+    return std::strcmp(typeid(expected).name(), "N8facebook5react19ViewShadowNodePropsE") == 0 &&
+        accepts(node.getProps());
+  }
+
+  Props::Shared copy(
+      const ShadowNode& node, const Props::Shared& source, RawProps raw) const {
+    return freshViewProps<ViewProps>(source, reference, [&](const Props::Shared& base) {
+      const auto container = node.getContextContainer();
+      PropsParserContext context{node.getSurfaceId(), *container};
+      return node.getComponentDescriptor().cloneProps(context, base, std::move(raw));
+    });
+  }
+};
+
+} // namespace
+
+bool validStockViewNode(const ShadowNode& node) {
+  return StockViewFactory{}.bind(node);
+}
+
+#ifdef __ANDROID__
+// Called outside the registry and mounting locks. Never modify a React,
+// canonical or cached props object. Only the private copy gets a new raw map.
+Props::Shared copyAndroidMountProps(const ShadowNode& node, const folly::dynamic& raw) {
+  const auto& src = node.getProps();
+  if (!src || !raw.isObject()) return {};
+  const auto* view = dynamic_cast<const ViewProps*>(src.get());
+  if (!view) return {};
+  Props::Shared copy;
+  if (node.getComponentName() == ViewComponentName &&
+      node.getComponentHandle() == ViewShadowNode::Handle()) {
+    if constexpr (kDistinctViewProps) {
+      copy = parseStockViewProps(node, src, RawProps{});
+    } else {
+      // The stock alias can be instantiated in RN or in the app DSO.
+      const auto& desc = node.getComponentDescriptor();
+      if (desc.getComponentName() != ViewComponentName ||
+          desc.getComponentHandle() != ViewShadowNode::Handle() ||
+          &node.getFamily().getComponentDescriptor() != &desc ||
+          std::strcmp(typeid(node).name(), "N8facebook5react14ViewShadowNodeE") != 0 ||
+          std::strcmp(typeid(desc).name(), "N8facebook5react23ViewComponentDescriptorE") != 0 ||
+          std::strcmp(typeid(*view).name(), typeid(ViewProps).name()) != 0) return {};
+      copy = clonePropsObject(*view, node.getSurfaceId());
+    }
+  }
+#ifdef NUC_RN_FULL
+  else if (node.getComponentName() == NucCssViewComponentName &&
+           node.getComponentHandle() == CssViewShadowNode::Handle() &&
+           dynamic_cast<const CssViewShadowNode*>(&node)) {
+    const auto* css = dynamic_cast<const NucCssViewProps*>(src.get());
+    if (!css) return {};
+    copy = clonePropsObject(*css, node.getSurfaceId());
+  }
+#endif
+  const auto* typed = dynamic_cast<const ViewProps*>(copy.get());
+  if (!typed || copy.use_count() != 1 || copy == src || samePropsOwner(copy, src) ||
+      typed->nativeId != view->nativeId || typed->yogaStyle != view->yogaStyle ||
+      !typed->getDiffProps(view).empty() || !view->getDiffProps(typed).empty()) return {};
+  copy->ensureUnsealed();
+  std::const_pointer_cast<Props>(copy)->rawProps = raw;
+  return copy;
+}
+#endif
+
+Props::Shared parseStockViewProps(
+    const ShadowNode& node, const Props::Shared& source, RawProps raw) {
+  StockViewFactory factory;
+  if (!factory.bind(node) || !factory.accepts(source)) return {};
+  return factory.copy(node, source, std::move(raw));
+}
+
 Props::Shared refreshBaselineProps(
     const ShadowNode& node,
     SurfaceId surfaceId,
@@ -2022,7 +2126,18 @@ Props::Shared refreshBaselineProps(
     uint64_t newInlineLayoutMask,
     uint64_t newInlineVisualMask,
     uint64_t newInlineTextMask,
-    bool hasTrackedInlineMasks) {
+    bool hasTrackedInlineMasks,
+    [[maybe_unused]] bool hasReactDelta) {
+  StockViewFactory stock;
+  if constexpr (kDistinctViewProps) {
+    const char* name = node.getComponentName();
+    if (name && std::strcmp(name, "View") == 0 &&
+        (!stock.bind(node) || !stock.accepts(incomingProps) ||
+         (prevBaseline && !stock.accepts(prevBaseline)) ||
+         (lastAppliedProps && !stock.accepts(lastAppliedProps)))) {
+      return {};
+    }
+  }
   if (!incomingProps) {
     return prevBaseline;
   }
@@ -2060,6 +2175,22 @@ Props::Shared refreshBaselineProps(
     return incomingProps;
   }
 
+  // A surviving longhand can still need its old baseline after React
+  // changed or removed the shorthand. Do not copy the old aggregate back with it.
+  bool preserveBorderColor = true;
+  bool preserveBorderWidth = true;
+#ifdef RN_SERIALIZABLE_STATE
+  if (hasReactDelta && incomingProps->rawProps.isObject()) {
+    const auto& raw = incomingProps->rawProps;
+    if (prevAppliedVisual & kBorderColorSidesMask) {
+      preserveBorderColor = !raw.count("borderColor");
+    }
+    if (prevAppliedLayout & kBorderWidthSidesMask) {
+      preserveBorderWidth = !raw.count("borderWidth");
+    }
+  }
+#endif
+
   // Exact leaf type checks prevent object slicing of ViewProps subclasses (e.g. TextInputProps,
   // AndroidTextInputProps, ImageProps, SwitchProps).
   if (typeid(*incomingProps) == typeid(ParagraphProps) &&
@@ -2077,9 +2208,9 @@ Props::Shared refreshBaselineProps(
     if (preserveLayout == 0 && preserveVisual == 0 && preserveText == 0) {
       return incomingProps;
     }
-    auto nextBase = clonePropsObject(*inPara, surfaceId);
-    copyBaselineLayoutFields(*nextBase, *prevPara, preserveLayout, preserveFlexShorthand);
-    copyBaselineVisualFields(*nextBase, *prevPara, preserveVisual);
+    auto nextBase = clonePropsObject(*inPara, surfaceId, /*preserveBaselineRaw=*/true);
+    copyBaselineLayoutFields(*nextBase, *prevPara, preserveLayout, preserveFlexShorthand, preserveBorderWidth);
+    copyBaselineVisualFields(*nextBase, *prevPara, preserveVisual, preserveBorderColor);
     copyBaselineParagraphFields(*nextBase, *prevPara, preserveText);
     return nextBase;
   }
@@ -2114,9 +2245,9 @@ Props::Shared refreshBaselineProps(
     if (preserveLayout == 0 && preserveVisual == 0) {
       return incomingProps;
     }
-    auto nextBase = clonePropsObject(*inView, surfaceId);
-    copyBaselineLayoutFields(*nextBase, *prevView, preserveLayout, preserveFlexShorthand);
-    copyBaselineVisualFields(*nextBase, *prevView, preserveVisual);
+    auto nextBase = clonePropsObject(*inView, surfaceId, /*preserveBaselineRaw=*/true);
+    copyBaselineLayoutFields(*nextBase, *prevView, preserveLayout, preserveFlexShorthand, preserveBorderWidth);
+    copyBaselineVisualFields(*nextBase, *prevView, preserveVisual, preserveBorderColor);
     return nextBase;
   }
 
@@ -2135,9 +2266,9 @@ Props::Shared refreshBaselineProps(
     if (preserveLayout == 0 && preserveVisual == 0) {
       return incomingProps;
     }
-    auto nextBase = clonePropsObject(*inCssView, surfaceId);
-    copyBaselineLayoutFields(*nextBase, *prevCssView, preserveLayout, preserveFlexShorthand);
-    copyBaselineVisualFields(*nextBase, *prevCssView, preserveVisual);
+    auto nextBase = clonePropsObject(*inCssView, surfaceId, /*preserveBaselineRaw=*/true);
+    copyBaselineLayoutFields(*nextBase, *prevCssView, preserveLayout, preserveFlexShorthand, preserveBorderWidth);
+    copyBaselineVisualFields(*nextBase, *prevCssView, preserveVisual, preserveBorderColor);
     return nextBase;
   }
 #endif
@@ -2235,6 +2366,23 @@ Props::Shared refreshBaselineProps(
       if (preserveLayout == 0 && preserveVisual == 0) {
         return incomingProps;
       }
+      if constexpr (kDistinctViewProps) {
+        if (stock.reference) {
+          auto cloned = stock.copy(node, incomingProps, RawProps{});
+          if (!cloned) return {};
+          auto& next = *const_cast<ViewProps*>(dynamic_cast<const ViewProps*>(cloned.get()));
+#ifdef RN_SERIALIZABLE_STATE
+          if (inView->rawProps.isObject()) {
+            next.rawProps = inView->rawProps;
+          } else {
+            next.rawProps = folly::dynamic::object();
+          }
+#endif
+          copyBaselineLayoutFields(next, *prevView, preserveLayout, preserveFlexShorthand, preserveBorderWidth);
+          copyBaselineVisualFields(next, *prevView, preserveVisual, preserveBorderColor);
+          return cloned;
+        }
+      }
       if (node.getContextContainer() != nullptr) {
         PropsParserContext context{surfaceId, *node.getContextContainer()};
         auto cloned = node.getComponentDescriptor().cloneProps(
@@ -2273,6 +2421,7 @@ Props::Shared tryFastPathCloneProps(
   outAppliedVisual = 0;
   outAppliedText = 0;
 
+  if constexpr (kDistinctViewProps) cache.rejectedView = false;
   if (req.isCustomTarget) {
     return nullptr;
   }
@@ -2297,6 +2446,31 @@ Props::Shared tryFastPathCloneProps(
        (std::strcmp(compName, "Text") == 0 || std::strcmp(compName, "VirtualText") == 0));
   if (!isStockView && !isCssView && !isStockParagraph && !isStockTextSpan) {
     return nullptr;
+  }
+
+  StockViewFactory stock;
+  auto rejectView = [&]() -> Props::Shared {
+    cache.rejectedView = true;
+    return {};
+  };
+  if constexpr (kDistinctViewProps) {
+    if (isStockView) {
+      if (!stock.bind(req.node) || req.currentProps != req.node.getProps() ||
+          !samePropsOwner(req.currentProps, req.node.getProps()) ||
+          !stock.accepts(req.baselineProps)) {
+        return rejectView();
+      }
+#ifdef RN_SERIALIZABLE_STATE
+      // In Props 1.5 the iterator replays the merged map even for an empty
+      // RawProps. Parse the final patch once instead of replaying stale keys.
+      if (needsParsedViewPatch(
+              detectAndroidRawPropsMode() == AndroidRawPropsMode::AccumulatedProps,
+              ReactNativeFeatureFlags::enableCppPropsIteratorSetter(),
+              req.currentProps->rawProps.isObject() && !req.currentProps->rawProps.empty())) {
+        return nullptr;
+      }
+#endif
+    }
   }
 
   const uint64_t writeLayout = req.isFullReapply ? req.effPresentLayout : req.effChangedLayout;
@@ -2370,6 +2544,16 @@ Props::Shared tryFastPathCloneProps(
     };
     auto mIt = cache.mountPropsCache.find(mountKey);
     if (mIt != cache.mountPropsCache.end()) {
+      if constexpr (kDistinctViewProps) {
+        const auto& hit = mIt->second;
+        if (isStockView &&
+            (!stock.accepts(hit.clonedProps) || !stock.accepts(hit.canonicalBaseline) ||
+             hit.clonedProps == stock.reference || hit.clonedProps == hit.canonicalBaseline ||
+             samePropsOwner(hit.clonedProps, hit.canonicalBaseline) ||
+             !hit.origin.matches(hit.canonicalBaseline))) {
+          return rejectView();
+        }
+      }
       outAppliedLayout = mIt->second.appliedLayout;
       outAppliedVisual = mIt->second.appliedVisual;
       outAppliedText = mIt->second.appliedText;
@@ -2403,6 +2587,15 @@ Props::Shared tryFastPathCloneProps(
     };
     auto uIt = cache.updatePropsCache.find(updateKey);
     if (uIt != cache.updatePropsCache.end()) {
+      if constexpr (kDistinctViewProps) {
+        const auto& hit = uIt->second.clonedProps;
+        if (isStockView &&
+            (!stock.accepts(hit) || hit == stock.reference || hit == req.currentProps ||
+             hit == req.baselineProps || samePropsOwner(hit, req.currentProps) ||
+             samePropsOwner(hit, req.baselineProps))) {
+          return rejectView();
+        }
+      }
       outAppliedLayout = uIt->second.appliedLayout;
       outAppliedVisual = uIt->second.appliedVisual;
       outAppliedText = uIt->second.appliedText;
@@ -2413,7 +2606,7 @@ Props::Shared tryFastPathCloneProps(
   Props::Shared result;
 
   if (isStockView || isCssView) {
-    auto applyViewCommon = [&](ViewProps& dstView, const ViewProps& baseView) {
+    auto applyViewCommon = [&](auto& dstView, const ViewProps& baseView) {
       applyViewLayoutFields(
           dstView,
           baseView,
@@ -2476,15 +2669,10 @@ Props::Shared tryFastPathCloneProps(
             updateCollapsable,
             nextCollapsable);
       } else {
-        // Mode C (default RN OSS Android):
-        // - Pure CSS commit (!isFullReapply): fresh minimal delta object (1-3 keys).
-        // - Mount or React prop update (isFullReapply): preserve React's rawProps
-        //   (inline style updates, accessibilityLabel, testID, nativeID) and overlay CSS keys.
-        if (!req.isFullReapply) {
-          dstView.rawProps = folly::dynamic::object();
-        } else if (!dstView.rawProps.isObject()) {
-          dstView.rawProps = folly::dynamic::object();
-        }
+        // Copyable props already carry the input. Empty-RawProps clones do not.
+        prepareAndroidRawDelta(
+            dstView.rawProps, req.currentProps->rawProps, req.freshReactProps,
+            std::is_copy_constructible_v<std::remove_cvref_t<decltype(dstView)>>);
         writeViewLayoutRawProps(
             dstView.rawProps,
             &baseView.rawProps,
@@ -2526,9 +2714,17 @@ Props::Shared tryFastPathCloneProps(
       if (srcView == nullptr || baseView == nullptr) {
         return nullptr;
       }
-      auto cloned = clonePropsObject(*srcView, req.node.getSurfaceId());
-      applyViewCommon(*cloned, *baseView);
-      result = std::move(cloned);
+      if constexpr (kDistinctViewProps) {
+        auto cloned = stock.copy(req.node, req.currentProps, RawProps{});
+        if (!cloned) return rejectView();
+        auto* dst = const_cast<ViewProps*>(dynamic_cast<const ViewProps*>(cloned.get()));
+        applyViewCommon(*dst, *baseView);
+        result = std::move(cloned);
+      } else {
+        auto cloned = clonePropsObject(*srcView, req.node.getSurfaceId());
+        applyViewCommon(*cloned, *baseView);
+        result = std::move(cloned);
+      }
     }
   } else {
     // Stock Paragraph component.
@@ -2619,12 +2815,9 @@ Props::Shared tryFastPathCloneProps(
             req.effResetText);
       }
     } else {
-      // Mode C: preserve React's rawProps on mount/React prop update; fresh delta on pure CSS commit.
-      if (!req.isFullReapply) {
-        cloned->rawProps = folly::dynamic::object();
-      } else if (!cloned->rawProps.isObject()) {
-        cloned->rawProps = folly::dynamic::object();
-      }
+      prepareAndroidRawDelta(
+          cloned->rawProps, req.currentProps->rawProps, req.freshReactProps,
+          std::is_copy_constructible_v<ParagraphProps>);
       if (needLayoutRaw) {
         writeViewLayoutRawProps(
             cloned->rawProps,
@@ -2669,6 +2862,7 @@ Props::Shared tryFastPathCloneProps(
         CachedFastPathProps{
             .clonedProps = result,
             .canonicalBaseline = req.baselineProps,
+            .origin = {isStockView, req.baselineProps},
             .appliedLayout = outAppliedLayout,
             .appliedVisual = outAppliedVisual,
             .appliedText = outAppliedText,

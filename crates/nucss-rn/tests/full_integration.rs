@@ -561,6 +561,56 @@ fn pull_css_paint_wire_gradients_inset_shadow_mask_null_reset_and_rev_stability(
 }
 
 #[test]
+fn full_keyframes_reject_background_shorthands_before_css_view_motion() {
+    use css_paint::StyleValue;
+    use css_schema::StyleProp;
+
+    // Full keeps all nine background longhands until the animation check.
+    // The non-animatable image rejects the whole shorthand, even for red.
+    // A separate background-color must still reach the CssMotion wire.
+    for suffix in ["", " blue", " transparent"] {
+        let css = format!(r#"
+            @keyframes tint {{
+                from {{ background: red; background: var(--bg); opacity: .25 }}
+                50% {{ background-color: red; background: var(--bg) }}
+                to {{ background-color: blue; opacity: 1 }}
+            }}
+            .box {{ --bg: url(missing.png){suffix}; animation: tint 1s linear infinite }}
+        "#);
+        let out = css_compiler::compile_for(&[("test.css", &css)], css_compiler::TargetProfile::RnFull)
+            .unwrap();
+        assert!(out.images.is_empty() && out.sheet.images.is_empty());
+        assert_eq!(out.warnings.len(), 3, "{:?}", out.warnings);
+        assert!(out.warnings.iter().all(|w| w.message == "`background` in `@keyframes` isn't animated yet"));
+        let frames = &out.sheet.keyframes[0].frames;
+        assert_eq!(frames[0].decls.len(), 1);
+        assert_eq!(frames[0].decls[0].known().unwrap().prop(), StyleProp::Opacity);
+        assert_eq!(frames[1].decls.len(), 1);
+        assert_eq!(frames[1].decls[0].known().unwrap().prop(), StyleProp::BackgroundColor);
+
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&out.sheet).unwrap()).unwrap();
+        engine.set_now_ms(1000.0);
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, "box", &[], &[]);
+        engine.commit(1, |_| {});
+        let _ = layout_map(&mut engine, 1, 1, 100.0, 60.0);
+        let (bytes, _) = engine.get_motion_bytes(1, 1).unwrap();
+        let records = css_motion::wire::decode(bytes).unwrap();
+        let tracks = records.iter().find_map(|record| match record {
+            css_motion::Record::Animations(list) => list.iter().find(|a| a.name == "tint").map(|a| &a.tracks),
+            _ => None,
+        }).expect("tint animation");
+        assert!(tracks.iter().all(|t| t.style != StyleProp::BackgroundImage));
+        let colors = &tracks.iter().find(|t| t.style == StyleProp::BackgroundColor).unwrap().frames;
+        assert_eq!(colors.len(), 3);
+        assert_eq!(colors[0].value, None, "the first frame uses the underlying color");
+        assert_eq!(colors[1].offset, 0.5);
+        assert_eq!(colors[1].value, Some(StyleValue::Rgba { r: 255, g: 0, b: 0, a: 255 }));
+        assert_eq!(colors[2].value, Some(StyleValue::Rgba { r: 0, g: 0, b: 255, a: 255 }));
+    }
+}
+
+#[test]
 fn pull_css_motion_wire_for_css_view_and_motion_engine_for_foreign_view() {
     let css = r#"
         @keyframes pulse {
@@ -3097,5 +3147,27 @@ fn yoga_block_relative_percent_inset_and_unresolved_child_pct_height_guards() {
             "tag {tag} must remain YogaBlock"
         );
         assert_eq!(m.is_taffy_island_root, 0, "tag {tag} must not be Taffy island root");
+    }
+}
+
+#[test]
+fn fabric_full_gradient_shorthand_keeps_its_layer_after_substitution() {
+    let css = "
+        .card { width:120px; height:60px; background-color:red;
+                background:var(--bg,linear-gradient(blue,green)) !important }
+        .explicit { --bg:linear-gradient(green,blue) red }
+    ";
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    for class in ["card", "card explicit", "card"] {
+        engine.upsert_node(1, 1, 0, ComponentKind::CssView as u32, class, &[], &[]);
+        engine.commit(1, |_| {});
+        let _ = layout_map(&mut engine, 1, 1, 120., 60.);
+        let (bytes, _) = engine.get_paint_bytes(1, 1).unwrap();
+        let paint = css_paint::wire::decode(bytes).unwrap();
+        assert!(paint.iter().any(|(p, v)| *p == css_schema::StyleProp::BackgroundImage
+            && matches!(v, css_paint::StyleValue::Layers(l) if l.len() == 1)));
+        assert_eq!(paint.iter().any(|(p, v)| *p == css_schema::StyleProp::BackgroundColor
+            && matches!(v, css_paint::StyleValue::Rgba {r:255, g:0, b:0, a:255})), class == "card explicit");
     }
 }

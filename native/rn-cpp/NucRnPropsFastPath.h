@@ -7,6 +7,7 @@
 
 #include <folly/dynamic.h>
 #include <react/renderer/components/view/ViewProps.h>
+#include <react/renderer/components/view/ViewShadowNode.h>
 #include <react/renderer/core/Props.h>
 #include <react/renderer/core/PropsParserContext.h>
 #include <react/renderer/core/RawProps.h>
@@ -15,13 +16,10 @@
 #include <react/renderer/graphics/Color.h>
 #include <react/utils/ContextContainer.h>
 
+#include "NucRnCssViewLogic.h"
 #include "nucss_rn.h"
 
 namespace nucss::rnlite {
-
-inline constexpr uint64_t kBorderWidthSidesMask =
-    NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
-    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
 
 // The `borderWidth` shorthand beside the four `border*Width` keys nucss writes. Android's
 // `BorderDrawable` draws a dashed or dotted border with rounded corners from the shorthand
@@ -163,12 +161,12 @@ inline void syncBorderColorShorthand(
   raw["borderColor"] = nullptr;
 }
 
-// Clones a concrete Props object (ViewProps, TextProps, ParagraphProps) across RN 0.82–0.89+.
-// RN 0.87+ enables Props(const Props&); RN 0.82–0.86 deletes it and clones via empty RawProps.
+// RN 0.86.3 deletes Props(const Props&). RN 0.87 and 0.88 support copying.
 template <typename PropsT>
 inline std::shared_ptr<PropsT> clonePropsObject(
     const PropsT& src,
-    facebook::react::SurfaceId surfaceId) {
+    facebook::react::SurfaceId surfaceId,
+    [[maybe_unused]] bool preserveBaselineRaw = false) {
   if constexpr (std::is_copy_constructible_v<PropsT>) {
     return std::make_shared<PropsT>(src);
   } else {
@@ -181,7 +179,15 @@ inline std::shared_ptr<PropsT> clonePropsObject(
     facebook::react::RawProps emptyRawProps;
     emptyRawProps.parse(emptyParser);
     const facebook::react::PropsParserContext ctx{surfaceId, emptyContext};
-    return std::make_shared<PropsT>(ctx, src, emptyRawProps);
+    auto clone = std::make_shared<PropsT>(ctx, src, emptyRawProps);
+#ifdef RN_SERIALIZABLE_STATE
+    // RN 0.86 builds a fresh raw map from emptyRawProps in delta mode.
+    if (preserveBaselineRaw && src.rawProps.isObject() &&
+        (!clone->rawProps.isObject() || clone->rawProps.empty())) {
+      clone->rawProps = src.rawProps;
+    }
+#endif
+    return clone;
   }
 }
 
@@ -276,15 +282,41 @@ struct UpdatePropsDedupKeyHash {
   }
 };
 
+inline constexpr bool kDistinctViewProps = !std::is_same_v<
+    facebook::react::ViewShadowNode::ConcreteProps, facebook::react::ViewProps>;
+
+// Mount dedup intentionally substitutes the first pristine node's baseline.
+// Keep its identity independent of the cached value. Alias versions need no witness.
+struct CanonicalViewOrigin {
+  std::weak_ptr<const facebook::react::Props> owner;
+  CanonicalViewOrigin() = default;
+  CanonicalViewOrigin(bool stock, const facebook::react::Props::Shared& baseline) {
+    if (stock) owner = baseline;
+  }
+  bool matches(const facebook::react::Props::Shared& value) const {
+    return !owner.owner_before(value) && !value.owner_before(owner) && owner.lock() == value;
+  }
+};
+
+struct NoViewOrigin {
+  NoViewOrigin() = default;
+  NoViewOrigin(bool, const facebook::react::Props::Shared&) {}
+  bool matches(const facebook::react::Props::Shared&) const { return false; }
+};
+
 struct CachedFastPathProps {
   facebook::react::Props::Shared clonedProps;
   facebook::react::Props::Shared canonicalBaseline;
+  [[no_unique_address]] std::conditional_t<
+      kDistinctViewProps, CanonicalViewOrigin, NoViewOrigin> origin{};
   uint64_t appliedLayout{0};
   uint64_t appliedVisual{0};
   uint64_t appliedText{0};
 };
 
 struct FastPathCommitCache {
+  // Distinguish a failed stock View proof from a mask that needs the parser.
+  bool rejectedView{false};
   std::unordered_map<uint32_t, facebook::react::SharedColor> colorCache;
   std::unordered_map<MountPropsDedupKey, CachedFastPathProps, MountPropsDedupKeyHash> mountPropsCache;
   std::unordered_map<UpdatePropsDedupKey, CachedFastPathProps, UpdatePropsDedupKeyHash> updatePropsCache;
@@ -311,6 +343,7 @@ struct FastPathRequest {
   uint64_t effResetText{0};
   bool isNewNode{false};
   bool isFullReapply{false};
+  bool freshReactProps{false};
   bool isCustomTarget{false};
   bool wantNonCollapsable{false};
   bool prevForcedNonCollapsable{false};
@@ -319,11 +352,25 @@ struct FastPathRequest {
   facebook::react::Props::Shared* outCanonicalBaseline{nullptr};
 };
 
+// Called only for a distinct stock leaf. The ordinary parser still handles
+// inline removals and unsupported masks, with the same source and result checks.
+facebook::react::Props::Shared parseStockViewProps(
+    const facebook::react::ShadowNode& node,
+    const facebook::react::Props::Shared& source,
+    facebook::react::RawProps raw);
+
+bool validStockViewNode(const facebook::react::ShadowNode& node);
+
+#ifdef __ANDROID__
+facebook::react::Props::Shared copyAndroidMountProps(
+    const facebook::react::ShadowNode& node, const folly::dynamic& raw);
+#endif
+
 // Direct C++ ViewProps / ParagraphProps / TextProps cloning fast-path (Req #7 + Yoga layout).
-// Bypasses RawProps / RawPropsParser / convertRawProp / folly::dynamic for all supported layout,
-// visual, and text bits, and deduplicates identical immutable Props::Shared within a commit.
+// Deduplicates immutable props within a commit. A distinct View leaf needs
+// the RN factory even for direct field edits.
 // Populates outAppliedLayout / outAppliedVisual / outAppliedText with the bits actually written.
-// Returns nullptr to cleanly fall back to ComponentDescriptor::cloneProps(RawProps).
+// A null result requests parser fallback only when !cache.rejectedView.
 facebook::react::Props::Shared tryFastPathCloneProps(
     const FastPathRequest& req,
     FastPathCommitCache& cache,
@@ -348,7 +395,8 @@ facebook::react::Props::Shared refreshBaselineProps(
     uint64_t newInlineLayoutMask,
     uint64_t newInlineVisualMask,
     uint64_t newInlineTextMask,
-    bool hasTrackedInlineMasks = true);
+    bool hasTrackedInlineMasks = true,
+    bool hasReactDelta = false);
 
 // Applies visual motion patch directly onto a cloned C++ ViewProps (used by iOS CADisplayLink
 // direct UI-thread updater: zero folly::dynamic, zero RawPropsParser, zero Yoga).

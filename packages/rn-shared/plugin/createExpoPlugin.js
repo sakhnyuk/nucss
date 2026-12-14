@@ -177,7 +177,7 @@ export function createNucssExpoPlugin(spec) {
       config.android?.newArchEnabled === false
     ) {
       throw new Error(
-        `[${packageName}] ${packageName} requires React Native New Architecture (Fabric). ` +
+        `[${packageName}] ${packageName} requires React Native >=0.86.3 <0.89.0 with New Architecture (Fabric). ` +
           'Remove `newArchEnabled: false` or set `newArchEnabled: true` in app.json / app.config.js.',
       )
     }

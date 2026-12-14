@@ -11,6 +11,7 @@ use css_schema::MediaQuery;
 
 use crate::error::{CssError, CssWarning};
 use crate::media;
+use crate::profile::TargetProfile;
 
 /// One file of a stylesheet, in cascade order, with the condition its `@import` put on it.
 #[derive(Clone, Debug)]
@@ -328,7 +329,7 @@ pub(crate) fn expand<'a>(
     roots: &[(&'a str, &'a str)],
     locate: Locator<'_>,
     load: Loader<'_>,
-    resolution: bool,
+    profile: TargetProfile,
 ) -> (Vec<Source<'a>>, Vec<CssError>, Vec<CssWarning>) {
     let mut out = Vec::new();
     let mut errors = Vec::new();
@@ -342,7 +343,7 @@ pub(crate) fn expand<'a>(
             (Vec::new(), Vec::new()),
             &mut stack,
             (&mut *locate, &mut *load),
-            resolution,
+            profile,
             &mut out,
             (&mut errors, &mut warnings),
         );
@@ -358,7 +359,7 @@ fn take<'a>(
     (media, layers): (Vec<MediaQuery>, Vec<Option<String>>),
     stack: &mut Vec<String>,
     (locate, load): (Locator<'_>, Loader<'_>),
-    resolution: bool,
+    profile: TargetProfile,
     out: &mut Vec<Source<'a>>,
     (errors, warnings): (&mut Vec<CssError>, &mut Vec<CssWarning>),
 ) {
@@ -393,7 +394,7 @@ fn take<'a>(
             }
             let mut cond = media.clone();
             if let Some((s, at, bare)) = &i.supports {
-                match crate::compile::supports(s) {
+                match crate::compile::supports_for(s, profile) {
                     Ok(q) => cond.push(q),
                     Err(p) => {
                         // Parentheses put around the condition move it by one.
@@ -412,7 +413,7 @@ fn take<'a>(
             }
             if let Some((m, at)) = &i.media {
                 let mut notes = Vec::new();
-                match media::parse_noting(m, &mut notes, resolution) {
+                match media::parse_noting(m, &mut notes, profile.is_rn()) {
                     Ok(q) => {
                         for note in notes {
                             warnings.push(
@@ -447,7 +448,7 @@ fn take<'a>(
                         (cond, inner_layers),
                         stack,
                         (&mut *locate, &mut *load),
-                        resolution,
+                        profile,
                         out,
                         (errors, warnings),
                     );

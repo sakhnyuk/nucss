@@ -1,6 +1,6 @@
 /* `border-hairline`: a border one device pixel wide, as React Native's `StyleSheet.hairlineWidth`. 1px on a 1x
    screen, 0.5px on a 2x one, a third of a pixel from 3x up. `resolution` is the device pixel ratio: on iOS and
-   Android `@nucss/rn-lite` answers it, and on the web the browser does. NitroUI's engine does not have the ratio:
+   Android both React Native profiles answer it, and on the web the browser does. NitroUI's engine does not have the ratio:
    there the queries are false (with a warning) and the border is 1px.
 
    One side or two, as Tailwind's `border-*` utilities: `border-t-hairline`, `border-x-hairline`, `border-s-hairline`…
