@@ -31,6 +31,7 @@ jobs:
   # nothing of npm; the next one has npm's identity and may only read.
   tarballs:
     name: The release's tarballs
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -42,7 +43,7 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           mkdir -p dist/npm
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist/npm --pattern '*.tgz' --pattern SHA256SUMS
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist/npm --pattern '*.tgz' --pattern SHA256SUMS --pattern COMMIT
           (cd dist/npm && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -50,6 +51,7 @@ jobs:
           path: |
             dist/npm/*.tgz
             dist/npm/SHA256SUMS
+            dist/npm/COMMIT
           if-no-files-found: error
           retention-days: 1
 
@@ -60,6 +62,7 @@ jobs:
     environment: npm
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       id-token: write
     steps:
@@ -76,6 +79,11 @@ jobs:
         with:
           name: release-tarballs
           path: dist/npm
+      - name: Require successful main CI for the downloaded build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: scripts/ci/green-main.sh "$TAG" "$(cat dist/npm/COMMIT)"
       - name: Stage
         env:
           TAG: ${{ inputs.tag }}

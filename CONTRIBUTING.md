@@ -22,8 +22,9 @@ Bug reports and requests for CSS help the most:
 ## How a change lands
 
 - **A pull request to `main`.** Work on a branch; `main` takes no direct push.
-- **CI must be green.** It runs the scripts of `scripts/ci/` on the pull request; the same scripts run locally
-  ([Test](#test)).
+- **CI must be green.** Pull requests run Linux checks for licences, lint, Rust, C++, the compiler, plugins and types.
+  Pushes to `main` run the full suite. To test a branch before merging, select it under Actions → CI → Run workflow.
+  The same scripts run [locally](#test).
 - **One topic per pull request.**
 - **Merged as one commit** (squash), so the pull request's title says what changed.
 
