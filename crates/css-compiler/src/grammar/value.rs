@@ -749,6 +749,127 @@ fn chan_sum(ts: &[T]) -> Option<ChanNum> {
     Some(acc)
 }
 
+/// Check expressions containing variables without evaluating the unknowns.
+/// Closed channel expressions still use chan_sum. These stand-ins only go
+/// into the diagnostic copy, never the emitted or runtime style.
+#[cfg(feature = "compiler")]
+pub(crate) mod deferred {
+    use super::*;
+    use css_schema::Component;
+
+    #[derive(Clone, Copy)]
+    enum Unit {
+        Any,
+        Number,
+        Percent,
+        Angle,
+        Length,
+    }
+
+    use Unit::*;
+
+    impl Unit {
+        fn common(self, other: Self, text: bool) -> Option<Self> {
+            match (self, other) {
+                (Any, u) | (u, Any) => Some(u),
+                (Number, Number) => Some(Number),
+                (Angle, Angle) => Some(Angle),
+                (Percent, Percent) => Some(Percent),
+                (Length, Length) => Some(Length),
+                (Length, Percent) | (Percent, Length) if text => Some(Length),
+                _ => None,
+            }
+        }
+
+        fn times(self, other: Self) -> Option<Self> {
+            match (self, other) {
+                (Number, u) | (u, Number) => Some(u),
+                (Any, u) | (u, Any) => Some(u),
+                _ => None,
+            }
+        }
+    }
+
+    fn operand(t: &T, text: bool) -> Option<Unit> {
+        match &t.tok {
+            Tok::Func(f, args) if f == "var" => {
+                let [name] = args.first()?.as_slice() else { return None };
+                let name = name.ident()?;
+                (name.starts_with("--") && !crate::compile::is_role(name)).then_some(Any)
+            }
+            Tok::Func(f, args) => {
+                match (f.as_str(), args.len()) {
+                    ("calc" | "", 1) | ("min" | "max", 1..) | ("clamp", 3) => {}
+                    _ => return None,
+                }
+                args.iter().try_fold(Any, |unit, arg| unit.common(expression(arg, text)?, text))
+            }
+            Tok::Number(_) => Some(Number),
+            Tok::Pct(_) => Some(Percent),
+            Tok::Dim(_, u) if text => unit(u, t).ok().map(|_| Length),
+            Tok::Dim(..) => degrees(t).map(|_| Angle),
+            Tok::Ident(id) if text => calc_constant(id).map(|_| Number),
+            _ => None,
+        }
+    }
+
+    fn expression(ts: &[T], text: bool) -> Option<Unit> {
+        if !text && let Some(value) = chan_sum(ts) {
+            return Some(match value {
+                ChanNum::Number(_) => Number,
+                ChanNum::Pct(_) => Percent,
+                ChanNum::Angle(_) => Angle,
+            });
+        }
+        let mut sum = Any;
+        let mut product = operand(ts.first()?, text)?;
+        for pair in ts[1..].chunks(2) {
+            let [op, rhs] = pair else { return None };
+            let next = operand(rhs, text)?;
+            match op.tok {
+                Tok::Delim('+' | '-') => {
+                    sum = sum.common(product, text)?;
+                    product = next;
+                }
+                Tok::Delim('*') => product = product.times(next)?,
+                Tok::Slash => {
+                    // Use the same precision as the concrete grammar: channel
+                    // math folds in f64, length factors in f32.
+                    let zero = if text {
+                        number_of(rhs) == Some(0.)
+                    } else {
+                        ChanNum::of(rhs) == Some(ChanNum::Number(0.))
+                    };
+                    if !matches!(next, Number | Any) || zero {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        sum.common(product, text)
+    }
+
+    pub(crate) fn channel(token: &Component) -> Option<Component> {
+        let ts = super::super::from_wire(std::slice::from_ref(token));
+        if !matches!(&ts[0].tok, Tok::Func(name, _) if !name.is_empty()) {
+            return None;
+        }
+        Some(match operand(&ts[0], false)? {
+            Any => Component::Ident("none".into()),
+            Angle => Component::Dimension(0., "deg".into()),
+            Percent => Component::Percent(0.),
+            Number => Component::Number(0.),
+            Length => return None,
+        })
+    }
+
+    pub(crate) fn thickness(token: &Component) -> bool {
+        let ts = super::super::from_wire(std::slice::from_ref(token));
+        matches!(operand(&ts[0], true), Some(Any | Length | Percent))
+    }
+}
+
 fn chan_math(name: &str, args: &[Vec<T>]) -> Option<ChanNum> {
     let vals: Option<Vec<ChanNum>> = args.iter().map(|a| chan_sum(a)).collect();
     let vals = vals?;
@@ -1266,6 +1387,10 @@ fn lit(t: &T) -> Result<Lit, Problem> {
     }
 }
 
+pub(crate) fn is_color_function(name: &str) -> bool {
+    func(name).is_some() || matches!(name, "color" | "color-mix")
+}
+
 /// A color: hex, a named color, a role, `currentcolor`, `transparent`, every color function of
 /// CSS Color 4 and 5 (`rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
 /// `color()`, relative colors, `color-mix()`). A color outside sRGB is display-p3; one of
@@ -1316,7 +1441,7 @@ pub(crate) fn color(t: &T) -> Result<Color, Problem> {
                     role_names().collect::<Vec<_>>().iter().map(String::as_str),
                 )))
         }
-        Tok::Func(f, _) if func(f).is_some() || f == "color" || f == "color-mix" => {
+        Tok::Func(f, _) if is_color_function(f) => {
             Ok(lit(t)?.color())
         }
         _ => Err(t.problem("expected a color")),

@@ -89,7 +89,7 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
   })
 
   test('rejects newArchEnabled: false (top-level, ios, android) and accepts undefined/true', () => {
-    expect(() => withNucssRnLite({ name: 'a', newArchEnabled: false })).toThrow(/New Architecture/)
+    expect(() => withNucssRnLite({ name: 'a', newArchEnabled: false })).toThrow(/React Native >=0\.86\.3 <0\.89\.0.*New Architecture/)
     expect(() => withNucssRnLite({ name: 'a', ios: { newArchEnabled: false } })).toThrow(/New Architecture/)
     expect(() => withNucssRnLite({ name: 'a', android: { newArchEnabled: false } })).toThrow(/New Architecture/)
 

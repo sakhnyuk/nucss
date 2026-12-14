@@ -16,7 +16,26 @@ defines it, and the platform plays it. React renders nothing while an element mo
 .panel[data-state='open'] { height: auto; }
 ```
 
+## React Native Fabric
+
+The panel example above uses NitroUI. Neither [Full](RN-FULL.md) nor [Lite](RN-LITE.md) supports
+`interpolate-size: allow-keywords`. Animate between explicit lengths where supported.
+In Full, write the longhand for a color animation.
+
+```css
+@keyframes highlight {
+  from { background-color: red; }
+  to { background-color: blue; }
+}
+```
+
+Inside `@keyframes`, even `background: red` expands to include the non-animatable
+`background-image`. Full can drop the entire shorthand with a warning. Ordinary background
+declarations outside keyframes follow the usual cascade.
+
 ## What works
+
+The following details describe NitroUI.
 
 - **Transitions** of transforms, opacity, colors, borders, radii, shadows, outlines, `filter`, `clip-path` and layout
   properties (`width`, `height`, `padding`, `margin`, `gap`), with every easing function and `-nuc-spring()`, delays

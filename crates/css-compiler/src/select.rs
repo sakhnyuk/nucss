@@ -503,7 +503,7 @@ impl<'t> Parser<'t> {
                             1,
                             format!("`::{name}` ends its selector"),
                         )
-                        .help("write the states before it: `TextField:focused::placeholder`"));
+                        .help("write the states before it: `TextInput:focused::placeholder`"));
                     }
                 }
                 ':' => {

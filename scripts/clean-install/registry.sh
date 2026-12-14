@@ -47,6 +47,11 @@ registry_start() {
       echo "    access: \$all"
       echo "    publish: \$authenticated"
     done
+    # Negative consumer tests must never be rescued by a public version of a missing package.
+    if [[ "${NUC_LOCAL_SCOPE_ONLY:-}" == 1 ]]; then
+      echo "  '@nucss/*':"
+      echo "    access: \$all"
+    fi
     for pattern in "'@*/*'" "'**'"; do
       echo "  $pattern:"
       echo "    access: \$all"

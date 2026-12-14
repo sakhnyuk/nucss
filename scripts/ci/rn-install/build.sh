@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Extra build variants. Bare Release uses rn-compat.sh unchanged.
+source "$(dirname "$0")/../common.sh"
+work="$1" platform="$2" mode="$3" package="$4" abi="$5" flag="$6"
+export RCT_METRO_PORT="${RCT_METRO_PORT:-8081}"
+if [[ "$platform" == android ]]; then
+  android_env
+  cd "$work/app/android"
+  export CMAKE_BUILD_PARALLEL_LEVEL=2
+  export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -XX:ActiveProcessorCount=2"
+  export PATH="$work/guards:$PATH"
+  if [[ "$mode" == Debug ]]; then
+    options=("-PreactNativeArchitectures=$abi" "-PreactNativeDevServerPort=$RCT_METRO_PORT")
+  else
+    options=("-P$flag=true" :app:checkNucReactAndroid)
+  fi
+  ./gradlew --no-daemon --max-workers=2 --console=plain --no-parallel --no-configuration-cache --no-build-cache \
+    -I "$ROOT/scripts/ci/rn-compat/versions.gradle" -PnucVersion=0.88.2 -PnucPackage="$package" \
+    "${options[@]}" ":app:assemble$mode"
+else
+  cd "$work/app/ios"
+  export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+  export RCT_NO_LAUNCH_PACKAGER=1
+  if [[ "$mode" == Debug ]]; then
+    scheme=HelloWorld
+  else
+    scheme=Consumer
+    pod install
+    cp Podfile.lock "$work/Podfile.lock"
+  fi
+  xcodebuild -workspace "$scheme.xcworkspace" -scheme "$scheme" -configuration "$mode" \
+    -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+    CODE_SIGNING_ALLOWED=NO -jobs 2 -derivedDataPath "$work/dd-$mode" build
+fi

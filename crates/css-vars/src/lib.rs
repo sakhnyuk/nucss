@@ -53,9 +53,14 @@ mod rollback;
 mod subst;
 mod vars;
 
-pub use css_compiler::grammar::parse_components;
+pub use css_compiler::grammar::{is_default_bg_layer_style, parse_components};
+
+/// Whether a substituted `background` value supplied its own color.
+pub fn has_background_color(value: &[css_schema::Component]) -> bool {
+    css_compiler::grammar::has_background_color(&css_compiler::grammar::from_wire(value))
+}
 pub use query::style_query_holds;
-pub use resolve::{Resolved, resolve, resolve_with_dir};
+pub use resolve::{Resolved, resolve, resolve_with_dir, resolve_with_dir_filtered};
 pub use rollback::{Group, PRESENTATIONAL, USER_AGENT, rollback, rollback_custom};
 pub use vars::{Vars, compute, compute_with};
 

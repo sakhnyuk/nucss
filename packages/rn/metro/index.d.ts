@@ -8,11 +8,13 @@ export declare function withNucss<T extends MetroConfigLike>(
   options?: WithNucssOptions,
 ): WithNucssMetroConfig<T>
 
+/** Defaults to the Full profile. Pass an explicit target to compile for another runtime. */
+export declare const compileCss: typeof import('@nucss/rn-shared/metro').compileCss
+
 export {
   bootstrapInsertIndex,
   closeGlobalCssWatchers,
   collectOrderedCssFiles,
-  compileCss,
   compileGlobalCss,
   compileGlobalCssAsync,
   compileRnFull,

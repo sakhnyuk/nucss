@@ -891,10 +891,8 @@ internal inline fun handleNullCssViewState(
 }
 
 /**
- * One-time reflective lookup for `SurfaceMountingManager.updatePropsSynchronously(int, ReadableMap)`
- * (added in RN 0.83; absent in RN 0.82, which falls back to
- * `FabricUIManager.synchronouslyUpdateViewOnUIThread`). Using `Method` keeps Kotlin bytecode
- * compile-compatible with RN 0.82 (`minSdk 24`, no `MethodHandle`).
+ * Resolve SurfaceMountingManager.updatePropsSynchronously once. Callers
+ * fall back to FabricUIManager if the method is unavailable.
  */
 internal fun findPublicMethod(
   clazz: Class<*>,

@@ -146,7 +146,13 @@ void maybeLazyAttachUiManager(jsi::Runtime& rt, bool installFabricEventListener)
 class NucRnHostObject final : public jsi::HostObject {
  public:
   explicit NucRnHostObject(bool installFabricEventListener)
-      : installFabricEventListener_(installFabricEventListener) {}
+      : installFabricEventListener_(installFabricEventListener) {
+#ifdef __ANDROID__
+    auto& reg = NucRnRegistry::instance();
+    std::lock_guard lock(reg.mutex());
+    binding_ = ++reg.mountBinding;
+#endif
+  }
 
   std::vector<jsi::PropNameID> getPropertyNames(jsi::Runtime& rt) override {
     static const char* kNames[] = {
@@ -246,6 +252,52 @@ class NucRnHostObject final : public jsi::HostObject {
             return jsi::Value(false);
           });
     }
+
+#ifdef __ANDROID__
+    if (prop == "__captureMount" && supportsAndroidMountPairs()) {
+      return jsi::Function::createFromHostFunction(
+          rt, name, 3,
+          [binding = binding_, installEventListener](
+              jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+            if (binding != NucRnRegistry::instance().mountBinding.load(std::memory_order_acquire)) {
+              return jsi::Value::undefined();
+            }
+            auto unwrap = [&](const jsi::Value& value) -> std::shared_ptr<const react::ShadowNode> {
+              if (!value.isObject()) return {};
+              auto obj = value.asObject(rt);
+              if (!obj.hasNativeState<react::ShadowNodeWrapper>(rt)) return {};
+              auto wrapper = obj.getNativeState<react::ShadowNodeWrapper>(rt);
+              return wrapper ? wrapper->shadowNode : nullptr;
+            };
+            if (count != 1 && count != 3) return jsi::Value::undefined();
+            auto next = unwrap(args[0]);
+            if (!next) return jsi::Value::undefined();
+            auto prev = count == 3 ? unwrap(args[1]) : nullptr;
+            if (count == 3 && (!prev || !args[2].isObject())) return jsi::Value::undefined();
+            maybeLazyAttachUiManager(rt, installEventListener);
+            if (NucRnRuntime::hasUiManager()) {
+              captureAndroidMount(binding, *next, prev.get(), [&] {
+                std::vector<std::string> keys;
+                if (count != 3) return keys;
+                auto payload = args[2].asObject(rt);
+                auto names = payload.getPropertyNames(rt);
+                const auto size = names.size(rt);
+                keys.reserve(size);
+                for (size_t i = 0; i < size; ++i) {
+                  // Match JSIDynamic's enumerable keys, including inherited ones.
+                  // Undefined is omitted by RN. A merged rawProps value for that
+                  // key may still belong to CSS on the previous clone.
+                  auto key = names.getValueAtIndex(rt, i).getString(rt);
+                  if (payload.getProperty(rt, key).isUndefined()) continue;
+                  keys.push_back(key.utf8(rt));
+                }
+                return keys;
+              });
+            }
+            return jsi::Value::undefined();
+          });
+    }
+#endif
 
     if (prop == "setNodeMeta") {
       return jsi::Function::createFromHostFunction(
@@ -1150,6 +1202,9 @@ class NucRnHostObject final : public jsi::HostObject {
   }
 
  private:
+#ifdef __ANDROID__
+  uint64_t binding_{0};
+#endif
   bool installFabricEventListener_;
 };
 

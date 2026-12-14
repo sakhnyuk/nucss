@@ -1,0 +1,41 @@
+@import "./hi.css" supports(display: grid) (min-resolution: 2dppx);
+.force-blue { background-color: blue !important; }
+.force-green { background-color: green !important; }
+.keep { opacity: .8; }
+.opaque { opacity: .65 !important; }
+.bounded { display: flex; flex-direction: column; height: 100px; width: 200px; }
+.force-auto { user-select: auto !important; }
+.inherit-choice { user-select: inherit !important; }
+.initial-choice { user-select: initial !important; }
+.unset-choice { user-select: unset !important; }
+.fallback { user-select: var(--selection, initial) !important; }
+.missing { user-select: var(--selection) !important; }
+.invalid { --selection: wrong; user-select: var(--selection) !important; }
+.existing { --selection: none; user-select: var(--selection, all) !important; }
+.contain { user-select: contain; }
+.inherited { text-shadow: 1px 2px 3px red; }
+.shadow-important { text-shadow: none !important; }
+.shadow-variable { --s: none; text-shadow: var(--s) !important; }
+.dashed, .unsupported, .supported { text-decoration: underline dashed red; }
+.unsupported { --style: wavy; --line: overline; }
+.supported { --style: dotted; --line: line-through; }
+.unsupported, .supported { text-decoration-style: var(--style); text-decoration-line: var(--line); }
+.hint::placeholder { color: blue; opacity: .4; }
+.paint { width: 100px; height: 36px; background-color: red; }
+.gradient, .missing-url, .url-clear, .url-blue { background-image: linear-gradient(#0008, #fff8); }
+.missing-url { background: url("./missing.png") center / cover; }
+.url-clear { background: url("./missing.png") center / cover transparent; }
+.url-blue { background: url("./missing.png") center / cover blue; }
+.var-gradient { --bg: linear-gradient(green, yellow); }
+.var-blue { --bg: linear-gradient(green, yellow) blue; }
+.var-clear { --bg: linear-gradient(green, yellow) transparent; }
+.var-gradient, .var-blue, .var-clear { background: var(--bg) !important; }
+.columns { display: flex; display: grid; grid-template-columns: 1fr 1fr; }
+.axis { flex-direction: row; }
+.block { display: block; }
+.rtl { direction: rtl; }
+.button.hot { background-color: #00bb77; }
+.motion { background-color: blue; width: 120px; height: 20px; opacity: 1; transition: opacity 500ms linear; }
+.faded { opacity: .25; }
+.theme { --surface: #ffd600; color: black; background-color: var(--surface); padding: 10px; }
+@media (prefers-color-scheme: dark) { .theme { --surface: #432266; color: white; } }

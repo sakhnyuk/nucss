@@ -1,4 +1,4 @@
-// Expo Config Plugin for `@nucss/rn-lite` (Expo Development Builds with React Native 0.82+).
+// Expo Config Plugin for `@nucss/rn-lite` (Expo Development Builds with React Native >=0.86.3 <0.89.0).
 // Pure ESM JavaScript (zero TS syntax) so stock Node.js >=22.18 can load it directly from
 // `node_modules/@nucss/rn-lite/` via either `require()` or `import()`.
 import { createNucssExpoPlugin } from '@nucss/rn-shared/plugin'

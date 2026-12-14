@@ -1,6 +1,6 @@
 # Releasing
 
-How the npm packages are built, checked and released. Six packages are published; their folders are listed in
+How the npm packages are built, checked and released. The six package folders are listed in
 `scripts/release/packages.json`. An app author needs no Rust toolchain: every binary is inside a tarball.
 
 ## What a tarball holds
@@ -46,9 +46,52 @@ package, such as a native source or a Nitro spec, runs `bun scripts/release/expe
 with it. The command needs no build, and its `--check` runs in the light CI jobs, so a stale list fails on the branch
 that made it. A `files` entry that starts with `!` leaves a folder out: `!ios/Paint/Tests`.
 
+## Local release checks
+
+Run `bun scripts/release/set-version.ts 0.3.0` for this release. Also align the Core peer in
+`packages/tailwind/bun.lock`, the example tag in the publish workflow input and the three local entries
+in each Fabric bench's npm lock. Preserve their `file:` paths and optional peers. Check the diff for unrelated
+upgrades. In each of `apps/rn-full-bench` and `apps/rn-lite-bench`, run `npm ci --install-links`.
+
+Use a clean commit with NitroUI checked out at the SHA in `scripts/nitro-pin`. After the host checks,
+including `scripts/ci/licenses.sh` with Tailwind installed, run the following in a shell that stops on errors.
+
+```sh
+set -eu
+test -z "$(git status --porcelain)"
+test -z "$(git -C third_party/nitro-ui status --porcelain)"
+test "$(git -C third_party/nitro-ui rev-parse HEAD)" = "$(grep -v '^#' scripts/nitro-pin | head -1)"
+bun scripts/check-docs.ts --release
+bun scripts/release/set-version.ts --check
+bun scripts/release/expected-list.ts --check
+evidence=$(mktemp -d)
+out="$evidence/npm"
+scripts/ci/pack.sh --publishable --out "$out"
+test "$(cat "$out/COMMIT")" = "$(git rev-parse HEAD)"
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+scripts/ci/install.sh "$out"
+scripts/ci/rn-install.sh quick --tarballs "$out" --out "$evidence/quick"
+scripts/ci/rn-install.sh quick --rn 0.86.3 --tarballs "$out" --out "$evidence/minimum"
+```
+
+Keep the evidence directory and the six archive checksums. `--publishable` controls local manifests only.
+The pack job checks all six archives against the expected files, exact package versions, licences
+and required binaries. Compare `sizes.json` with [Size](SIZE.md). Stop on a commit, version or checksum mismatch.
+
+`install.sh` checks NitroUI setup and types with Bun and npm. The Fabric quick checks install one profile
+at a time and verify its transitive Shared, first without Tailwind and then with it. They check types,
+autolinking and production Metro bundles for both platforms. The local registry serves the nucss archives.
+The other npm dependencies need registry access.
+
+Use that same pack for the [Fabric release matrix](../../scripts/ci/rn-install/README.md). Build and launch both
+profiles on React Native 0.86.3, 0.87.0 and 0.88.2 for iOS and Android. Check Expo SDK 58 on 0.88.2 with
+Android Release minification, and hot reload in a clean Lite Debug app with Tailwind on both platforms.
+On Android a native child-added callback during ordinary Create may see the inline color. CSS must be
+correct from the first displayed frame. A capture that misses it leaves the check open.
+
 ## The clean install
 
-`scripts/clean-install.sh` is the gate of a release. It proves that the README's steps work with the tarballs alone:
+`scripts/clean-install.sh` checks the NitroUI part of a release. It proves that the README's steps work with the tarballs alone:
 
 1. `create-nitro-ui`, at the NitroUI release the packages' ranges name, makes a new app in a folder outside every
    checkout.
@@ -96,6 +139,8 @@ command. In a fresh checkout, run `scripts/ci/setup.sh` first.
 | App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
 | Bench and painter tests (iOS) | `app-ios-test.sh` (bench main + kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
 | Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main + kit, `engine-tests-android.sh`) | Linux |
+| Fabric npm consumers | `rn-install.sh quick` on 0.88.2 with the pack artifact | Linux |
+| React Native minimum | `rn-compat.sh check` builds Full and Lite Release on 0.86.3 from that artifact | macOS (iOS arm64), Linux (Android x86_64) |
 | React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
 | React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |
 
@@ -156,13 +201,18 @@ npm takes no token from this repository. Each published package requires a trust
 workflow's identity (OIDC) is exchanged for a short-lived token, and a staged version is not public until the packages'
 owner approves it on npmjs.com with two-factor authentication.
 
+Before the first release of `@nucss/rn-shared` and `@nucss/rn`, verify the trusted publisher for both
+new names as well as the four existing packages. Local checks cannot establish registry availability
+or OIDC authorization. Stop if any package lacks a token in the remote dry run, a version is already
+taken, or an archive fails its version or checksum check.
+
 1. Tag `v<version>` on a commit of `main` (a version change lands there as a pull request) and push the tag.
    `.github/workflows/release.yml` builds everything from scratch and attaches the tarballs, `SHA256SUMS` and the
    engine archives with debug information to a draft GitHub release.
 2. Start `.github/workflows/publish.yml` by hand with the tag, "dry run" on. Its first job downloads the draft's
    tarballs and checks them against `SHA256SUMS`; its second job, in the environment `npm`, runs
-   `scripts/ci/publish.sh`. The dry run sends nothing. It fails unless each tarball is the release's, npm does not
-   have the version, and npm gave the workflow a token for each package.
+   `scripts/ci/publish.sh`. The dry run contacts npm without staging a release. Verify each archive against
+   the release, confirm that each version is available and check that the workflow received all six tokens.
 3. Start it again with "dry run" off: `npm stage publish <tarball>` for `layout`, `core`, `tailwind`, `rn-shared`,
    `rn-lite`, and `rn`. npm is given each tarball's path and sends its bytes; nothing is packed or built in the
    workflow.

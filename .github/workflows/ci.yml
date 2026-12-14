@@ -369,6 +369,85 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  rn-consumers:
+    name: Fabric npm consumers
+    needs: [changes, pack]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.pack.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarballs
+          path: dist/npm
+      - run: scripts/ci/rn-install.sh quick --tarballs dist/npm --out "$RUNNER_TEMP/rn-consumers"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: rn-consumers
+          path: ${{ runner.temp }}/rn-consumers
+          if-no-files-found: ignore
+          retention-days: 14
+
+  rn-minimum:
+    name: React Native 0.86.3 Release (${{ matrix.platform }})
+    needs: [changes, pack]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.pack.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            abi: arm64
+          - platform: android
+            abi: x86_64
+    runs-on: ${{ matrix.platform == 'ios' && fromJSON(needs.changes.outputs.macos_runner) || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      - if: matrix.platform == 'android'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.platform == 'android'
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarballs
+          path: dist/npm
+      - run: >-
+          scripts/ci/rn-compat.sh check --rn 0.86.3 --profiles full,lite
+          --platform ${{ matrix.platform }} --abi ${{ matrix.abi }}
+          --tarballs dist/npm --out target/rn-minimum
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: rn-minimum-${{ matrix.platform }}
+          path: target/rn-minimum
+          if-no-files-found: ignore
+          retention-days: 14
+
   rn-ios:
     name: React Native apps on an iOS simulator
     needs: changes

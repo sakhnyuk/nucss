@@ -9,7 +9,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <optional>
+#include <typeinfo>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -18,6 +21,65 @@
 #include "nucss_rn.h"
 
 namespace nucss::rnlite {
+
+inline constexpr uint64_t kBorderWidthSidesMask =
+    NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
+    NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+
+// Layout values also consumed by Android ViewManager setters. Keep the
+// preallocated View's first delta in sync with writeViewLayoutRawProps.
+inline constexpr uint64_t kAndroidRawLayoutMask =
+    kBorderWidthSidesMask | NUC_RN_LAYOUT_OVERFLOW | NUC_RN_LAYOUT_Z_INDEX;
+
+inline constexpr uint64_t androidPreallocLayout(uint64_t applied, bool mountPair) {
+  // The residual JNI route keeps its existing set of layout keys.
+  return applied & (mountPair ? kAndroidRawLayoutMask : kBorderWidthSidesMask);
+}
+
+// Compare RTTI from two objects made by the same RN descriptor. An app-local
+// instantiation of the concrete leaf can have different RTTI across DSOs.
+template <typename View, typename Base>
+inline bool matchesViewReference(
+    const std::shared_ptr<const Base>& props,
+    const std::shared_ptr<const Base>& reference) {
+  if (!props || !reference || props.use_count() == 0 || reference.use_count() == 0 ||
+      !dynamic_cast<const View*>(props.get())) {
+    return false;
+  }
+  const Base& value = *props;
+  const Base& expected = *reference;
+  return &typeid(value) == &typeid(expected);
+}
+
+template <typename Ptr, typename Other>
+inline bool samePropsOwner(const Ptr& a, const Other& b) {
+  return !a.owner_before(b) && !b.owner_before(a);
+}
+
+// Only the trusted stock descriptor's nonempty-base path allocates a mutable
+// object. Exclusivity alone would not prove that a const object may be edited.
+template <typename View, typename Base, typename Factory>
+inline std::shared_ptr<const Base> freshViewProps(
+    const std::shared_ptr<const Base>& source,
+    const std::shared_ptr<const Base>& reference,
+    Factory&& factory) {
+  if (!matchesViewReference<View>(source, reference)) return {};
+  auto result = factory(source);
+  if (!matchesViewReference<View>(result, reference) || result.use_count() != 1 ||
+      result.get() == source.get() || result.get() == reference.get() ||
+      samePropsOwner(result, source) || samePropsOwner(result, reference)) {
+    return {};
+  }
+#ifdef REACT_NATIVE_DEBUG
+  if (result->getSealed()) return {};
+#endif
+  result->ensureUnsealed();
+  return result;
+}
+
+inline bool needsParsedViewPatch(bool accumulatedMode, bool iteratorSetter, bool hasRawKeys) {
+  return accumulatedMode && iteratorSetter && hasRawKeys;
+}
 
 // Compile-time ABI checks matching `crates/nucss-rn/src/patch.rs`.
 static_assert(
@@ -912,6 +974,65 @@ inline BaselineRefreshLayoutMasks computeBaselineRefreshLayoutMasks(
     out.compareOverlap |= untrackedFlexItem;
   }
   return out;
+}
+
+// A removed inline declaration revokes the old baseline only for the bits
+// that it owned. A fresh value (including null) wins even when its typed
+// representation matches the previous CSS clone.
+inline uint64_t baselineCarryMask(
+    uint64_t applied, uint64_t oldInline, uint64_t newInline,
+    bool trackedTransition, uint64_t freshBits) noexcept {
+  const auto removed = trackedTransition ? oldInline & ~newInline : 0;
+  return applied & ~(removed | freshBits);
+}
+
+// Removing a shorthand must not clear a surviving longhand's own baseline.
+inline uint64_t reactDeltaBits(uint64_t bits, uint64_t current, bool sameKey) noexcept {
+  return !sameKey && (bits & (bits - 1)) ? bits & ~current : bits;
+}
+
+// In Android delta mode key presence is the evidence of a React write.
+// A fresh value equal to !important CSS is distinct from a missing key.
+template <typename Masks, typename Entries, typename Lookup, typename Contains>
+Masks freshInlineMasks(
+    const Masks& current, const Entries& entries, Lookup lookup, Contains contains) {
+  Masks written{};
+  for (const auto& entry : entries) {
+    if (!entry.first.isString()) continue;
+    const auto& key = entry.first.getString();
+    if (key.find(',') != std::string::npos) continue;
+    const auto bits = lookup(key);
+    if (!(bits.layoutMask || bits.visualMask || bits.textMask)) continue;
+    const bool sameKey = contains(key);
+    written.layoutMask |= reactDeltaBits(bits.layoutMask, current.layoutMask, sameKey);
+    written.visualMask |= reactDeltaBits(bits.visualMask, current.visualMask, sameKey);
+    written.textMask |= reactDeltaBits(bits.textMask, current.textMask, sameKey);
+  }
+  return written;
+}
+
+// CSS visibility and React opacity share a single native opacity field.
+inline uint64_t opacityBaselineMask(uint64_t mask) noexcept {
+  return (mask & NUC_RN_VISUAL_OPACITY) ? mask | NUC_RN_VISUAL_VISIBILITY : mask;
+}
+
+// A matching old tree already owns its delta even when an unstyled node
+// has no previous CSS clone. Never infer fresh input from reapply alone.
+template <typename Node, typename Props>
+bool hasFreshReactProps(bool reactUpdatedProps, const Node& oldNode, const Props& incoming) {
+  return reactUpdatedProps && (!oldNode || oldNode->getProps() != incoming);
+}
+
+// A full CSS reapply can be triggered by metadata or state alone. Android
+// must not replay a previous React delta in that case.
+template <typename Object>
+void prepareAndroidRawDelta(
+    Object& dst, const Object& incoming, bool freshReactProps, bool copiedSource) {
+  if (!freshReactProps || !incoming.isObject()) {
+    dst = Object::object();
+  } else if (!copiedSource) {
+    dst = incoming;
+  }
 }
 
 // Forces block-equivalent Yoga column container properties (`flex-direction: column`,

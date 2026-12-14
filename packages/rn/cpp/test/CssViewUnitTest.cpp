@@ -5,6 +5,7 @@
 //
 // Zero duplicated production logic. Run via: `bash scripts/rn-cpp-tests.sh`.
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -19,8 +20,10 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 #include "CssViewState.h"
@@ -30,6 +33,8 @@
 #include "NucRnFlatTagMap.h"
 #include "NucRnFlatTagSet.h"
 #include "NucRnPendingMeta.h"
+#include "NucRnMountPair.h"
+#include "NucRnPrealloc.h"
 #include "NucRnPhaseMetrics.h"
 #include "NucRnPureMetaIntern.h"
 #include "NucRnTargetRegistry.h"
@@ -1485,6 +1490,1468 @@ void testWritableStylePatchCopiesScalarsOnly() {
   std::printf("[PASS] testWritableStylePatchCopiesScalarsOnly\n");
 }
 
+namespace mount_test {
+using namespace nucss::rnlite::mount;
+using Map = std::map<std::string, int>;
+using Ptr = std::shared_ptr<const Map>;
+using Owner = std::shared_ptr<int>;
+constexpr int reset = -1;
+const Map initial{{"color", 101}, {"opacity", 30}, {"label", 10}, {"other", 99}};
+const Map css{{"color", 202}, {"opacity", 65}};
+const char name[] = "View";
+
+struct Node {
+  Owner family = std::make_shared<int>(1);
+  Owner emitter = std::make_shared<int>(2);
+  Ptr props = std::make_shared<Map>(initial);
+  int tag{22};
+  const char* component{name};
+  int getTag() const { return tag; }
+  int getSurfaceId() const { return 1; }
+  int getComponentHandle() const { return 71; }
+  const char* getComponentName() const { return component; }
+  const Owner& getFamilyShared() const { return family; }
+  const Owner& getEventEmitter() const { return emitter; }
+  const Ptr& getProps() const { return props; }
+};
+struct View {
+  struct Traits { int get() const { return 1; } } traits;
+  int surfaceId{}, tag{}, componentHandle{}, state{}, layoutMetrics{};
+  const char* componentName{};
+  Owner eventEmitter;
+  Ptr props;
+  View() = default;
+  explicit View(const Node& n)
+      : surfaceId(1), tag(n.tag), componentHandle(n.getComponentHandle()), state(3),
+        layoutMetrics(4), componentName(n.getComponentName()), eventEmitter(n.emitter), props(n.props) {}
+};
+struct Mutation {
+  enum Type { Create, Insert, Update, Delete } type;
+  View oldChildShadowView, newChildShadowView;
+  int parentTag{-1}, index{-1};
+  bool mutatedViewIsVirtual() const {
+    return !oldChildShadowView.layoutMetrics && !newChildShadowView.layoutMetrics;
+  }
+  static Mutation UpdateMutation(View from, View to, int parent) {
+    return {Update, std::move(from), std::move(to), parent};
+  }
+};
+using List = std::vector<Mutation>;
+using Store = Index<Ptr, Map>;
+List pair(const Node& n) {
+  return {{Mutation::Create, {}, View(n)}, {Mutation::Insert, {}, View(n), 11, 0}};
+}
+Ptr copy(const Map& values) { return std::make_shared<Map>(values); }
+Node styled(Store& store, const Node& source, const Map& style = css) {
+  Node result = source;
+  result.props = copy(style);
+  store.prepare(source, result, style, style, reset, copy);
+  return result;
+}
+
+void testProjection() {
+  assert(route(true, true, true, false, false).pair);
+  assert(!route(true, true, true, false, false).canStartPrealloc);
+  assert(route(false, true, true, false, false).canStartPrealloc);
+  assert(route(true, false, true, false, false).canStartPrealloc);
+  assert(!route(true, false, true, true, false).canStartPrealloc);
+  assert(!route(true, false, true, false, true).canStartPrealloc);
+  Store store(1);
+  Node a;
+  store.create(a, copy(initial), initial);
+  assert(!store.active());
+  auto branch = [&](const Node& from, const Map& normalized, std::vector<std::string> keys) {
+    Node result = from;
+    result.props = copy(normalized);
+    store.clone(result, from, [&](const Map& react) {
+      return follow(react, normalized, keys);
+    });
+    return result;
+  };
+  const auto hidden = branch(a, {{"display", 0}}, {});
+  const auto b = styled(store, hidden);
+  const auto label = branch(a, {{"label", 20}, {"color", 202}}, {"label"});
+  const auto late = styled(store, label);
+  auto changed = branch(b, css, {"color", "opacity"}); // Equal to CSS, but written by React.
+  auto cleared = branch(changed, {{"other", reset}}, {"other"});
+  auto sparse = branch(cleared, {{"label", 30}}, {"label"});
+  store.prepare(sparse, sparse, {}, *sparse.props, reset, copy);
+  auto visible = pair(sparse);
+  store.pull(2, visible);
+  List empty;
+  store.pull(1, empty);
+  assert(visible.size() == 2 && store.active() && empty.empty());
+  store.pull(1, visible);
+  const Map expected{{"color", 202}, {"opacity", 65}, {"other", reset}, {"label", 30}};
+  assert(visible.size() == 3 && *visible[1].newChildShadowView.props == expected);
+  assert(visible[1].parentTag == 0 && visible[1].oldChildShadowView.props == visible[0].newChildShadowView.props);
+  assert(visible[2].newChildShadowView.props == sparse.props && !store.active());
+  // An older callback cannot reopen this life, even with the same props.
+  store.collect();
+  assert(store.owns(a.tag));
+  store.create(a, copy(initial), initial);
+  store.prepare(label, late, css, css, reset, copy);
+  auto old = pair(late);
+  store.pull(1, old);
+  assert(old.size() == 2 && !store.active() && !store.tracks(late));
+
+  Store coalesced(1);
+  coalesced.create(a, copy(initial), initial);
+  auto red = styled(coalesced, a, {{"color", 101}});
+  auto same = pair(red);
+  coalesced.pull(1, same);
+  assert(same.size() == 2 && *same.front().newChildShadowView.props == initial);
+  assert(same.back().newChildShadowView.props == red.props && !coalesced.active());
+  assert(!follow(initial, Map{}, std::vector<std::string>{"missing"}));
+  assert(difference(initial, Map{}, reset).size() == initial.size());
+  assert(difference(Map{}, Map{{"absent", reset}}, reset).empty());
+
+  // Layout-only clones still have a React parent. No override until a
+  // setter needs CSS. A competing style-free root can then win the pull.
+  Store alternate(1);
+  alternate.create(a, copy(initial), initial);
+  Node layout = a;
+  layout.props = copy({});
+  alternate.prepare(a, layout, {}, {}, reset, copy);
+  assert(!alternate.active() && !alternate.hasStyle(layout));
+  auto blue = styled(alternate, layout);
+  assert(alternate.active() && alternate.hasStyle(blue));
+  Node plain = a;
+  plain.props = copy({{"label", 40}});
+  alternate.clone(plain, a, [&](const Map& react) {
+    return follow(react, *plain.props, std::vector<std::string>{"label"});
+  });
+  alternate.prepare(plain, plain, {}, *plain.props, reset, copy);
+  auto winner = pair(plain);
+  alternate.pull(1, winner);
+  assert(winner.size() == 3 && *winner[1].newChildShadowView.props == *plain.props);
+  assert(!alternate.active());
+}
+
+void testMotionOnlyPropsAncestry() {
+  Store store(1);
+  Node original;
+  store.create(original, copy(initial), initial);
+  auto painted = styled(store, original);
+  // Stripping only handlers still passed {} to a children-and-props clone.
+  // Fabric can return a fresh props owner containing the old CSS values.
+  Node motion = painted;
+  motion.props = copy(css);
+  store.clone(motion, painted, [&](const Map& react) {
+    return follow(react, *motion.props, std::vector<std::string>{});
+  });
+  Node update = motion;
+  update.props = copy({{"color", 202}, {"opacity", 0}, {"label", reset}});
+  store.clone(update, motion, [&](const Map& react) {
+    assert(react == initial);
+    // React wrote zero and null. Undefined color did not write the merged 202.
+    return follow(react, *update.props, std::vector<std::string>{"opacity", "label"});
+  });
+  Node restored = update;
+  restored.props = copy({{"color", 101}, {"opacity", 0}, {"label", reset}});
+  store.prepare(update, restored, {}, *restored.props, reset, copy);
+  auto list = pair(restored);
+  store.pull(1, list);
+  const Map writes{{"opacity", 0}, {"label", reset}};
+  assert(list.size() == 3 && *list[1].newChildShadowView.props == writes);
+  assert(list[2].newChildShadowView.props == restored.props);
+}
+
+void testCoalescedVisualResets() {
+  using nucss::rnlite::androidPreallocLayout;
+  constexpr auto sides = NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+  constexpr auto extra = NUC_RN_LAYOUT_OVERFLOW | NUC_RN_LAYOUT_Z_INDEX;
+  constexpr auto layout = sides | extra | NUC_RN_LAYOUT_WIDTH | NUC_RN_LAYOUT_DIRECTION;
+  static_assert(androidPreallocLayout(layout, true) == (sides | extra));
+  static_assert(androidPreallocLayout(layout, false) == sides);
+  static_assert(androidPreallocLayout(NUC_RN_LAYOUT_OVERFLOW, true) == NUC_RN_LAYOUT_OVERFLOW);
+  static_assert(androidPreallocLayout(NUC_RN_LAYOUT_Z_INDEX, true) == NUC_RN_LAYOUT_Z_INDEX);
+  const auto verify = [](const Map& react, const Map& raw, uint64_t mask, bool accepted) {
+    Store store(1);
+    Node source;
+    source.props = copy(react);
+    store.create(source, copy(react), react);
+    auto first = styled(store, source, {{"opacity", 0}, {"borderTopColor", 17},
+                                        {"borderTopLeftRadius", 5}});
+    Node last = first;
+    last.props = copy(raw);
+    const Map finalCss{{"backgroundColor", 303}};
+    store.prepare(first, last, finalCss, raw, reset, copy, mask);
+    auto list = pair(last);
+    store.pull(1, list);
+    assert(list.size() == (accepted ? 3u : 2u));
+    assert(list.back().newChildShadowView.props == last.props);
+    if (accepted) {
+      assert(*list[0].newChildShadowView.props == react);
+      assert(*list[1].newChildShadowView.props == finalCss);
+    }
+  };
+  const Map shorthand{{"borderColor", 12}, {"borderRadius", 9}};
+  const Map expanded{{"opacity", 1}, {"borderTopColor", 12}, {"borderTopLeftRadius", 9},
+                     {"backgroundColor", 303}};
+  constexpr auto bits = NUC_RN_VISUAL_VISIBILITY | NUC_RN_VISUAL_BORDER_TOP_COLOR |
+      NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS;
+  verify(shorthand, expanded, bits, true);
+  verify(shorthand, expanded, bits & ~NUC_RN_VISUAL_VISIBILITY, false);
+  verify(shorthand, expanded, bits & ~NUC_RN_VISUAL_BORDER_TOP_COLOR, false);
+  verify(shorthand, expanded, bits & ~NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS, false);
+  for (auto key : {"opacity", "borderTopColor", "borderTopLeftRadius", "backgroundColor", "extra"}) {
+    auto wrong = expanded;
+    wrong[key] = 32;
+    verify(shorthand, wrong, bits, false);
+  }
+  auto explicitSide = shorthand;
+  explicitSide["borderTopColor"] = 42;
+  verify(explicitSide, expanded, bits, false);
+  auto explicitOpacity = shorthand;
+  explicitOpacity["opacity"] = 0;
+  verify(explicitOpacity, expanded, bits, false);
+}
+
+void testOrderingAndOwners() {
+  for (bool remove : {false, true}) {
+    for (bool onePull : {false, true}) {
+      Store store(1);
+      Node r;
+      store.create(r, copy(initial), initial);
+      auto a = styled(store, r);
+      auto b = styled(store, r, {{"color", 303}});
+      auto first = pair(onePull ? b : a);
+      if (onePull && remove) first.clear();
+      store.pull(1, first);
+      if (onePull && remove) {
+        assert(first.empty());
+        continue;
+      }
+      List later;
+      if (!onePull) {
+        later.push_back(remove ? Mutation{Mutation::Delete, View(a), {}}
+                               : Mutation::UpdateMutation(View(a), View(b), 11));
+        store.pull(1, later);
+        assert(later.size() == 1 && later[0].oldChildShadowView.props == a.props);
+      }
+      assert(first.size() == 3 && *first.front().newChildShadowView.props == initial);
+      assert(first[1].newChildShadowView.props->at("color") == (onePull ? 303 : 202));
+      assert(first.back().newChildShadowView.props == (onePull ? b.props : a.props));
+      assert(!store.active());
+    }
+  }
+  for (int which = 0; which < 11; ++which) {
+    Store store(1);
+    Node r;
+    store.create(r, copy(initial), initial);
+    auto a = styled(store, r);
+    auto input = pair(a);
+    auto& to = input[1].newChildShadowView;
+    switch (which) {
+      case 0: input.pop_back(); break;
+      case 1: input.erase(input.begin()); break;
+      case 2: std::swap(input[0], input[1]); break;
+      case 3: input.push_back(input.back()); break;
+      case 4: ++to.state; break;
+      case 5: to.eventEmitter = std::make_shared<int>(2); break;
+      case 6: to.props = Ptr(a.props.get(), [](const Map*) {}); break;
+      case 7: to.props = Ptr(a.props, &initial); break;
+      case 8: ++to.surfaceId; break;
+      case 9: input.push_back(Mutation::UpdateMutation(View(a), View(a), 11)); break;
+      case 10: to.layoutMetrics = 0; break;
+    }
+    auto count = input.size();
+    auto props = input[0].newChildShadowView.props;
+    store.pull(1, input);
+    assert(input.size() == count && input.front().newChildShadowView.props == props && !store.active());
+    auto retry = pair(a);
+    store.pull(1, retry);
+    assert(retry.size() == 2);
+  }
+}
+
+void testScrollOwner() {
+  constexpr auto node = "N8facebook5react20ScrollViewShadowNodeE";
+  constexpr auto descriptor = "N8facebook5react27ConcreteComponentDescriptorINS0_20ScrollViewShadowNodeEEE";
+  constexpr auto props = "N8facebook5react27HostPlatformScrollViewPropsE";
+  assert(concreteHost("ScrollView", node, descriptor, props) == Host::Scroll);
+  assert(concreteHost("ScrollView", node, "substitute", props) == Host::Other);
+  assert(concreteHost("ScrollView", node, descriptor, "ViewProps") == Host::Other);
+  assert(concreteHost("ScrollView", "foreign", descriptor, props) == Host::Other);
+  for (auto manager : {Manager::Horizontal, Manager::Vertical}) {
+    for (bool flip : {false, true}) {
+      Store store(1);
+      Node r;
+      r.component = "ScrollView";
+      assert(store.routeFor(r, true, false).canStartPrealloc); // No capture from legacy JS.
+      store.create(r, copy(initial), initial, manager);
+      assert(store.routeFor(r, true, false).pair && !store.routeFor(r, true, false).canStartPrealloc);
+      Node other = r;
+      other.family = std::make_shared<int>(2);
+      auto conflict = store.routeFor(other, true, false);
+      assert(!conflict.pair && !conflict.canStartPrealloc);
+      auto opposite = manager == Manager::Horizontal ? Manager::Vertical : Manager::Horizontal;
+      auto a = r;
+      a.props = copy(css);
+      int copies = 0;
+      store.prepare(r, a, css, css, reset, [&](const Map& delta) {
+        ++copies;
+        assert(store.tracks(a)); // The factory runs outside the index lock.
+        return copy(delta);
+      }, 0, flip ? opposite : manager);
+      auto list = pair(a);
+      store.pull(1, list);
+      assert(list.back().newChildShadowView.props == a.props);
+      assert(copies == (flip ? 0 : 1));
+      if (flip) {
+        assert(list.size() == 2 && list[0].newChildShadowView.props == a.props);
+        continue;
+      }
+      assert(list.size() == 3 && *list.front().newChildShadowView.props == initial);
+      for (const auto& item : list) {
+        const auto& v = item.newChildShadowView;
+        assert(v.state == 3 && v.eventEmitter == r.emitter && v.componentName == r.component);
+      }
+      auto b = a;
+      b.props = copy({{"color", 303}});
+      List later{Mutation::UpdateMutation(View(a), View(b), 11)};
+      store.pull(1, later);
+      assert(*list[1].newChildShadowView.props == css && later[0].newChildShadowView.props == b.props);
+      assert(!store.routeFor(r, true, false).canStartPrealloc);
+    }
+  }
+}
+
+void testConcreteCarriers() {
+  constexpr auto svg = "N8facebook5react22ConcreteViewShadowNodeIXadsoKcL_ZNS0_32RNSVGSvgViewAndroidComponentNameEEEENS0_24RNSVGSvgViewAndroidPropsENS0_31RNSVGSvgViewAndroidEventEmitterENS0_9StateDataEEE";
+  constexpr auto desc = "N8facebook5react27ConcreteComponentDescriptorINS0_22ConcreteViewShadowNodeIXadsoKcL_ZNS0_32RNSVGSvgViewAndroidComponentNameEEEENS0_24RNSVGSvgViewAndroidPropsENS0_31RNSVGSvgViewAndroidEventEmitterENS0_9StateDataEEEEE";
+  constexpr auto props = "N8facebook5react24RNSVGSvgViewAndroidPropsE";
+  assert(concreteHost("RNSVGSvgViewAndroid", svg, desc, props) == Host::Svg);
+  assert(concreteHost("RNSVGSvgViewAndroid", svg, "foreign", props) == Host::Other);
+  assert(concreteHost("RNSVGSvgViewAndroid", svg, desc, "ViewProps") == Host::Other);
+  assert(concreteHost("Custom", svg, desc, props) == Host::Other);
+  assert(concreteHost("RNCSafeAreaView", "N8facebook5react25RNCSafeAreaViewShadowNodeE",
+                      "N8facebook5react34RNCSafeAreaViewComponentDescriptorE",
+                      "N8facebook5react20RNCSafeAreaViewPropsE") == Host::SafeArea);
+  assert(stateTextKey(Host::Paragraph, "fontSize") && stateTextKey(Host::Paragraph, "color"));
+  assert(!stateTextKey(Host::Native, "color") && !stateTextKey(Host::Svg, "color"));
+  for (auto key : {"selectable", "numberOfLines", "textAlign", "ellipsizeMode", "backgroundColor"}) {
+    assert(!stateTextKey(Host::Paragraph, key));
+  }
+
+  constexpr int black = -16777216;
+  for (bool explicitColor : {false, true}) {
+    for (int value : {reset, 0, 355}) {
+      Store store(1);
+      Node r;
+      r.component = "RNSVGSvgViewAndroid";
+      Map react{{"label", 10}};
+      if (explicitColor) react["color"] = 101;
+      r.props = copy(react);
+      store.create(r, copy(react), react);
+      auto a = styled(store, r, {{"color", 202}});
+      auto b = a;
+      b.props = copy({{"color", value}});
+      store.clone(b, a, [&](const Map& prev) { return follow(prev, *b.props, std::vector<std::string>{"color"}); });
+      auto important = styled(store, b, {{"color", 202}});
+      auto label = important;
+      label.props = copy({{"color", 202}, {"label", 11}});
+      store.clone(label, important, [&](const Map& prev) {
+        return follow(prev, *label.props, std::vector<std::string>{"label"});
+      });
+      assert(store.reactFor(label)->at("color") == value);
+      auto end = label;
+      end.props = copy({{"color", value == reset ? black : value}});
+      store.prepare(label, end, {}, *end.props, reset, copy, 0, Manager::Default, &black);
+      auto list = pair(end);
+      store.pull(1, list);
+      assert(list.size() == 3 && *list[0].newChildShadowView.props == react);
+      const auto& patch = *list[1].newChildShadowView.props;
+      assert(patch.at("label") == 11);
+      if (value == reset && !explicitColor) assert(!patch.contains("color"));
+      else assert(patch.at("color") == (value == reset ? black : value));
+      assert(list[2].newChildShadowView.props == end.props);
+    }
+  }
+}
+
+void testPlainHostCost() {
+  Store store(1);
+  std::vector<Node> nodes(1000);
+  std::vector<std::weak_ptr<const Map>> snapshots;
+  int reads = 0, deltas = 0;
+  for (auto& r : nodes) {
+    r.tag = 22 + 2 * reads;
+    auto snapshot = copy(initial);
+    snapshots.emplace_back(snapshot);
+    store.create(r, snapshot, initial);
+    assert(store.routeFor(r, true, false).pair);
+    auto children = r;
+    assert(store.tracks(children));
+    auto next = children;
+    next.props = copy({{"label", 12}});
+    store.clone(next, children, [&](const Map& prev) {
+      ++reads;
+      return follow(prev, *next.props, std::vector<std::string>{"label"});
+    });
+    store.prepare(next, next, {}, *next.props, reset, [&](const Map& values) {
+      ++deltas;
+      return copy(values);
+    });
+  }
+  assert(reads == 1000 && deltas == 0 && !store.active());
+  for (const auto& ref : snapshots) assert(!ref.expired());
+  nodes.clear();
+  for (size_t i = 0; i <= snapshots.size(); ++i) store.collect();
+  for (const auto& ref : snapshots) assert(ref.expired());
+  std::printf("[PASS] plain hosts snapshots=%zu reads=%d deltas=%d retained=0\n", snapshots.size(), reads, deltas);
+}
+
+void testLifetime() {
+  Store store(1);
+  Node a;
+  store.create(a, Ptr(a.props, &initial), initial);
+  assert(!store.tracks(a));
+  store.create(a, copy(initial), initial);
+  auto unknown = a;
+  ++unknown.tag;
+  store.clone(a, unknown, [](const Map& values) {
+    assert(false && "foreign tag must fail before reading JSI keys");
+    return std::optional<Map>(values);
+  });
+  auto fallback = a;
+  fallback.props = copy(css);
+  store.prepare(a, fallback, css, css, reset, [&](const Map&) { return fallback.props; });
+  store.prepare(a, fallback, css, css, reset, [&](const Map&) { return Ptr(a.props, &css); });
+  store.prepare(a, fallback, css, {{"color", 303}}, reset, copy);
+  assert(!store.active());
+  auto b = styled(store, a);
+  Node foreign;
+  assert(!store.tracks(foreign));
+  store.create(foreign, copy(initial), initial);
+  assert(!store.tracks(a) && !store.tracks(foreign) && !store.active());
+  auto stale = pair(b);
+  store.pull(1, stale);
+  assert(stale.size() == 2);
+  Node next;
+  ++next.tag;
+  store.create(next, copy(initial), initial);
+  auto collision = styled(store, next);
+  store.prepare(next, collision, {{"color", 303}}, {{"color", 303}}, reset, copy);
+  assert(!store.active());
+  Store replay(1);
+  replay.create(a, copy(initial), initial);
+  replay.prepare(a, b, css, css, reset, [&](const Map& map) {
+    replay.revoke(); // teardown while making the private copy outside the lock
+    return copy(map);
+  });
+  assert(!replay.active() && !replay.tracks(a));
+  Store versions(1);
+  versions.create(a, copy(initial), initial);
+  std::vector<std::weak_ptr<const Map>> deltas;
+  for (int i = 0; i < 10000; ++i) {
+    Node output = a;
+    output.props = copy(css);
+    versions.prepare(a, output, css, css, reset, [&](const Map& map) {
+      auto value = copy(map);
+      deltas.push_back(value);
+      return value;
+    });
+  }
+  assert(deltas.size() == 10000);
+  assert(std::count_if(deltas.begin(), deltas.end(), [](const auto& v) { return !v.expired(); }) <= 4);
+  versions.collect();
+  versions.collect();
+  assert(!versions.active());
+  std::weak_ptr<const Map> initialCopy;
+  List delayed;
+  {
+    Node orphan;
+    orphan.tag = 90;
+    auto privateProps = copy(initial);
+    initialCopy = privateProps;
+    versions.create(orphan, privateProps, initial);
+    auto mounted = styled(versions, orphan);
+    delayed = pair(mounted);
+    versions.pull(1, delayed);
+  }
+  versions.collect();
+  assert(versions.owns(90)); // A queued transaction still holds the old emitter.
+  assert(!initialCopy.expired());
+  delayed.clear();
+  versions.collect();
+  assert(initialCopy.expired() && !versions.owns(90));
+  Node remount;
+  remount.tag = 90;
+  versions.create(remount, copy(initial), initial);
+  assert(versions.tracks(remount));
+  std::printf("[PASS] Android mount pair projection, transaction order and ownership\n");
+}
+} // namespace mount_test
+
+namespace prealloc_test {
+using namespace nucss::rnlite;
+
+struct Props {
+  int value;
+  bool isObject() const { return true; }
+  bool empty() const { return false; }
+};
+using Patch = PreallocPatch<int, int, std::shared_ptr<Props>>;
+using Root = std::shared_ptr<int>;
+
+struct ObservedWeak : std::weak_ptr<int> {
+  using std::weak_ptr<int>::operator=;
+  Root* external{nullptr};
+  Root lock() const {
+    auto strong = std::weak_ptr<int>::lock();
+    if (external) external->reset();
+    return strong;
+  }
+};
+struct Commit {
+  ObservedWeak resultRoot;
+  bool preallocPublished{false};
+  std::unordered_set<int> removedTags;
+  std::unordered_set<int> stagedNodes;
+  std::vector<Patch> stagedPreallocPatches;
+};
+struct FakeMountingCoordinator {
+  struct Revision { Root rootShadowNode; };
+  Revision base;
+  int reads{0};
+  Revision getBaseRevision() { ++reads; return base; }
+};
+struct Target {
+  std::weak_ptr<FakeMountingCoordinator> mountingCoordinator;
+  uint64_t generation{1};
+};
+struct Surface {
+  std::vector<std::unique_ptr<Commit>> inFlightCommits;
+  Target preallocTarget;
+  PreallocHistory<int, Patch> preallocHistory;
+  std::unordered_map<int, Patch> waitingPrealloc;
+
+  Commit& stage(const Root& root) {
+    auto& commit = *inFlightCommits.emplace_back(std::make_unique<Commit>());
+    commit.resultRoot = root;
+    return commit;
+  }
+  void finalize() {
+    publishPreallocPatches(*this, *inFlightCommits.back());
+    inFlightCommits.clear();
+  }
+};
+void testDelayedMountPublication() {
+  struct CapturedSurface : Surface {
+    mount_test::Store pairs{1};
+    bool ownsMountTag(int tag) const { return pairs.owns(tag); }
+  };
+  for (bool pulled : {false, true}) {
+    CapturedSurface surface;
+    auto root = std::make_shared<int>(1);
+    auto& commit = surface.stage(root);
+    auto blue = std::make_shared<Props>(202);
+    commit.stagedPreallocPatches = {{1, 22, 1, blue, 1, 1}, {1, 44, 1, blue, 1, 1}};
+    mount_test::Node source;
+    surface.pairs.create(source, mount_test::copy(mount_test::initial), mount_test::initial);
+    auto a = mount_test::styled(surface.pairs, source);
+    auto list = mount_test::pair(a);
+    if (pulled) surface.pairs.pull(1, list);
+    publishPreallocPatches(surface, commit);
+    assert(commit.stagedPreallocPatches.empty() && surface.waitingPrealloc.size() == 1);
+    assert(surface.waitingPrealloc.contains(44));
+  }
+}
+
+void testPreallocBatchGuard() {
+  struct Registry {
+    Surface surface;
+    int calls{0};
+    void finishPreallocPatches(const std::vector<Patch>& items) {
+      ++calls;
+      for (const auto& item : items) finishPreallocPatch(surface, item);
+    }
+  };
+  struct JniFailure {};
+  using Guard = PreallocBatchGuard<Registry, std::vector<Patch>>;
+  static_assert(!std::is_copy_constructible_v<Guard> && !std::is_copy_assignable_v<Guard>);
+  static_assert(!std::is_move_constructible_v<Guard> && std::is_nothrow_destructible_v<Guard>);
+
+  for (bool throws : {false, true}) {
+    Registry registry;
+    auto& surface = registry.surface;
+    auto root = std::make_shared<int>(1);
+    auto shared = std::make_shared<Props>(1);
+    surface.stage(root).stagedPreallocPatches = {
+        {1, 22, 1, shared, 1, 1},
+        {1, 24, 1, std::make_shared<Props>(2), 1, 1},
+        {1, 26, 1, shared, 1, 1}};
+    surface.finalize();
+    std::vector<Patch> items;
+    takePulledPreallocPatches<false>(surface, root, items);
+    std::sort(items.begin(), items.end(), [](const auto& a, const auto& b) { return a.tag < b.tag; });
+    assert(items.size() == 3);
+    bool caught = false;
+    try {
+      PreallocBatchGuard batch(registry, items);
+      const auto groups = groupPreallocPatches(items);
+      assert(groups.size() == 2);
+      const int32_t failed[]{-1, 1, 2}; // Only local index 1 (tag 26) is valid.
+      batch.resolve(groups[0].itemIndices, failed);
+      if (throws) throw JniFailure{}; // Second JNI call or pinning its reply failed.
+      batch.resolve(groups[1].itemIndices);
+    } catch (const JniFailure&) {
+      caught = true;
+    }
+    assert(caught == throws && registry.calls == 1);
+    assert(!surface.waitingPrealloc.contains(22));
+    assert(surface.waitingPrealloc.contains(24) == throws);
+    assert(surface.waitingPrealloc.contains(26));
+    items.clear();
+    takePulledPreallocPatches<false>(surface, root, items);
+    assert(items.size() == (throws ? 2u : 1u));
+    {
+      PreallocBatchGuard retry(registry, items);
+      for (const auto& group : groupPreallocPatches(items)) retry.resolve(group.itemIndices);
+    }
+    assert(registry.calls == 2 && surface.waitingPrealloc.empty());
+  }
+  std::printf("[PASS] testPreallocBatchGuard\n");
+}
+
+struct Family {
+  int identity;
+  std::vector<int> getAncestors(int current) const {
+    return current == identity ? std::vector<int>{1} : std::vector<int>{};
+  }
+};
+
+void testFirstStyleBranches() {
+  struct Node;
+  struct Identity {
+    int tag;
+    std::vector<int> getAncestors(const Node&) const {
+      // Only the single-candidate path should enter here.
+      return tag == 1 ? std::vector<int>{1} : std::vector<int>{};
+    }
+  };
+  struct Node {
+    Identity family;
+    std::vector<std::shared_ptr<Node>> children;
+    mutable int reads{0};
+    const auto& getFamily() const { return family; }
+    const auto& getChildren() const { ++reads; return children; }
+  };
+  struct Candidate { const Identity* family; };
+  auto root = std::make_shared<Node>();
+  auto parent = std::make_shared<Node>();
+  auto unrelated = std::make_shared<Node>();
+  root->children = {parent, unrelated};
+  std::vector<const Identity*> branches{&root->family, &parent->family};
+  std::vector<Candidate> candidates;
+  for (int tag = 1; tag <= 1000; ++tag) {
+    auto child = std::make_shared<Node>();
+    child->family.tag = tag;
+    candidates.push_back({&child->family});
+    parent->children.push_back(std::move(child));
+  }
+  Identity reused{1000};
+  candidates.back().family = &reused;
+  candidates.push_back({&parent->family}); // Both a candidate and a branch.
+  filterFirstPreallocStyles(root, branches, candidates);
+  assert(candidates.size() == 1 && candidates.front().family == &reused);
+  assert(root->reads == 1 && parent->reads == 1 && unrelated->reads == 0);
+  candidates = {{&parent->children.front()->family}};
+  filterFirstPreallocStyles(root, branches, candidates);
+  assert(candidates.empty() && root->reads == 1 && parent->reads == 1);
+}
+
+void testSparsePreallocProps() {
+  using Value = std::variant<std::nullptr_t, int>;
+  using Object = std::map<std::string, Value>;
+  using Item = PreallocPatch<int, int, std::shared_ptr<const Object>>;
+  auto patch = [](Object values) {
+    Item result;
+    if (!values.empty()) result.props = std::make_shared<const Object>(std::move(values));
+    return result;
+  };
+  auto apply = [&](const Item& previous, Object active, Object update,
+                   Object incoming = {}, Object baseline = {}) {
+    auto next = patch(std::move(active));
+    restorePreallocKeys(previous, next, &update, &incoming, &baseline, Object{},
+        [&](auto visit) {
+          for (const auto& entry : *previous.props) visit(entry.first);
+        });
+    return next;
+  };
+  const auto css = patch({{"color", 101}, {"opacity", 90}});
+  const Object label{{"label", 42}};
+  auto red = apply(css, {{"opacity", 50}}, {}, {{"color", 202}});
+  assert(red.restoredKeys && red.restoredKeys->contains("color"));
+  assert(!red.restoredKeys->contains("opacity"));
+  auto mixed = apply(red, {{"opacity", 70}}, label);
+  assert(mixed.props->size() == 2 && mixed.props->at("color") == Value(202));
+  assert(mixed.props->at("opacity") == Value(70));
+  auto cleared = apply(mixed, {}, label);
+  assert(cleared.props->at("color") == Value(202) && cleared.props->at("opacity") == Value(nullptr));
+  auto green = apply(cleared, {}, {{"color", 303}});
+  assert(apply(green, {}, label).props->at("color") == Value(303));
+  auto reset = apply(green, {}, {{"color", nullptr}}, {}, {{"color", 202}});
+  assert(reset.props->at("color") == Value(nullptr) &&
+         apply(reset, {}, label).props->at("color") == Value(nullptr));
+  auto again = apply(reset, *css.props, label);
+  assert(!again.restoredKeys && again.props->at("color") == Value(101));
+  assert(apply(again, {}, label).props->at("color") == Value(nullptr));
+  assert(apply(again, {}, label, {}, {{"color", 202}}).props->at("color") == Value(202));
+}
+
+template <bool WithoutDidCommit>
+void testPreallocReceipts() {
+  const auto pull = [](Surface& surface, const Root& root) {
+    std::vector<Patch> out;
+    takePulledPreallocPatches<WithoutDidCommit>(surface, root, out);
+    return out;
+  };
+  const auto a = std::make_shared<int>(1);
+  const auto c = std::make_shared<int>(3);
+  const auto d = std::make_shared<int>(4);
+  const auto first = std::make_shared<Props>(101);
+  const auto later = std::make_shared<Props>(202);
+  auto start = [&](const Root& emitter) {
+    Surface surface;
+    auto& item = surface.stage(a).stagedPreallocPatches.emplace_back(
+        Patch{1, 22, 1, first, 1, 1});
+    item.emitter = emitter;
+    surface.finalize();
+    return surface;
+  };
+  for (bool early : {true, false}) {
+    auto emitter = std::make_shared<int>(101);
+    auto surface = start(emitter);
+    auto issued = pull(surface, a).at(0);
+    assert(claimPreallocPatch(surface, 22, 1, issued.ticket) == 1);
+    issued.unresolved = false;
+    if (early) finishPreallocPatch(surface, issued);
+    auto b = std::make_shared<int>(2);
+    Patch replacement{1, 22, 2, later, 1, 1, 1};
+    replacement.emitter = emitter;
+    surface.stage(b).stagedPreallocPatches.push_back(replacement);
+    surface.finalize();
+    surface.stage(c).removedTags.insert(22);
+    surface.finalize();
+    b.reset();
+    if (!early) finishPreallocPatch(surface, issued);
+    for (int i = 0; i < 32; ++i) {
+      auto root = std::make_shared<int>(10 + i);
+      surface.stage(root);
+      surface.finalize();
+    }
+    if (!early) {
+      const auto& closed = surface.waitingPrealloc.at(22);
+      assert(closed.since == 1 && closed.until == 3 && !closed.props);
+    }
+    assert(pull(surface, c).empty() && surface.waitingPrealloc.empty());
+    assert(surface.preallocHistory.roots.empty());
+    Patch next{1, 22, 4, later, 1, 4};
+    next.emitter = d;
+    surface.stage(d).stagedPreallocPatches.push_back(next);
+    surface.finalize();
+    assert(pull(surface, d).empty()); // Live A even after the Delete pull.
+    emitter.reset();
+    surface.stage(d).stagedPreallocPatches.push_back(next);
+    surface.finalize();
+    auto fresh = pull(surface, d).at(0);
+    finishPreallocPatch(surface, issued);
+    assert(claimPreallocPatch(surface, 22, 1, fresh.ticket) == 4);
+    finishPreallocPatch(surface, fresh);
+    assert(surface.waitingPrealloc.empty());
+  }
+  {
+    auto surface = start(a);
+    auto miss = pull(surface, a).at(0);
+    finishPreallocPatch(surface, miss);
+    auto retry = pull(surface, a).at(0);
+    assert(miss.ticket != retry.ticket && miss.issued == retry.issued);
+    miss.unresolved = false;
+    finishPreallocPatch(surface, miss);
+    auto stale = retry;
+    ++stale.firstSeenCommit;
+    finishPreallocPatch(surface, stale);
+    assert(!claimPreallocPatch(surface, 22, 1, miss.ticket));
+    assert(!claimPreallocPatch(surface, 22, 2, retry.ticket));
+    assert(!claimPreallocPatch(surface, 24, 1, retry.ticket));
+    assert(claimPreallocPatch(surface, 22, 1, retry.ticket) == 1);
+    assert(!claimPreallocPatch(surface, 22, 1, retry.ticket));
+    assert(pull(surface, a).empty());
+    // A JNI exception leaves unresolved set, but this setter already started.
+    finishPreallocPatch(surface, retry);
+    assert(surface.waitingPrealloc.empty() && pull(surface, a).empty());
+  }
+  {
+    auto surface = start(a);
+    auto issued = pull(surface, a).at(0);
+    surface.stage(c).removedTags.insert(22);
+    surface.finalize();
+    assert(pull(surface, c).empty());
+    assert(!claimPreallocPatch(surface, 22, 1, issued.ticket));
+    finishPreallocPatch(surface, issued);
+    assert(surface.preallocHistory.receipts.empty());
+  }
+  {
+    auto surface = start(a);
+    surface.stage(c).removedTags.insert(22);
+    surface.finalize();
+    assert(pull(surface, c).empty()); // Delete pulled before the first drain.
+    Patch next{1, 22, 4, later, 1, 4};
+    next.emitter = d;
+    surface.stage(d).stagedPreallocPatches.push_back(next);
+    surface.finalize();
+    assert(pull(surface, d).empty() && surface.waitingPrealloc.empty());
+  }
+  {
+    auto emitter = std::make_shared<int>(5);
+    auto surface = start(emitter);
+    auto issued = pull(surface, a).at(0);
+    emitter.reset();
+    assert(!claimPreallocPatch(surface, 22, 1, issued.ticket));
+    issued.unresolved = false;
+    finishPreallocPatch(surface, issued);
+    assert(surface.waitingPrealloc.empty());
+  }
+}
+
+void testPreallocWeakReceipts() {
+  constexpr int count = 10000;
+  Surface surface;
+  auto& history = surface.preallocHistory;
+  const auto root = std::make_shared<int>(1);
+  const auto props = std::make_shared<Props>(11);
+  std::vector<Root> emitters;
+  auto& patches = surface.stage(root).stagedPreallocPatches;
+  for (int i = 1; i <= count; ++i) {
+    patches.push_back({1, i, 1, props, 1, 1});
+    patches.back().emitter = emitters.emplace_back(std::make_shared<int>(i));
+  }
+  surface.finalize();
+  std::vector<Patch> items;
+  takePulledPreallocPatches<false>(surface, root, items);
+  assert(items.size() == count);
+  for (auto& item : items) {
+    assert(item.ticket == items.front().ticket);
+    assert(claimPreallocPatch(surface, item.tag, 1, item.ticket) == 1);
+    item.unresolved = false;
+    finishPreallocPatch(surface, item);
+  }
+  assert(history.roots.empty() && history.receipts.size() == count);
+  emitters.resize(1);
+  for (int i = 0; i <= count / 2; ++i) {
+    auto before = history.receipts.size();
+    surface.stage(root);
+    surface.finalize();
+    assert(before - history.receipts.size() <= 4);
+  }
+  assert(history.receipts.size() == 1 && history.receipts.contains(1));
+  emitters.clear();
+  surface.stage(root);
+  surface.finalize();
+  assert(history.receipts.empty() && history.roots.empty());
+}
+
+void testPreallocAfterPeak() {
+  constexpr int count = 10000;
+  for (bool manyTags : {false, true}) {
+    for (bool releaseLate : {false, true}) {
+      Surface surface;
+      auto& history = surface.preallocHistory;
+      auto props = std::make_shared<Props>(101);
+      std::vector<Root> keep;
+      for (int i = 1; i <= count; ++i) {
+        auto& commit = surface.stage(keep.emplace_back(std::make_shared<int>(i)));
+        const auto seq = static_cast<uint64_t>(i);
+        if (!manyTags && i == 1) {
+          commit.stagedPreallocPatches.push_back({1, 44, 1, props, 1, 1});
+        }
+        commit.stagedPreallocPatches.push_back(
+            {1, manyTags ? 100 + i : 22, seq, props, 1, manyTags ? seq : 1, manyTags ? 0 : seq - 1});
+        surface.finalize();
+      }
+      const Root base = keep[manyTags ? count - 1 : count - 2];
+      std::vector<Patch> issued;
+      takePulledPreallocPatches<false>(surface, base, issued);
+      const auto threshold = history.sweepAt;
+      for (auto& item : issued) {
+        item.unresolved = item.tag == (manyTags ? 100 + count : 44);
+        finishPreallocPatch(surface, item);
+        assert(history.sweepAt == threshold && history.roots.size() == count);
+      }
+      issued.clear();
+      assert(surface.waitingPrealloc.size() == 1 && history.versions == 0);
+      if (releaseLate) {
+        // Even a sweep immediately before the last references die must not
+        // leave the old high-water mark in effect indefinitely.
+        surface.stage(keep.emplace_back(std::make_shared<int>(count + 1)));
+        surface.finalize();
+      }
+      keep.clear();
+      Root last;
+      for (int i = 1; i <= count; ++i) {
+        last = std::make_shared<int>(count + i + 1);
+        surface.stage(last);
+        surface.finalize();
+        if (i >= (releaseLate ? count / 2 : 16)) assert(history.roots.size() <= 18);
+      }
+      assert(history.sweepAt <= 36);
+      takePulledPreallocPatches<false>(surface, last, issued);
+      assert(issued.size() == 1);
+      issued.front().unresolved = false;
+      finishPreallocPatch(surface, issued.front());
+      assert(history.roots.empty() && history.past.empty() && history.sweepAt == 16);
+    }
+  }
+}
+
+template <bool WithoutDidCommit>
+void testPreallocHistory() {
+  auto pull = [](Surface& surface, const Root& root) {
+    std::vector<Patch> out;
+    takePulledPreallocPatches<WithoutDidCommit>(surface, root, out);
+    return out;
+  };
+  const auto a = std::make_shared<int>(1);
+  const auto b = std::make_shared<int>(2);
+  const auto c = std::make_shared<int>(3);
+  const auto blue = std::make_shared<Props>(101);
+  const auto green = std::make_shared<Props>(202);
+  auto start = [&] {
+    Surface s;
+    s.stage(a).stagedPreallocPatches.push_back({1, 22, 1, blue, 1, 1});
+    s.finalize();
+    return s;
+  };
+  for (bool otherTag : {false, true}) {
+    auto s = start();
+    auto& next = s.stage(b);
+    if (otherTag) next.stagedPreallocPatches.push_back({1, 44, 2, green, 1, 2});
+    s.finalize();
+    // A can be the only notification. Empty B dispatches no mount items.
+    auto only = pull(s, a);
+    assert(only.size() == 1 && only[0].tag == 22 && only[0].props == blue);
+    only[0].unresolved = false;
+    finishPreallocPatch(s, only[0]);
+    if (otherTag) {
+      auto later = pull(s, b);
+      assert(later.size() == 1 && later[0].tag == 44);
+    } else {
+      assert(s.waitingPrealloc.empty() && s.preallocHistory.roots.empty());
+    }
+  }
+  for (bool overlap : {false, true}) {
+    auto s = start();
+    s.stage(b).removedTags.insert(22);
+    s.finalize();
+    if (overlap) {
+      // The same numeric tag has been assigned to a different family while
+      // Delete is pending. A pulled C does not prove the old View is gone.
+      s.stage(c).stagedPreallocPatches.push_back({1, 22, 3, green, 1, 3});
+      s.finalize();
+    }
+    auto old = pull(s, a);
+    assert(old.size() == 1 && old[0].props == blue);
+    assert(pull(s, overlap ? c : b).empty());
+    assert(pull(s, a).empty()); // A stale snapshot cannot reopen the interval.
+    finishPreallocPatch(s, old[0]);
+    assert(s.waitingPrealloc.empty());
+  }
+  {
+    auto s = start();
+    s.stage(b).removedTags.insert(22);
+    s.finalize();
+    auto old = pull(s, a);
+    assert(old.size() == 1 && old[0].props == blue);
+    old[0].unresolved = false;
+    finishPreallocPatch(s, old[0]);
+    assert(pull(s, a).empty());
+    auto& next = s.stage(c);
+    next.stagedPreallocPatches.push_back({1, 22, 3, green, 1, 3});
+    next.stagedPreallocPatches.push_back({1, 44, 3, green, 1, 3});
+    s.finalize();
+    auto replacement = pull(s, c);
+    assert(replacement.size() == 1 && replacement[0].tag == 44);
+    finishPreallocPatch(s, old[0]);
+    assert(s.waitingPrealloc.size() == 1 && s.waitingPrealloc.contains(44));
+  }
+  for (bool replace : {false, true}) {
+    auto s = start();
+    Root newest;
+    auto& history = s.preallocHistory;
+    std::vector<std::weak_ptr<Props>> payloads;
+    for (uint64_t i = 2; i <= 10001; ++i) {
+      newest = std::make_shared<int>(static_cast<int>(i));
+      auto& change = s.stage(newest);
+      if (replace) {
+        auto value = std::make_shared<Props>(static_cast<int>(i));
+        payloads.emplace_back(value);
+        change.stagedPreallocPatches.push_back({1, 22, i, std::move(value), 1, 1, i - 1});
+      }
+      s.finalize();
+      // With only A and the latest root alive, at most one sweep's worth
+      // of expired entries may accumulate. No cap applies to live versions.
+      assert(history.roots.size() <= 16 && history.versions <= 16);
+      if (!replace) assert(history.past.empty() && history.state == 1);
+    }
+    assert(std::count_if(payloads.begin(), payloads.end(),
+                         [](const auto& ref) { return !ref.expired(); }) <= 16);
+    auto old = pull(s, a);
+    assert(old.size() == 1 && old[0].props == blue);
+    finishPreallocPatch(s, old[0]);
+    auto last = pull(s, newest);
+    assert(last.size() == 1 && last[0].props->value == (replace ? 10001 : 101));
+    assert(history.versions == 0);
+    last[0].unresolved = false;
+    finishPreallocPatch(s, last[0]);
+    last.clear();
+    assert(s.waitingPrealloc.empty() && history.roots.empty() && history.past.empty());
+    for (const auto& ref : payloads) assert(ref.expired());
+  }
+  auto s = start();
+  std::vector<Root> live{a};
+  for (uint64_t i = 2; i <= 100; ++i) {
+    live.push_back(std::make_shared<int>(static_cast<int>(i)));
+    s.stage(live.back()).stagedPreallocPatches.push_back(
+        {1, 22, i, std::make_shared<Props>(static_cast<int>(i)), 1, 1, i - 1});
+    s.finalize();
+  }
+  for (int i = 2; i <= 100; ++i) {
+    auto out = pull(s, live[i - 1]);
+    assert(out.size() == 1 && out[0].props->value == i);
+    finishPreallocPatch(s, out[0]);
+  }
+}
+
+template <bool WithoutDidCommit>
+void exercisePreallocQueue() {
+  const auto a = std::make_shared<int>(1);
+  const auto b = std::make_shared<int>(2);
+  const auto c = std::make_shared<int>(3);
+  const auto initial = std::make_shared<Props>(101);
+  const auto updated = std::make_shared<Props>(202);
+  const Patch first{1, 22, 1, initial, 1, 1};
+  const Patch replacement{1, 22, 2, updated, 1, 1, 1};
+  auto pull = [](Surface& surface, const Root& base) {
+    std::vector<Patch> out;
+    takePulledPreallocPatches<WithoutDidCommit>(surface, base, out);
+    return out;
+  };
+  auto start = [&] {
+    Surface surface;
+    surface.stage(a).stagedPreallocPatches.push_back(first);
+    surface.finalize();
+    return surface;
+  };
+  for (bool finalizeFirst : {false, true}) {
+    for (bool changeChildren : {false, true}) {
+      for (bool changeProps : {false, true}) {
+        auto surface = start();
+        auto& next = surface.stage(b);
+        if (changeChildren || changeProps) next.stagedNodes.insert(22);
+        const std::weak_ptr<Props> previous = initial;
+        const auto& incoming = changeProps ? updated : initial;
+        assert(!preallocReplacement(surface.waitingPrealloc, 22, 99, previous, incoming));
+        if (preallocReplacement(surface.waitingPrealloc, 22, 1, previous, incoming)) {
+          next.stagedPreallocPatches.push_back(replacement);
+        }
+        if (finalizeFirst) {
+          surface.finalize();
+          // A is still visible. A miss must not drop the pending version B.
+          for (int i = 0; i < 10; ++i) {
+            auto earlier = pull(surface, a);
+            assert(earlier.size() == 1 && earlier[0].props == initial);
+            finishPreallocPatch(surface, earlier[0]);
+          }
+        }
+        auto out = pull(surface, b);
+        if (!finalizeFirst) {
+          surface.finalize();
+          if constexpr (!WithoutDidCommit) {
+            assert(out.empty());
+            out = pull(surface, b);
+          }
+        }
+        assert(out.size() == 1 && out[0].props == (changeProps ? updated : initial));
+        assert(out[0].commitIndex == (changeProps ? 2u : 1u));
+        assert(pull(surface, b).empty()); // Still on the JNI stack.
+        for (int i = 0; i < 10; ++i) {
+          finishPreallocPatch(surface, out[0]); // Another surface mounted before Insert.
+          out = pull(surface, b);
+          assert(out.size() == 1 && out[0].props == (changeProps ? updated : initial));
+        }
+        out[0].unresolved = false;
+        finishPreallocPatch(surface, out[0]);
+        assert(pull(surface, b).empty() && surface.waitingPrealloc.empty());
+      }
+    }
+  }
+
+  for (bool changeProps : {false, true}) {
+    for (bool miss : {false, true}) {
+      for (bool answerFirst : {false, true}) {
+        auto surface = start();
+        auto out = pull(surface, a);
+        assert(out.size() == 1);
+        auto& next = surface.stage(b);
+        next.stagedNodes.insert(22); // A parent can be staged for children alone.
+        if (changeProps) next.stagedPreallocPatches.push_back(replacement);
+        out[0].unresolved = miss;
+        if (answerFirst) finishPreallocPatch(surface, out[0]);
+        surface.finalize();
+        if (!answerFirst) finishPreallocPatch(surface, out[0]);
+        auto after = pull(surface, b);
+        assert(after.size() == (miss ? 1u : 0u));
+        if (miss) assert(after[0].props == (changeProps ? updated : initial));
+      }
+    }
+  }
+
+  for (bool changeAgain : {false, true}) {
+    auto surface = start();
+    surface.stage(b).stagedPreallocPatches.push_back(replacement);
+    surface.finalize();
+    auto& third = surface.stage(c);
+    third.stagedNodes.insert(22);
+    if (changeAgain) {
+      third.stagedPreallocPatches.push_back({1, 22, 3, std::make_shared<Props>(303), 1, 1, 2});
+    }
+    surface.finalize();
+    auto middle = pull(surface, b);
+    assert(middle.size() == 1 && middle[0].props == updated);
+    finishPreallocPatch(surface, middle[0]);
+    auto out = pull(surface, c);
+    assert(out.size() == 1 && out[0].props->value == (changeAgain ? 303 : 202));
+  }
+
+  for (bool finalizeFirst : {false, true}) {
+    auto surface = start();
+    auto old = pull(surface, a);
+    surface.stage(b).removedTags.insert(22);
+    if (finalizeFirst) surface.finalize();
+    assert(pull(surface, b).empty());
+    if (!finalizeFirst) {
+      surface.finalize();
+      assert(pull(surface, b).empty());
+    }
+    finishPreallocPatch(surface, old.at(0));
+    assert(surface.waitingPrealloc.empty());
+    surface.stage(c).stagedPreallocPatches.push_back({1, 22, 3, updated, 1, 3});
+    surface.finalize();
+    auto fresh = pull(surface, c);
+    old[0].unresolved = false;
+    finishPreallocPatch(surface, old[0]);
+    assert(fresh.size() == 1 && surface.waitingPrealloc.at(22).issued == 3);
+    auto stale = fresh.front();
+    stale.generation++;
+    stale.unresolved = false;
+    finishPreallocPatch(surface, stale);
+    assert(surface.waitingPrealloc.at(22).issued == 3);
+  }
+
+  // The initial unstyled family has no queued item. A first style is needed
+  // for a coalesced Insert, but not if A was pulled and Insert is still pending.
+  Surface unstyled;
+  unstyled.stage(a);
+  unstyled.finalize();
+  assert(pull(unstyled, a).empty());
+  const Family family{1};
+  assert(!needsFirstPreallocDelta(a, family));
+  assert(needsFirstPreallocDelta(c, family)); // Same tag, different family.
+  auto& next = unstyled.stage(b);
+  if (needsFirstPreallocDelta(c, family)) {
+    next.stagedPreallocPatches.push_back({1, 22, 2, updated, 1, 1});
+  }
+  unstyled.finalize();
+  assert(pull(unstyled, a).empty());
+  assert(pull(unstyled, b).at(0).props == updated);
+
+  auto reset = start();
+  reset.stage(b).stagedPreallocPatches.push_back({1, 22, 2, nullptr, 1, 1, 1});
+  reset.finalize();
+  assert(pull(reset, b).empty());
+}
+
+} // namespace prealloc_test
+
+void testAndroidReactDeltas() {
+  using namespace nucss::rnlite;
+  constexpr auto color = NUC_RN_VISUAL_BACKGROUND_COLOR;
+  constexpr auto alpha = NUC_RN_VISUAL_OPACITY;
+  constexpr auto visibility = NUC_RN_VISUAL_VISIBILITY;
+  constexpr auto left = NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  constexpr auto right = NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  constexpr auto active = color | alpha | left | right;
+  // Only the baseline refresh is filtered. CSS application retains its
+  // complete mask, including !important over a now-removed inline color.
+  assert(baselineCarryMask(active, color | alpha, alpha, true, 0) == (active & ~color));
+  assert(baselineCarryMask(active, color, 0, false, 0) == active);
+  assert(baselineCarryMask(active, color, color, true, 0) == active);
+  assert(baselineCarryMask(active, color, color, true, color) == (active & ~color));
+  assert(baselineCarryMask(active, 0, 0, false, color) == (active & ~color));
+  assert(baselineCarryMask(active, left | right, right, true, 0) == (active & ~left));
+  assert(reactDeltaBits(left | right, right, false) == left);
+  assert(reactDeltaBits(left | right, right, true) == (left | right));
+  assert(reactDeltaBits(color, color, true) == color);
+  assert(reactDeltaBits(0, active, false) == 0);
+  assert(baselineCarryMask(active, 0, 0, true, left | right) == (color | alpha));
+  assert(baselineCarryMask(active, 0, 0, true, NUC_RN_VISUAL_TRANSFORM) == active);
+  assert(baselineCarryMask(visibility | color, opacityBaselineMask(alpha), 0, true, 0) == color);
+  assert(baselineCarryMask(visibility | color, 0, 0, false, opacityBaselineMask(alpha)) == color);
+  assert(baselineCarryMask(NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_BASIS,
+                           kYogaBlockChildFlexItemMask, NUC_RN_LAYOUT_FLEX_GROW, true, 0) ==
+         NUC_RN_LAYOUT_FLEX_GROW);
+
+  struct Masks { uint64_t layoutMask{}, visualMask{}, textMask{}; };
+  struct Key : std::string {
+    using std::string::string;
+    bool isString() const { return true; }
+    const std::string& getString() const { return *this; }
+  };
+  using Delta = std::map<Key, std::variant<std::nullptr_t, int>>;
+  auto carry = [&](const Delta& delta) {
+    const Masks current{0, color | alpha, 0};
+    auto written = freshInlineMasks(
+        current, delta,
+        [&](const auto& key) {
+          return Masks{0, key == "backgroundColor" ? color : key == "opacity" ? alpha : 0, 0};
+        },
+        [](const auto&) { return true; });
+    return baselineCarryMask(active, color | alpha, color | alpha, true, written.visualMask);
+  };
+  // React can write the same blue and opacity as the last CSS clone.
+  // Only an absent key permits recovering the earlier inline baseline.
+  assert(carry({{"backgroundColor", 202}, {"opacity", 65}}) == (left | right));
+  assert(carry({{"backgroundColor", nullptr}}) == (active & ~color));
+  assert(carry({{"opacity", 65}}) == (active & ~alpha));
+  assert(carry({{"accessibilityLabel", 123}}) == active);
+  assert(carry({{"backgroundColor,opacity", 0}}) == active);
+
+  struct Raw : std::map<std::string, std::variant<std::nullptr_t, int>> {
+    static Raw object() { return {}; }
+    bool isObject() const { return true; }
+  };
+  Raw incoming;
+  incoming["backgroundColor"] = nullptr;
+  incoming["opacity"] = 70;
+  incoming["accessibilityLabel"] = 123;
+  for (bool copyable : {false, true}) {
+    auto dst = copyable ? incoming : Raw{};
+    prepareAndroidRawDelta(dst, incoming, true, copyable);
+    assert(dst == incoming);
+    dst["backgroundColor"] = 202; // Active CSS overlays the input.
+    assert(std::holds_alternative<std::nullptr_t>(incoming.at("backgroundColor")));
+    assert(std::get<int>(dst.at("opacity")) == 70 && std::get<int>(dst.at("accessibilityLabel")) == 123);
+    auto reused = dst;
+    prepareAndroidRawDelta(reused, dst, false, copyable);
+    assert(reused.empty()); // State or metadata changed without a fresh React delta.
+    Raw sparse;
+    sparse["accessibilityLabel"] = 456;
+    reused = copyable ? sparse : Raw{};
+    prepareAndroidRawDelta(reused, sparse, true, copyable);
+    assert(reused == sparse && !reused.contains("backgroundColor"));
+  }
+  std::printf("[PASS] testAndroidReactDeltas\n");
+}
+
+void testPreallocUnclonedReactProps() {
+  using namespace nucss::rnlite;
+  using namespace prealloc_test;
+  struct Node {
+    std::shared_ptr<Props> props;
+    const auto& getProps() const { return props; }
+  };
+  auto b = std::make_shared<Props>(101);
+  auto c = std::make_shared<Props>(202);
+  auto fresh = std::make_shared<Props>(303);
+  Node old{b}, childrenOnly{c};
+  assert(hasFreshReactProps(true, &old, c));
+  assert(!hasFreshReactProps(false, &old, c));
+  assert(!hasFreshReactProps(true, &childrenOnly, c));
+  assert(hasFreshReactProps(true, &childrenOnly, fresh));
+  Surface surface;
+  auto base = std::make_shared<int>(1);
+  surface.stage(base).stagedPreallocPatches.push_back({1, 22, 1, b, 1, 1});
+  surface.finalize();
+  std::weak_ptr<Props> committed = b;
+  // A speculative C must neither acknowledge B nor block another contender.
+  auto staged = committed;
+  assert(preallocReplacement(surface.waitingPrealloc, 22, 1, staged, c));
+  staged = c;
+  assert(preallocReplacement(surface.waitingPrealloc, 22, 1, committed, c));
+  assert(preallocReplacement(surface.waitingPrealloc, 22, 1, committed, fresh));
+  committed = staged;
+  assert(!preallocReplacement(surface.waitingPrealloc, 22, 1, committed, c));
+  assert(preallocReplacement(surface.waitingPrealloc, 22, 1, committed, fresh));
+  assert(!preallocReplacement(surface.waitingPrealloc, 22, 2, committed, fresh));
+  std::printf("[PASS] testPreallocUnclonedReactProps\n");
+}
+
+void testPreallocBeforeMountNotification() {
+  using namespace nucss::rnlite;
+  using namespace prealloc_test;
+  assert(needsPreallocDelta(false, false));
+  assert(!needsPreallocDelta(true, false) && !needsPreallocDelta(false, true));
+  testPreallocBatchGuard();
+  testPreallocReceipts<true>();
+  testPreallocReceipts<false>();
+  testPreallocWeakReceipts();
+  testPreallocAfterPeak();
+  testFirstStyleBranches();
+  testSparsePreallocProps();
+  testPreallocHistory<true>();
+  testPreallocHistory<false>();
+  exercisePreallocQueue<true>();
+  exercisePreallocQueue<false>();
+
+  auto base = std::make_shared<int>(1);
+  bool locked = false;
+  int destroyed = 0;
+  Root losing(new int(1), [&](int* p) {
+    assert(!locked);
+    ++destroyed;
+    delete p;
+  });
+  Surface first, second;
+  auto props = std::make_shared<Props>(1);
+  auto& loser = first.stage(losing);
+  loser.resultRoot.external = &losing;
+  loser.stagedPreallocPatches.push_back({1, 22, 1, props, 1, 1});
+  second.stage(base).stagedPreallocPatches.push_back({11, 32, 2, props, 1, 2});
+  std::vector<Patch> out;
+  std::mutex mutex;
+  {
+    std::lock_guard lock(mutex);
+    locked = true;
+    assert(!samePreallocOwner(loser.resultRoot, base));
+    assert(takePulledPreallocPatches<true>(first, base, out));
+    assert(out.empty());
+    assert(takePulledPreallocPatches<true>(second, base, out));
+    assert(out.size() == 1 && out[0].surfaceId == 11);
+    locked = false;
+  }
+  out.front().unresolved = false;
+  finishPreallocPatch(second, out.front());
+  second.finalize(); // An early successful pull consumed the staged payload.
+  out.clear();
+  assert(!takePulledPreallocPatches<true>(second, base, out) && out.empty());
+  losing.reset();
+  assert(destroyed == 1 && !samePreallocOwner(loser.resultRoot, base));
+  assert(!takePulledPreallocPatches<true>(first, base, out));
+  assert(loser.stagedPreallocPatches.empty());
+  auto mountingCoordinator = std::make_shared<FakeMountingCoordinator>();
+  mountingCoordinator->base.rootShadowNode = base;
+  std::unordered_map<int, Target> targets;
+  assert(snapshotPulledRoots(targets).empty() && mountingCoordinator->reads == 0);
+  targets.emplace(11, Target{mountingCoordinator, 1});
+  assert(snapshotPulledRoots(targets).at(11) == base && mountingCoordinator->reads == 1);
+  mountingCoordinator->base.rootShadowNode.reset();
+  assert(snapshotPulledRoots(targets).empty());
+  mountingCoordinator.reset();
+  assert(snapshotPulledRoots(targets).empty());
+  const std::vector<Patch> shared{{1, 22, 1, props}, {11, 32, 3, props}, {1, 24, 1, props}};
+  auto groups = groupPreallocPatches(shared);
+  assert(groups.size() == 2 && groups.front().surfaceId == 1 && groups.back().surfaceId == 11);
+  assert((groups.front().itemIndices == std::vector<size_t>{0, 2}));
+  auto split = shared;
+  ++split.back().generation;
+  assert(groupPreallocPatches(split).size() == 3);
+  split = shared;
+  ++split.back().ticket;
+  assert(groupPreallocPatches(split).size() == 3);
+  std::printf("[PASS] testPreallocBeforeMountNotification\n");
+}
+
+void testAndroidSvgColorReset() {
+  using namespace nucss::rnlite;
+  struct Value {
+    std::optional<int64_t> color;
+    Value() = default;
+    Value(std::nullptr_t) {}
+    Value(int64_t argb) : color(argb) {}
+    bool isNull() const { return !color; }
+  };
+  using Raw = std::map<std::string, Value>;
+  using Colors = std::unordered_map<int, Value>;
+  const auto table = NucRnTargetRegistry::instance().snapshot();
+  const auto* svg = NucRnTargetRegistry::findRule(*table, "RNSVGSvgViewAndroid");
+  assert(isBuiltinAndroidSvg(svg));
+  assert(!isBuiltinAndroidSvg(NucRnTargetRegistry::findRule(*table, "RNSVGSvgView")));
+  auto custom = *svg;
+  custom.isCustom = true;
+  constexpr auto color = NUC_RN_TEXT_COLOR;
+  constexpr int64_t black = -16777216, blue = -16776961, green = -16744448;
+  Colors committed, pending;
+  Raw patch;
+  // No default on an unstyled root, a custom registration or a later label update.
+  assert(!restoreSvgColor(svg, committed, pending, 1, 0, 0, patch));
+  assert(!restoreSvgColor(&custom, committed, pending, 1, color, 0, patch));
+  assert(patch.empty());
+  // A -> B -> reset -> unrelated -> A. An inherited color still owns the key.
+  for (auto argb : {blue, green}) {
+    patch["color"] = argb;
+    assert(!restoreSvgColor(svg, committed, pending, 1, color, color, patch));
+    assert(patch.at("color").color == argb);
+  }
+  patch.clear();
+  assert(restoreSvgColor(svg, committed, pending, 1, color, 0, patch));
+  assert(patch.at("color").color == black);
+  patch.clear();
+  assert(!restoreSvgColor(svg, committed, pending, 1, 0, 0, patch) && patch.empty());
+  patch["color"] = blue;
+  assert(!restoreSvgColor(svg, committed, pending, 1, 0, color, patch));
+  assert(patch.at("color").color == blue);
+
+  // React changes color while !important owns it, then writes only a label.
+  const Raw initial{{"color", green}}, changed{{"color", blue}}, sparse{{"label", 7}};
+  stageSvgColor(pending, 1, &initial, false);
+  commitSvgColors(committed, pending);
+  pending.clear();
+  stageSvgColor(pending, 1, &changed, false);
+  assert(!restoreSvgColor(svg, committed, pending, 1, color, color, patch));
+  // Losing this commit cannot publish the new baseline.
+  assert(committed.at(1).color == green);
+  commitSvgColors(committed, pending);
+  pending.clear();
+  stageSvgColor(pending, 1, &sparse, false);
+  patch = {{"color", nullptr}, {"label", 7}};
+  assert(restoreSvgColor(svg, committed, pending, 1, color, 0, patch));
+  assert(patch.at("color").color == blue && patch.at("label").color == 7);
+
+  // The winning render's value takes priority even before publication. ARGB zero
+  // is transparent. Null or removal of the tracked key drops the old baseline.
+  const Raw transparent{{"color", int64_t{0}}}, cleared{{"color", nullptr}};
+  stageSvgColor(pending, 1, &transparent, false);
+  assert(restoreSvgColor(svg, committed, pending, 1, color, 0, patch));
+  assert(patch.at("color").color == 0);
+  assert(restoreSvgColor(svg, committed, pending, 2, color, 0, patch));
+  assert(patch.at("color").color == black);
+  stageSvgColor(pending, 1, &cleared, false);
+  assert(restoreSvgColor(svg, committed, pending, 1, color, 0, patch));
+  assert(patch.at("color").color == black);
+  pending.clear();
+  stageSvgColor(pending, 1, &initial, true);
+  commitSvgColors(committed, pending);
+  assert(committed.empty());
+  std::printf("[PASS] testAndroidSvgColorReset\n");
+}
+
+void testCssViewNativePaintTarget() {
+  using namespace nucss::rnlite;
+  const auto table = NucRnTargetRegistry::instance().snapshot();
+  const auto* cssView = NucRnTargetRegistry::findRule(*table, "NucCssView");
+  assert(cssView && cssView->componentKind == NUC_RN_KIND_CSS_VIEW);
+  // Android preallocates FormsView nodes before the commit hook has added CSS.
+  // The first-mount delta and subsequent dynamic updates must both pass RN visuals.
+  assert((cssView->flags & (kTargetFlagSkipStandardVisuals | kTargetFlagSkipBackgroundColor |
+                            kTargetFlagSkipOpacity)) == 0);
+  const auto* span = NucRnTargetRegistry::findRule(*table, "Text");
+  assert(span && (span->flags & kTargetFlagSkipStandardVisuals) != 0);
+  std::printf("[PASS] testCssViewNativePaintTarget\n");
+}
+
 void testTargetTableLooksUpByView() {
   using nucss::rnlite::TargetRule;
   using nucss::rnlite::TargetTable;
@@ -2016,9 +3483,59 @@ void testBaselineRefreshMasksForUnstyledYogaBlockChildren() {
   std::printf("[PASS] testBaselineRefreshMasksForUnstyledYogaBlockChildren\n");
 }
 
+void testStockViewFactory() {
+  using namespace nucss::rnlite;
+  struct Base {
+    virtual ~Base() = default;
+    bool getSealed() const { return false; }
+    void ensureUnsealed() const { ++checks; }
+    mutable int checks{0};
+  };
+  struct View : Base {};
+  struct Leaf final : View {};
+  struct Foreign final : View {};
+  using Ptr = std::shared_ptr<const Base>;
+  const Ptr source = std::make_shared<Leaf>();
+  const Ptr reference = std::make_shared<const Leaf>();
+  const Ptr sliced = std::make_shared<View>();
+  const Ptr sibling = std::make_shared<Foreign>();
+  int calls = 0;
+  auto copy = [&](const Ptr& input, Ptr output) {
+    return freshViewProps<View>(input, reference, [&](const Ptr& from) {
+      assert(from == input && samePropsOwner(from, input));
+      ++calls;
+      return std::move(output);
+    });
+  };
+  for (const auto& invalid : {Ptr{}, sliced, sibling}) {
+    assert(!copy(invalid, std::make_shared<Leaf>()));
+  }
+  assert(calls == 0);
+  auto fresh = copy(source, std::make_shared<Leaf>());
+  assert(fresh && fresh->checks == 1 && fresh.use_count() == 1);
+  assert(!copy(source, std::make_shared<View>()));
+  assert(!copy(source, std::make_shared<Foreign>()));
+  assert(!copy(source, {}));
+  assert(!copy(source, source));
+  assert(!copy(source, reference));
+  assert(!copy(source, fresh));
+  assert(!copy(source, Ptr(source.get(), [](const Base*) {})));
+  assert(source->checks == 0 && reference->checks == 0 && fresh->checks == 1);
+
+  // On alias releases the same helper accepts View as the descriptor's reference.
+  assert(matchesViewReference<View>(sliced, sliced));
+  assert(!matchesViewReference<View>(source, sliced));
+  assert(!matchesViewReference<View>(sliced, reference));
+  assert(needsParsedViewPatch(true, true, true));
+  assert(!needsParsedViewPatch(false, true, true));
+  assert(!needsParsedViewPatch(true, false, true));
+  assert(!needsParsedViewPatch(true, true, false));
+}
+
 } // namespace
 
 int main() {
+  testStockViewFactory();
   testPixelSnappingZeroGaps();
   testPixelSnappingBitExactSizeAndChildRelUnder3xTranslation();
   testPixelSnappingFractionalScalesNegativeAndZeroGap();
@@ -2044,6 +3561,20 @@ int main() {
   testFlatTagSetMatchesUnorderedSet();
   testWritableStylePatchCopiesScalarsOnly();
   testTargetTableLooksUpByView();
+  testAndroidReactDeltas();
+  mount_test::testProjection();
+  mount_test::testMotionOnlyPropsAncestry();
+  mount_test::testCoalescedVisualResets();
+  mount_test::testOrderingAndOwners();
+  mount_test::testScrollOwner();
+  mount_test::testConcreteCarriers();
+  mount_test::testPlainHostCost();
+  prealloc_test::testDelayedMountPublication();
+  mount_test::testLifetime();
+  testPreallocUnclonedReactProps();
+  testPreallocBeforeMountNotification();
+  testCssViewNativePaintTarget();
+  testAndroidSvgColorReset();
   testFlatTagMapMatchesUnorderedMap();
   testLazyCssViewStatePredicateAndDefaults();
   testYogaBlockContainerOverridesAndChildSuppression();

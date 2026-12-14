@@ -3,17 +3,15 @@
 //! `TargetProfile::Nitro` (the default) targets NitroUI's full engine (Taffy + CssPaint).
 //! `TargetProfile::RnLite` targets `@nucss/rn-lite` on stock React Native Fabric (Yoga layout,
 //! RN `BaseViewProps` / `ParagraphProps`, without Taffy or `CssPaint`).
-//! `TargetProfile::RnFull` is reserved for `@nucss/rn` (full engine with Taffy + CssPaint).
+//! `TargetProfile::RnFull` targets `@nucss/rn` (full engine with Taffy + CssPaint).
 //!
-//! In `TargetProfile::RnLite`, syntax and grammar validation still run first so invalid CSS
-//! remains a `CssError`. Valid CSS that stock React Native Fabric cannot apply emits a clear
-//! `CssWarning` pointing to `@nucss/rn` (full profile) and is dropped from the compiled
-//! `StyleSheet`.
+//! Both Fabric profiles validate syntax first, then warn and drop unsupported
+//! values. Only features that work in Full should suggest upgrading from Lite.
 
-use css_schema::background::{BgAttachment, BgBox, BgRepeat, BgSize, Image, PositionAxis};
+use css_schema::background::Image;
 use css_schema::filter::FilterFn;
 use css_schema::{
-    AnimationTimeline, Calc, Color, Dimension, Display, FontKerning, FontOpticalSizing,
+    AnimationTimeline, Calc, Component, Dimension, Display, FontKerning, FontOpticalSizing,
     FontVariantPosition, LineStyle, ObjectFit, Overflow, Position, RangeEdge, Style, StyleProp,
     TextDecorationLine, TextDecorationStyle, TextWrapStyle, Thickness, TransitionTarget,
     WhiteSpaceCollapse,
@@ -34,17 +32,23 @@ pub enum TargetProfile {
     RnFull,
 }
 
+impl TargetProfile {
+    pub(crate) fn is_rn(self) -> bool {
+        matches!(self, Self::RnFull | Self::RnLite)
+    }
+}
+
 const UPGRADE_HINT: &str = "this feature requires `@nucss/rn` (full profile)";
 
-/// A profile diagnostic for an unsupported CSS property or value in `TargetProfile::RnLite`.
-pub(crate) struct RnLiteRejection {
+/// A diagnostic for an unsupported CSS property or value on Fabric.
+pub(crate) struct RnRejection {
     pub message: String,
     pub help: Option<String>,
     /// True when the diagnostic should point at the declaration value rather than the property name.
     pub on_value: bool,
 }
 
-impl RnLiteRejection {
+impl RnRejection {
     fn prop(message: impl Into<String>, help: impl Into<String>) -> Self {
         Self {
             message: message.into(),
@@ -60,6 +64,32 @@ impl RnLiteRejection {
             on_value: true,
         }
     }
+}
+
+/// Full and Lite both render text with stock Fabric ParagraphProps.
+fn unsupported_text(prop: StyleProp) -> bool {
+    use StyleProp as P;
+    matches!(prop,
+        P::TextUnderlineOffset
+        | P::TextDecorationThickness
+        | P::TextUnderlinePosition
+        | P::Hyphens
+        | P::WordBreak
+        | P::TextIndent
+        | P::FontVariationSettings
+        | P::FontFeatureSettings
+        | P::FontWidth
+        | P::FontOpticalSizing
+        | P::FontKerning
+        | P::FontVariantLigatures
+        | P::FontVariantPosition
+        | P::WhiteSpaceCollapse
+        | P::TextWrapStyle
+        | P::TabSize
+        | P::WordSpacing
+        | P::VerticalAlign
+        | P::OverflowWrap
+    )
 }
 
 /// Whether `prop` (normalized via `to_physical(false)`) is never supported in `TargetProfile::RnLite`,
@@ -140,29 +170,6 @@ pub(crate) fn unsupported_longhand(prop: StyleProp) -> Option<(&'static str, &'s
             UPGRADE_HINT,
         )),
 
-        // Advanced typography & object-position absent from RN ParagraphProps / ImageProps
-        P::TextUnderlineOffset
-        | P::TextDecorationThickness
-        | P::TextUnderlinePosition
-        | P::Hyphens
-        | P::WordBreak
-        | P::TextIndent
-        | P::FontVariationSettings
-        | P::FontFeatureSettings
-        | P::FontWidth
-        | P::FontOpticalSizing
-        | P::FontKerning
-        | P::FontVariantLigatures
-        | P::FontVariantPosition
-        | P::WhiteSpaceCollapse
-        | P::TextWrapStyle
-        | P::TabSize
-        | P::WordSpacing
-        | P::VerticalAlign
-        | P::OverflowWrap => Some((
-            "this typography property is not supported by React Native's `ParagraphProps` in `@nucss/rn-lite`",
-            UPGRADE_HINT,
-        )),
         P::ObjectPosition => Some((
             "`object-position` is not supported by React Native `<Image>` in `@nucss/rn-lite`",
             UPGRADE_HINT,
@@ -364,11 +371,55 @@ fn has_container_unit(style: &Style) -> bool {
     found
 }
 
-/// Checks whether a single `Style` is rejected in `TargetProfile::RnLite`.
-///
-/// Returns `Ok(true)` to keep the style, `Ok(false)` to drop it silently (e.g. `background-image: none`
-/// or `interpolate-size: numeric-only`), or `Err(RnLiteRejection)` to warn and drop it.
-fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
+fn multiple_text_shadows(style: &Style) -> bool {
+    match style {
+        Style::Shadows(StyleProp::TextShadow, list) => list.len() > 1,
+        Style::Pending { prop: StyleProp::TextShadow, value, .. } =>
+            value.contains(&css_schema::Component::Comma),
+        _ => false,
+    }
+}
+
+/// Check shared Fabric limits before the Yoga-only ones. A silent drop is an
+/// initial value with no effect on the target.
+fn check_style(profile: TargetProfile, style: &Style) -> Result<bool, RnRejection> {
+    let prop = style.prop();
+    if unsupported_text(prop) {
+        let help = match prop {
+            StyleProp::Hyphens => "use explicit line breaks or soft hyphens in the text",
+            StyleProp::FontVariationSettings | StyleProp::FontFeatureSettings =>
+                "select a linked font face with `font-family` and `font-weight`",
+            _ => "use standard React Native Text styles or a custom text component",
+        };
+        return Err(RnRejection::prop(
+            format!("`{}` is dropped: React Native's ParagraphProps cannot apply it", prop.name().unwrap_or("?")),
+            help,
+        ));
+    }
+    match style {
+        Style::InterpolateSize(true) => return Err(RnRejection::value(
+            "`interpolate-size: allow-keywords` is not supported on React Native",
+            "transition between two numeric sizes instead",
+        )),
+        Style::InterpolateSize(false) => return Ok(false),
+        _ if multiple_text_shadows(style) => return Err(RnRejection::value(
+            "multiple `text-shadow` layers are dropped: React Native supports one text shadow",
+            "use a single `text-shadow`",
+        )),
+        Style::TextDecorationLine(bits) if bits & TextDecorationLine::OVERLINE != 0 =>
+            return Err(RnRejection::value(
+                "`text-decoration-line: overline` is not supported on React Native",
+                "use `none`, `underline` or `line-through`",
+            )),
+        Style::TextDecorationStyle(TextDecorationStyle::Wavy) => return Err(RnRejection::value(
+            "`text-decoration-style: wavy` is not supported on React Native",
+            "use `solid`, `double`, `dotted` or `dashed`",
+        )),
+        _ => {}
+    }
+    if profile == TargetProfile::RnFull {
+        return Ok(true);
+    }
     // `background-image: none` is a no-op (e.g. Tailwind `bg-none`); drop silently with 0 warnings.
     if let Style::BackgroundImage(layers) = style
         && layers.len() == 1
@@ -377,33 +428,15 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         return Ok(false);
     }
 
-    // `Style::Pending` (contains `var()` or `light-dark()`): only reject when the longhand itself
-    // is unsupported in RnLite.
-    if let Style::Pending { prop, .. } = style {
-        if let Some((why, help)) = unsupported_longhand(*prop) {
-            return Err(RnLiteRejection::prop(
-                format!("`{}` is dropped in `@nucss/rn-lite`: {why}", prop.name().unwrap_or("?")),
-                help,
-            ));
-        }
-        return Ok(true);
-    }
-
-    // `Style::Wide` (`inherit`/`initial`/`unset`/`revert`/`revert-layer`): only reject if the
-    // longhand itself is unsupported.
-    if let Style::Wide(prop, _) = style {
-        if let Some((why, help)) = unsupported_longhand(*prop) {
-            return Err(RnLiteRejection::prop(
-                format!("`{}` is dropped in `@nucss/rn-lite`: {why}", prop.name().unwrap_or("?")),
-                help,
-            ));
-        }
-        return Ok(true);
-    }
-
-    let prop = style.prop();
     if let Some((why, help)) = unsupported_longhand(prop) {
-        return Err(RnLiteRejection::prop(
+        // A deferred image may resolve to a gradient or a bundled asset.
+        // Switching to Full only addresses the former.
+        let help = match style {
+            Style::Pending { prop: StyleProp::BackgroundImage | StyleProp::MaskImage, .. } =>
+                "use `@nucss/rn` for gradients. Metro cannot bundle CSS image URLs. For images, use `<Image>` with `require()`",
+            _ => help,
+        };
+        return Err(RnRejection::prop(
             format!("`{}` is dropped in `@nucss/rn-lite`: {why}", prop.name().unwrap_or("?")),
             help,
         ));
@@ -411,7 +444,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
 
     // Container query units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`) anywhere in a length.
     if has_container_unit(style) {
-        return Err(RnLiteRejection::value(
+        return Err(RnRejection::value(
             format!(
                 "`{}` uses container query units (`cq*`), which are not supported in `@nucss/rn-lite`",
                 prop.name().unwrap_or("?")
@@ -423,7 +456,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
     match style {
         Style::Display(d) => match d {
             Display::Flex | Display::None | Display::Contents => Ok(true),
-            Display::Grid | Display::InlineGrid => Err(RnLiteRejection::value(
+            Display::Grid | Display::InlineGrid => Err(RnRejection::value(
                 format!(
                     "`display: {}` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
                     d.name().unwrap_or("grid")
@@ -434,7 +467,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
             | Display::FlowRoot
             | Display::Inline
             | Display::InlineBlock
-            | Display::InlineFlex => Err(RnLiteRejection::value(
+            | Display::InlineFlex => Err(RnRejection::value(
                 // Web-only by design: `@nucss/rn-lite` lays out with Yoga, where every view is a flex container.
                 // Flow layout (block and inline boxes) is for a separate library, not this one.
                 format!(
@@ -443,23 +476,23 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
                 ),
                 "to show a view hidden with `hidden`, use `flex` (for example `hidden md:flex`); the web keeps this value",
             )),
-            _ => Err(RnLiteRejection::value(
+            _ => Err(RnRejection::value(
                 "`display` value is not supported in `@nucss/rn-lite`",
                 "Yoga supports `flex`, `none` and `contents`; upgrade to `@nucss/rn` (full profile)",
             )),
         },
 
-        Style::Position(Position::Fixed) => Err(RnLiteRejection::value(
+        Style::Position(Position::Fixed) => Err(RnRejection::value(
             "`position: fixed` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
             "use `position: absolute` or upgrade to `@nucss/rn` (full profile)",
         )),
-        Style::Position(Position::Sticky) => Err(RnLiteRejection::value(
+        Style::Position(Position::Sticky) => Err(RnRejection::value(
             "`position: sticky` is not supported in `@nucss/rn-lite`",
             "use `<ScrollView stickyHeaderIndices>` or upgrade to `@nucss/rn` (full profile)",
         )),
 
         Style::Overflow(Overflow::Clip) | Style::OverflowY(Overflow::Clip) => {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 "`overflow: clip` is not supported by React Native Fabric in `@nucss/rn-lite`",
                 "use `overflow: hidden` or upgrade to `@nucss/rn` (full profile)",
             ))
@@ -492,7 +525,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
                 Dimension::Stretch => "stretch",
                 _ => "?",
             };
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 format!(
                     "`{}: {kw}` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
                     prop.name().unwrap_or("?")
@@ -501,7 +534,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
             ))
         }
 
-        Style::FitContentCalc(p, _) => Err(RnLiteRejection::value(
+        Style::FitContentCalc(p, _) => Err(RnRejection::value(
             format!(
                 "`{}: fit-content(...)` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
                 p.name().unwrap_or("?")
@@ -509,19 +542,13 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
             UPGRADE_HINT,
         )),
 
-        Style::CalcSize(p, ..) => Err(RnLiteRejection::value(
+        Style::CalcSize(p, ..) => Err(RnRejection::value(
             format!(
                 "`{}: calc-size(...)` is not supported in `@nucss/rn-lite`",
                 p.name().unwrap_or("?")
             ),
             UPGRADE_HINT,
         )),
-
-        Style::InterpolateSize(true) => Err(RnLiteRejection::value(
-            "`interpolate-size: allow-keywords` is not supported in `@nucss/rn-lite`",
-            UPGRADE_HINT,
-        )),
-        Style::InterpolateSize(false) => Ok(false),
 
         // Mixed percentage + length / min / max calc on Yoga layout props cannot be represented as a single YGValue.
         Style::Calc(p, calc) => {
@@ -530,7 +557,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
                 && calc.has_percent()
                 && !matches!(calc, Calc::Percent(_))
             {
-                return Err(RnLiteRejection::value(
+                return Err(RnRejection::value(
                     format!(
                         "`{}` mixes `%` with lengths in `calc()`/`min()`/`max()`, which React Native's Yoga engine cannot evaluate in `@nucss/rn-lite`",
                         p.name().unwrap_or("?")
@@ -558,7 +585,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
                     | LineStyle::Auto
             ) =>
         {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 format!(
                     "`{}: {}` is not supported by React Native Fabric in `@nucss/rn-lite`",
                     prop.name().unwrap_or("?"),
@@ -569,14 +596,14 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         }
 
         // Elliptical border-radius (`h != v`) and `RadiusCalc`
-        Style::Radius(p, h, v) if h != v => Err(RnLiteRejection::value(
+        Style::Radius(p, h, v) if h != v => Err(RnRejection::value(
             format!(
                 "elliptical `{}` (different horizontal and vertical radii) is not supported in `@nucss/rn-lite`",
                 p.name().unwrap_or("?")
             ),
             "use a single radius length or percentage, or upgrade to `@nucss/rn` (full profile)",
         )),
-        Style::RadiusCalc(p, ..) => Err(RnLiteRejection::value(
+        Style::RadiusCalc(p, ..) => Err(RnRejection::value(
             format!(
                 "`calc()` in `{}` is not supported in `@nucss/rn-lite`",
                 p.name().unwrap_or("?")
@@ -585,22 +612,14 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         )),
 
         // Inset box-shadows
-        Style::BoxShadow(list) if list.iter().any(|s| s.inset) => Err(RnLiteRejection::value(
+        Style::BoxShadow(list) if list.iter().any(|s| s.inset) => Err(RnRejection::value(
             "`box-shadow: inset ...` is not supported by React Native Fabric in `@nucss/rn-lite`",
             "use outer shadows only or upgrade to `@nucss/rn` (full profile)",
         )),
         Style::Shadows(StyleProp::BoxShadow, list) if list.iter().any(|s| s.inset) => {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 "`box-shadow: inset ...` is not supported by React Native Fabric in `@nucss/rn-lite`",
                 "use outer shadows only or upgrade to `@nucss/rn` (full profile)",
-            ))
-        }
-
-        // Multiple text-shadows (RN ParagraphProps supports a single textShadow)
-        Style::Shadows(StyleProp::TextShadow, list) if list.len() > 1 => {
-            Err(RnLiteRejection::value(
-                "multiple `text-shadow` layers are not supported by React Native's `ParagraphProps` in `@nucss/rn-lite`",
-                "use a single `text-shadow` or upgrade to `@nucss/rn` (full profile)",
             ))
         }
 
@@ -608,26 +627,14 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         Style::Filters(StyleProp::Filter, list)
             if list.iter().any(|f| matches!(f, FilterFn::Material(..))) =>
         {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 "`filter: -nuc-material(...)` is not supported in `@nucss/rn-lite`",
                 "use `<LiquidGlassView>` / `<BlurView>`, or upgrade to `@nucss/rn` (full profile)",
             ))
         }
 
-        // Text decoration overline / wavy
-        Style::TextDecorationLine(bits) if bits & TextDecorationLine::OVERLINE != 0 => {
-            Err(RnLiteRejection::value(
-                "`text-decoration-line: overline` is not supported by React Native's `ParagraphProps` in `@nucss/rn-lite`",
-                "React Native supports `none`, `underline` and `line-through`; upgrade to `@nucss/rn` (full profile)",
-            ))
-        }
-        Style::TextDecorationStyle(TextDecorationStyle::Wavy) => Err(RnLiteRejection::value(
-            "`text-decoration-style: wavy` is not supported by React Native's `ParagraphProps` in `@nucss/rn-lite`",
-            "React Native supports `solid`, `double`, `dotted` and `dashed`; upgrade to `@nucss/rn` (full profile)",
-        )),
-
         // `object-fit: scale-down` (synced with rn-engine Wave 1)
-        Style::ObjectFit(ObjectFit::ScaleDown) => Err(RnLiteRejection::value(
+        Style::ObjectFit(ObjectFit::ScaleDown) => Err(RnRejection::value(
             "`object-fit: scale-down` is not supported in `@nucss/rn-lite`",
             "use `cover`, `contain`, `fill` or `none`, or upgrade to `@nucss/rn` (full profile)",
         )),
@@ -636,7 +643,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         Style::AnimationTimeline(list)
             if list.iter().any(|t| *t != AnimationTimeline::Auto) =>
         {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 "scroll/view `animation-timeline` is not supported in `@nucss/rn-lite`",
                 UPGRADE_HINT,
             ))
@@ -646,7 +653,7 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
         Style::TransitionProperty(targets)
             if targets.contains(&TransitionTarget::Prop(StyleProp::Frame)) =>
         {
-            Err(RnLiteRejection::value(
+            Err(RnRejection::value(
                 "`-nuc-frame` is not a valid transition target in `@nucss/rn-lite`",
                 "transition layout properties directly (e.g. `transition: width 300ms`)",
             ))
@@ -656,23 +663,28 @@ fn check_style(style: &Style) -> Result<bool, RnLiteRejection> {
     }
 }
 
-/// Returns `true` when `style` is an initial/reset value produced by a shorthand whose primary
-/// longhands ARE supported in `TargetProfile::RnLite` (`text-decoration`, `white-space`,
-/// `text-wrap`, `font`, `font-variant`, `animation`). Dropping these silently prevents false
-/// warnings on standard CSS like `white-space: nowrap`, `text-decoration: underline`, or
-/// `animation: spin 1s linear infinite`.
+/// Suppress unsupported longhands generated by an otherwise supported
+/// shorthand. This includes CSS-wide resets, even when an unresolved var()
+/// turned the shorthand into unset. Explicit longhands still get diagnosed.
 fn is_shorthand_initial_default(decl_name: &str, style: &Style) -> bool {
-    if decl_name.eq_ignore_ascii_case("text-decoration") {
+    use StyleProp as P;
+    let implicit = match style {
+        Style::Pending { prop, .. } | Style::Wide(prop, _) => Some(*prop),
+        _ => None,
+    };
+    if decl_name.eq_ignore_ascii_case("text-decoration")
+        || decl_name.eq_ignore_ascii_case("-webkit-text-decoration")
+    {
         return matches!(style, Style::TextDecorationThickness(Thickness::Auto))
-            || matches!(style, Style::Pending { prop: StyleProp::TextDecorationThickness, .. });
+            || implicit == Some(P::TextDecorationThickness);
     }
     if decl_name.eq_ignore_ascii_case("white-space") {
         return matches!(style, Style::WhiteSpaceCollapse(WhiteSpaceCollapse::Collapse))
-            || matches!(style, Style::Pending { prop: StyleProp::WhiteSpaceCollapse, .. });
+            || implicit == Some(P::WhiteSpaceCollapse);
     }
     if decl_name.eq_ignore_ascii_case("text-wrap") {
         return matches!(style, Style::TextWrapStyle(TextWrapStyle::Auto))
-            || matches!(style, Style::Pending { prop: StyleProp::TextWrapStyle, .. });
+            || implicit == Some(P::TextWrapStyle);
     }
     if decl_name.eq_ignore_ascii_case("font") || decl_name.eq_ignore_ascii_case("font-variant") {
         return matches!(
@@ -683,130 +695,883 @@ fn is_shorthand_initial_default(decl_name: &str, style: &Style) -> bool {
                 | Style::FontOpticalSizing(FontOpticalSizing::Auto)
         ) || matches!(style, Style::FontWidth(w) if (*w - 100.0).abs() < f32::EPSILON)
             || matches!(
-                style,
-                Style::Pending {
-                    prop: StyleProp::FontVariantLigatures
-                        | StyleProp::FontVariantPosition
-                        | StyleProp::FontWidth
-                        | StyleProp::FontKerning
-                        | StyleProp::FontOpticalSizing,
-                    ..
-                }
+                implicit,
+                Some(P::FontVariantLigatures | P::FontVariantPosition | P::FontWidth
+                    | P::FontKerning | P::FontOpticalSizing)
             );
     }
     if decl_name.eq_ignore_ascii_case("animation") {
         return matches!(
             style,
-            Style::AnimationRangeStart(v) if v.iter().all(|e| *e == RangeEdge::Normal)
-        ) || matches!(
-            style,
-            Style::AnimationRangeEnd(v) if v.iter().all(|e| *e == RangeEdge::Normal)
-        ) || matches!(
-            style,
-            Style::Pending {
-                prop: StyleProp::AnimationRangeStart | StyleProp::AnimationRangeEnd,
-                ..
-            }
-        );
+            Style::AnimationRangeStart(v) | Style::AnimationRangeEnd(v)
+                if v.iter().all(|e| *e == RangeEdge::Normal)
+        ) || matches!(implicit, Some(P::AnimationRangeStart | P::AnimationRangeEnd));
     }
     false
 }
 
-/// Checks whether a `background` shorthand layer longhand is at its CSS initial single-layer value.
-fn is_default_bg_layer_style(style: &Style) -> bool {
+fn asset_function(token: &Component) -> bool {
+    matches!(token, Component::Function(f, _) if f == "url" || f.ends_with("image-set"))
+}
+
+fn needs_asset(style: &Style) -> bool {
     match style {
-        Style::BackgroundImage(v) => v.len() == 1 && matches!(v[0], Image::None),
-        Style::BackgroundPositionX(v) => v.len() == 1 && v[0] == PositionAxis::START,
-        Style::BackgroundPositionY(v) => v.len() == 1 && v[0] == PositionAxis::START,
-        Style::BackgroundSize(v) => v.len() == 1 && v[0] == BgSize::AUTO,
-        Style::BackgroundRepeat(v) => {
-            v.len() == 1 && v[0] == (BgRepeat::Repeat, BgRepeat::Repeat)
-        }
-        Style::BackgroundAttachment(v) => v.len() == 1 && v[0] == BgAttachment::Scroll,
-        Style::BackgroundOrigin(v) => v.len() == 1 && v[0] == BgBox::PaddingBox,
-        Style::BackgroundClip(v) => v.len() == 1 && v[0] == BgBox::BorderBox,
-        Style::Pending { prop, .. } | Style::Wide(prop, _) => *prop != StyleProp::BackgroundColor,
+        Style::BackgroundImage(layers) | Style::MaskImage(layers) =>
+            layers.iter().any(|l| matches!(l, Image::Url(_) | Image::Set(_))),
+        Style::Pending { prop: StyleProp::BackgroundImage | StyleProp::MaskImage, value, .. } =>
+            value.iter().any(asset_function),
         _ => false,
     }
 }
 
-/// Whether a `background` shorthand raw value text contains an image/gradient function
-/// (used when `var()` leaves the shorthand as `Style::Pending`).
-fn value_has_bg_image_fn(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    lower.contains("gradient(") || lower.contains("url(") || lower.contains("image-set(")
+/// Fabric has a single Boolean selectable prop. Preserve selection and
+/// tell the author which additional CSS guarantee the host cannot make.
+fn selection_limit(style: &Style) -> Option<&'static str> {
+    match style {
+        Style::UserSelect(css_schema::UserSelect::All) => Some(
+            "`user-select: all` enables selection on React Native but cannot enforce selecting the entire text",
+        ),
+        Style::UserSelect(css_schema::UserSelect::Contain) => Some(
+            "`user-select: contain` enables selection on React Native but cannot enforce selection boundaries",
+        ),
+        _ => None,
+    }
 }
 
-/// Filters one declaration's variants for `TargetProfile::RnLite`, emitting at most one warning
-/// per distinct rejection on that declaration and dropping rejected styles in place.
-///
-/// Returns `true` if any styles remain.
-pub(crate) fn filter_rn_lite_decl(
+const SELECTION_HELP: &str = "use `user-select: text` for ordinary text selection";
+
+/// Only a top-level substitution can supply a decoration line, style or thickness.
+/// For colors, keep the surrounding function and its known arguments intact so
+/// the grammar can reject a bad space, duplicate color or out-of-range share.
+#[derive(Clone, Copy)]
+enum FallbackSlot {
+    Value,
+    Decoration { fixed: bool },
+    Color,
+    ColorArgs { in_gradient: bool },
+    Gradient,
+}
+
+/// A channel or stop may still have its own fallback in the diagnostic copy.
+/// Platform roles are colors even when the optional share precedes them.
+fn unknown_color_arg(token: &Component) -> bool {
+    use Component::*;
+    matches!(token, Function(f, args) if f == "var"
+        && matches!(args.first().and_then(|a| a.first()), Some(Ident(n)) if !crate::compile::is_role(n)))
+}
+
+/// Keep relative channel expressions intact for the channel grammar, including
+/// its own function names, arities and parentheses. Only operands are unknown.
+fn relative_operands(tokens: &mut [Component], xyz: &mut bool) -> bool {
+    use Component::*;
+    let mut deferred = false;
+    for token in tokens {
+        if unknown_color_arg(token) {
+            *token = Ident("none".into());
+            deferred = true;
+        } else if let Function(_, args) = token {
+            for arg in args {
+                deferred |= relative_operands(arg, xyz);
+            }
+        } else if let Ident(word) = token {
+            *xyz |= ["x", "y", "z"].iter().any(|axis| word.eq_ignore_ascii_case(axis));
+        }
+    }
+    deferred
+}
+
+/// Fill holes in the diagnostic copy only after splitting expanded arguments.
+/// A nested fallback can supply one channel, several channels or even commas.
+/// Keep known fields for the ordinary grammar to validate.
+fn fill_color_slots(name: &str, args: &mut [Vec<Component>]) {
+    use Component::*;
+    let single = args.len() == 1;
+    let has_space = name == "color-mix" && args.len() == 3;
+    for (i, arg) in args.iter_mut().enumerate() {
+        let color = || Ident("currentcolor".into());
+        if name == "color-mix" {
+            if has_space && i == 0 {
+                let space = if arg.len() == 4 { "lch" } else { "srgb" };
+                for (token, word) in arg.iter_mut().zip(["in", space, "shorter", "hue"]) {
+                    if unknown_color_arg(token) {
+                        *token = Ident(word.into());
+                    }
+                }
+            } else {
+                // Each input has one color and at most one percentage, in either order.
+                let mut needs_color = arg.iter().all(|t| matches!(t, Percent(_)) || unknown_color_arg(t));
+                for token in arg.iter_mut().filter(|t| unknown_color_arg(t)) {
+                    *token = if needs_color { color() } else { Percent(50.0) };
+                    needs_color = false;
+                }
+            }
+            continue;
+        }
+
+        let relative = matches!(arg.first(), Some(Ident(s)) if s == "from");
+        let offset = if relative { 2 } else { 0 };
+        let first = offset + usize::from(name == "color");
+        let end = arg.iter().position(|t| *t == Slash).unwrap_or(arg.len());
+        if single && end < first + 3
+            && arg.get(first..end).is_some_and(|ts| ts.iter().any(unknown_color_arg))
+        {
+            // A bare variable may contain several channels, as in rgb(var(--rgb)).
+            arg.splice(end..end, std::iter::repeat_n(Ident("none".into()), first + 3 - end));
+        }
+        if relative && arg.len() > first {
+            let mut xyz = false;
+            let deferred = relative_operands(&mut arg[first..], &mut xyz);
+            if name == "color" && xyz && unknown_color_arg(&arg[offset]) {
+                arg[offset] = Ident("xyz".into());
+            }
+            // Validate an explicit origin, then defer evaluation. Otherwise a
+            // missing operand in a divisor could reject a valid channel program.
+            if deferred && !unknown_color_arg(&arg[1])
+                && crate::value::color(&crate::grammar::from_wire(&arg[1..2])[0]).is_ok()
+            {
+                arg[1] = color();
+            }
+        }
+        for (index, token) in arg.iter_mut().enumerate() {
+            if !unknown_color_arg(token) {
+                if !relative && index >= first
+                    && matches!(token, Function(_, args) if args.iter().any(|a| Component::reads_var(a)))
+                    && let Some(channel) = crate::value::deferred::channel(token)
+                {
+                    *token = channel;
+                }
+                continue;
+            }
+            *token = if relative && index == 1 {
+                color()
+            } else if name == "color" && index == offset {
+                Ident("srgb".into())
+            } else {
+                Ident("none".into())
+            };
+        }
+    }
+}
+
+/// Take one consistent scheme and one set of fallbacks without enumerating
+/// combinations. A comma in a fallback also separates arguments in its parent.
+#[derive(Default)]
+struct Fallback {
+    dark: bool,
+    saw_scheme: bool,
+    used_fallback: bool,
+}
+
+impl Fallback {
+    fn arguments(&mut self, args: &[Vec<Component>], pos: FallbackSlot) -> Option<Vec<Vec<Component>>> {
+        let mut expanded = Vec::with_capacity(args.len());
+        for arg in args {
+            let mut tokens = Vec::new();
+            self.expand(arg, pos, &mut tokens)?;
+            let mut part = Vec::new();
+            for token in tokens {
+                if token == Component::Comma {
+                    expanded.push(std::mem::take(&mut part));
+                } else {
+                    part.push(token);
+                }
+            }
+            expanded.push(part);
+        }
+        Some(expanded)
+    }
+
+    /// Check one color at a time, after selecting the scheme and resolving
+    /// nested colors. A fallback can add separators, several tokens or none.
+    /// Try these changes together, never a product of per-variable choices.
+    fn gradient_color(&mut self, name: &str, args: Vec<Vec<Component>>) -> Component {
+        let color = |mut parts: Vec<Vec<Component>>| {
+            fill_color_slots(name, &mut parts);
+            Component::Function(name.into(), parts)
+        };
+        let valid = |c: &Component| {
+            let wire = crate::grammar::from_wire(std::slice::from_ref(c));
+            crate::value::color(&wire[0]).is_ok()
+        };
+        let open = color(args.clone());
+        if valid(&open) {
+            return open;
+        }
+
+        // An optional alpha or interpolation method may come from a
+        // fallback while a supplied channel ignores its own bad fallback.
+        let mut shape = args.clone();
+        let (mut scalar, mut sequence) = (false, false);
+        for token in shape.iter_mut().flatten() {
+            if let Component::Function(f, fields) = token
+                && f == "var" && fields.len() > 1
+            {
+                if fields.len() == 2 && fields[1].len() == 1 {
+                    scalar = true;
+                    fields.truncate(1);
+                } else {
+                    sequence = true;
+                }
+            }
+        }
+        let pos = FallbackSlot::ColorArgs { in_gradient: false };
+        if scalar && sequence && let Some(parts) = self.arguments(&shape, pos) {
+            let candidate = color(parts);
+            if valid(&candidate) {
+                return candidate;
+            }
+        }
+        // Failure to expand an optional fallback must not skip validation
+        // of fixed arguments or later layers in the enclosing declaration.
+        self.arguments(&args, pos).map(color).unwrap_or(open)
+    }
+
+    fn expand(
+        &mut self,
+        value: &[Component],
+        pos: FallbackSlot,
+        out: &mut Vec<Component>,
+    ) -> Option<()> {
+        for token in value {
+            match token {
+                Component::Function(f, args) if f == "var" => {
+                    let [name, rest @ ..] = args.as_slice() else { return None };
+                    let [Component::Ident(name)] = name.as_slice() else { return None };
+                    if crate::compile::is_role(name) {
+                        out.push(Component::Function(f.clone(), vec![args[0].clone()]));
+                    } else if !name.starts_with("--") {
+                        return None;
+                    } else if rest.is_empty() || matches!(pos, FallbackSlot::Gradient
+                        | FallbackSlot::ColorArgs { in_gradient: true }
+                        | FallbackSlot::Decoration { fixed: true })
+                    {
+                        match pos {
+                            FallbackSlot::Value => return None,
+                            FallbackSlot::Decoration { .. } => {}
+                            FallbackSlot::Color => out.push(Component::Ident("currentcolor".into())),
+                            FallbackSlot::ColorArgs { .. } | FallbackSlot::Gradient => out.push(token.clone()),
+                        }
+                    } else {
+                        // A fallback inside a color cannot introduce a layer,
+                        // shadow or decoration. Preserve the outer condition.
+                        self.used_fallback |= matches!(
+                            pos, FallbackSlot::Value | FallbackSlot::Decoration { .. }
+                        );
+                        for (i, arg) in rest.iter().enumerate() {
+                            if i > 0 {
+                                out.push(Component::Comma);
+                            }
+                            self.expand(arg, pos, out)?;
+                        }
+                    }
+                }
+                Component::Function(f, args) if f == "light-dark" => {
+                    let [light, night] = args.as_slice() else { return None };
+                    self.saw_scheme = true;
+                    let branch = match pos {
+                        FallbackSlot::Gradient | FallbackSlot::ColorArgs { in_gradient: true } => pos,
+                        _ => FallbackSlot::Color,
+                    };
+                    self.expand(if self.dark { night } else { light }, branch, out)?;
+                }
+                Component::Function(f, args) if matches!(pos, FallbackSlot::Gradient)
+                    && crate::value::is_calc(f) && args.iter().any(|a| Component::reads_var(a)) => {
+                    // A position expression stays inside one stop.
+                    out.push(Component::Number(0.));
+                }
+                Component::Function(f, args) if matches!(pos, FallbackSlot::Decoration { .. })
+                    && crate::value::is_calc(f) && args.iter().any(|a| Component::reads_var(a)) => {
+                    // An invalid expression never reaches the Fabric filter.
+                    if !crate::value::deferred::thickness(token) {
+                        return None;
+                    }
+                    out.push(Component::Ident("from-font".into()));
+                }
+                Component::Function(f, args) => {
+                    let inner = if matches!(pos, FallbackSlot::ColorArgs { .. }) {
+                        pos
+                    } else if is_gradient(f) {
+                        FallbackSlot::Gradient
+                    } else if crate::value::is_color_function(f) {
+                        // Neither a stop nor its channels can supply the adjacent
+                        // image. An unused channel fallback cannot invalidate it.
+                        FallbackSlot::ColorArgs { in_gradient: matches!(pos, FallbackSlot::Gradient) }
+                    } else {
+                        FallbackSlot::Value
+                    };
+                    let mut expanded = self.arguments(args, inner)?;
+                    if matches!(inner, FallbackSlot::Gradient) {
+                        fill_gradient_slots(&mut expanded);
+                    } else if crate::value::is_color_function(f) {
+                        if matches!(inner, FallbackSlot::ColorArgs { in_gradient: true })
+                            && expanded.iter().any(|arg| Component::reads_var(arg))
+                        {
+                            out.push(self.gradient_color(f, expanded));
+                            continue;
+                        }
+                        fill_color_slots(f, &mut expanded);
+                    }
+                    out.push(Component::Function(f.clone(), expanded));
+                }
+                other => out.push(other.clone()),
+            }
+        }
+        Some(())
+    }
+}
+
+/// Parse the whole candidate so that a shorthand, including its fixed
+/// components, is checked with the same grammar as at substitution time.
+fn fallback_warning(
+    profile: TargetProfile,
+    name: &str,
+    styles: &[Style],
+    assets_only: bool,
+) -> Option<RnRejection> {
+    let Some(Style::Pending { from, value, .. }) = styles.first() else { return None };
+    let from = match from.as_str() {
+        "-webkit-text-decoration" => "text-decoration",
+        other => other,
+    };
+    if !matches!(from, "background" | "mask" | "background-image" | "mask-image"
+        | "interpolate-size" | "text-shadow" | "user-select"
+        | "text-decoration" | "text-decoration-line" | "text-decoration-style")
+    {
+        return None;
+    }
+    // Lite already reports a property it drops in its entirety.
+    if profile == TargetProfile::RnLite
+        && styles.iter().all(|s| unsupported_longhand(s.prop()).is_some())
+    {
+        return None;
+    }
+    let decoration = matches!(from, "text-decoration" | "text-decoration-line" | "text-decoration-style");
+    // Try fixed decoration components before expanding any top-level fallback.
+    // A fallback inside a color never makes an explicit wavy or overline conditional.
+    let positions: &[FallbackSlot] = if decoration {
+        &[FallbackSlot::Decoration { fixed: true }, FallbackSlot::Decoration { fixed: false }]
+    } else {
+        &[FallbackSlot::Value]
+    };
+    // A color fallback cannot make an explicit layer component conditional.
+    let fixed_layer = !assets_only && profile == TargetProfile::RnLite && from == "background"
+        && value.iter().any(unknown_color_arg) && has_fixed_layer(value);
+    let mut expanded = false;
+    for &pos in positions {
+        for dark in [false, true] {
+            let mut candidate = Fallback { dark, ..Default::default() };
+            let mut tokens = Vec::new();
+            let complete = candidate.expand(value, pos, &mut tokens).is_some();
+            expanded |= complete;
+            if complete && !tokens.is_empty()
+                && let Ok(built) = crate::grammar::declaration(from, &crate::grammar::from_wire(&tokens))
+                && (!assets_only || built.iter().any(needs_asset))
+                && let Some(mut reason) = fallback_limit(profile, from, &built)
+            {
+                // A var() may contain the entire list, or just a stop in a
+                // neighboring gradient. Only the image's own origin matters.
+                let conditional = if built.iter().any(needs_asset) {
+                    let mut selected = Vec::new();
+                    select_layer_scheme(&mut candidate, value, &mut selected)?;
+                    !selected.iter().any(|t| asset_function(t))
+                } else {
+                    candidate.used_fallback && !fixed_layer
+                };
+                reason.message = match pos {
+                    FallbackSlot::Decoration { fixed: true } => reason.message,
+                    _ if conditional =>
+                        format!("if the `var()` fallback for `{}` is used, {}", name, reason.message),
+                    _ => format!("`{}`: {}", name, reason.message),
+                };
+                return Some(reason);
+            }
+            if !candidate.saw_scheme {
+                break;
+            }
+        }
+    }
+    // Only fall back to a partial parse if there was no complete candidate.
+    // A rejected complete shorthand (e.g. two colors) has no layer to drop.
+    (fixed_layer && !expanded).then(|| RnRejection::value(format!("`{name}`: {LITE_LAYER}"), LITE_LAYER_HELP))
+}
+
+/// A position has at most four components. When a variable between offsets
+/// stands for an axis, removing it can make the remaining position invalid.
+/// Restore one missing axis only at an actual gap. Prefer the initial position
+/// when a single coordinate can be completed without implying center.
+fn complete_position(parts: &mut Vec<Component>, gaps: &[usize]) {
+    use crate::grammar::{background::position, from_wire};
+    use css_schema::background::Position;
+    if parts.is_empty() || parts.len() >= 4 || gaps.is_empty() {
+        return;
+    }
+    let parsed = position(&from_wire(parts));
+    if parsed.is_ok() && parts.len() > 1 {
+        return;
+    }
+    for &gap in gaps {
+        for axis in ["left", "top"] {
+            parts.insert(gap, Component::Ident(axis.into()));
+            if let Ok(p) = position(&from_wire(parts))
+                && (parsed.is_err() || p == Position::START)
+            {
+                return;
+            }
+            parts.remove(gap);
+        }
+    }
+}
+
+/// Keep the boundaries of the fixed components. A variable can occupy a
+/// whole layer, a required position before '/' or a required size after it.
+/// Initial values fill those slots for validation only, never for output.
+fn fixed_background_layer(layer: &[Component], fixed: &mut Vec<Component>) {
+    use Component::*;
+    if layer.is_empty() {
+        return; // The grammar must reject an empty layer.
+    }
+    let start = fixed.len();
+    let mut gaps = Vec::new();
+    let mut boxes = Vec::new();
+    let mut pos = None;
+    let mut slash = None;
+    for t in layer {
+        let i = fixed.len();
+        if unknown_color_arg(t) {
+            if gaps.last() != Some(&i) {
+                gaps.push(i);
+            }
+            continue;
+        }
+        let word = match t {
+            Ident(s) => s.to_ascii_lowercase(),
+            _ => String::new(),
+        };
+        if *t == Slash {
+            slash = Some(i);
+        } else if matches!(
+            word.as_str(),
+            "border-box" | "padding-box" | "content-box" | "text"
+        ) {
+            boxes.push((i, word));
+        } else if slash.is_none()
+            && (matches!(t, Dimension(..) | Percent(_) | Number(_))
+                || matches!(word.as_str(), "left" | "top" | "right" | "bottom" | "center"))
+        {
+            let range = pos.get_or_insert(i..i);
+            if range.end == i {
+                range.end += 1;
+            }
+        }
+        fixed.push(t.clone());
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    if fixed.len() == start {
+        fixed.push(Ident("none".into()));
+        return;
+    }
+    let size = |t: &Component| {
+        matches!(t, Dimension(..) | Percent(_) | Number(_))
+            || matches!(t, Ident(s) if matches!(s.to_ascii_lowercase().as_str(), "cover" | "contain" | "auto"))
+    };
+    // A box can only occupy a gap between whole shorthand groups. Check
+    // the original gap indices before filling a missing axis or size.
+    let group = if let Some(i) = slash {
+        let sizes = fixed[i + 1..].iter().take(2).take_while(|t| size(t)).count();
+        pos.as_ref().map_or(i, |p| p.start)..i + 1 + sizes
+    } else {
+        pos.clone().unwrap_or_default()
+    };
+    let repeat = |t: &Component| matches!(t, Ident(s)
+        if css_schema::background::BgRepeat::from_name(&s.to_ascii_lowercase()).is_some());
+    let can_fit_box = |&g: &usize| {
+        !(group.start < g && g < group.end
+            || g > start && g < fixed.len() && repeat(&fixed[g - 1]) && repeat(&fixed[g]))
+    };
+    let complement = match boxes.as_slice() {
+        [(i, word)] if word == "border-box" && gaps.iter().filter(|g| *g <= i).any(can_fit_box) =>
+            Some("padding-box"),
+        [(i, word)] if word == "padding-box" && gaps.iter().filter(|g| *g > i).any(can_fit_box) =>
+            Some("border-box"),
+        _ => None,
+    };
+    if let Some(i) = slash {
+        if gaps.contains(&(i + 1)) && !fixed.get(i + 1).is_some_and(size) {
+            fixed.insert(i + 1, Ident("auto".into()));
+        }
+        if pos.is_none() && gaps.contains(&i) {
+            fixed.splice(i..i, [Ident("left".into()), Ident("top".into())]);
+        }
+    }
+    if let Some(range) = pos
+        && range.len() < 4
+    {
+        let mut parts = fixed[range.clone()].to_vec();
+        let slots: Vec<_> = gaps
+            .iter()
+            .filter(|&&i| range.start <= i && i <= range.end)
+            .map(|&i| i - range.start)
+            .collect();
+        complete_position(&mut parts, &slots);
+        fixed.splice(range, parts);
+    }
+    if let Some(word) = complement {
+        let index = if word == "padding-box" { start } else { fixed.len() };
+        fixed.insert(index, Ident(word.into()));
+    }
+}
+
+fn has_fixed_layer(value: &[Component]) -> bool {
+    let mut fixed = Vec::with_capacity(value.len());
+    for (i, layer) in value.split(|t| *t == Component::Comma).enumerate() {
+        if i > 0 {
+            fixed.push(Component::Comma);
+        }
+        fixed_background_layer(layer, &mut fixed);
+    }
+    for dark in [false, true] {
+        let mut candidate = Fallback {
+            dark,
+            ..Default::default()
+        };
+        let mut tokens = Vec::new();
+        if candidate
+            .expand(&fixed, FallbackSlot::Value, &mut tokens)
+            .is_some()
+            && let Ok(built) = crate::grammar::declaration("background", &crate::grammar::from_wire(&tokens))
+            && built.iter().any(lite_background_layer)
+        {
+            return true;
+        }
+        if !candidate.saw_scheme {
+            break;
+        }
+    }
+    false
+}
+
+const LITE_LAYER: &str = "background layers are unsupported in `@nucss/rn-lite`";
+const LITE_LAYER_HELP: &str = "use a background color or an <Image>";
+
+fn fallback_limit(profile: TargetProfile, from: &str, built: &[Style]) -> Option<RnRejection> {
+    if matches!(from, "text-decoration" | "text-decoration-line" | "text-decoration-style") {
+        return built.iter()
+            .filter(|style| !is_shorthand_initial_default(from, style))
+            .find_map(|style| check_style(profile, style).err());
+    }
+    let (message, help) = if let Some(reason) = built.iter().find_map(selection_limit) {
+        (reason, SELECTION_HELP)
+    } else if built.iter().any(needs_asset) {
+        ("Metro cannot bundle image URLs", "use a background color or a React Native <Image> with require()")
+    } else if profile == TargetProfile::RnLite && from == "background"
+        && built.iter().any(lite_background_layer)
+    {
+        (LITE_LAYER, LITE_LAYER_HELP)
+    } else if built.iter().any(multiple_text_shadows) {
+        ("React Native supports one text shadow", "use a single `text-shadow` in the fallback")
+    } else if matches!(built, [Style::InterpolateSize(true)]) {
+        ("React Native cannot interpolate keyword sizes", "transition between two numeric sizes instead")
+    } else {
+        return None;
+    };
+    Some(RnRejection::value(message, help))
+}
+
+fn lite_background_layer(style: &Style) -> bool {
+    match style {
+        Style::Pending { prop: StyleProp::BackgroundImage, value, .. } =>
+            value.iter().any(|v| matches!(v, css_schema::Component::Function(f, _) if f.ends_with("gradient"))),
+        _ => style.prop() != StyleProp::BackgroundColor && !crate::grammar::is_default_bg_layer_style(style),
+    }
+}
+
+/// Like css-vars substitution, splice the selected branch into the layer.
+/// Only ordinary functions preserve their outer slot. A scheme branch may
+/// contribute an image, a color, a length or even a top-level variable.
+fn select_layer_scheme<'a>(
+    candidate: &mut Fallback,
+    layer: &'a [Component],
+    selected: &mut Vec<&'a Component>,
+) -> Option<()> {
+    for token in layer {
+        if let Component::Function(f, args) = token && f == "light-dark" {
+            let [light, dark] = args.as_slice() else { return None };
+            candidate.saw_scheme = true;
+            let branch = if candidate.dark { dark } else { light };
+            select_layer_scheme(candidate, branch, selected)?;
+        } else {
+            selected.push(token);
+        }
+    }
+    Some(())
+}
+
+fn is_gradient(name: &str) -> bool {
+    matches!(name, "linear-gradient" | "radial-gradient" | "conic-gradient"
+        | "repeating-linear-gradient" | "repeating-radial-gradient" | "repeating-conic-gradient")
+}
+
+/// A variable can insert commas, but cannot separate adjacent fixed tokens.
+/// Keep fixed color runs in the selected scheme for the ordinary stop grammar.
+/// An open argument can stand for a stop list, even after a gradient head.
+fn fill_gradient_slots(args: &mut Vec<Vec<Component>>) {
+    if !args.iter().flatten().any(unknown_color_arg) {
+        return;
+    }
+    let stop = || vec![Component::Ident("currentcolor".into())];
+    let mut projected = Vec::with_capacity(args.len());
+    let mut open_last = false;
+    for arg in args.drain(..) {
+        open_last = arg.iter().any(unknown_color_arg);
+        if !open_last {
+            projected.push(arg);
+            continue;
+        }
+        let start = projected.len();
+        for run in arg.split(unknown_color_arg).filter(|run| !run.is_empty()) {
+            // A color function cannot be a gradient head, even when its
+            // arguments are invalid. Keep it for the enclosing grammar.
+            if run.iter().any(|t| matches!(t, Component::Function(f, _) if crate::value::is_color_function(f)))
+                || crate::grammar::has_background_color(&crate::grammar::from_wire(run))
+            {
+                projected.push(run.to_vec());
+            } else if start != 0 || (run.len() > 2 && run.iter().all(|t|
+                matches!(t, Component::Percent(_) | Component::Number(_) | Component::Dimension(..))))
+            {
+                // A gap can supply a color, but cannot split adjacent positions.
+                // Even an open gradient head cannot take three adjacent offsets.
+                let mut filled = stop();
+                filled.extend_from_slice(run);
+                projected.push(filled);
+            }
+        }
+        if projected.len() == start {
+            projected.push(stop());
+        }
+    }
+    if open_last && projected.len() <= 2 {
+        projected.push(stop());
+    }
+    *args = projected;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum LayerCheck {
+    Invalid,
+    Possible,
+    Asset,
+}
+
+/// A top-level var() may supply an entire layer. Substitution inside
+/// a color, image or calculation preserves one component of that kind.
+/// Use neutral values only in the diagnostic copy, leaving the grammar
+/// to check offsets, duplicate components and the last-layer color rule.
+fn check_fixed_layers(from: &str, value: &[Component]) -> LayerCheck {
+    use Component::{Comma, Function, Ident, Number};
+    let mut result = LayerCheck::Invalid;
+    let layers = value.split(|c| *c == Comma);
+    let mut selected = Vec::new();
+    'scheme: for dark in [false, true] {
+        let mut candidate = Fallback { dark, ..Default::default() };
+        let mut tokens = Vec::with_capacity(value.len());
+        let mut asset = false;
+        let mut layers = layers.clone().peekable();
+        while let Some(layer) = layers.next() {
+            if layer.is_empty() {
+                return LayerCheck::Invalid;
+            }
+            if !tokens.is_empty() {
+                tokens.push(Comma);
+            }
+            selected.clear();
+            if select_layer_scheme(&mut candidate, layer, &mut selected).is_none() || selected.is_empty() {
+                continue 'scheme;
+            }
+            asset |= selected.iter().any(|t| asset_function(t));
+            let open = selected.iter().any(|t| unknown_color_arg(t));
+            if open && from == "text-shadow" {
+                // The gap can separate two independently colored shadows.
+                tokens.extend([Number(0.), Number(0.)]);
+                continue;
+            }
+            let start = tokens.len();
+            let mut color = false;
+            let mut gap = false;
+            for &token in &selected {
+                if open {
+                    // A gap can separate images by a comma, but no expansion
+                    // can move a color past a fixed comma or allow two colors
+                    // in a background. Keep images for the ordinary parser.
+                    if unknown_color_arg(token) {
+                        gap = true;
+                        continue;
+                    }
+                    let is_color = match token {
+                        Function(f, _) if crate::value::is_color_function(f) => true,
+                        Ident(_) | Component::Hash(_) => crate::grammar::has_background_color(
+                            &crate::grammar::from_wire(std::slice::from_ref(token))),
+                        _ => false,
+                    };
+                    if is_color {
+                        if color || from != "background" || layers.peek().is_some() {
+                            continue 'scheme;
+                        }
+                        color = true;
+                        continue;
+                    }
+                    if !asset_function(token) && !matches!(token, Function(f, _) if is_gradient(f)) {
+                        continue;
+                    }
+                    if gap && tokens.len() > start {
+                        tokens.push(Comma);
+                    }
+                    gap = false;
+                }
+                if let Function(f, args) = token
+                    && args.iter().any(|arg| Component::reads_var(arg))
+                {
+                    if crate::value::is_color_function(f) {
+                        tokens.push(Ident("currentcolor".into()));
+                        continue;
+                    }
+                    if matches!(f.as_str(), "image-set" | "-webkit-image-set") {
+                        tokens.push(Ident("none".into()));
+                        continue;
+                    }
+                    if crate::value::is_calc(f) {
+                        tokens.push(Number(0.));
+                        continue;
+                    }
+                }
+                let part = std::slice::from_ref(token);
+                if candidate.expand(part, FallbackSlot::Value, &mut tokens).is_none() {
+                    // A closed component can only fail expansion on a malformed
+                    // light-dark(). Allow the other scheme to succeed.
+                    if Component::reads_var(part) {
+                        result = LayerCheck::Possible;
+                        continue 'scheme;
+                    }
+                    continue 'scheme;
+                }
+            }
+            if open && tokens.len() == start {
+                tokens.push(Ident("none".into()));
+            }
+        }
+        let parsed = crate::grammar::declaration(from, &crate::grammar::from_wire(&tokens));
+        if parsed.is_ok() || parsed.is_err_and(|problem| problem.unsupported()) {
+            if asset {
+                return LayerCheck::Asset;
+            }
+            result = LayerCheck::Possible;
+        }
+        if !candidate.saw_scheme {
+            break;
+        }
+    }
+    result
+}
+
+/// Filter one declaration after grammar validation, without disturbing other
+/// declarations in the rule or the cascade order of the remaining longhands.
+pub(crate) fn filter_rn_decl(
     ctx: &mut Ctx<'_>,
     file: usize,
     d: &RawDecl<'_>,
     variants: &mut Variants,
 ) -> bool {
-    let is_bg_shorthand = d.name.eq_ignore_ascii_case("background");
-    let mut warned_bg = false;
+    let profile = ctx.profile;
+    let background = d.name.eq_ignore_ascii_case("background");
     let mut warned_prop = false;
 
     for (_, styles) in variants.iter_mut() {
-        if is_bg_shorthand {
-            let has_pending_image = value_has_bg_image_fn(&d.value)
-                && styles
-                    .iter()
-                    .any(|st| matches!(st, Style::Pending { .. }));
-            let has_non_default_layer = has_pending_image
-                || styles.iter().any(|st| {
-                    st.prop() != StyleProp::BackgroundColor && !is_default_bg_layer_style(st)
-                });
-            if has_non_default_layer {
-                if !warned_bg {
-                    warned_bg = true;
-                    ctx.warn(
-                        file,
-                        d.value_at,
-                        d.value.len().max(1),
-                        "`background` image/layer values are dropped in `@nucss/rn-lite`: background image layers are not supported in `@nucss/rn-lite`"
-                            .to_owned(),
-                        Some(
-                            "use `background-color` or an `<Image>`, or upgrade to `@nucss/rn` (full profile)"
-                                .to_owned(),
-                        ),
-                    );
+        let mut asset = styles.iter().any(needs_asset);
+        let lite_background = profile == TargetProfile::RnLite && background;
+        let gradient = lite_background && styles.iter().any(lite_background_layer);
+        let shadows = styles.iter().any(|st| matches!(st, Style::Pending { .. }) && multiple_text_shadows(st));
+        // A single image can also have a different source in each scheme.
+        // Only the multiple-shadow check requires a layer separator.
+        if let Some(Style::Pending { from, value, .. }) = styles.first()
+            && (asset || gradient || shadows || (matches!(from.as_str(),
+                "background" | "background-image" | "mask" | "mask-image")
+                && value.iter().any(|t| matches!(t, Component::Function(f, _) if f == "light-dark"))))
+        {
+            match check_fixed_layers(from, value) {
+                LayerCheck::Asset => asset = true,
+                LayerCheck::Invalid if asset || gradient || shadows => {
+                    // Preserve computed-value invalidation, including a pending shadow.
+                    if !shadows && profile == TargetProfile::RnLite {
+                        styles.retain(|st| st.prop() == StyleProp::BackgroundColor);
+                    }
+                    continue;
                 }
-                // Preserve an explicit fallback `background-color` (non-transparent default),
-                // drop all background image/layer longhands.
-                styles.retain(|st| match st {
-                    Style::BackgroundColor(Color::Rgba {
-                        r: 0,
-                        g: 0,
-                        b: 0,
-                        a: 0,
-                    }) => false,
-                    Style::BackgroundColor(_) => true,
-                    Style::Wide(StyleProp::BackgroundColor, _) => true,
-                    Style::Pending {
-                        prop: StyleProp::BackgroundColor,
-                        ..
-                    } => !has_pending_image,
-                    _ => false,
-                });
-            } else {
-                // `background: #ff0000` / `background: none` / `background: var(--bg)`:
-                // keep `BackgroundColor` and silently drop the default background layer resets.
-                styles.retain(|st| st.prop() == StyleProp::BackgroundColor);
+                _ => {}
             }
+        }
+        let fixed_layer = asset || gradient;
+        if shadows {
+            ctx.warn(file, d.value_at, d.value.len().max(1),
+                "multiple `text-shadow` layers are dropped: React Native supports one text shadow".into(),
+                Some("use a single `text-shadow`".into()));
+            continue;
+        }
+        // An image URL in another layer still cannot be bundled in Full.
+        // Prefer that warning over suggesting Full for a fixed Lite gradient.
+        let fallback = if asset { None } else { fallback_warning(profile, &d.name, styles, fixed_layer) };
+        if let Some(reason) = fallback {
+            ctx.warn(file, d.value_at, d.value.len().max(1), reason.message, reason.help);
+        } else if fixed_layer {
+            let (message, help) = if asset {
+                (format!("`{}` image layers are dropped: Metro does not bundle CSS image URLs", d.name),
+                 "use a React Native <Image> with require() or a background color")
+            } else {
+                ("`background` image layers are dropped in `@nucss/rn-lite`".into(),
+                 "use `background-color`, an <Image>, or `@nucss/rn` for gradients")
+            };
+            ctx.warn(file, d.value_at, d.value.len().max(1), message, Some(help.into()));
+        }
+        if asset || lite_background {
+            if fixed_layer {
+                // Keep the pending color until substitution. A valid but
+                // unsupported layer preserves the previous color, whereas
+                // an invalid substitution must still unset it.
+                if styles.iter().any(|st| matches!(st, Style::Pending { .. })) {
+                    if profile == TargetProfile::RnLite {
+                        styles.retain(|st| st.prop() == StyleProp::BackgroundColor);
+                    }
+                    continue;
+                }
+                let color = background && crate::value::tokens(d.value)
+                    .is_ok_and(|ts| crate::grammar::has_background_color(&ts));
+                if !color {
+                    styles.clear();
+                    continue;
+                }
+            }
+            styles.retain(|st| st.prop() == StyleProp::BackgroundColor);
             continue;
         }
 
         let mut kept = Vec::with_capacity(styles.len());
         for st in styles.drain(..) {
-            if is_shorthand_initial_default(&d.name, &st) {
+            // Preserve an authored reset. css-vars otherwise removes the initial
+            // value of a non-inherited property, restoring native props instead.
+            let st = match st {
+                Style::Wide(StyleProp::UserSelect, css_schema::CssWide::Initial | css_schema::CssWide::Unset)
+                    => Style::UserSelect(css_schema::UserSelect::Auto),
+                other => other,
+            };
+            if let Some(reason) = selection_limit(&st) {
+                ctx.warn(file, d.value_at, d.value.len().max(1), reason.into(), Some(SELECTION_HELP.into()));
+            }
+            if (profile == TargetProfile::RnLite || unsupported_text(st.prop()))
+                && is_shorthand_initial_default(&d.name, &st)
+            {
                 continue;
             }
-            match check_style(&st) {
+            match check_style(profile, &st) {
                 Ok(true) => kept.push(st),
                 Ok(false) => {}
                 Err(rej) => {
@@ -915,26 +1680,26 @@ pub(crate) fn filter_rn_lite_rule(
 
     p.items.retain_mut(|(i, variants)| {
         let d = &r.decls[*i];
-        filter_rn_lite_decl(ctx, r.file, d, variants)
+        filter_rn_decl(ctx, r.file, d, variants)
     });
 }
 
-/// Evaluates whether a `@supports (prop: value)` declaration is supported in `TargetProfile::RnLite`.
-pub(crate) fn supports_rn_lite_styles(prop_name: &str, styles: &[Style]) -> bool {
-    if prop_name.eq_ignore_ascii_case("background") {
-        // `background` is supported for color values only; reject non-default image/layer syntax.
-        return !styles.iter().any(|st| {
-            st.prop() != StyleProp::BackgroundColor && !is_default_bg_layer_style(st)
-        });
+/// Feature queries must use the same limits as filtering, but emit no warnings.
+pub(crate) fn supports_styles(profile: TargetProfile, prop_name: &str, styles: &[Style]) -> bool {
+    if styles.iter().any(needs_asset) {
+        return false;
+    }
+    if profile == TargetProfile::RnLite && prop_name.eq_ignore_ascii_case("background") {
+        return !styles.iter().any(lite_background_layer);
     }
     styles.iter().all(|st| {
-        is_shorthand_initial_default(prop_name, st) || check_style(st).is_ok()
+        is_shorthand_initial_default(prop_name, st) || check_style(profile, st).is_ok()
     })
 }
 
-/// Evaluates whether `@supports (prop: var(--x))` is supported in `TargetProfile::RnLite`.
-pub(crate) fn supports_rn_lite_prop(longhands: &[StyleProp]) -> bool {
-    !longhands.is_empty() && longhands.iter().any(|p| unsupported_longhand(*p).is_none())
+pub(crate) fn supports_prop(profile: TargetProfile, longhands: &[StyleProp]) -> bool {
+    longhands.iter().any(|p| !unsupported_text(*p)
+        && (profile == TargetProfile::RnFull || unsupported_longhand(*p).is_none()))
 }
 
 #[cfg(test)]
@@ -1018,11 +1783,20 @@ mod tests {
                 !out.warnings.is_empty(),
                 "expected RnLite warning for `{css}`, got none"
             );
+            let hint = match needle {
+                "text-underline-offset" | "text-decoration-thickness" | "word-break" | "text-indent" => "React Native Text",
+                "interpolate-size" => "numeric",
+                "hyphens" => "line breaks",
+                "font-variation-settings" => "font-weight",
+                "text-shadow" => "single",
+                "background-image" if css.contains("url(") => "<Image>",
+                _ => "@nucss/rn",
+            };
             assert!(
                 out.warnings
                     .iter()
                     .any(|w| w.message.contains(needle)
-                        && w.help.as_deref().is_some_and(|h| h.contains("@nucss/rn"))),
+                        && w.help.as_deref().is_some_and(|h| h.contains(hint))),
                 "unexpected warning for `{css}`: {:?}",
                 out.warnings
             );
@@ -1206,7 +1980,7 @@ mod tests {
             let out = compile_for(&[("app.css", css)], TargetProfile::RnLite).unwrap();
             assert!(
                 out.warnings.iter().any(|w| w.message.contains("background")
-                    && w.help.as_deref().is_some_and(|h| h.contains("@nucss/rn"))),
+                    && w.help.as_deref().is_some_and(|h| h.contains("<Image>"))),
                 "expected RnLite background warning for `{css}`, got: {:?}",
                 out.warnings
             );
@@ -1217,11 +1991,14 @@ mod tests {
                 .filter(|r| !r.decls.is_empty())
                 .map(|r| r.decls.len())
                 .sum();
-            assert_eq!(
-                x_decls, 0,
-                "expected pending background image to be dropped for `{css}`, got: {:?}",
-                out.sheet.rules
-            );
+            assert_eq!(x_decls, 1, "{css}: {:?}", out.sheet.rules);
+            for rule in &out.sheet.rules {
+                for decl in &rule.decls {
+                    assert!(matches!(decl.known(), Some(Style::Pending {
+                        prop: StyleProp::BackgroundColor, ..
+                    })));
+                }
+            }
         }
 
         // Plain `background: var(--bg)` remains allowed with 0 warnings.
@@ -1292,7 +2069,7 @@ mod tests {
         assert!(mixed.warnings[0]
             .help
             .as_deref()
-            .is_some_and(|h| h.contains("@nucss/rn")));
+            .is_some_and(|h| h.contains("placeholderTextColor") && !h.contains("upgrade")));
         assert_eq!(mixed.sheet.rules.len(), 1);
         assert_eq!(mixed.sheet.rules[0].decls.len(), 1);
         assert_eq!(
@@ -1328,7 +2105,7 @@ mod tests {
             (Vec::new(), vec![Style::OutlineStyle(LineStyle::Double)]),
             (Vec::new(), vec![Style::OutlineStyle(LineStyle::Double)]),
         ];
-        assert!(!filter_rn_lite_decl(&mut ctx, 0, &decl, &mut variants));
+        assert!(!filter_rn_decl(&mut ctx, 0, &decl, &mut variants));
         assert_eq!(ctx.warnings_len(), 1);
 
         // m2: dropped `background-image: url(...)` must not emit NitroUI bundler/remote warnings.

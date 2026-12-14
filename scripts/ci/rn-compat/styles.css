@@ -1,0 +1,14 @@
+.base { width: 80px; height: 32px; background-color: blue; }
+.wide { width: 120px; height: 32px; background-color: green; }
+.button { padding: 12px; margin: 4px; background-color: #94b5e2; color: black; }
+.button:active { background-color: orange; }
+.marked { background-color: yellow; color: black; }
+.auto { user-select: auto; }
+.none { user-select: none; }
+.text { user-select: text; }
+.all { user-select: all; }
+.force-none { user-select: none !important; }
+.force-text { user-select: text !important; }
+.shadow, .shadow-list { text-shadow: 4px 5px 0 blue; }
+.shadow-list { text-shadow: -3px 2px 0 red, 2px -3px 0 green; }
+.shadow-none { text-shadow: none; }

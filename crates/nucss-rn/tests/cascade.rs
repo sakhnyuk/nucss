@@ -860,28 +860,32 @@ fn resolution_media_follows_the_device_pixel_ratio() {
     let css = r#"
         .hairline { border-style: solid; border-width: 1px; }
         @media (min-resolution: 2dppx) { .hairline { border-width: 0.5px; } }
-        @media (min-resolution: 3dppx) { .hairline { border-width: 0.333px; } }
+        @media (min-resolution: 3dppx) { .hairline { border-width: calc(1px / 3); } }
         @media (resolution < 192dpi) { .lowres { opacity: 0.5; } }
     "#;
-    let compiled = css_compiler::compile_for(&[("test.css", css)], css_compiler::TargetProfile::RnLite)
-        .unwrap_or_else(|errs| panic!("CSS compile failed: {errs:?}"));
-    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
-    let bytes = postcard::to_allocvec(&compiled.sheet).unwrap();
-    let mut engine = NucRnEngine::new();
-    engine.set_stylesheet(&bytes).unwrap();
-    engine.set_environment(NucRnEnvironment { scale: 3.0, ..NucRnEnvironment::default() });
-    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
-    engine.upsert_node(1, 2, 1, ComponentKind::View as u32, "hairline lowres", &[], &[]);
-    let p = commit_map(&mut engine, 1);
-    assert_eq!(p[&2].border_top_width, 0.333);
-    assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY, 0);
-
-    for (scale, width, low) in [(2.0, 0.5, false), (1.0, 1.0, true), (3.0, 0.333, false)] {
-        assert!(engine.set_environment(NucRnEnvironment { scale, ..NucRnEnvironment::default() }));
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let compiled = css_compiler::compile_for(&[("test.css", css)], profile)
+            .unwrap_or_else(|errs| panic!("CSS compile failed: {errs:?}"));
+        assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+        let bytes = postcard::to_allocvec(&compiled.sheet).unwrap();
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&bytes).unwrap();
+        engine.set_environment(NucRnEnvironment { scale: 3.0, ..NucRnEnvironment::default() });
+        engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "", &[], &[]);
+        engine.upsert_node(1, 2, 1, ComponentKind::View as u32, "hairline lowres", &[], &[]);
         let p = commit_map(&mut engine, 1);
-        assert_eq!(p[&2].border_top_width, width, "at {scale}x");
-        assert_eq!(p[&2].border_left_width, width, "at {scale}x");
-        assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY != 0, low, "at {scale}x");
+        assert_eq!(p[&2].border_top_width, 1.0 / 3.0);
+        assert_eq!(p[&2].present_visual_mask & NUC_RN_VISUAL_OPACITY, 0);
+
+        for (scale, width, low) in [(2.625, 0.5, false), (2.0, 0.5, false), (1.0, 1.0, true), (3.0, 1.0 / 3.0, false)] {
+            assert!(engine.set_environment(NucRnEnvironment { scale, ..NucRnEnvironment::default() }));
+            // 2.625x -> 2x has no visual delta. Inspect the retained style too.
+            let _ = commit_map(&mut engine, 1);
+            let p = engine.get_resolved(1, 2).unwrap();
+            assert_eq!(p.border_top_width, width, "at {scale}x");
+            assert_eq!(p.border_left_width, width, "at {scale}x");
+            assert_eq!(p.present_visual_mask & NUC_RN_VISUAL_OPACITY != 0, low, "at {scale}x");
+        }
     }
 }
 
@@ -930,4 +934,182 @@ fn checked_and_invalid_states_compile_and_cascade_in_rn_lite() {
     assert!((p2[&2].opacity - 0.6).abs() < 1e-5);
     assert_eq!(p2[&1].present_layout_mask & NUC_RN_LAYOUT_PADDING_LEFT, 0);
     assert_eq!(p2[&3].border_top_color, 0xFF999999);
+}
+
+#[test]
+fn rn_paragraph_selection_only_overrides_native_props_when_authored() {
+    let css = "
+        .t {user-select:text} .a {user-select:auto}
+        .n {user-select:none !important} .all {user-select:all}
+        .initial {user-select:initial} .unset {user-select:unset}
+        .inherit {user-select:inherit} .plain {color:red}
+    ";
+    let text = Some(NUC_RN_USER_SELECT_TEXT);
+    let none = Some(NUC_RN_USER_SELECT_NONE);
+    let all = Some(NUC_RN_USER_SELECT_ALL);
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let sheet = css_compiler::compile_for(&[("test.css", css)], profile).unwrap().sheet;
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&sheet).unwrap()).unwrap();
+        let bit = NUC_RN_TEXT_USER_SELECT;
+        let mut previous = None;
+        for (parent, middle, class, expected) in [
+            ("", "", "plain", None),
+            ("", "", "a", text),
+            ("", "", "n", none),
+            ("", "", "t", text),
+            ("", "", "initial", text),
+            ("", "", "unset", text),
+            ("n", "", "a", none),
+            ("all", "", "a", all),
+            ("all", "", "plain", all),
+            ("all", "t", "plain", None),
+            ("n", "t", "plain", None),
+            ("n", "", "plain", none),
+            ("", "", "plain", None),
+            ("t", "", "plain", None),
+            ("all", "", "plain", all),
+            ("", "", "plain", None),
+            ("", "n", "inherit", none),
+            ("", "t", "inherit", text),
+            ("", "all", "initial", all),
+            ("", "n", "unset", none),
+        ] {
+            engine.upsert_node(1, 1, 0, ComponentKind::View as u32, parent, &[], &[]);
+            engine.upsert_node(1, 2, 1, ComponentKind::View as u32, middle, &[], &[]);
+            engine.upsert_node(1, 3, 2, ComponentKind::Text as u32, class, &[], &[]);
+            let changes = commit_map(&mut engine, 1);
+            let actual = engine.get_resolved(1, 3)
+                .filter(|p| p.present_text_mask & bit != 0).map(|p| p.user_select);
+            assert_eq!(actual, expected, "{profile:?} {parent}/{middle}/{class}");
+            let imp = engine.get_important_masks(1, 3).map_or(0, |m| m.text_mask);
+            assert_eq!(imp & bit != 0, class == "n");
+            if expected.is_none() && previous.is_some() {
+                assert_ne!(changes[&3].reset_text_mask & bit, 0);
+            }
+            previous = expected;
+        }
+    }
+}
+
+#[test]
+fn rn_manual_frame_resolution_uses_the_same_paragraph_selection_as_the_cascade() {
+    use css_schema::{Style, UserSelect};
+    use nucss_rn::resolve::{ColorRoles, resolve_keyframe_decls};
+
+    let base = [Style::UserSelect(UserSelect::None)];
+    for (value, expected) in [
+        (UserSelect::Auto, NUC_RN_USER_SELECT_TEXT),
+        (UserSelect::None, NUC_RN_USER_SELECT_NONE),
+        (UserSelect::All, NUC_RN_USER_SELECT_ALL),
+    ] {
+        let (result, _) = resolve_keyframe_decls(
+            &base, &[Style::UserSelect(value)], &css_vars::Vars::new(),
+            &css_paint::Inherited::root(16.), 16., &css_values::Lens::rf(16.),
+            ComponentKind::Text, 1., false, false, false, &ColorRoles::default(),
+        );
+        assert_ne!(result.patch.present_text_mask & NUC_RN_TEXT_USER_SELECT, 0);
+        assert_eq!(result.patch.user_select, expected);
+    }
+}
+
+#[test]
+fn rn_text_shadow_cascade_none_and_removal() {
+    let css = ".p {text-shadow: 1px 2px 3px red} .t {text-shadow: 4px 5px blue; text-shadow: 8px 8px red, 9px 9px green !important} .off {text-shadow:none}";
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let sheet = css_compiler::compile_for(&[("test.css", css)], profile).unwrap().sheet;
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&sheet).unwrap()).unwrap();
+        engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "p", &[], &[]);
+        for (class, expected) in [("", Some((1., 2., 3.))), ("t", Some((4., 5., 0.))), ("off", None), ("", Some((1., 2., 3.)))] {
+            engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, class, &[], &[]);
+            let patch = commit_map(&mut engine, 1)[&2];
+            let s = patch.text_shadow;
+            let actual = (patch.present_text_mask & NUC_RN_TEXT_TEXT_SHADOW != 0).then_some((s.offset_x, s.offset_y, s.radius));
+            assert_eq!(actual, expected, "{class}");
+            if expected.is_none() {
+                assert_ne!(patch.reset_text_mask & NUC_RN_TEXT_TEXT_SHADOW, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn rn_pending_shadow_rechecks_support_when_a_variable_changes() {
+    let css = "
+        .multi { --s: 8px 8px red, 9px 9px blue }
+        .single { --s: 7px 7px green }
+        .bad { --s: garbage }
+        .label { text-shadow: 1px 2px red; text-shadow: var(--s, 3px 4px red, 5px 6px blue) !important }
+    ";
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let out = css_compiler::compile_for(&[("test.css", css)], profile).unwrap();
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&out.sheet).unwrap()).unwrap();
+        for (class, expected) in [("", Some(1.)), ("single", Some(7.)), ("multi", Some(1.)), ("bad", None), ("single", Some(7.))] {
+            engine.upsert_node(1, 1, 0, ComponentKind::View as u32, class, &[], &[]);
+            engine.upsert_node(1, 2, 1, ComponentKind::Text as u32, "label", &[], &[]);
+            let _ = commit_map(&mut engine, 1);
+            let bit = NUC_RN_TEXT_TEXT_SHADOW;
+            let actual = engine.get_resolved(1, 2).filter(|p| p.present_text_mask & bit != 0)
+                .map(|p| p.text_shadow.offset_x);
+            assert_eq!(actual, expected, "{profile:?} {class}");
+            let important = engine.get_important_masks(1, 2).map_or(0, |m| m.text_mask);
+            assert_eq!(important & bit != 0, class == "single");
+        }
+        assert!(out.warnings.iter().any(|w| w.message.contains("fallback") && w.message.contains("text-shadow")));
+    }
+}
+
+#[test]
+fn rn_pending_background_keeps_only_an_explicit_color_when_assets_are_unsupported() {
+    let css = "
+        .image { --bg: url(a.png) center / cover }
+        .clear { --bg: url(a.png) transparent }
+        .color { --bg: blue }
+        .box { background-color: red; background: var(--bg, url(b.png)) }
+    ";
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let out = css_compiler::compile_for(&[("test.css", css)], profile).unwrap();
+        assert!(out.images.is_empty());
+        assert!(out.warnings.iter().any(|w| w.message.contains("fallback")));
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&out.sheet).unwrap()).unwrap();
+        for (class, expected) in [
+            ("box image", 0xFFFF0000), ("box color", 0xFF0000FF),
+            ("box clear", 0), ("box", 0xFFFF0000),
+        ] {
+            engine.upsert_node(1, 1, 0, ComponentKind::View as u32, class, &[], &[]);
+            let _ = commit_map(&mut engine, 1);
+            let actual = engine.get_resolved(1, 1).map_or(0, |p| p.background_color);
+            assert_eq!(actual, expected, "{profile:?} {class}");
+        }
+    }
+}
+
+#[test]
+fn rn_fixed_unsupported_layers_still_unset_when_substitution_fails() {
+    let css = "
+        .box {
+            text-shadow: 1px 2px red;
+            text-shadow: var(--shadow), 2px 3px green;
+            background-color: red;
+            background: url(a.png) var(--suffix);
+        }
+        .valid { --shadow: 2px 3px blue; --suffix: center }
+        .invalid { --shadow: bogus; --suffix: bogus }
+    ";
+    for profile in [css_compiler::TargetProfile::RnFull, css_compiler::TargetProfile::RnLite] {
+        let out = css_compiler::compile_for(&[("test.css", css)], profile).unwrap();
+        assert_eq!(out.warnings.len(), 2, "{:?}", out.warnings);
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&postcard::to_allocvec(&out.sheet).unwrap()).unwrap();
+        for (class, previous) in [("box valid", true), ("box", false), ("box invalid", false)] {
+            engine.upsert_node(1, 1, 0, ComponentKind::Text as u32, class, &[], &[]);
+            let _ = commit_map(&mut engine, 1);
+            let p = engine.get_resolved(1, 1);
+            assert_eq!(p.is_some_and(|p| p.present_text_mask & NUC_RN_TEXT_TEXT_SHADOW != 0), previous);
+            assert_eq!(p.is_some_and(|p| p.background_color == 0xFFFF0000), previous);
+        }
+    }
 }

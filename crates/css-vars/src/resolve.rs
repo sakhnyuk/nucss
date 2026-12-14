@@ -49,6 +49,19 @@ pub fn resolve<'d>(decls: &'d [Style], vars: &Vars, dark: bool) -> Resolved<'d> 
 /// As [`resolve`], also resolving any flow-relative logical longhands produced by `var()`
 /// substitution according to `rtl` (`true` when the element's computed `direction` is `rtl`).
 pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bool) -> Resolved<'d> {
+    resolve_with_dir_filtered(decls, vars, dark, rtl, |_, _, _| true)
+}
+
+/// As [`resolve_with_dir`], with a host support check on successfully built
+/// pending declarations. A rejected longhand leaves the earlier winner (or
+/// invalid value) intact. Invalid substitutions still unset the property.
+pub fn resolve_with_dir_filtered<'d>(
+    decls: &'d [Style],
+    vars: &Vars,
+    dark: bool,
+    rtl: bool,
+    accept: impl Fn(StyleProp, &[Component], &[Style]) -> bool,
+) -> Resolved<'d> {
     let mut res = Resolved {
         decls: Cow::Borrowed(decls),
         invalid: Vec::new(),
@@ -62,7 +75,7 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
         return res;
     }
     if decls.len() <= 16 {
-        return resolve_small(decls, vars, dark, rtl, res);
+        return resolve_small(decls, vars, dark, rtl, res, accept);
     }
     let mut out: Vec<Style> = Vec::with_capacity(decls.len());
     // Linked list per property of live positions in `out`, plus tombstones compacted once at
@@ -76,29 +89,24 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
     let mut invalid_log: Vec<Option<StyleProp>> = Vec::new();
     let mut invalid_pos: FxHashMap<StyleProp, usize> = FxHashMap::default();
     // A shorthand is built once for its longhands, which follow each other.
-    let mut built: Option<(&str, &[Component], Built)> = None;
+    let mut built = None;
     for d in decls {
         // A later declaration of a property decides it: an earlier invalid one no longer counts.
         let p = d.prop();
+        let declaration = substitute(d, vars, dark, &mut res, &mut built);
+        let longhands = declaration.and_then(|b| b.longhands.as_deref());
+        if let (Some(b), Some(styles)) = (declaration, longhands)
+            && !accept(p, &b.value, styles)
+        {
+            continue;
+        }
         if !invalid_pos.is_empty()
             && let Some(pos) = invalid_pos.remove(&p)
         {
             invalid_log[pos] = None;
         }
         match d {
-            Style::Pending { prop, from, value } => {
-                res.reads_vars |= Component::reads_var(value);
-                let longhands = match &built {
-                    Some((f, v, b)) if *f == from.as_str() && *v == value.as_slice() => b.clone(),
-                    _ => {
-                        let mut lookup = |n: &str| vars.value(n);
-                        let mut s = Subst::new(&mut lookup, Some(dark));
-                        let b = s.run(value).and_then(|comps| build(from, comps));
-                        res.reads_scheme |= s.picked;
-                        built = Some((from.as_str(), value.as_slice(), b.clone()));
-                        b
-                    }
-                };
+            Style::Pending { prop, from, .. } => {
                 let mut cur = heads.take(*prop);
                 while cur != PropHead::NONE {
                     let i = cur as usize;
@@ -107,7 +115,6 @@ pub fn resolve_with_dir<'d>(decls: &'d [Style], vars: &Vars, dark: bool, rtl: bo
                     cur = prev_same[i];
                 }
                 match longhands
-                    .as_deref()
                     .and_then(|ls| ls.iter().find(|s| s.prop().to_physical(rtl) == *prop))
                 {
                     Some(s) => {
@@ -186,32 +193,27 @@ fn resolve_small<'d>(
     dark: bool,
     rtl: bool,
     mut res: Resolved<'d>,
+    accept: impl Fn(StyleProp, &[Component], &[Style]) -> bool,
 ) -> Resolved<'d> {
     let mut out: Vec<Style> = Vec::with_capacity(decls.len());
     let mut invalid: Vec<StyleProp> = Vec::new();
-    let mut built: Option<(&str, &[Component], Built)> = None;
+    let mut built = None;
     for d in decls {
         let p = d.prop();
+        let declaration = substitute(d, vars, dark, &mut res, &mut built);
+        let longhands = declaration.and_then(|b| b.longhands.as_deref());
+        if let (Some(b), Some(styles)) = (declaration, longhands)
+            && !accept(p, &b.value, styles)
+        {
+            continue;
+        }
         if !invalid.is_empty() {
             invalid.retain(|x| *x != p);
         }
         match d {
-            Style::Pending { prop, from, value } => {
-                res.reads_vars |= Component::reads_var(value);
-                let longhands = match &built {
-                    Some((f, v, b)) if *f == from.as_str() && *v == value.as_slice() => b.clone(),
-                    _ => {
-                        let mut lookup = |n: &str| vars.value(n);
-                        let mut s = Subst::new(&mut lookup, Some(dark));
-                        let b = s.run(value).and_then(|comps| build(from, comps));
-                        res.reads_scheme |= s.picked;
-                        built = Some((from.as_str(), value.as_slice(), b.clone()));
-                        b
-                    }
-                };
+            Style::Pending { prop, from, .. } => {
                 out.retain(|s| s.prop() != *prop);
                 match longhands
-                    .as_deref()
                     .and_then(|ls| ls.iter().find(|s| s.prop().to_physical(rtl) == *prop))
                 {
                     Some(s) => {
@@ -291,13 +293,39 @@ impl PropHead {
     }
 }
 
-/// The longhands of a built declaration; `None`: its value doesn't fit.
-pub(crate) type Built = Option<Rc<[Style]>>;
+/// Keep the substituted components beside the grammar result. For example,
+/// an omitted background color and an explicit transparent color build to
+/// identical longhands, but a host dropping image layers may need the latter.
+pub(crate) struct Declaration {
+    value: Vec<Component>,
+    longhands: Option<Vec<Style>>,
+}
+
+type LastBuilt<'d> = Option<(&'d str, &'d [Component], Option<Rc<Declaration>>)>;
+
+fn substitute<'d, 'b>(
+    decl: &'d Style,
+    vars: &Vars,
+    dark: bool,
+    res: &mut Resolved<'_>,
+    last: &'b mut LastBuilt<'d>,
+) -> Option<&'b Declaration> {
+    let Style::Pending { from, value, .. } = decl else { return None };
+    if !matches!(last, Some((f, v, _)) if *f == from && *v == value.as_slice()) {
+        res.reads_vars |= Component::reads_var(value);
+        let mut lookup = |n: &str| vars.value(n);
+        let mut s = Subst::new(&mut lookup, Some(dark));
+        let built = s.run(value).map(|comps| build(from, comps));
+        res.reads_scheme |= s.picked;
+        *last = Some((from, value, built));
+    }
+    last.as_ref()?.2.as_deref()
+}
 
 /// [`build`]'s cache: by property and a hash of the value, the values and what they built.
 #[derive(Default)]
 struct BuiltCache {
-    by_prop: FxHashMap<String, FxHashMap<u64, Vec<(Vec<Component>, Built)>>>,
+    by_prop: FxHashMap<String, FxHashMap<u64, Vec<Rc<Declaration>>>>,
     entries: usize,
 }
 
@@ -316,8 +344,9 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn build_cached(from: &str, comps: Vec<Component>) -> Built {
-    build(from, comps)
+pub(crate) fn build_cached(from: &str, comps: Vec<Component>) -> Option<Rc<Declaration>> {
+    let declaration = build(from, comps);
+    declaration.longhands.is_some().then_some(declaration)
 }
 
 #[cfg(test)]
@@ -334,9 +363,8 @@ pub(crate) fn clear_built_cache() {
     });
 }
 
-/// A declaration of `from` with its `var()`s substituted, built with the value grammar; `None`
-/// when the value doesn't fit.
-fn build(from: &str, comps: Vec<Component>) -> Built {
+/// Cache the substituted declaration and its grammar result, including failures.
+fn build(from: &str, comps: Vec<Component>) -> Rc<Declaration> {
     use std::hash::{Hash, Hasher};
     let mut h = FxHasher::default();
     hash_components(&comps, &mut h);
@@ -346,16 +374,15 @@ fn build(from: &str, comps: Vec<Component>) -> Built {
             .by_prop
             .get(from)
             .and_then(|by_hash| by_hash.get(&hash))
-            .and_then(|v| v.iter().find(|(c, _)| *c == comps).map(|(_, s)| s.clone()))
+            .and_then(|v| v.iter().find(|d| d.value == comps).cloned())
     }) {
         return hit;
     }
     #[cfg(test)]
     BUILD_MISSES.with(|c| c.set(c.get() + 1));
     let ts = css_compiler::grammar::from_wire(&comps);
-    let built: Built = css_compiler::grammar::declaration(from, &ts)
-        .ok()
-        .map(Rc::from);
+    let longhands = css_compiler::grammar::declaration(from, &ts).ok();
+    let built = Rc::new(Declaration { value: comps, longhands });
     BUILT.with(|b| {
         let mut b = b.borrow_mut();
         if b.entries >= MAX_BUILT {
@@ -366,7 +393,7 @@ fn build(from: &str, comps: Vec<Component>) -> Built {
             Some(m) => m,
             None => b.by_prop.entry(from.to_owned()).or_default(),
         };
-        by_hash.entry(hash).or_default().push((comps, built.clone()));
+        by_hash.entry(hash).or_default().push(built.clone());
         b.entries += 1;
     });
     return built;

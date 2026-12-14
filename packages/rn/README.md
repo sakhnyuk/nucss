@@ -1,6 +1,93 @@
 # @nucss/rn
 
-Full CSS and Tailwind CSS 4 for stock React Native Fabric (`0.82+`): Rust Taffy layout (CSS Grid, Flex, Block, `calc()`, `@container`), native `CssPaint` (gradients, inset and multi-layer shadows, masks, `clip-path`), native `CssMotion`, cascade, inheritance, custom properties, and Hot CSS reload — with zero Rust toolchain and zero dependency on `@nucss/core` or NitroUI.
+Full uses Taffy for Grid, block and flex layout on JSX views. It draws gradients, inset shadows and masks natively.
+The native libraries are prebuilt. You need neither Rust nor NitroUI.
+
+## Compatibility
+
+| Target | Requirement |
+|---|---|
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on both iOS and Android |
+| iOS | 16.0+ (arm64 device, arm64 or x86_64 simulator) |
+| Android | API 24+, `arm64-v8a` and `x86_64` only |
+| Metro | Node.js 22.18.0 or newer, subject to the app's own requirements |
+| Expo | A native build, for example SDK 58 with React Native 0.88.2. Expo Go lacks the native module. |
+| Web / SSR | Browser and default exports pass CSS through to the web |
+
+## Installation
+
+Install one native runtime per app. Remove `@nucss/rn-lite` or `@nucss/core` before switching.
+npm installs the matching `@nucss/rn-shared` automatically, including the CSS compiler that runs in Metro.
+See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#updating-lite).
+
+```sh
+npm install --save-exact @nucss/rn@0.3.0
+```
+
+### Bare React Native
+
+- **Android** — Set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties` before building.
+- **iOS** — Set the deployment target to at least 16.0 in the Podfile and Xcode. Keep higher app minimums.
+  Run `(cd ios && pod install)` from the app root. With the iOS 27 SDK on iOS 27, check the
+  [host's scene lifecycle](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#ios-27-hosts).
+
+### Metro and TypeScript
+
+Wrap the app's `metro.config.js`. In Expo use `expo/metro-config` for `getDefaultConfig`.
+
+```js
+const { getDefaultConfig } = require('@react-native/metro-config')
+const { withNucss } = require('@nucss/rn/metro')
+
+module.exports = withNucss(getDefaultConfig(__dirname))
+```
+
+Keep the stock Babel preset. Full substitutes `CssView` for React Native's `View` in app JSX, even without
+a class. Use a flex column for a height-constrained `ScrollView` parent.
+Merge these options into `tsconfig.json`, keeping any other required types and the app's base config.
+
+```json
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@nucss/rn",
+    "types": ["react-native", "@nucss/rn/css"]
+  }
+}
+```
+
+### Expo Development Builds
+
+Add `"@nucss/rn"` to `expo.plugins` in `app.json`. With Tailwind installed, use
+`["@nucss/rn", { "tailwind": true }]` instead. The plugin filters Android ABIs during prebuild.
+Configure Metro yourself, then run `npx expo prebuild` and `npx expo run:ios` or `npx expo run:android`.
+
+## Quick start
+
+Create `global.css` beside `App.tsx` and import it from the app. Restart Metro and rebuild the native app
+after installing the package. The sample should render a blue rectangle.
+
+```css
+.base { width: 80px; height: 32px; background-color: blue; }
+```
+
+```tsx
+import './global.css'
+import { View } from 'react-native'
+
+export default function App() {
+  return <View className="base" />
+}
+```
+
+### Adding Tailwind CSS 4 (optional)
+
+Use the same nucss version as the profile. Add `@import "@nucss/tailwind";` at the top of `global.css`
+and restart Metro to use utilities like these.
+
+```sh
+npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4
+```
 
 ```tsx
 import './global.css'
@@ -8,7 +95,7 @@ import { Text, View } from 'react-native'
 
 export function DashboardCard() {
   return (
-    <View className="@container grid grid-cols-2 gap-3 rounded-2xl p-4 bg-gradient-to-br from-blue-600 to-indigo-700 shadow-lg">
+    <View className="@container grid grid-cols-2 gap-3 rounded-2xl p-4 bg-linear-to-br from-blue-600 to-indigo-700 shadow-lg">
       <View className="col-span-2 rounded-xl bg-white/15 p-3">
         <Text className="text-base font-semibold text-white">CSS Grid + Gradients on Fabric</Text>
       </View>
@@ -23,80 +110,11 @@ export function DashboardCard() {
 }
 ```
 
-## Compatibility
-
-| Target | Requirement |
-|---|---|
-| React Native | `>= 0.82.0` peer range with New Architecture (Fabric) enabled; native iOS/Android verified on `0.88.2` (`0.82`–`0.87` native compilation is not yet CI-verified) |
-| iOS | `16.0+` (`ios-arm64` device + universal `ios-arm64_x86_64-simulator` xcframework) |
-| Android | API `24+` (`arm64-v8a` and `x86_64` prebuilt static archives) |
-| Expo | Development Builds with React Native `0.82+` (`npx expo prebuild` / `expo run:*` / EAS Build); not supported in Expo Go |
-| Web / SSR | Expo Web, `react-native-web`, Vite, Next.js via automatic pass-through (`browser` / `default` exports) |
-| Metro / Tooling | Node.js `>= 22.18.0` or Bun |
-
-## Installation
-
-### Bare React Native
-
-```sh
-npm install @nucss/rn
-cd ios && pod install
-```
-
-Set `platform :ios, '16.0'` in `ios/Podfile` and `IPHONEOS_DEPLOYMENT_TARGET = 16.0` in Xcode. Autolinking (`NucssRn.podspec` and `react-native.config.cjs`) wires iOS and Android automatically without editing `AppDelegate.swift`, `MainApplication.kt`, or `index.js`.
-
-### Adding Tailwind CSS 4 (optional)
-
-```sh
-npm install @nucss/tailwind tailwindcss
-```
-
-### Expo Development Builds
-
-Register `"@nucss/rn"` in `app.json` (or `app.config.js`) and run `npx expo prebuild`:
-
-```json
-{
-  "expo": {
-    "plugins": [
-      [
-        "@nucss/rn",
-        {
-          "tailwind": true
-        }
-      ]
-    ]
-  }
-}
-```
-
-## Configuration
-
-### Metro (`metro.config.js`)
-
-```js
-const { getDefaultConfig } = require('@react-native/metro-config')
-const { withNucss } = require('@nucss/rn/metro')
-
-module.exports = withNucss(getDefaultConfig(__dirname))
-```
-
-For Expo, import `getDefaultConfig` from `'expo/metro-config'`. `withNucss` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` automatically (`jsxRuntime: 'auto'`), transparently rendering `<View>` as `<CssView>` (`NucCssView`) so nested views form a single Taffy layout island with zero Babel edits.
-
-### TypeScript (`tsconfig.json`)
-
-```json
-{
-  "extends": "@react-native/typescript-config",
-  "compilerOptions": {
-    "jsx": "react-jsx",
-    "jsxImportSource": "@nucss/rn",
-    "types": ["react-native", "@nucss/rn/css"]
-  }
-}
-```
-
 ## Key capabilities
+
+Use `background-color` to animate a color in `@keyframes`. The `background` shorthand also sets
+`background-image`, which can cause the compiler to drop the whole declaration. Use React Native's
+`Image` for image files. Metro does not bundle CSS URLs or `@font-face` for either native profile.
 
 - **Taffy layout islands:** CSS Grid (`grid-cols-*`, `auto-fill`/`minmax()`, `col-span-*`, `row-span-*`, explicit lines, `gap`, `order`), Block layout with margin collapse, Flexbox, mixed `%` + length `calc()`, `display: contents`, RTL logical properties, and `@container` size/style queries with `cq*` units.
 - **Native `CssPaint`:** `linear-gradient`, `radial-gradient`, `conic-gradient`, multi-layer and `inset` `box-shadow`, `mask-image`, `clip-path` (iOS), `%` and elliptical `border-radius`, `outline` + `outline-offset`, `filter`, `mix-blend-mode`, and `pointer-events`.

@@ -61,7 +61,7 @@ describe('@nucss/rn Expo Config Plugin', () => {
   })
 
   test('rejects newArchEnabled: false and restricts Android ABIs to 64-bit', () => {
-    expect(() => withNucssRn({ name: 'a', newArchEnabled: false })).toThrow(/New Architecture/)
+    expect(() => withNucssRn({ name: 'a', newArchEnabled: false })).toThrow(/React Native >=0\.86\.3 <0\.89\.0.*New Architecture/)
     expect(() => withNucssRn({ name: 'a', ios: { newArchEnabled: false } })).toThrow(/New Architecture/)
     expect(() => withNucssRn({ name: 'a', android: { newArchEnabled: false } })).toThrow(/New Architecture/)
 

@@ -23,6 +23,11 @@
 
 #include "NucRnCssViewLogic.h"
 #include "NucRnFlatTagMap.h"
+#ifdef __ANDROID__
+#include <react/renderer/mounting/MountingCoordinator.h>
+#include <react/renderer/mounting/MountingOverrideDelegate.h>
+#include "NucRnMountPair.h"
+#endif
 #include "NucRnMotion.h"
 #include "NucRnMotionStats.h"
 #include "NucRnPropsFastPath.h"
@@ -34,6 +39,235 @@
 #endif
 
 namespace nucss::rnlite {
+
+#ifdef __ANDROID__
+using namespace facebook::react;
+
+bool supportsAndroidMountPairs() {
+  using Flags = ReactNativeFeatureFlags;
+  return needsPreallocDelta(Flags::disableViewPreallocationAndroid(),
+                            Flags::enableAccumulatedUpdatesInRawPropsAndroid()) &&
+      !Flags::enablePropsUpdateReconciliationAndroid() && !Flags::enableExclusivePropsUpdateAndroid() &&
+      !Flags::enableLayoutAnimationsOnAndroid() && !Flags::cxxNativeAnimatedEnabled() &&
+      !Flags::useSharedAnimatedBackend() && !Flags::viewTransitionEnabled();
+}
+
+namespace {
+using MountValues = std::map<std::string, folly::dynamic>;
+
+mount::Host mountHost(const ShadowNode& node) {
+  using mount::Host;
+  if (node.getComponentName() == ViewComponentName &&
+      node.getComponentHandle() == ViewShadowNode::Handle()) return Host::View;
+#ifdef NUC_RN_FULL
+  if (node.getComponentName() == NucCssViewComponentName &&
+      node.getComponentHandle() == CssViewShadowNode::Handle()) return Host::View;
+#endif
+  const auto name = node.getComponentName();
+  const auto& descriptor = node.getComponentDescriptor();
+  const auto& family = node.getFamily();
+  if (!name || !node.getProps() || &family.getComponentDescriptor() != &descriptor ||
+      family.getComponentName() != name || descriptor.getComponentName() != name ||
+      node.getComponentHandle() != reinterpret_cast<ComponentHandle>(name) ||
+      descriptor.getComponentHandle() != node.getComponentHandle()) return Host::Other;
+  const Props& props = *node.getProps();
+  return mount::concreteHost(name, typeid(node).name(), typeid(descriptor).name(), typeid(props).name());
+}
+
+// RN's getPlatformComponentName inspects ScrollViewProps even when the
+// Create may later be skipped. Do not replace a change of manager by a
+// property update on an already allocated instance.
+mount::Manager mountManager(mount::Host host, const ViewProps& props) {
+  if (host != mount::Host::Scroll) return mount::Manager::Default;
+  return props.yogaStyle.flexDirection() == facebook::yoga::FlexDirection::Row
+      ? mount::Manager::Horizontal : mount::Manager::Vertical;
+}
+
+Props::Shared mountCarrier(const ShadowNode& node, mount::Host host,
+                           const folly::dynamic& raw, bool initial) {
+  if (host == mount::Host::View) return copyAndroidMountProps(node, raw);
+  if (host == mount::Host::Other || !raw.isObject()) return {};
+  const auto container = node.getContextContainer();
+  if (!container) return {};
+  PropsParserContext context{node.getSurfaceId(), *container};
+  const auto& descriptor = node.getComponentDescriptor();
+  const auto reference = descriptor.cloneProps(context, nullptr, RawProps{});
+  // Create gets a private typed copy of React's original, even if a later
+  // clone drops the source. For Update, Delta reads only rawProps. Start
+  // from the descriptor's own default and never parse a partial payload.
+  const auto& source = initial ? node.getProps() : reference;
+  if (!matchesViewReference<ViewProps>(node.getProps(), reference) ||
+      (source == reference) != samePropsOwner(source, reference)) return {};
+  auto result = freshViewProps<ViewProps>(source, reference, [&](const Props::Shared& base) {
+    return descriptor.cloneProps(context, base, RawProps(folly::dynamic::object()));
+  });
+  if (!result || !mount::separate(node.getProps(), result)) return {};
+  if (initial) {
+    const auto* original = dynamic_cast<const ViewProps*>(source.get());
+    const auto* copy = dynamic_cast<const ViewProps*>(result.get());
+    if (!original || !copy || original->yogaStyle != copy->yogaStyle ||
+        original->nativeId != copy->nativeId) return {};
+  }
+  std::const_pointer_cast<Props>(result)->rawProps = raw;
+  return result;
+}
+
+// Layout is delivered separately by Fabric. In particular, an Offscreen
+// display:none clone must not turn into a second ViewManager write on show.
+bool mountSetter(const std::string& key) {
+  static const std::unordered_set<std::string_view> skipped{
+      "alignItems", "alignSelf", "alignContent", "flex", "flexBasis", "flexDirection",
+      "flexGrow", "flexShrink", "flexWrap", "justifyContent", "rowGap", "columnGap",
+      "gap", "display", "position", "right", "top", "bottom", "left", "start", "end",
+      "width", "height", "minWidth", "maxWidth", "minHeight", "maxHeight",
+      "aspectRatio", "direction", "boxSizing",
+      "margin", "marginVertical", "marginHorizontal", "marginLeft", "marginRight",
+      "marginTop", "marginBottom", "marginStart", "marginEnd", "padding", "paddingVertical",
+      "paddingHorizontal", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom",
+      "paddingStart", "paddingEnd", "collapsable", "className", "__nucAttrs", "__nucVars",
+      "__nucInlineFlags", "__nucInlineKeys", "__nucStyleClassName", "__nucStyleVars",
+      "__nucStyleInlineFlags", "__nucStyleInlineKeys"};
+  return !skipped.contains(key);
+}
+
+MountValues mountValues(const folly::dynamic& raw) {
+  MountValues values;
+  for (const auto& [key, value] : raw.items()) {
+    if (mountSetter(key.getString())) values.emplace(key.getString(), value);
+  }
+  return values;
+}
+
+struct MountOutput {
+  std::shared_ptr<const ShadowNode> input;
+  std::shared_ptr<const ShadowNode> output;
+  SharedDynamic css;
+  uint64_t resetVisual{0};
+  bool svgReset{false};
+};
+} // namespace
+
+// One index per MountingCoordinator lifetime. The only nested lock is registry ->
+// index, never the reverse. Neither registration nor snapshot construction
+// may run under either lock. RN holds its MountingCoordinator mutex during pull.
+class AndroidMountPairs final : public MountingOverrideDelegate {
+ public:
+  explicit AndroidMountPairs(SurfaceId id) : index(id) {}
+
+  void attach(const std::shared_ptr<const MountingCoordinator>& mountingCoordinator,
+              const std::shared_ptr<AndroidMountPairs>& self) {
+    std::call_once(once_, [&] {
+      mountingCoordinator_ = mountingCoordinator;
+      mountingCoordinator->setMountingOverrideDelegate(self);
+    });
+    index.collect();
+  }
+
+  void prepare(const MountOutput& output) {
+    const auto& node = *output.output;
+    const auto host = mountHost(node);
+    const auto* view = dynamic_cast<const ViewProps*>(node.getProps().get());
+    if (host == mount::Host::Other || !view) return;
+    const auto& raw = node.getProps()->rawProps;
+    if (!raw.isObject()) return;
+    const auto css = output.css ? mountValues(*output.css) : MountValues{};
+    auto setters = mountValues(raw);
+    if (host == mount::Host::Paragraph) {
+      std::erase_if(setters, [host](const auto& item) { return mount::stateTextKey(host, item.first); });
+    }
+    const folly::dynamic svgDefault(static_cast<int64_t>(kAndroidSvgDefaultColor));
+    index.prepare(*output.input, node, css, setters, folly::dynamic(nullptr),
+                  [&](const MountValues& writes) {
+      folly::dynamic delta = folly::dynamic::object();
+      for (const auto& [key, value] : writes) delta[key] = value;
+      return mountCarrier(node, host, delta, false);
+    }, output.resetVisual, mountManager(host, *view),
+       host == mount::Host::Svg && output.svgReset ? &svgDefault : nullptr);
+  }
+
+  bool shouldOverridePullTransaction() const override {
+    return index.active() && !mountingCoordinator_.expired();
+  }
+
+  std::optional<MountingTransaction> pullTransaction(
+      SurfaceId surface, MountingTransaction::Number number,
+      const TransactionTelemetry& telemetry, ShadowViewMutationList mutations) const override {
+    if (telemetry.getRevisionNumber() <= 0 && mutations.empty()) return std::nullopt;
+    if (telemetry.getRevisionNumber() > 0 && !mountingCoordinator_.expired()) {
+      index.pull(surface, mutations);
+    }
+    return MountingTransaction{surface, number, std::move(mutations), telemetry};
+  }
+
+  mutable mount::Index<Props::Shared, MountValues> index;
+
+ private:
+  std::once_flag once_;
+  std::weak_ptr<const MountingCoordinator> mountingCoordinator_;
+};
+
+void revokeAndroidMountPairs(std::shared_ptr<AndroidMountPairs>& pairs) {
+  if (pairs) pairs->index.revoke();
+  pairs.reset();
+}
+
+bool ownsAndroidMountTag(const std::shared_ptr<AndroidMountPairs>& pairs, Tag tag) {
+  return pairs && pairs->index.owns(tag);
+}
+
+void captureAndroidMount(
+    uint64_t binding, const ShadowNode& node, const ShadowNode* previous,
+    const std::function<std::vector<std::string>()>& keys) {
+  if (!node.getProps() || !node.getEventEmitter()) return;
+  if (!previous && !node.getTraits().check(ShadowNodeTraits::Trait::FormsView)) return;
+  const auto host = mountHost(node);
+  if (host == mount::Host::Other) return;
+  if (host == mount::Host::Image && ReactNativeFeatureFlags::disableImageViewPreallocationAndroid()) return;
+  const auto id = node.getSurfaceId();
+  const auto tag = node.getTag();
+  if (id <= 0 || tag <= 0) return;
+  std::shared_ptr<AndroidMountPairs> pairs;
+  {
+    auto& reg = NucRnRegistry::instance();
+    std::lock_guard guard(reg.mutex());
+    if (binding != reg.mountBinding.load(std::memory_order_acquire)) return;
+    auto it = reg.surfaces_.find(id);
+    if (previous && it == reg.surfaces_.end()) return;
+    auto& surface = reg.surfaces_[id];
+    if (!previous) {
+      if (surface.committedNodes.contains(tag) || surface.waitingPrealloc.contains(tag) ||
+          surface.preallocHistory.occupied(tag)) return;
+      if (!surface.mountPairs) surface.mountPairs = std::make_shared<AndroidMountPairs>(id);
+    }
+    pairs = surface.mountPairs;
+  }
+  if (!pairs) return;
+  if (previous) {
+    pairs->index.clone(node, *previous, [&](const MountValues& react) -> std::optional<MountValues> {
+      auto actual = keys();
+      std::erase_if(actual, [](const auto& key) { return !mountSetter(key); });
+      const auto& raw = node.getProps()->rawProps;
+      if (!raw.isObject()) return {};
+      return mount::follow(react, mountValues(raw), actual);
+    });
+  } else {
+    const auto& raw = node.getProps()->rawProps;
+    const auto* view = dynamic_cast<const ViewProps*>(node.getProps().get());
+    if (!view || !raw.isObject()) return;
+    auto initial = mountCarrier(node, host, raw, true);
+    if (!initial) return;
+    auto origin = mountValues(raw);
+    auto& reg = NucRnRegistry::instance();
+    std::lock_guard guard(reg.mutex());
+    const auto it = reg.surfaces_.find(id);
+    if (binding != reg.mountBinding.load(std::memory_order_acquire) ||
+        it == reg.surfaces_.end() || it->second.mountPairs != pairs ||
+        it->second.committedNodes.contains(tag) || it->second.waitingPrealloc.contains(tag) ||
+        it->second.preallocHistory.occupied(tag)) return;
+    pairs->index.create(node, std::move(initial), std::move(origin), mountManager(host, *view));
+  }
+}
+#endif
 
 namespace {
 
@@ -1474,10 +1708,10 @@ folly::dynamic buildAndroidPreallocVisualDelta(
       patch,
       kind,
       rule,
-      layoutMask & kBorderWidthSidesMask,
+      layoutMask,
       visualMask,
       textMask,
-      layoutMask & kBorderWidthSidesMask,
+      layoutMask,
       visualMask,
       textMask,
       /*resetLayout=*/0,
@@ -1509,9 +1743,13 @@ struct DiffContext {
   PendingCommitState* pending{nullptr};
   FlatTagSet seenTags;
   FlatTagSet reapplyTags;
+#ifdef __ANDROID__
+  FlatTagSet freshReactTags;
+  std::vector<std::shared_ptr<const ShadowNode>> pendingMountInputs;
+#endif
   FlatTagSet newNodeTags;
   FlatTagSet exactPristineNewTags;
-  FlatTagSet preallocatableNewTags;
+  FlatTagSet rejectedViewBaselines;
   std::vector<std::shared_ptr<const ShadowNode>> removedRoots;
 #ifdef NUC_RN_FULL
   FlatTagSet dirtyIslandRootTags;
@@ -2143,6 +2381,46 @@ NucRnInlineLayout extractInlineLayoutFromViewProps(
 }
 #endif
 
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+bool usesStockViewProps(const std::string& name) {
+  return name == "View" || name == "Paragraph" || name == "NucCssView";
+}
+
+// A metadata-only removal can still carry the CSS clone's typed value.
+// Let the component's own parser reset just the missing React declarations.
+Props::Shared resetMissingInlineProps(
+    const ShadowNode& node, SurfaceId surfaceId, const Props::Shared& incoming,
+    const NodeMeta& previous, const NodeMeta& next, const InlineStyleMasks& removed,
+    bool freshReactProps) {
+  folly::dynamic reset = folly::dynamic::object();
+  const auto& keys = previous.inlineStyleKeys;
+  for (size_t at = 0; at < keys.size();) {
+    const auto end = keys.find(',', at);
+    const auto key = keys.substr(at, end - at);
+    at = end == std::string::npos ? keys.size() : end + 1;
+    if (key.empty() || inlineKeysContains(next.inlineStyleKeys, key) ||
+        (freshReactProps && incoming->rawProps.isObject() && incoming->rawProps.count(key))) {
+      continue;
+    }
+    const auto bits = computeInlineStyleMasks(key, 0);
+    if ((bits.layoutMask & removed.layoutMask) ||
+        (opacityBaselineMask(bits.visualMask) & removed.visualMask) ||
+        (bits.textMask & removed.textMask)) {
+      reset[key] = nullptr;
+    }
+  }
+  if (reset.empty() || !node.getContextContainer()) return incoming;
+  if (freshReactProps && incoming->rawProps.isObject()) reset.update(incoming->rawProps);
+  if constexpr (kDistinctViewProps) {
+    if (node.getComponentName() && std::strcmp(node.getComponentName(), "View") == 0) {
+      return parseStockViewProps(node, incoming, RawProps(std::move(reset)));
+    }
+  }
+  PropsParserContext context{surfaceId, *node.getContextContainer()};
+  return node.getComponentDescriptor().cloneProps(context, incoming, RawProps(std::move(reset)));
+}
+#endif
+
 void diffWalk(
     NucRnRegistry& reg,
     SurfaceState& surface,
@@ -2214,9 +2492,6 @@ void diffWalk(
          (kInlineFlagPristinePure | kInlineFlagPristineDefaultText)) != 0) {
       ctx.exactPristineNewTags.insert(tag);
     }
-    if (newNode->getTraits().check(ShadowNodeTraits::Trait::FormsView)) {
-      ctx.preallocatableNewTags.insert(tag);
-    }
   }
 
   const bool needsUpsert =
@@ -2227,6 +2502,16 @@ void diffWalk(
 
   // Detect React overwriting props on an existing node (including same-keys inline style value updates).
   const bool reactUpdatedProps = (!isNew && !prevPropsMatch);
+#ifdef __ANDROID__
+  const bool freshReactProps = hasFreshReactProps(reactUpdatedProps, oldNode, incomingProps);
+  if (freshReactProps) ctx.freshReactTags.insert(tag);
+  // A competing root can win without a CSS patch or a reapply. Only inspect
+  // changed React inputs of families with a pending first style.
+  if ((isNew || freshReactProps) && surface.mountPairs &&
+      surface.mountPairs->index.active() && surface.mountPairs->index.hasStyle(*newNode)) {
+    ctx.pendingMountInputs.push_back(newNode);
+  }
+#endif
   const NodeMeta& committedMeta =
       (!isNew && committedIt->second.meta) ? *committedIt->second.meta : *emptyNodeMeta();
   const bool inlineMaskChanged =
@@ -2253,31 +2538,107 @@ void diffWalk(
   if (needsUpsert || reactUpdatedProps || inlineMaskChanged ||
       (!isNew && committedIt->second.shadowNativeId != incomingProps->nativeId)) {
     auto& staged = ensureStagedNode(surface, *ctx.pending, tag);
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+    if (kind == NUC_RN_KIND_SVG && ctx.targetTable &&
+        isBuiltinAndroidSvg(NucRnTargetRegistry::findRule(*ctx.targetTable, compName))) {
+      const auto& raw = incomingProps->rawProps;
+      const bool removed = inlineMaskChanged &&
+          (committedMeta.inlineMasks.textMask & ~effectiveMeta->inlineMasks.textMask &
+           NUC_RN_TEXT_COLOR);
+      // Raw props on an unmounted clone can still include the previous CSS.
+      const auto react = surface.mountPairs && (isNew || freshReactProps)
+          ? surface.mountPairs->index.reactFor(*newNode) : nullptr;
+      if (react) {
+        stageSvgColor(ctx.pending->stagedSvgColors, tag, react.get(), removed);
+      } else {
+        stageSvgColor(ctx.pending->stagedSvgColors, tag,
+                      (isNew || freshReactProps) && raw.isObject() ? &raw : nullptr, removed);
+      }
+    }
+#endif
     if (isNew) {
       staged.firstSeenCommit = ctx.commitIndex;
+#ifdef __ANDROID__
+      // Select once, before even a speculative JNI issue can be staged.
+      // A missing or rejected source must never trigger a second route.
+      const bool formsView = newNode->getTraits().check(ShadowNodeTraits::Trait::FormsView) &&
+          !(compName && kind == NUC_RN_KIND_IMAGE && ReactNativeFeatureFlags::disableImageViewPreallocationAndroid() &&
+            std::strcmp(compName, "Image") == 0);
+      const bool waiting = surface.waitingPrealloc.contains(tag);
+      const auto route = surface.mountPairs
+          ? surface.mountPairs->index.routeFor(*newNode, formsView, waiting)
+          : mount::route(false, false, formsView, false, waiting);
+      staged.mountPair = route.pair;
+      staged.canStartPrealloc = route.canStartPrealloc;
+#endif
       staged.baselineProps = incomingProps;
       if (const auto* vp = dynamic_cast<const ViewProps*>(incomingProps.get())) {
         staged.baselineCollapsable = vp->collapsable;
       }
       staged.componentName = (compName != nullptr) ? compName : "";
-    } else if (reactUpdatedProps) {
-      // Refresh baselineProps from React's latest incomingProps while retaining prevBaseline
-      // values only for CSS-overwritten fields not set inline (preventing CSS override carryover
-      // via RuntimeShadowNodeReferenceUpdate from poisoning baselineProps).
-      staged.baselineProps = refreshBaselineProps(
-          *newNode,
-          ctx.surfaceId,
-          staged.baselineProps,
-          staged.lastAppliedProps.lock(),
-          incomingProps,
-          staged.applied.appliedLayoutMask,
-          staged.applied.appliedVisualMask,
-          staged.applied.appliedTextMask,
-          effectiveMeta->inlineMasks.layoutMask,
-          effectiveMeta->inlineMasks.visualMask,
-          effectiveMeta->inlineMasks.textMask,
-          /*hasTrackedInlineMasks=*/effectiveMeta->version != 0);
-      if (const auto* vp = dynamic_cast<const ViewProps*>(incomingProps.get())) {
+    } else if (reactUpdatedProps || inlineMaskChanged) {
+      uint64_t layout = staged.applied.appliedLayoutMask;
+      uint64_t visual = staged.applied.appliedVisualMask;
+      uint64_t text = staged.applied.appliedTextMask;
+      auto baselineInput = incomingProps;
+      bool hasReactDelta = false;
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+      if ((layout || visual || text) && usesStockViewProps(staged.componentName)) {
+        const auto& old = committedMeta.inlineMasks;
+        const auto& next = effectiveMeta->inlineMasks;
+        const bool tracked = hasPendingMeta && committedMeta.version && effectiveMeta->version;
+        hasReactDelta = freshReactProps &&
+            !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+        InlineStyleMasks written{};
+        if (hasReactDelta && incomingProps->rawProps.isObject()) {
+          written = freshInlineMasks(
+              next, incomingProps->rawProps.items(),
+              [](const auto& key) { return computeInlineStyleMasks(key, 0); },
+              [&](const auto& key) { return inlineKeysContains(effectiveMeta->inlineStyleKeys, key); });
+        }
+        layout = baselineCarryMask(layout, old.layoutMask, next.layoutMask, tracked, written.layoutMask);
+        visual = baselineCarryMask(
+            visual, opacityBaselineMask(old.visualMask), opacityBaselineMask(next.visualMask),
+            tracked, opacityBaselineMask(written.visualMask));
+        text = baselineCarryMask(text, old.textMask, next.textMask, tracked, written.textMask);
+        if (tracked && inlineMaskChanged) {
+          const InlineStyleMasks removed{
+              staged.applied.appliedLayoutMask & old.layoutMask & ~next.layoutMask,
+              staged.applied.appliedVisualMask & opacityBaselineMask(old.visualMask) &
+                  ~opacityBaselineMask(next.visualMask),
+              staged.applied.appliedTextMask & old.textMask & ~next.textMask};
+          if (removed.layoutMask || removed.visualMask || removed.textMask) {
+            baselineInput = resetMissingInlineProps(
+                *newNode, ctx.surfaceId, incomingProps, committedMeta, *effectiveMeta, removed,
+                freshReactProps);
+          }
+        }
+      }
+#endif
+      if (reactUpdatedProps || baselineInput != incomingProps) {
+        auto refreshed = baselineInput ? refreshBaselineProps(
+            *newNode,
+            ctx.surfaceId,
+            staged.baselineProps,
+            staged.lastAppliedProps.lock(),
+            baselineInput,
+            layout,
+            visual,
+            text,
+            effectiveMeta->inlineMasks.layoutMask,
+            effectiveMeta->inlineMasks.visualMask,
+            effectiveMeta->inlineMasks.textMask,
+            /*hasTrackedInlineMasks=*/effectiveMeta->version != 0,
+            hasReactDelta || baselineInput != incomingProps) : nullptr;
+        if (refreshed) {
+          staged.baselineProps = std::move(refreshed);
+        } else {
+          // Do not apply against the previous baseline after a failed reset or refresh.
+          ctx.rejectedViewBaselines.insert(tag);
+        }
+      }
+      if (const auto* vp = dynamic_cast<const ViewProps*>(incomingProps.get());
+          reactUpdatedProps && vp && (!kDistinctViewProps || !ctx.rejectedViewBaselines.contains(tag))) {
         if (!staged.applied.forcedNonCollapsable) {
           staged.baselineCollapsable = vp->collapsable;
         } else if (vp->collapsable) {
@@ -2645,16 +3006,49 @@ struct ByteBufferDedupCache {
 };
 #endif
 
+#ifdef __ANDROID__
+struct FirstPreallocStyle {
+  // Borrowed from newRootShadowNode only until willCommit returns.
+  const ShadowNodeFamily* family;
+  PendingPreallocPatch patch;
+};
+
+// A clone can carry only CSS changes while a separate React update carries
+// the new inline value. Never copy unrelated keys such as event handlers.
+void restoreAndroidPreallocKeys(
+    const PendingPreallocPatch& previous,
+    PendingPreallocPatch& next,
+    const Props::Shared& updated,
+    const Props::Shared& incoming,
+    const Props::Shared& baseline) {
+#ifdef RN_SERIALIZABLE_STATE
+  auto raw = [](const Props::Shared& props) -> const folly::dynamic* {
+    return props && props->rawProps.isObject() ? &props->rawProps : nullptr;
+  };
+  restorePreallocKeys(
+      previous, next, raw(updated), raw(incoming), raw(baseline),
+      folly::dynamic(folly::dynamic::object()), [&](auto visit) {
+        for (const auto& key : previous.props->keys()) visit(key.getString());
+      });
+#endif
+}
+#endif
+
 struct CloneStats {
   uint32_t propsCloned{0};
   uint32_t fastPathCloned{0};
   bool needsPreallocPatch{false};
   FastPathCommitCache fastPathCache;
+  const FlatTagSet& rejectedViewBaselines;
+  explicit CloneStats(const FlatTagSet& rejected) : rejectedViewBaselines(rejected) {}
 #ifdef NUC_RN_FULL
   ByteBufferDedupCache byteBufferCache;
 #endif
 #ifdef __ANDROID__
+  std::vector<MountOutput> mountOutputs;
   std::unordered_map<PreallocDedupKey, SharedDynamic, PreallocDedupKeyHash> preallocPropsCache;
+  std::vector<FirstPreallocStyle> firstStyles;
+  std::vector<const ShadowNodeFamily*> firstStyleBranches;
 #endif
 };
 
@@ -2670,9 +3064,11 @@ std::shared_ptr<const ShadowNode> applyClones(
     const FlatTagSet& dirtyPathTags,
     const FlatTagMap<OwnedStylePatch>& changedPatches,
     const FlatTagSet& reapplyTags,
+#ifdef __ANDROID__
+    const FlatTagSet& freshReactTags,
+#endif
     const FlatTagSet& newNodeTags,
     const FlatTagSet& exactPristineNewTags,
-    const FlatTagSet& preallocatableNewTags,
 #ifdef NUC_RN_FULL
     const FlatTagSet& dirtyIslandRootTags,
     FlatTagMap<CachedCssViewMeta>& cssViewMetaCache,
@@ -2686,12 +3082,25 @@ std::shared_ptr<const ShadowNode> applyClones(
     return node;
   }
 
+#ifdef __ANDROID__
+  const auto firstStyleCount = stats.firstStyles.size();
+#endif
   std::shared_ptr<std::vector<std::shared_ptr<const ShadowNode>>> newChildren;
+  [[maybe_unused]] bool checkedParent = false;
   const auto& children = node->getChildren();
   for (size_t i = 0; i < children.size(); ++i) {
     const auto& child = children[i];
     if (!dirtyPathTags.contains(child->getTag())) {
       continue;
+    }
+    if constexpr (kDistinctViewProps) {
+      // Even a children-only clone reads this node's concrete props. Avoid
+      // staging descendant edits if their parent cannot safely carry them.
+      if (!checkedParent) {
+        const char* name = node->getComponentName();
+        if (name && std::strcmp(name, "View") == 0 && !validStockViewNode(*node)) return node;
+        checkedParent = true;
+      }
     }
     auto clonedChild = applyClones(
         reg,
@@ -2705,9 +3114,11 @@ std::shared_ptr<const ShadowNode> applyClones(
         dirtyPathTags,
         changedPatches,
         reapplyTags,
+#ifdef __ANDROID__
+        freshReactTags,
+#endif
         newNodeTags,
         exactPristineNewTags,
-        preallocatableNewTags,
 #ifdef NUC_RN_FULL
         dirtyIslandRootTags,
         cssViewMetaCache,
@@ -2721,12 +3132,42 @@ std::shared_ptr<const ShadowNode> applyClones(
     }
   }
 
+#ifdef __ANDROID__
+  if (stats.firstStyles.size() != firstStyleCount) {
+    stats.firstStyleBranches.push_back(&node->getFamily());
+  }
+#endif
+
   Props::Shared newProps;
   State::Shared newState;
+  // A rejected CSS clone must still carry successful child edits.
+  auto finishClone = [&]() -> std::shared_ptr<const ShadowNode> {
+    if (!newProps && !newChildren && !newState) {
+      return node;
+    }
+
+    return node->clone(ShadowNodeFragment{
+        .props = newProps ? newProps : ShadowNodeFragment::propsPlaceholder(),
+        .children = newChildren
+                        ? std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>>(newChildren)
+                        : ShadowNodeFragment::childrenPlaceholder(),
+        .state = newState ? newState : ShadowNodeFragment::statePlaceholder(),
+    });
+  };
+  if constexpr (kDistinctViewProps) {
+    if (stats.rejectedViewBaselines.contains(tag)) return finishClone();
+  }
   auto changedIt = changedPatches.find(tag);
   const bool isChanged = (changedIt != changedPatches.end());
   const bool isReapply = reapplyTags.contains(tag);
   const bool isNew = newNodeTags.contains(tag);
+#ifdef __ANDROID__
+  const bool freshReactProps = isNew || (isReapply && freshReactTags.contains(tag));
+  bool prepareMount = false;
+  SharedDynamic mountCss;
+  uint64_t mountResetVisual = 0;
+  bool mountSvgReset = false;
+#endif
 #ifdef NUC_RN_FULL
   const bool isDirtyIslandRoot =
       dirtyIslandRootTags.contains(tag);
@@ -3292,6 +3733,9 @@ std::shared_ptr<const ShadowNode> applyClones(
             .effResetText = effResetText | restoredToInlineText,
             .isNewNode = isNew,
             .isFullReapply = needFullReapply,
+#ifdef __ANDROID__
+            .freshReactProps = freshReactProps,
+#endif
             .isCustomTarget = (rule != nullptr && rule->isCustom),
             .wantNonCollapsable = wantNonCollapsable,
             .prevForcedNonCollapsable = prevForcedNonCollapsable,
@@ -3308,6 +3752,9 @@ std::shared_ptr<const ShadowNode> applyClones(
 
         newProps = tryFastPathCloneProps(
             fpReq, stats.fastPathCache, writtenLayout, writtenVisual, writtenText);
+        if constexpr (kDistinctViewProps) {
+          if (stats.fastPathCache.rejectedView) return finishClone();
+        }
         if (newProps) {
           usedFastPath = true;
           stats.propsCloned++;
@@ -3721,12 +4168,34 @@ std::shared_ptr<const ShadowNode> applyClones(
 #endif
           }
 
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+          const bool svgReset = restoreSvgColor(
+              rule, surface.svgReactColors, pending.stagedSvgColors, tag,
+              staged.applied.appliedTextMask, effPresentText, dynPatch);
+          mountSvgReset = svgReset;
+#endif
           if (!dynPatch.empty() || cloneFromBaseline) {
-            PropsParserContext context{surfaceId, *node->getContextContainer()};
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+            // In delta mode cloneProps serializes only its RawProps argument.
+            // Preserve untouched React fields without overriding CSS or resets.
+            const auto& raw = node->getProps()->rawProps;
+            if (freshReactProps && !fpReq.isCustomTarget && raw.isObject() && !raw.empty() &&
+                !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid() &&
+                (svgReset || usesStockViewProps(staged.componentName))) {
+              dynPatch.update_missing(raw);
+            }
+#endif
             const Props::Shared& sourceProps =
                 cloneFromBaseline ? staged.baselineProps : node->getProps();
-            newProps = node->getComponentDescriptor().cloneProps(
-                context, sourceProps, RawProps(std::move(dynPatch)));
+            if (kDistinctViewProps && node->getComponentName() &&
+                std::strcmp(node->getComponentName(), "View") == 0) {
+              newProps = parseStockViewProps(*node, sourceProps, RawProps(std::move(dynPatch)));
+              if (!newProps) return finishClone();
+            } else {
+              PropsParserContext context{surfaceId, *node->getContextContainer()};
+              newProps = node->getComponentDescriptor().cloneProps(
+                  context, sourceProps, RawProps(std::move(dynPatch)));
+            }
             stats.propsCloned++;
           }
         }
@@ -3755,6 +4224,13 @@ std::shared_ptr<const ShadowNode> applyClones(
         if (newProps) {
           const uint64_t firstCommit =
               (staged.applied.firstStyledCommit > 0) ? staged.applied.firstStyledCommit : commitIndex;
+#ifdef __ANDROID__
+          prepareMount = staged.mountPair && surface.mountPairs && surface.mountPairs->index.tracks(*node);
+          const auto* previous = (stats.needsPreallocPatch && !staged.mountPair && !isNew)
+              ? preallocReplacement(surface.waitingPrealloc, tag, staged.firstSeenCommit,
+                                    staged.lastAppliedProps, newProps)
+              : nullptr;
+#endif
           staged.lastAppliedProps = newProps;
           staged.applied.styleHash = patch.style_hash;
           staged.applied.appliedLayoutMask = nextAppliedLayout;
@@ -3774,25 +4250,23 @@ std::shared_ptr<const ShadowNode> applyClones(
           }
 
 #ifdef __ANDROID__
-          // Req #1: Track newly created FormsView nodes that Android preallocated before
-          // shadowTreeWillCommit so NucPreallocPatcher applies visual/text/border-width CSS
-          // synchronously in UIManagerListener.didMountItems() before frame 1.
+          // Insert omits props for a preallocated FormsView. Coalesced commits
+          // must replace its pending CSS with the full current style.
           // For Paragraph (NUC_RN_KIND_TEXT), rendered glyph attributes (color, fontSize,
           // fontWeight, lineHeight, fontFamily, letterSpacing) are serialized via ParagraphState
           // MapBuffer spans (matching `needTextRaw` in NucRnPropsFastPath.cpp); only ViewManager
           // layout/wrap props (`numberOfLines`, `ellipsizeMode`, `textAlign`, `selectable`) need
           // prealloc rawProps sync, avoiding redundant folly::dynamic + JNI calls on plain <Text>.
-          if (stats.needsPreallocPatch &&
-              preallocatableNewTags.contains(tag)) {
-            const uint64_t preallocLayout = nextAppliedLayout & kBorderWidthSidesMask;
+          if (stats.needsPreallocPatch && (prepareMount || staged.canStartPrealloc || previous)) {
+            const uint64_t preallocLayout = androidPreallocLayout(nextAppliedLayout, prepareMount);
             constexpr uint64_t kAndroidPreallocParagraphTextMask =
                 NUC_RN_TEXT_LINE_CLAMP | NUC_RN_TEXT_TEXT_WRAP_MODE |
                 NUC_RN_TEXT_TEXT_OVERFLOW | NUC_RN_TEXT_TEXT_ALIGN | NUC_RN_TEXT_USER_SELECT;
             const uint64_t preallocText = (kind == NUC_RN_KIND_TEXT)
                 ? (nextAppliedText & kAndroidPreallocParagraphTextMask)
                 : nextAppliedText;
+            SharedDynamic sharedDelta;
             if (nextAppliedVisual != 0 || preallocText != 0 || preallocLayout != 0) {
-              SharedDynamic sharedDelta;
               const bool canDedupPrealloc =
                   patch.style_hash != 0 &&
                   stagedMeta.inlineStyleKeys.empty() &&
@@ -3809,7 +4283,9 @@ std::shared_ptr<const ShadowNode> applyClones(
                     .preallocVisual = nextAppliedVisual,
                     .preallocText = preallocText,
                     .rulePtr = rule,
-                    .baselinePtr = ((nextAppliedVisual & NUC_RN_VISUAL_VISIBILITY) != 0)
+                    .baselinePtr = ((nextAppliedVisual & NUC_RN_VISUAL_VISIBILITY) != 0 ||
+                                    (prepareMount && ((preallocLayout & kBorderWidthSidesMask) != 0 ||
+                                                      (nextAppliedVisual & kBorderColorSidesMask) != 0)))
                         ? staged.baselineProps.get()
                         : nullptr,
                 };
@@ -3851,14 +4327,31 @@ std::shared_ptr<const ShadowNode> applyClones(
                   sharedDelta = std::make_shared<const folly::dynamic>(std::move(visualDelta));
                 }
               }
-              if (sharedDelta) {
-                pending.stagedPreallocPatches.push_back(PendingPreallocPatch{
-                    .surfaceId = surfaceId,
-                    .tag = tag,
-                    .commitIndex = commitIndex,
-                    .retries = 0,
-                    .props = std::move(sharedDelta),
-                });
+            }
+            if (prepareMount) {
+              mountCss = std::move(sharedDelta);
+              mountResetVisual = fpReq.effResetVisual & ~nextAppliedVisual;
+            } else if (sharedDelta || previous) {
+              staged.canStartPrealloc = false;
+              PendingPreallocPatch item{
+                  .surfaceId = surfaceId,
+                  .tag = tag,
+                  .commitIndex = commitIndex,
+                  .props = std::move(sharedDelta),
+                  .generation = surface.preallocTarget.generation,
+                  .firstSeenCommit = staged.firstSeenCommit,
+                  .replaces = previous ? previous->commitIndex : 0,
+                  .emitter = node->getEventEmitter(),
+              };
+              if (previous) {
+                restoreAndroidPreallocKeys(
+                    *previous, item, newProps, freshReactProps ? node->getProps() : nullptr,
+                    staged.baselineProps);
+              }
+              if (isNew || previous) {
+                pending.stagedPreallocPatches.push_back(std::move(item));
+              } else {
+                stats.firstStyles.push_back({&node->getFamily(), std::move(item)});
               }
             }
           }
@@ -3873,6 +4366,37 @@ std::shared_ptr<const ShadowNode> applyClones(
         }
       }
     }
+#ifdef __ANDROID__
+    // React may change inline props after all CSS was reset. In that case
+    // there is no CSS clone, but the old reset must not overwrite the update.
+    if (stats.needsPreallocPatch && !isNew && freshReactProps && !newProps &&
+        (surface.mountPairs || !surface.waitingPrealloc.empty())) {
+      const auto* current = findNodeState(surface, pending, tag);
+      if (current && current->mountPair) {
+        prepareMount = surface.mountPairs && surface.mountPairs->index.tracks(*node);
+      } else if (current) {
+        if (const auto* previous = preallocReplacement(
+                surface.waitingPrealloc, tag, current->firstSeenCommit,
+                current->lastAppliedProps, node->getProps())) {
+          PendingPreallocPatch item{
+              .surfaceId = surfaceId,
+              .tag = tag,
+              .commitIndex = commitIndex,
+              .props = nullptr,
+              .generation = surface.preallocTarget.generation,
+              .firstSeenCommit = current->firstSeenCommit,
+              .replaces = previous->commitIndex,
+              .emitter = node->getEventEmitter(),
+          };
+          restoreAndroidPreallocKeys(
+              *previous, item, nullptr, node->getProps(), current->baselineProps);
+          pending.stagedPreallocPatches.push_back(std::move(item));
+          // Only the winning commit may acknowledge the unmodified React props.
+          ensureStagedNode(surface, pending, tag).lastAppliedProps = node->getProps();
+        }
+      }
+    }
+#endif
 #ifdef NUC_RN_FULL
     // On a `yogaPassthrough` / `nativePaint` / `isIslandRoot` transition, always pass non-null
     // `props` into `node->clone(...)` so `YogaLayoutableShadowNode` resets
@@ -3914,17 +4438,13 @@ std::shared_ptr<const ShadowNode> applyClones(
   }
 #endif
 
-  if (!newProps && !newChildren && !newState) {
-    return node;
+  auto result = finishClone();
+#ifdef __ANDROID__
+  if (prepareMount) {
+    stats.mountOutputs.push_back({node, result, std::move(mountCss), mountResetVisual, mountSvgReset});
   }
-
-  return node->clone(ShadowNodeFragment{
-      .props = newProps ? newProps : ShadowNodeFragment::propsPlaceholder(),
-      .children = newChildren
-                      ? std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>>(newChildren)
-                      : ShadowNodeFragment::childrenPlaceholder(),
-      .state = newState ? newState : ShadowNodeFragment::statePlaceholder(),
-  });
+#endif
+  return result;
 }
 
 // The in-flight commit that this thread's `shadowTreeWillCommit` recorded last. React Native calls
@@ -4007,6 +4527,13 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   }
 
   const SurfaceId surfaceId = shadowTree.getSurfaceId();
+#ifdef __ANDROID__
+  const auto mountingCoordinator = shadowTree.getMountingCoordinator();
+  std::shared_ptr<AndroidMountPairs> pairs;
+  std::vector<MountOutput> mountOutputs;
+  std::vector<FirstPreallocStyle> firstStyles;
+  std::vector<const ShadowNodeFamily*> firstStyleBranches;
+#endif
   const double motionNowMs = NucRnMotion::nowMs();
   std::string deferredLog;
   std::string deferredLayoutLog;
@@ -4031,6 +4558,11 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     const double t0 = nowUs();
     auto& surface = surfaceId >= 0 ? reg.surfaces_[surfaceId] : reg.surfaces_[0];
 
+#ifdef __ANDROID__
+    reg.bindPreallocTargetLocked(surfaceId, surface, mountingCoordinator);
+    pairs = surface.mountPairs;
+#endif
+
     // B2: Prune any expired speculative commits first.
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
 
@@ -4039,7 +4571,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     if (oldRootShadowNode) {
       for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
         auto& entry = surface.inFlightCommits[i];
-        if (entry && entry->resultRoot.lock().get() == oldRootShadowNode.get()) {
+        if (entry && samePreallocOwner(entry->resultRoot, oldRootShadowNode)) {
           reg.finalizePendingCommitLocked(
               surfaceId, surface, i, deferredSvgInvalidations, &deferredRemovedMotionTags);
           break;
@@ -4373,6 +4905,15 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 #endif
     const double t2 = nowUs();
 
+#ifdef __ANDROID__
+    for (auto& node : diffCtx.pendingMountInputs) {
+      const auto tag = node->getTag();
+      if (!diffCtx.reapplyTags.contains(tag) && changedPatches.find(tag) == changedPatches.end() &&
+          !diffCtx.rejectedViewBaselines.contains(tag)) {
+        mountOutputs.push_back({node, node, {}});
+      }
+    }
+#endif
     pending->newNodeTags = std::move(diffCtx.newNodeTags);
 
     // Phase 3: Early exit when nothing changed and nothing needs re-apply.
@@ -4461,11 +5002,12 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 #endif
       dirtyPathTags.insert(newRootShadowNode->getTag());
 
-      CloneStats cloneStats;
+      CloneStats cloneStats(diffCtx.rejectedViewBaselines);
 #ifdef __ANDROID__
-      cloneStats.needsPreallocPatch =
-          !ReactNativeFeatureFlags::disableViewPreallocationAndroid() &&
-          !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+      cloneStats.mountOutputs = std::move(mountOutputs);
+      cloneStats.needsPreallocPatch = needsPreallocDelta(
+          ReactNativeFeatureFlags::disableViewPreallocationAndroid(),
+          ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid());
 #endif
 
       auto clonedRoot = applyClones(
@@ -4480,9 +5022,11 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           dirtyPathTags,
           changedPatches,
           diffCtx.reapplyTags,
+#ifdef __ANDROID__
+          diffCtx.freshReactTags,
+#endif
           pending->newNodeTags,
           diffCtx.exactPristineNewTags,
-          diffCtx.preallocatableNewTags,
 #ifdef NUC_RN_FULL
           diffCtx.dirtyIslandRootTags,
           cssViewMetaCache,
@@ -4520,6 +5064,14 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       resultRoot = std::static_pointer_cast<RootShadowNode>(
           std::const_pointer_cast<ShadowNode>(clonedRoot));
 
+#ifdef __ANDROID__
+      mountOutputs = std::move(cloneStats.mountOutputs);
+      firstStyles = std::move(cloneStats.firstStyles);
+      firstStyleBranches = std::move(cloneStats.firstStyleBranches);
+      if constexpr (NucRnRegistry::needsPulledPrealloc) {
+        if (!pending->stagedPreallocPatches.empty()) reg.notePreallocLocked(surfaceId, surface);
+      }
+#endif
       pending->resultRoot = resultRoot;
       pending->activeInEngine = true;
       pending->awaitingDidCommit =
@@ -4565,6 +5117,40 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       }
     }
   }
+
+#ifdef __ANDROID__
+  // Install and prepare before returning the root. Even a synchronous pull
+  // can precede didCommit. No registry lock across MountingCoordinator calls.
+  if (pairs && mountingCoordinator) {
+    pairs->attach(mountingCoordinator, pairs);
+    for (const auto& output : mountOutputs) pairs->prepare(output);
+  }
+  // Check only the first style on an existing FormsView. If the family is
+  // already in the pulled tree, Fabric will issue UpdateProps for this
+  // change, even if Insert is pending. Keep Fabric locks outside ours.
+  if (!firstStyles.empty() && mountingCoordinator) {
+    const auto base = mountingCoordinator->getBaseRevision().rootShadowNode;
+    filterFirstPreallocStyles(base, firstStyleBranches, firstStyles);
+    if (!firstStyles.empty()) {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      auto it = reg.surfaces_.find(surfaceId);
+      const auto& first = firstStyles.front().patch;
+      if (it != reg.surfaces_.end() && it->second.preallocTarget.generation == first.generation) {
+        auto& surface = it->second;
+        for (auto& entry : surface.inFlightCommits) {
+          if (!entry || entry->commitIndex != first.commitIndex ||
+              !samePreallocOwner(entry->resultRoot, resultRoot)) continue;
+          for (auto& candidate : firstStyles) {
+            entry->stagedPreallocPatches.push_back(std::move(candidate.patch));
+          }
+          if constexpr (NucRnRegistry::needsPulledPrealloc) reg.notePreallocLocked(surfaceId, surface);
+          break;
+        }
+      }
+    }
+  }
+#endif
 
   // Req #4: SVG invalidation enqueue, motion schedule update & logging run strictly OUTSIDE registryMutex_.
   if (hasMotionSchedule) {
@@ -4626,7 +5212,7 @@ void finalizeCommittedRoot(
     bool matched = false;
     for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
       auto& entry = surface.inFlightCommits[i];
-      if (entry && entry->resultRoot.lock().get() == rootShadowNode.get()) {
+      if (entry && samePreallocOwner(entry->resultRoot, rootShadowNode)) {
         reg.finalizePendingCommitLocked(
             surfaceId, surface, i, svgInvalidations, &removedMotionTags);
         matched = true;
@@ -4639,6 +5225,7 @@ void finalizeCommittedRoot(
       for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
         auto& entry = surface.inFlightCommits[i];
         if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
+          entry->resultRoot = rootShadowNode;
           reg.finalizePendingCommitLocked(
               surfaceId, surface, i, svgInvalidations, &removedMotionTags);
           break;
@@ -4668,9 +5255,8 @@ void finalizeCommittedRoot(
 void NucRnMountHook::shadowTreeDidMount(
     const RootShadowNode::Shared& rootShadowNode,
     HighResTimeStamp /*mountTime*/) noexcept {
-  // On RN 0.82–0.86 (where UIManagerCommitHook::shadowTreeDidCommit does not exist), finalize
-  // the winning commit here before draining SVG invalidations. On RN 0.87+ this is an O(1) no-op
-  // when shadowTreeDidCommit already finalized it.
+  // RN 0.86.3 and 0.87.0 lack shadowTreeDidCommit. Finalize the winner
+  // before draining SVG invalidations. On 0.88.2 it can already be finalized.
   if (rootShadowNode) {
     detail::finalizeCommittedRoot(rootShadowNode->getSurfaceId(), rootShadowNode, /*fromDidCommit=*/false);
   }

@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "nucss_rn.h"
@@ -58,6 +59,55 @@ struct TargetNameHash {
 };
 
 using TargetTable = std::unordered_map<std::string, TargetRule, TargetNameHash, std::equal_to<>>;
+
+inline bool isBuiltinAndroidSvg(const TargetRule* rule) {
+  return rule && !rule->isCustom && rule->componentKind == NUC_RN_KIND_SVG &&
+      rule->componentName == "RNSVGSvgViewAndroid";
+}
+
+// Android's sparse props may lose the React color long before an !important
+// rule is removed. Keep only that input, independently of the CSS clone.
+// A null entry in a speculative commit removes the committed value on success.
+template <class Colors, class Tag, class Raw>
+void stageSvgColor(Colors& changes, Tag tag, const Raw* fresh, bool removed) {
+  if (removed) {
+    // An unmounted predecessor can contribute stale keys to a merged raw map.
+    changes.insert_or_assign(tag, nullptr);
+  } else if (fresh && fresh->count("color")) {
+    changes.insert_or_assign(tag, fresh->at("color"));
+  }
+}
+
+template <class Colors>
+void commitSvgColors(Colors& colors, Colors& changes) {
+  for (auto& [tag, value] : changes) {
+    if (value.isNull()) {
+      colors.erase(tag);
+    } else {
+      colors.insert_or_assign(tag, std::move(value));
+    }
+  }
+}
+
+inline constexpr int32_t kAndroidSvgDefaultColor = static_cast<int32_t>(0xff000000u);
+
+template <class Colors, class Tag, class Raw>
+bool restoreSvgColor(
+    const TargetRule* rule, const Colors& colors, const Colors& changes, Tag tag,
+    uint64_t appliedText, uint64_t presentText, Raw& patch) {
+  if (!(appliedText & ~presentText & NUC_RN_TEXT_COLOR) || !isBuiltinAndroidSvg(rule)) {
+    return false;
+  }
+  const auto& source = changes.count(tag) ? changes : colors;
+  auto it = source.find(tag);
+  if (it != source.end() && !it->second.isNull()) {
+    patch["color"] = it->second; // Includes explicit transparent and platform colors.
+  } else {
+    // SvgView starts with Color.BLACK. Its null setter installs transparent zero.
+    patch["color"] = static_cast<int64_t>(kAndroidSvgDefaultColor);
+  }
+  return true;
+}
 
 class NucRnTargetRegistry {
  public:

@@ -1,5 +1,7 @@
 //! `@font-face`: the font files of an app, by the family name CSS uses.
 
+mod size_adjust;
+
 use crate::compile::{Ctx, RawDecl};
 use crate::error::{CssError, Problem, did_you_mean};
 use crate::value::{self, T, Tok};
@@ -214,12 +216,16 @@ fn format_of(tail: &[T]) -> Result<Option<String>, Problem> {
 /// `url()` is: a TrueType or OpenType file of the app, or `local()`. An entry nothing here loads
 /// (another format, a remote URL) is skipped as a browser skips a format it doesn't know; with no
 /// entry left the first such entry's reason is the problem.
-fn sources(ts: &[T], sheet: &str) -> Result<(Vec<FontSource>, Option<(usize, usize)>), Problem> {
+/// With no sheet path (Fabric), validate each source without applying
+/// NitroUI's file, location and format restrictions.
+fn sources(ts: &[T], sheet: Option<&str>) -> Result<(Vec<FontSource>, Option<(usize, usize)>), Problem> {
     let mut refused: Option<Problem> = None;
     let mut out: Vec<FontSource> = Vec::new();
     let mut place = None;
+    let mut has_source = false;
     for part in ts.split(|t| t.tok == Tok::Comma) {
         let Some(first) = part.first() else { continue };
+        has_source = true;
         let url = match &first.tok {
             Tok::Func(name, args) if name == "url" => match args.as_slice() {
                 [one] => match one.as_slice() {
@@ -251,6 +257,7 @@ fn sources(ts: &[T], sheet: &str) -> Result<(Vec<FontSource>, Option<(usize, usi
             }
         };
         let format = format_of(&part[1..])?;
+        let Some(sheet) = sheet else { continue };
         // Every URL is CSS; a font here is a file of the app, next to the stylesheet.
         if url.contains("://") || url.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) || url.starts_with('/') {
             refused.get_or_insert(
@@ -302,15 +309,34 @@ fn sources(ts: &[T], sheet: &str) -> Result<(Vec<FontSource>, Option<(usize, usi
             }
         }
     }
-    if out.is_empty() {
+    if out.is_empty() && (sheet.is_some() || !has_source) {
         return Err(refused.unwrap_or_else(|| Problem::new(0, 1, "`src` needs a `url()` or a `local()`")));
     }
     Ok((out, place))
 }
 
+/// Validate the original spelling: a unicode range combines several CSS tokens.
+fn unicode_ranges(text: &str) -> Result<(), Problem> {
+    let mut input = cssparser::Parser::new(text);
+    loop {
+        if cssparser::UnicodeRange::parse(&mut input).is_err() {
+            break;
+        }
+        if input.is_exhausted() {
+            return Ok(());
+        }
+        if input.expect_comma().is_err() {
+            break;
+        }
+    }
+    Err(Problem::new(0, text.len().max(1),
+        "`unicode-range` needs a comma-separated list of ranges such as `U+0-7F, U+4??`"))
+}
+
 /// The faces of the `@font-face` rules read, with their mistakes.
 pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl> {
     let mut out: Vec<FontFaceDecl> = Vec::new();
+    let fabric = ctx.profile.is_rn();
     for face in raw {
         let (mut name, mut src, mut weights, mut style) = (None, None, (400u16, 400u16), FaceStyle::Normal);
         let (mut stretch, mut features, mut variations) =
@@ -328,7 +354,7 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
             };
             let result: Result<(), Problem> = match lower.as_str() {
                 "font-family" => family(&ts).map(|n| name = Some(n)),
-                "src" => sources(&ts, ctx.names[face.file]).map(|(list, place)| {
+                "src" => sources(&ts, (!fabric).then_some(ctx.names[face.file])).map(|(list, place)| {
                     let (at, len) = place.unwrap_or((0, d.value.len().max(1)));
                     src = Some((list, d.value_at + at, len));
                 }),
@@ -371,8 +397,24 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
                         "`font-style` of a face is `normal`, `italic` or `oblique` with its angles",
                     )),
                 },
+                "unicode-range" if fabric => unicode_ranges(&d.value),
+                "font-display" if fabric => match ts.as_slice() {
+                    [t] if t.ident().is_some_and(|id| ["auto", "block", "swap", "fallback", "optional"]
+                        .iter().any(|key| id.eq_ignore_ascii_case(key))) => Ok(()),
+                    _ => Err(Problem::new(0, d.value.len().max(1),
+                        "`font-display` takes `auto`, `block`, `swap`, `fallback` or `optional`")),
+                },
+                "size-adjust" if fabric => {
+                    if size_adjust::valid(d.value, &ts) {
+                        Ok(())
+                    } else {
+                        Err(Problem::new(0, d.value.len().max(1),
+                            "`size-adjust` takes a non-negative percentage such as `105%`"))
+                    }
+                }
                 // How a browser shows text while a font loads: an app's fonts are in the app.
                 "font-display" => Ok(()),
+                name if fabric && UNAPPLIED.contains(&name) => Ok(()),
                 // CSS that changes nothing here: the face is kept and used as it is.
                 name if UNAPPLIED.contains(&name) => {
                     let why = if name == "unicode-range" {
@@ -458,6 +500,16 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
         let (Some(family), Some((sources, offset, len)), true) = (name, src, ok) else {
             continue;
         };
+        // Keep descriptor validation above for every target. Neither Fabric
+        // package registers fonts from CSS with the platform.
+        if fabric {
+            ctx.warn(
+                face.file, face.at, "@font-face".len(),
+                "`@font-face` is dropped: Metro does not register CSS fonts".into(),
+                Some("link the font in the native app or load it with Expo, then use `font-family`".into()),
+            );
+            continue;
+        }
         // The same face twice is the later one, as a later rule wins in CSS.
         out.retain(|f| {
             !(f.family == family

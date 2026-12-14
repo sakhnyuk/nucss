@@ -1707,10 +1707,13 @@ fn append_inline_layout_decls(
         return;
     }
 
-    // In React Native `<View>` is a flex container by default. When neither CSS nor inline
-    // explicitly declared `display` (or CSS did not declare `display` with `!important`),
-    // promote to `display: flex` whenever inline flex-container properties are present so
-    // `<CssView style={{ height: 40, flexDirection: 'row' }}>` behaves like `<View>`.
+    // Use the same effective gaps for display inference and layout. An explicit zero
+    // keeps the RN flex axis stable when the spacing changes.
+    let gap = |bit: u64, dim| (eff & bit != 0).then_some(dim).and_then(inline_lp);
+    let row_gap = gap(NUC_RN_LAYOUT_ROW_GAP, inline.row_gap);
+    let column_gap = gap(NUC_RN_LAYOUT_COLUMN_GAP, inline.column_gap);
+
+    // RN View defaults to flex column. Keep explicit display and direction declarations.
     const FLEX_CONTAINER_BITS: u64 = NUC_RN_LAYOUT_FLEX_DIRECTION
         | NUC_RN_LAYOUT_FLEX_WRAP
         | NUC_RN_LAYOUT_JUSTIFY_CONTENT
@@ -1718,7 +1721,7 @@ fn append_inline_layout_decls(
         | NUC_RN_LAYOUT_ALIGN_CONTENT;
     if (eff & NUC_RN_LAYOUT_DISPLAY) == 0
         && (imp_layout_mask & NUC_RN_LAYOUT_DISPLAY) == 0
-        && (eff & FLEX_CONTAINER_BITS) != 0
+        && (eff & FLEX_CONTAINER_BITS != 0 || row_gap.is_some() || column_gap.is_some())
         && !base_decls.iter().any(|d| matches!(d, Decl::Display(_)))
     {
         out.push(Decl::Display(schema::Display::Flex));
@@ -1819,14 +1822,10 @@ fn append_inline_layout_decls(
     {
         out.push(Decl::FlexBasis(d));
     }
-    if (eff & NUC_RN_LAYOUT_ROW_GAP) != 0
-        && let Some(lp) = inline_lp(inline.row_gap)
-    {
+    if let Some(lp) = row_gap {
         out.push(Decl::RowGap(lp));
     }
-    if (eff & NUC_RN_LAYOUT_COLUMN_GAP) != 0
-        && let Some(lp) = inline_lp(inline.column_gap)
-    {
+    if let Some(lp) = column_gap {
         out.push(Decl::ColumnGap(lp));
     }
     if (eff & NUC_RN_LAYOUT_WIDTH) != 0
@@ -2822,6 +2821,99 @@ mod tests {
         engine.remove_surface(1);
         assert_eq!(engine.full.calcs.live(), 0);
         assert!(engine.full.containers.is_empty());
+    }
+
+    #[test]
+    fn inline_gap_infers_flex_and_preserves_explicit_container_styles() {
+        use taffy::Display::{Block, Flex, Grid};
+
+        let mut engine = NucRnEngine::new();
+        let bytes = compile_rn_full(
+            ".child { width: 30px; height: 26px; } \
+             .axis { flex-direction: row; } .block { display: block; } \
+             .grid { display: grid; grid-template-columns: 30px 30px; } \
+             .row { display: flex; flex-direction: row; width: 200px; } .hidden { display: none; } \
+             .only { gap: 9px; } .forced { row-gap: 6px !important; } \
+             .locked { gap: 6px !important; }",
+        );
+        engine.set_stylesheet(&bytes).unwrap();
+        let view = ComponentKind::CssView as u32;
+        engine.upsert_node(1, 1, 0, view, "", &[], &[]);
+        for tag in [2, 3] {
+            engine.upsert_node(1, tag, 1, view, "child", &[], &[]);
+        }
+        let mut layout = |class: &str, mask: u64, gap: NucRnDim| {
+            engine.upsert_node(1, 1, 0, view, class, &[], &[]);
+            let inline = (mask != 0).then_some(NucRnInlineLayout {
+                layout_mask: mask,
+                row_gap: gap,
+                column_gap: gap,
+                ..Default::default()
+            });
+            engine.set_inline_layout(1, 1, inline);
+            engine.commit(1, |_| {});
+            let idx = engine.tree.get_idx(1, 1).unwrap();
+            let style = &engine.tree.node(idx).full.as_ref().unwrap().layout_style;
+            let display = style.display();
+            if display == taffy::Display::None {
+                return None;
+            }
+            let frames = island_frames(&mut engine);
+            let [(1, .., height), (2, ..), (3, x, y, ..)] = frames.as_slice() else {
+                panic!("unexpected frames: {frames:?}");
+            };
+            Some((display, (*x, *y), *height))
+        };
+
+        let row = NUC_RN_LAYOUT_ROW_GAP;
+        let col = NUC_RN_LAYOUT_COLUMN_GAP;
+        let both = row | col;
+        let nine = NucRnDim::pt(9.0);
+        let block = Some((Block, (0.0, 26.0), 52.0));
+        let spaced = Some((Flex, (0.0, 35.0), 61.0));
+        assert_eq!(layout("", both, nine), spaced);
+        assert_eq!(layout("", col, nine), Some((Flex, (0.0, 26.0), 52.0)));
+        assert_eq!(layout("", row, nine), spaced);
+        assert_eq!(layout("axis", both, nine), Some((Flex, (39.0, 0.0), 26.0)));
+        assert_eq!(
+            layout("axis", both, NucRnDim::pt(0.0)),
+            Some((Flex, (30.0, 0.0), 26.0))
+        );
+        assert_eq!(layout("axis", 0, nine), block);
+        assert_eq!(layout("only", 0, nine), block);
+        assert_eq!(layout("block", both, nine), block);
+        assert_eq!(layout("grid", both, nine), Some((Grid, (39.0, 0.0), 26.0)));
+        assert_eq!(
+            layout("row", col, NucRnDim::percent(10.0)),
+            Some((Flex, (50.0, 0.0), 26.0))
+        );
+        assert_eq!(layout("locked", both, nine), block);
+        assert_eq!(
+            layout("forced", both, nine),
+            Some((Flex, (0.0, 32.0), 58.0))
+        );
+        assert_eq!(layout("hidden", both, nine), None);
+        assert_eq!(layout("", both, nine), spaced);
+    }
+
+    #[test]
+    fn inline_gap_ignores_unselected_and_unusable_dimensions() {
+        for dim in [
+            NucRnDim::UNDEFINED,
+            NucRnDim::AUTO,
+            NucRnDim::pt(f32::NAN),
+            NucRnDim::percent(f32::INFINITY),
+        ] {
+            let inline = NucRnInlineLayout {
+                layout_mask: NUC_RN_LAYOUT_ROW_GAP,
+                row_gap: dim,
+                column_gap: NucRnDim::pt(9.0),
+                ..Default::default()
+            };
+            let mut decls = Vec::new();
+            append_inline_layout_decls(&[], &inline, 0, &mut decls);
+            assert!(decls.is_empty(), "{dim:?}");
+        }
     }
 
     #[test]

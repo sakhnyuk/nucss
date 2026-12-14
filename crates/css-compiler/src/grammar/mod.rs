@@ -73,6 +73,33 @@ pub fn from_wire(ws: &[css_schema::Component]) -> Vec<Component> {
         .collect()
 }
 
+/// Checks whether a `background` shorthand layer longhand is at its CSS initial single-layer value.
+pub fn is_default_bg_layer_style(style: &css_schema::Style) -> bool {
+    use css_schema::background::{BgAttachment, BgBox, BgRepeat, BgSize, Image, PositionAxis};
+    use css_schema::{Style, StyleProp};
+    match style {
+        Style::BackgroundImage(v) => v.len() == 1 && matches!(v[0], Image::None),
+        Style::BackgroundPositionX(v) => v.len() == 1 && v[0] == PositionAxis::START,
+        Style::BackgroundPositionY(v) => v.len() == 1 && v[0] == PositionAxis::START,
+        Style::BackgroundSize(v) => v.len() == 1 && v[0] == BgSize::AUTO,
+        Style::BackgroundRepeat(v) => {
+            v.len() == 1 && v[0] == (BgRepeat::Repeat, BgRepeat::Repeat)
+        }
+        Style::BackgroundAttachment(v) => v.len() == 1 && v[0] == BgAttachment::Scroll,
+        Style::BackgroundOrigin(v) => v.len() == 1 && v[0] == BgBox::PaddingBox,
+        Style::BackgroundClip(v) => v.len() == 1 && v[0] == BgBox::BorderBox,
+        Style::Pending { prop, .. } | Style::Wide(prop, _) => *prop != StyleProp::BackgroundColor,
+        _ => false,
+    }
+}
+
+/// Whether the final layer of a valid `background` explicitly sets a color.
+/// The shorthand otherwise supplies transparent as an implicit reset.
+pub fn has_background_color(components: &[Component]) -> bool {
+    components.iter().rev().take_while(|c| c.tok != Token::Comma)
+        .any(|c| value::color(c).is_ok())
+}
+
 /// The shorthands the grammar takes by name, besides every longhand of [`css_schema::StyleProp`].
 pub fn shorthands() -> &'static [&'static str] {
     props::SHORTHANDS

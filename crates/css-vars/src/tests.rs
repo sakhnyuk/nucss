@@ -1064,3 +1064,36 @@ fn small_and_large_vars_compute_paths_are_equivalent() {
     assert_eq!(get(&large, "--cyc1"), get(&small, "--cyc1"));
     assert_eq!(get(&large, "--cyc2"), get(&small, "--cyc2"));
 }
+
+#[test]
+fn host_filter_keeps_previous_winners_and_invalid_values_after_substitution() {
+    let vars = compute(None, &[
+        decl("--tone", vec![light_dark(ident("red"), ident("blue"))]),
+        decl("--cycle", vec![var("--cycle", None)]),
+        decl("--bad", vec![px(1.)]),
+    ], &[], false);
+    let color_var = |name| pending(StyleProp::Color, "color", vec![var(name, None)]);
+    let green = Style::Color(rgba(0, 128, 0));
+    let red = Style::Color(rgba(255, 0, 0));
+    for count in [0, 18] {
+        for invalid in [None, Some("--bad"), Some("--missing"), Some("--cycle")] {
+            let mut decls = vec![Style::Opacity(0.5); count];
+            decls.push(green.clone());
+            decls.extend(invalid.map(color_var));
+            decls.push(color_var("--tone"));
+            let filtered = crate::resolve_with_dir_filtered(&decls, &vars, false, false, |_, _, styles| {
+                styles != [red.clone()]
+            });
+            assert!(filtered.reads_vars && filtered.reads_scheme);
+            if invalid.is_some() {
+                assert_eq!(filtered.invalid, [StyleProp::Color]);
+                assert_eq!(filtered.decls.len(), count);
+            } else {
+                assert_eq!(filtered.decls.last(), Some(&green));
+                assert!(filtered.invalid.is_empty());
+            }
+            // The cache contains grammar results only, independent of host policy.
+            assert_eq!(resolve(&decls, &vars, false).decls.last(), Some(&red));
+        }
+    }
+}

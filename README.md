@@ -1,8 +1,19 @@
 # nucss
 
-nucss runs CSS in [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and Android. You write `.css` files and
-put `className` on views. A native engine runs the cascade, selectors, custom properties and block, flex and grid
-layout, and paints the result. The CSS is executed as written, not translated into style objects.
+nucss runs CSS in React Native Fabric and [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and Android.
+Import a stylesheet and put `className` on views. A native engine handles selectors, the cascade and custom properties.
+
+**React Native** requires Fabric and `>=0.86.3 <0.89.0`. Choose one package per app.
+
+| Package | Choose it for | Minimum iOS |
+|---|---|---|
+| [`@nucss/rn`](docs/RN-FULL.md#setup) | Grid, block layout, container queries, gradients and masks | 16.0 |
+| [`@nucss/rn-lite`](docs/RN-LITE.md#setup) | Yoga layout and stock React Native views | 15.1 |
+
+Both require Android API 24+ and ship `arm64-v8a` and `x86_64`. npm installs Shared automatically.
+Expo needs a native build. See [updating Lite or switching to Full](docs/RN-LITE.md#updating-lite).
+
+**NitroUI** uses [`@nucss/core` and `@nucss/layout`](#install). The examples and measurements below use NitroUI.
 
 The packages are `0.x`: APIs and behavior may change between minor versions. What works: [CSS support](docs/CSS-SUPPORT.md).
 What does not yet: the [roadmap](ROADMAP.md).
@@ -107,10 +118,7 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 - **CSS is compiled at build time:** a mistake is a build error with its file and line.
 - **Saving a `.css` file changes the running app** without a React render, with the dev server running.
 
-For stock React Native Fabric (`>= 0.82.0`) and Web pass-through without NitroUI, see
-[`@nucss/rn`](docs/RN-FULL.md) (full Taffy layout and native `CssPaint`) and
-[`@nucss/rn-lite`](docs/RN-LITE.md) (lightweight Yoga-based Fabric runtime).
-[Architecture](docs/internals/ARCHITECTURE.md).
+See the [architecture](docs/internals/ARCHITECTURE.md).
 
 ## A whole component
 
@@ -183,6 +191,8 @@ selector matching and the cascade, and the other three render NitroUI's componen
 render to the layout effect.
 
 ## Install
+
+For React Native, follow the [Full](docs/RN-FULL.md#setup) or [Lite](docs/RN-LITE.md#setup) instructions.
 
 You need what a [NitroUI app](https://github.com/margelo/nitro-ui/blob/main/packages/create-nitro-ui/README.md)
 needs: Bun, Xcode for iOS, a JDK and the Android SDK with `adb` on `PATH` for Android. nucss is built for NitroUI

@@ -994,6 +994,27 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
     let restoreGlobalFabric: (() => void) | undefined
     const hasCompleteRoot = typeof fabric.completeRoot === 'function'
 
+    // Optional, private Android capability. Resolve the HostObject property once
+    // per binding. Never keep a JS wrapper or payload alive after this call.
+    type Capture = (next: unknown, prev?: unknown, keys?: Record<string, unknown> | null) => void
+    let captureRuntime: NucRnRuntime | undefined
+    let capture: Capture | undefined
+    function mountCapture(runtime: NucRnRuntime | undefined): Capture | undefined {
+      if (runtime !== captureRuntime) {
+        captureRuntime = runtime
+        const fn = (runtime as (NucRnRuntime & { __captureMount?: Capture }) | undefined)?.__captureMount
+        capture = typeof fn === 'function' ? fn : undefined
+      }
+      return capture
+    }
+    function captureCreate(runtime: NucRnRuntime | undefined, name: string, wrapper: unknown) {
+      // JS aliases vary by RN version. Native checks the actual FormsView,
+      // descriptor and family before allocating a snapshot or reading keys.
+      if (name === 'RCTRawText' || name === 'RawText' || name === 'RCTVirtualText' ||
+          name === 'VirtualText' || name === 'Text') return
+      mountCapture(runtime)?.(wrapper)
+    }
+
     const makeWrappedCreateNode = (
       origCreateNode: NonNullable<RnFabricUIManager['createNode']>,
       fixedThis?: unknown,
@@ -1009,7 +1030,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
         // RawText leaves carry only `{ text }` and are skipped unconditionally by native commit hooks.
         if (viewName === 'RCTRawText' || propsPayload == null) {
-          return origCreateNode.call(
+          const wrapper = origCreateNode.call(
             fixedThis ?? this,
             tag,
             viewName,
@@ -1017,6 +1038,8 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
             propsPayload,
             internalInstanceHandle,
           )
+          if (viewName !== 'RCTRawText') captureCreate(getRuntime(), viewName, wrapper)
+          return wrapper
         }
 
         // Single-pass payload classification: motion keys, nucss metadata, pristine host/text signature,
@@ -1125,6 +1148,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           internalInstanceHandle,
         )
         const runtime = getRuntime()
+        captureCreate(runtime, viewName, wrapper)
         if (runtime !== undefined) {
           const pristineFlags = !pristineValid
             ? 0
@@ -1265,6 +1289,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
           shadowNodeWrapper,
           forwardPayload,
         )
+        if (forwardPayload != null) mountCapture(runtime)?.(nextWrapper, shadowNodeWrapper, forwardPayload)
         dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, shadowNodeWrapper)
         if (motion !== undefined) {
           if (batchCount > 0) {
@@ -1294,6 +1319,11 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         }
         const nextWrapper = origCloneChildrenProps.apply(fixedThis ?? this, nextArgs)
         const runtime = getRuntime()
+        // Unlike the props-only fast return, Fabric cloned the children and
+        // received a props object even when stripping handlers left it empty.
+        if (forwardPayload != null) {
+          mountCapture(runtime)?.(nextWrapper, args[0], forwardPayload)
+        }
         dispatchUpdateNodeMeta(runtime, nextWrapper, forwardPayload, args[0])
         if (motion !== undefined) {
           if (batchCount > 0) {

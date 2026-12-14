@@ -138,8 +138,102 @@ afterEach(() => {
   delete (globalThis as { __nucRn?: unknown }).__nucRn
 })
 
-describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
-  test('resolves RN 0.88+ path first and falls back to RN 0.82–0.87 path with clear error if neither exists', () => {
+describe('B1 runtime installer (RN Fabric & Fast Refresh)', () => {
+  test('private Android capture follows the actual Fabric wrappers and forwarded keys', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi, createCount, cloneCount } = createMockPrivateInterface(events)
+    const fabric = rpi.fabricUIManager!
+    const captures: unknown[][] = []
+    let reads = 0
+    Object.defineProperty(runtime, '__captureMount', {
+      get() {
+        reads++
+        return (...args: unknown[]) => captures.push(args)
+      },
+    })
+    const childrenOnly = (previous: unknown) => ({ previous })
+    fabric.cloneNodeWithNewChildren = childrenOnly
+    expect(installRnLiteRuntime({ privateInterface: rpi, runtime })).toBe(true)
+    const created = fabric.createNode!(1, 'RCTView', 1, null, null)
+    const css = fabric.createNode!(3, 'NucCssView', 1, { className: 'card' }, null)
+    fabric.createNode!(5, 'RCTRawText', 1, { text: 'x' }, null)
+    const image = fabric.createNode!(7, 'RCTImageView', 1, { accessible: true }, null)
+    expect(captures).toEqual([[created], [css], [image]])
+    const cloneChildren = fabric.cloneNodeWithNewChildren
+    expect(cloneChildren).toBe(childrenOnly)
+    if (typeof cloneChildren !== 'function') throw new Error('missing Fabric children clone')
+    const child: unknown = cloneChildren(created)
+    expect(fabric.cloneNodeWithNewProps!(child, { onAnimationStart: () => {} })).toBe(child)
+    expect(captures).toHaveLength(3)
+    const late = fabric.cloneNodeWithNewProps!(child, { className: 'late', onAnimationStart: () => {} })
+    const next = fabric.cloneNodeWithNewChildrenAndProps!(late, [], { opacity: null })
+    expect(captures[3]).toEqual([late, child, { className: 'late' }])
+    expect(captures[4]).toEqual([next, late, { opacity: null }])
+    expect(captures[3]![0]).toBe(late)
+    expect(captures[4]![1]).toBe(late)
+    expect(createCount()).toBe(4)
+    expect(cloneCount()).toBe(2)
+    expect(reads).toBe(1)
+  })
+
+  test('captures scroll wrappers before the first class without adding children-only calls', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    const fabric = rpi.fabricUIManager!
+    const captures: unknown[][] = []
+    Object.assign(runtime, { __captureMount: (...args: unknown[]) => captures.push(args) })
+    const children = (node: unknown) => ({ node })
+    fabric.cloneNodeWithNewChildren = children
+    expect(installRnLiteRuntime({ privateInterface: rpi, runtime })).toBe(true)
+    const vertical = fabric.createNode!(1, 'RCTScrollView', 1, null, null)
+    const horizontal = fabric.createNode!(3, 'AndroidHorizontalScrollView', 1, { horizontal: true }, null)
+    const plain = fabric.createNode!(5, 'ScrollView', 1, {}, null)
+    const clone = fabric.cloneNodeWithNewChildren
+    expect(clone).toBe(children)
+    if (typeof clone !== 'function') throw new Error('missing children clone')
+    const child: unknown = clone(vertical)
+    const late = fabric.cloneNodeWithNewProps!(child, { className: 'card' })
+    expect(captures).toEqual([[vertical], [horizontal], [plain], [late, child, { className: 'card' }]])
+  })
+
+  test('native checks the descriptor for real hosts and skips virtual text', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    const captures: unknown[][] = []
+    Object.assign(runtime, { __captureMount: (...args: unknown[]) => captures.push(args) })
+    expect(installRnLiteRuntime({ privateInterface: rpi, runtime })).toBe(true)
+    const fabric = rpi.fabricUIManager!
+    let tag = 1
+    const create = (name: string) => fabric.createNode!(tag += 2, name, 1, null, null)
+    const nodes = ['RCTText', 'Paragraph', 'AndroidTextInput', 'RNCSafeAreaView',
+      'RNSVGSvgViewAndroid', 'UnknownNativeHost'].map(create)
+    for (const name of ['RawText', 'RCTRawText', 'VirtualText', 'RCTVirtualText', 'Text']) create(name)
+    expect(captures).toEqual(nodes.map(node => [node]))
+  })
+
+  test('plain trees pay one capture per create or props clone, none after rebinding to old native', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    let calls = 0
+    const globals = globalThis as { __nucRn?: NucRnRuntime }
+    globals.__nucRn = Object.assign(runtime, { __captureMount: () => { calls++ } })
+    expect(installRnLiteRuntime({ privateInterface: rpi })).toBe(true)
+    const fabric = rpi.fabricUIManager!
+    for (let i = 0; i < 1000; i++) {
+      const node = fabric.createNode!(2 * i + 1, i % 2 ? 'RCTScrollView' : 'RCTView', 1, { accessible: true }, null)
+      fabric.cloneNodeWithNewProps!(node, { accessibilityLabel: 'updated' })
+    }
+    expect(calls).toBe(2000)
+    globals.__nucRn = createMockRuntime().runtime
+    const node = fabric.createNode!(2001, 'RCTView', 1, null, null)
+    expect(fabric.cloneNodeWithNewProps!(node, { opacity: 0.5 })).toBeDefined()
+    expect(calls).toBe(2000)
+    globals.__nucRn = runtime
+    fabric.createNode!(2003, 'View', 1, null, null)
+    expect(calls).toBe(2001)
+  })
+
+  test('resolves RN 0.88+ path first and falls back to RN 0.86–0.87 path with clear error if neither exists', () => {
     const tried88: string[] = []
     const mock88: RnPrivateInterface = { fabricUIManager: {} }
     const resolved88 = resolveRnPrivateInterface((id) => {
@@ -150,15 +244,15 @@ describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
     expect(resolved88).toBe(mock88)
     expect(tried88).toEqual(['react-native/react-private-interface'])
 
-    const tried82: string[] = []
-    const mock82: RnPrivateInterface = { fabricUIManager: {} }
-    const resolved82 = resolveRnPrivateInterface((id) => {
-      tried82.push(id)
-      if (id === RN_PRIVATE_INTERFACE_PATHS[1]) return { default: mock82 }
+    const tried86: string[] = []
+    const mock86: RnPrivateInterface = { fabricUIManager: {} }
+    const resolved86 = resolveRnPrivateInterface((id) => {
+      tried86.push(id)
+      if (id === RN_PRIVATE_INTERFACE_PATHS[1]) return { default: mock86 }
       throw new Error('not found')
     })
-    expect(resolved82).toBe(mock82)
-    expect(tried82).toEqual([
+    expect(resolved86).toBe(mock86)
+    expect(tried86).toEqual([
       'react-native/react-private-interface',
       'react-native/Libraries/ReactPrivate/ReactNativePrivateInterface',
     ])
@@ -167,7 +261,7 @@ describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
       resolveRnPrivateInterface(() => {
         throw new Error('module missing')
       }),
-    ).toThrow(/React Native >=0\.82\.0/)
+    ).toThrow(/React Native >=0\.86\.3 <0\.89\.0/)
   })
 
   test('whitelists className and __nuc* attributes without mutating nativeID or global.nativeFabricUIManager', () => {
@@ -395,7 +489,7 @@ describe('B1 runtime installer (RN 0.82–0.89+ & Fast Refresh)', () => {
     })
   })
 
-  test('RN 0.82-0.86 fallback wraps globalThis.nativeFabricUIManager via self-restoring Proxy when rpi.fabricUIManager is absent', () => {
+  test('RN 0.86 fallback wraps globalThis.nativeFabricUIManager via self-restoring Proxy when rpi.fabricUIManager is absent', () => {
     const { runtime, calls, events } = createMockRuntime()
     const { rpi } = createMockPrivateInterface(events)
     let registeredHandler: unknown = null
@@ -1108,7 +1202,7 @@ describe('setNodeMetaBatch + classId batching and safety-flush', () => {
     expect(batchCalls[1]!.items[0]!.className).toBe('p-4 bg-card')
   })
 
-  test('RN 0.82–0.86 Proxy: wraps destructured completeRoot and restores globalThis.nativeFabricUIManager cleanly', () => {
+  test('RN 0.86 Proxy: wraps destructured completeRoot and restores globalThis.nativeFabricUIManager cleanly', () => {
     const { runtime, batchCalls, events } = createBatchMockRuntime()
     const rpi = createBatchPrivateInterface(events)
     const origGlobalFabric = {

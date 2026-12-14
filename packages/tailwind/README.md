@@ -1,6 +1,6 @@
 # @nucss/tailwind
 
-Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-lite`) apps. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
+Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn` or `@nucss/rn-lite`) apps. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
 [nucss](https://github.com/sakhnyuk/nucss) runs that CSS as written.
 
 ```tsx
@@ -10,6 +10,24 @@ Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-l
 ```
 
 ## Setup
+
+### React Native Fabric
+
+Start with [Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md) or
+[Lite](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md) on React Native `>=0.86.3 <0.89.0`.
+Use the same version of `@nucss/tailwind` as the installed profile.
+
+```sh
+npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4
+```
+
+Keep the profile's `withNucss` wrapper from `@nucss/rn/metro` or `@nucss/rn-lite/metro`.
+Add `@import "@nucss/tailwind";` to the top of `global.css`, import `'./global.css'` from the app
+and restart Metro. In an Expo prebuild, pass `{ "tailwind": true }` to the profile's config plugin
+to check the installation. Metro uses the bundled copy of `base.css` when Core is absent.
+React Native apps need no NitroUI packages.
+
+### NitroUI
 
 1. Install it beside `@nucss/core` and `@nucss/layout`:
 
@@ -45,8 +63,6 @@ Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn-l
 
 With the dev server running, a class added in a TSX file is on screen when the file is saved, without a reload.
 
-With `@nucss/rn-lite` on stock React Native Fabric, install `@nucss/tailwind` beside `@nucss/rn-lite` (with optional `tailwindcss` v4 for IDE tooling) and wrap `metro.config.js` with `withNucss` from `@nucss/rn-lite/metro` ([setup](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md)).
-
 ## What the import is
 
 `@import "@nucss/tailwind";` is Tailwind's own entry with one difference: no preflight.
@@ -72,7 +88,7 @@ Everything else is configured in CSS as Tailwind documents: `@theme`, `@utility`
 
 ## On the web, with react-native-web
 
-For an app that also runs on the web (Expo web with `@nucss/rn-lite`), import this in place of `@nucss/tailwind`:
+For an app that also runs on the web (Expo web with either Fabric profile), import this in place of `@nucss/tailwind`:
 
 ```css
 @import "@nucss/tailwind/react-native-web.css";
@@ -82,7 +98,7 @@ react-native-web gives every `View` and `Text` its own reset as unlayered CSS: n
 background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
 specificity, so in a browser those resets beat the utilities in `@layer utilities`: `p-4` or `bg-white` does
 nothing on a `View`. This import keeps the theme in `@layer theme`, gates Tailwind's preflight in `@layer base`
-behind `(platform: web)` (which `@nucss/rn-lite`'s Metro plugin unwraps for the browser) while applying
+behind `(platform: web)` (which the Fabric Metro wrapper unwraps for the browser) while applying
 `@nucss/core/base.css` (`box-sizing: border-box`) on iOS and Android like `@nucss/tailwind`, and leaves the
 utilities unlayered so they follow the cascade by specificity and order and win where their stylesheet comes after
 react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
@@ -90,13 +106,13 @@ react-native-web's, as it does in Expo's dev server. It brings the platform vari
 
 ## Hairline borders
 
-`border-hairline` is a border one device pixel wide, as React Native's `StyleSheet.hairlineWidth`: 1px on a 1x
-screen, 0.5px on 2x, a third of a pixel from 3x up. Its sides are `border-t-hairline`, `border-r-hairline`,
+`border-hairline` uses a CSS width of 1px below 2x, 0.5px from 2x up to 3x, and one third of a
+CSS pixel at 3x and above. These steps approximate one device pixel at fractional densities. Its sides are `border-t-hairline`, `border-r-hairline`,
 `border-b-hairline`, `border-l-hairline`, `border-x-hairline`, `border-y-hairline`, `border-s-hairline` and
 `border-e-hairline`. The style is the one `border-dashed` and its siblings set, or `solid`; the color is
 `border-*`'s.
 
-They are `@media (min-resolution: 2dppx)` and `(min-resolution: 3dppx)` queries. `@nucss/rn-lite` answers them from
+They are `@media (min-resolution: 2dppx)` and `(min-resolution: 3dppx)` queries. Both Fabric profiles answer them from
 the device pixel ratio on iOS and Android, and the browser does on the web. NitroUI's engine does not have the ratio:
 there the border is 1px, with a warning.
 
@@ -135,16 +151,16 @@ dev server restarts.
 |---|---|
 | `dark:` | the system's color scheme (`prefers-color-scheme`), followed live |
 | `sm:` `md:` `lg:` …, `max-md:`, `min-[420px]:` | the window's width |
-| `@md:` … | container queries (`@container` on an ancestor) |
+| `@md:` … | container queries in Full and NitroUI (`@container` on an ancestor) |
 | `active:` | while the view is pressed |
 | `focus:` `focus-visible:` `focus-within:` | a focused `TextInput`, or one inside |
 | `disabled:` `enabled:` `read-only:` | a `View` or `TextInput` with `disabled`, a `TextInput` that is `readOnly` |
-| `checked:` `invalid:` | in `@nucss/rn-lite`, match checked and invalid control states; in `@nucss/core` (NitroUI), compile and select nothing with a warning (use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:`) |
+| `checked:` `invalid:` | in both Fabric profiles, match checked and invalid control states; in `@nucss/core` (NitroUI), compile and select nothing with a warning (use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:`) |
 | `group-*:` `peer-*:` `has-[…]:` `not-*:` `in-*:` | as selectors, as written |
 | `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
 | `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
 | `contrast-more:` `contrast-less:` | `contrast-more:` follows Increase Contrast on iOS; on Android, and for `contrast-less:`, never applies |
-| `ios:` `android:` `native:` `web:` | the platform the app runs on; `native:` is iOS or Android. On web, `@nucss/rn-lite`'s Metro plugin resolves them, so the page needs no class |
+| `ios:` `android:` `native:` `web:` | the platform the app runs on; `native:` is iOS or Android. On web, the Fabric Metro wrapper resolves them, so the page needs no class |
 | `hover:` | never on a touch screen: Tailwind writes it inside `@media (hover: hover)`, as on the mobile web. Use `active:` |
 | `data-*:` `aria-*:` `inert:` | the components' `data-*` / `aria-*` props and `inert` |
 | `rtl:` `ltr:` | HTML directionality from `dir="rtl"` / `dir="ltr"` / `dir="auto"` and `documentElement.dir` (`:dir(rtl)` / `:dir(ltr)`) |
@@ -152,8 +168,7 @@ dev server restarts.
 
 ## What works
 
-A utility works when its CSS does. Every class of Tailwind's list is compiled, laid out and painted in Chrome and in
-nucss's engine, and compared by value:
+A utility works when its CSS does. For NitroUI, see the comparison with Chrome in
 [the parity table](https://github.com/sakhnyuk/nucss/blob/main/docs/TAILWIND-PARITY.md). How it works and what is
 missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/docs/TAILWIND.md).
 
@@ -166,8 +181,7 @@ missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/doc
 
 With `@nucss/rn-lite`, which lays out with Yoga, `block`, `inline-block`, `inline-flex`, `inline` and `flow-root` are
 web-only: a native view is always a flex container, so iOS and Android drop them with a warning. Show a view hidden
-with `hidden` through `flex`: `hidden md:flex`. Flow layout is planned for a separate library, not for
-`@nucss/rn-lite`.
+with `hidden` through `flex`: `hidden md:flex`. For native block layout and Grid, use `@nucss/rn`.
 
 ## Versions
 

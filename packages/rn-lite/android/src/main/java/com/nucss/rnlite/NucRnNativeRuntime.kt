@@ -1,5 +1,7 @@
 package com.nucss.rnlite
 
+import android.content.ContextWrapper
+import android.view.View
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.R
@@ -13,6 +15,7 @@ import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.turbomodule.core.CallInvokerHolderImpl
 /* === /rn-js-api === */
 import com.facebook.react.turbomodule.core.interfaces.BindingsInstallerHolder
+import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
 import com.facebook.soloader.SoLoader
@@ -113,6 +116,8 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     return nativeInstallWithRuntime(fabric, jsCtx)
   }
 
+  private val preallocOwners = PreallocOwners()
+
   fun hasPendingPreallocPatches(): Boolean = nativeHasPendingPreallocPatches()
 
   fun drainAndApplyPreallocPatches() {
@@ -202,12 +207,18 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
    *
    * Returns `null` when every tag in `tags` was applied (or concurrently unmounted), or an
    * `IntArray` of local indices into `tags` for views not yet mounted so nativeDrainPreallocPatches()
-   * can re-queue them (B5).
+   * can retry after Insert.
    */
   @DoNotStrip
   @Suppress("unused")
-  fun applyPreallocBatchFromNative(tags: IntArray, props: ReadableNativeMap): IntArray? {
-    if (tags.isEmpty()) {
+  fun applyPreallocBatchFromNative(
+    surfaceId: Int,
+    tags: IntArray,
+    generation: Long,
+    ticket: Long,
+    props: ReadableNativeMap,
+  ): IntArray? {
+    if (tags.isEmpty() || surfaceId <= 0) {
       return null
     }
     val fabric = resolveFabricUIManager() ?: return IntArray(tags.size) { it }
@@ -216,18 +227,22 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     var unresolvedCount = 0
     for (i in tags.indices) {
       val tag = tags[i]
-      val exists = try {
-        fabric.resolveView(tag) != null
+      if (tag <= 0) continue
+      val view = try {
+        fabric.resolveView(tag)
       } catch (_: Throwable) {
-        false
+        null
       }
-      if (!exists) {
+      if (view != null && (view.id != tag || preallocSurfaceId(view) != surfaceId)) continue
+      if (view == null || !inserted(view)) {
         if (unresolved == null) {
           unresolved = IntArray(tags.size - i)
         }
         unresolved[unresolvedCount++] = i
         continue
       }
+      val birth = nativeClaimPrealloc(surfaceId, tag, generation, ticket)
+      if (!preallocOwners.bind(view, direct?.first ?: fabric, surfaceId, tag, generation, birth)) continue
       try {
         if (direct != null) {
           direct.second.invoke(direct.first, tag, props)
@@ -243,6 +258,25 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
     }
     return if (unresolvedCount == unresolved.size) unresolved else unresolved.copyOf(unresolvedCount)
   }
+
+  // View-based UIManagerHelper unwraps just one ContextWrapper and reports a soft
+  // exception on failure. Inspect the context chain only when no surface manager is known.
+  private fun preallocSurfaceId(view: View): Int {
+    var context = view.context
+    if (context is ThemedReactContext) return context.surfaceId
+    val seen = java.util.IdentityHashMap<ContextWrapper, Boolean>()
+    while (context is ContextWrapper) {
+      if (seen.put(context, true) != null) break
+      context = context.baseContext
+      if (context is ThemedReactContext) return context.surfaceId
+    }
+    return View.NO_ID
+  }
+
+  // removeClippedSubviews can keep an inserted child in the logical child array
+  // without attaching it until a scroll, which does not dispatch another Fabric mount.
+  private fun inserted(view: View): Boolean =
+    view.parent != null || view.getTag(R.id.view_clipped) == true
 
   @DoNotStrip
   @Suppress("unused")
@@ -315,6 +349,7 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
   ): Boolean
   private external fun nativeHasPendingPreallocPatches(): Boolean
   private external fun nativeDrainPreallocPatches()
+  private external fun nativeClaimPrealloc(surfaceId: Int, tag: Int, generation: Long, ticket: Long): Long
   private external fun nativeSetActiveTags(surfaceId: Int, tags: IntArray)
   private external fun nativeClearActiveSurface(surfaceId: Int)
   private external fun nativeSetFocusedNode(surfaceId: Int, oldTag: Int, newTag: Int)

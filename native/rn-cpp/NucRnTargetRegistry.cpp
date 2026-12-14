@@ -105,8 +105,9 @@ TargetTable NucRnTargetRegistry::buildDefaultTable() {
   // View & scroll content containers
   addRule(table, {"View", "RCTView"}, NUC_RN_KIND_VIEW, kTargetFlagNone);
 #ifdef NUC_RN_FULL
-  // Full-profile Taffy + CssPaint host view (`@nucss/rn`).
-  addRule(table, {"NucCssView"}, NUC_RN_KIND_CSS_VIEW, kTargetFlagSkipStandardVisuals);
+  // The commit hook clears visual masks when CssPaint owns the view. NativePaint needs
+  // standard props for dynamic updates and Android's first-mount preallocation delta.
+  addRule(table, {"NucCssView"}, NUC_RN_KIND_CSS_VIEW, kTargetFlagNone);
 #endif
   addRule(
       table,

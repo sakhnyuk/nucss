@@ -1,6 +1,6 @@
 {
   "name": "@nucss/rn-shared",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shared pure-JS runtime, Metro bundler integration, Web pass-through, Jest mocks, and Expo Config Plugin core for @nucss/rn-lite and @nucss/rn",
   "keywords": [
     "react-native",
@@ -172,7 +172,7 @@
   ],
   "peerDependencies": {
     "react": "*",
-    "react-native": ">=0.82.0"
+    "react-native": ">=0.86.3 <0.89.0"
   },
   "peerDependenciesMeta": {
     "react-native": {

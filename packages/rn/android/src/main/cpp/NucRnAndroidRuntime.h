@@ -73,6 +73,7 @@ class NucRnAndroidRuntime : public facebook::jni::HybridClass<NucRnAndroidRuntim
 
   jboolean nativeHasPendingPreallocPatches();
   void nativeDrainPreallocPatches();
+  jlong nativeClaimPrealloc(jint surfaceId, jint tag, jlong generation, jlong ticket);
 
   void nativeSetActiveTags(jint surfaceId, facebook::jni::alias_ref<facebook::jni::JArrayInt> tags);
   void nativeClearActiveSurface(jint surfaceId);
