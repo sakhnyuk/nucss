@@ -3200,6 +3200,9 @@ fn lower_rules(
             continue;
         }
         for sel in s {
+            // Fabric has no DOM. Keep selector diagnostics and syntax checks
+            // but omit impossible branches, including ::file-selector-button.
+            let omit = validate_only || (profile.is_rn() && select::never_matches(&sel.selector));
             // A part: a text field's, with its text styles; the element itself takes
             // none of them.
             if let Some(part) = select::part_of(&sel.selector) {
@@ -3228,7 +3231,7 @@ fn lower_rules(
                         Some(format!("write {write}")),
                     );
                 }
-                if validate_only {
+                if omit {
                     continue;
                 }
                 let takes = |st: StyleProp| {
@@ -3294,7 +3297,7 @@ fn lower_rules(
                 first = sheet.rules.len();
                 continue;
             }
-            if validate_only {
+            if omit {
                 continue;
             }
             emit(&mut sheet, &mut media_index, sel.selector, r, p, &customs[k]);

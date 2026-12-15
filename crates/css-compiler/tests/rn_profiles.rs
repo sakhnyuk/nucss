@@ -1887,3 +1887,17 @@ fn native_keeps_possible_platform_branches_and_runtime_conditions() {
         assert_eq!(out.warnings.len(), 1, "{css}");
     }
 }
+
+#[test]
+fn fabric_omits_dead_selector_branches_but_keeps_diagnostics_and_live_alternatives() {
+    for profile in RN {
+        let out = compile(profile, ".file::file-selector-button { color: red } .x > span { width: 3px }
+            .x[type=text] { opacity:.2 } .ok, .dead::file-selector-button { opacity:.5 }
+            .other:not(span) { color:blue }");
+        assert_eq!(out.sheet.rules.len(), 2, "{profile:?}");
+        for token in ["::file-selector-button", "span", "[type]"] {
+            assert!(out.warnings.iter().any(|w| w.message.contains(token)), "{:?}", out.warnings);
+        }
+        assert!(compile_for(&[("app.css", ".x::file-selector-button { width:12ppx }")], profile).is_err());
+    }
+}

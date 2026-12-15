@@ -1442,6 +1442,84 @@ describe('native Tailwind diagnostics', () => {
     }
   })
 
+  test('Metro transforms the same project for iOS and web with one actionable native warning', () => {
+    const css = '@import "@nucss/tailwind/react-native-web.css" source(".");'
+    const projectRoot = makeTempProject({
+      'src/global.css': css,
+      'src/app.tsx': '<View className="line-clamp-2 web:inline-flex" />',
+      'src/tooltip.web.tsx': '<View className="will-change-[transform,opacity] [&>span]:line-clamp-1" />',
+      'src/input.tsx': '<View className="file:border-0" />',
+      'src/foo.test.tsx': '// fixed block',
+      'src/design.pen': '"list-item"',
+      'upstream.cjs': 'exports.transform = ({ src }) => ({ src })',
+    }, { withTailwind: true })
+    const filename = join(projectRoot, 'src/global.css')
+    process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
+      projectRoot, input: filename, upstreamTransformerPath: join(projectRoot, 'upstream.cjs'), tailwind: true,
+    })
+    const run = (platform: string) => (transform({
+      filename, src: css, options: { projectRoot, dev: false, platform },
+    }) as { src: string }).src
+    const printed: string[] = []
+    const warn = console.warn
+    try {
+      console.warn = message => printed.push(message)
+      const ios = run('ios')
+      const bytes = Buffer.from(/registerEncodedStyles\("([^"]+)"/.exec(ios)![1]!, 'base64')
+      expect(bytes.includes('line-clamp-2')).toBe(true)
+      for (const name of ['web:inline-flex', 'file:border-0', '[&>span]:line-clamp-1', 'will-change-']) {
+        expect(bytes.includes(name)).toBe(false)
+      }
+      expect(printed).toEqual([[
+        '[@nucss/rn-lite] src/global.css: 1 warning: CSS that iOS and Android cannot apply is dropped.',
+        '    1× `file:` variant has no effect on iOS and Android (`file:border-0` found in src/input.tsx:1:18)',
+        '  Each warning with its source: withNucss(config, { verboseWarnings: true }).',
+      ].join('\n')])
+      printed.length = 0
+      const web = run('web')
+      expect(printed).toEqual([])
+      expect(web).toContain('.web\\:inline-flex {')
+      expect(web).toContain('will-change: transform,opacity')
+      expect(web).toContain('line-clamp-1 > span')
+      expect(web).toContain('.file\\:border-0::file-selector-button')
+      expect(web).toContain('.list-item {')
+      expect(web).not.toContain('registerEncodedStyles')
+      expect(run('ios')).toBe(ios)
+      expect(printed).toEqual([])
+    } finally {
+      console.warn = warn
+    }
+  })
+
+  test('generated selector warnings name the variant and source and group file utilities once', async () => {
+    const variants = ['file:border-0', 'file:text-sm', 'file:bg-transparent', 'md:file:p-2',
+      '[&>span]:line-clamp-1', 'md:[&>span]:block', '[&[type=text]]:p-4', '[[type=text]_&]:p-2',
+      '[.card_&>span]:p-3']
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'input.tsx': '/* 🐈 */\n<View className="' + variants.join(' ') + '" />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const out = await compile(options)
+      for (const name of variants) {
+        const w = out.warnings.find(w => w.usage?.startsWith('`' + name + '` found in input.tsx:2:'))
+        expect(w, name).toBeDefined()
+        expect(w!.file).toBe('input.tsx')
+      }
+      const report = printed.join('\n')
+      expect(report).not.toContain('generated Tailwind CSS')
+      expect(report.match(/`file:` variant/g)).toHaveLength(1)
+      expect(report).toContain('4× `file:` variant')
+      resetShownWarnings()
+      printed.length = 0
+      await compile({ ...options, verboseWarnings: true })
+      expect(printed.filter(m => m.includes('::file-selector-button'))).toHaveLength(4)
+    }
+  })
+
   test('web-gated Preflight and web utilities never reach native Metro', async () => {
     const projectRoot = makeTempProject({
       'global.css': web,

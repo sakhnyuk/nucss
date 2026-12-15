@@ -26,7 +26,7 @@ import {
   formatDiagnostics,
   wasmPath,
 } from './compiler.js'
-import { isAuxiliary, isPreflight, mapDiagnostics } from './diagnostics.js'
+import { isAuxiliary, isPreflight, mapDiagnostics, summaryMessage } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
@@ -201,7 +201,7 @@ export function reportCompileWarnings(relName, warnings, options = {}) {
       preflight++
       continue
     }
-    const key = `${warning.message}\0${warning.help ?? ''}`
+    const key = `${summaryMessage(warning)}\0${warning.help ?? ''}`
     const group = groups.get(key)
     if (group) group.push(warning)
     else groups.set(key, [warning])
@@ -218,7 +218,8 @@ export function reportCompileWarnings(relName, warnings, options = {}) {
   ]
   if (preflight) lines.push(`  ${summary}`)
   for (const list of [...groups.values()].sort((a, b) => b.length - a.length)) {
-    const { message, help } = list[0]
+    const message = summaryMessage(list[0])
+    const { help } = list[0]
     const at = list
       .slice(0, 3)
       .map((w) => w.usage ?? (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
@@ -328,7 +329,7 @@ function classLookup(css) {
   const open = []
   let start = 0
   let i = 0
-  return (index) => {
+  return (index, usages) => {
     if (index < i) {
       i = start = 0
       open.length = 0
@@ -353,8 +354,18 @@ function classLookup(css) {
       }
     }
     const rule = open.find((prelude) => !prelude.startsWith('@'))
-    const match = rule === undefined ? null : FIRST_CLASS.exec(rule)
-    return match === null ? undefined : unescapeCssIdentifier(match[1])
+    if (!rule) return undefined
+    const match = FIRST_CLASS.exec(rule)
+    if (!match) return undefined
+    const first = unescapeCssIdentifier(match[1])
+    // An arbitrary variant may put a class on an ancestor before the utility.
+    if (usages && !first.includes(':') && rule.includes('\\:')) {
+      for (const part of rule.matchAll(new RegExp(FIRST_CLASS, 'g'))) {
+        const name = unescapeCssIdentifier(part[1])
+        if (name.includes(':') && usages.has(name)) return name
+      }
+    }
+    return first
   }
 }
 

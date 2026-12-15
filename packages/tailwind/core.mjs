@@ -359,9 +359,10 @@ function diagnosticMap(compiler, css, appRoot) {
       const limit = src.lines[to.line - 1] + to.column
       if (start < end && original < limit) {
         ranges.push(start, end, src.id, original, limit)
-        if (css[start] === '.') {
-          const name = /^\.((?:\\[\da-fA-F]{1,6}\s?|\\.|[\w\u00a0-\uffff-])+)/.exec(css.slice(start, end))
-          if (name) selectors.add(name[1])
+        if (css[end] === '{') {
+          // Arbitrary variants can place an ancestor before the utility.
+          const classes = /\.((?:\\[\da-fA-F]{1,6}\s?|\\.|[\w\u00a0-\uffff-])+)/g
+          for (const name of css.slice(start, end).matchAll(classes)) selectors.add(name[1])
         }
       }
       break
