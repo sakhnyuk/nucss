@@ -14,7 +14,7 @@ use cssparser::{
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser,
 };
 use css_schema::{
-    ColorScheme, ComponentId, Ext, MediaFeature, MediaQuery, Selector, State, Style, StyleProp,
+    ColorScheme, ComponentId, Ext, MediaFeature, MediaQuery, Platform, Selector, State, Style, StyleProp,
     StyleRule, StyleSheet,
 };
 
@@ -264,6 +264,7 @@ struct Reader<'t> {
     exit: bool,
     depth: usize,
     keyframes: Vec<RawKeyframes<'t>>,
+    platform: Option<Platform>,
     profile: TargetProfile,
 }
 
@@ -338,6 +339,9 @@ impl Reader<'_> {
     }
 
     fn warn(&mut self, at: usize, len: usize, message: String, help: Option<String>) {
+        if self.profile.is_rn() && media::unreachable_on_fabric(&self.media, self.platform) {
+            return;
+        }
         let text = self.text;
         let name = self.name;
         let idx = self.lines.get_or_insert_with(|| LineIndex::new(text));
@@ -1024,6 +1028,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 );
             }
             self.faces.push(RawFace {
+                unreachable: self.profile.is_rn() && media::unreachable_on_fabric(&self.media, self.platform),
                 file: self.file,
                 at,
                 decls: body.decls,
@@ -1419,6 +1424,7 @@ fn read<'t>(
     (media, import_layers): (Vec<MediaQuery>, &[Option<String>]),
     (errors, warnings, lines): (&mut Vec<CssError>, &mut Vec<CssWarning>, &mut Option<LineIndex>),
     profile: TargetProfile,
+    platform: Option<Platform>,
 ) -> Read<'t> {
     let mut reader = Reader {
         file,
@@ -1439,6 +1445,7 @@ fn read<'t>(
         exit: false,
         depth: 0,
         keyframes: Vec::new(),
+        platform,
         profile,
     };
     // The layers of the `@import`s that brought the file in: its rules are in them.
@@ -2802,6 +2809,7 @@ pub fn stylesheet_images(
             (src.media.clone(), &src.layers),
             (&mut errors, &mut warnings, &mut lines[i]),
             TargetProfile::Nitro,
+            None,
         );
         raw.extend(rules);
     }
@@ -2847,6 +2855,7 @@ pub fn stylesheet_fonts(
             (src.media.clone(), &src.layers),
             (&mut errors, &mut warnings, &mut lines[i]),
             TargetProfile::Nitro,
+            None,
         );
         raw_faces.extend(faces);
     }
@@ -2881,6 +2890,18 @@ pub fn compile_locating_for(
     load: crate::imports::Loader<'_>,
     profile: TargetProfile,
 ) -> Result<Compiled, Vec<CssError>> {
+    compile_locating_on(roots, locate, load, profile, None)
+}
+
+/// Compile for a specific Fabric host when Metro knows the build platform.
+/// With no host, keep every rule that either native platform can use.
+pub fn compile_locating_on(
+    roots: &[(&str, &str)],
+    locate: crate::imports::Locator<'_>,
+    load: crate::imports::Loader<'_>,
+    profile: TargetProfile,
+    platform: Option<Platform>,
+) -> Result<Compiled, Vec<CssError>> {
     let (sources, mut errors, mut read_warnings) =
         crate::imports::expand(roots, locate, load, profile);
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_ref()).collect();
@@ -2900,6 +2921,7 @@ pub fn compile_locating_for(
             (src.media.clone(), &src.layers),
             (&mut errors, &mut read_warnings, &mut lines[i]),
             profile,
+            platform,
         );
         raw.extend(rules);
         raw_kf.extend(keyframes);
@@ -2922,9 +2944,76 @@ pub fn compile_locating_for(
         profile,
     };
 
+    let registered = properties(&mut ctx, &raw_props);
+    let ranks = layer_ranks(&layer_names);
+    // Validate inactive CSS with the same grammar and registered properties.
+    // Only errors cross this boundary. Its variables and animation names must
+    // not satisfy references in the native sheet.
+    if profile.is_rn() {
+        let inactive: Vec<_> = raw.extract_if(.., |r| media::unreachable_on_fabric(&r.media, platform)).collect();
+        let animations: Vec<_> = raw_kf.extract_if(.., |k| media::unreachable_on_fabric(&k.media, platform)).collect();
+        let faces: Vec<_> = raw_faces.extract_if(.., |f| f.unreachable).collect();
+        if !inactive.is_empty() || !animations.is_empty() || !faces.is_empty() {
+            let before = ctx.warnings.len();
+            lower_rules(&mut ctx, &inactive, &animations, &faces, &registered, &ranks, true);
+            ctx.warnings.truncate(before);
+        }
+    }
+    let (mut sheet, fonts) = lower_rules(&mut ctx, &raw, &raw_kf, &raw_faces, &registered, &ranks, false);
+    // Their sizes are read with the files, by the caller: until then, 0.
+    sheet.images = ctx
+        .images
+        .iter()
+        .map(|i| css_schema::ImageInfo {
+            path: i.path.clone(),
+            scale: i.scale,
+            width: 0.0,
+            height: 0.0,
+            ratio: 0.0,
+        })
+        .collect();
+    let images = std::mem::take(&mut ctx.images);
+    let file_index = || {
+        let mut m: HashMap<&str, usize> = HashMap::with_capacity(names.len());
+        for (i, &n) in names.iter().enumerate() {
+            m.entry(n).or_insert(i);
+        }
+        m
+    };
+    if !ctx.errors.is_empty() {
+        let mut errors = ctx.errors;
+        let idx = file_index();
+        errors.sort_by_key(|e| (idx.get(e.file.as_str()).copied().unwrap_or(0), e.offset));
+        return Err(errors);
+    }
+    let custom = custom_names(&sheet);
+    let mut warnings = ctx.warnings;
+    let idx = file_index();
+    warnings.sort_by_key(|w| (idx.get(w.file.as_str()).copied().unwrap_or(0), w.offset));
+    let warnings = dedupe_warnings(warnings);
+    Ok(Compiled {
+        sheet,
+        fonts,
+        images,
+        files: names.iter().map(|n| (*n).to_owned()).collect(),
+        custom,
+        warnings,
+    })
+}
+
+fn lower_rules(
+    ctx: &mut Ctx<'_>,
+    raw: &[RawRule<'_>],
+    raw_kf: &[RawKeyframes<'_>],
+    raw_faces: &[RawFace<'_>],
+    registered: &[css_schema::PropertyRule],
+    ranks: &HashMap<String, u16>,
+    validate_only: bool,
+) -> (StyleSheet, Vec<FontFaceDecl>) {
+    let profile = ctx.profile;
     // Selectors of every rule.
     let mut sels: Vec<Vec<Sel>> = Vec::with_capacity(raw.len());
-    for r in &raw {
+    for r in raw {
         match select::selectors_for(&r.prelude, profile) {
             Ok(s) => sels.push(s),
             Err(p) => {
@@ -2940,14 +3029,15 @@ pub fn compile_locating_for(
     }
 
     // What selects nothing here: warnings, at what was written.
-    for (r, s) in raw.iter().zip(&sels) {
-        selector_warnings(&mut ctx, r, s);
+    if !validate_only {
+        for (r, s) in raw.iter().zip(&sels) {
+            selector_warnings(ctx, r, s);
+        }
     }
 
     // Custom properties: declared in any rule, resolved by the core at run time.
     let defs: HashMap<String, Vec<Def>> = HashMap::new();
     let mut declared: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let registered = properties(&mut ctx, &raw_props);
     declared.extend(registered.iter().map(|p| p.name.clone()));
     // Each rule's custom properties: its normal declarations, then its `!important` ones (CSS
     // Cascade 5 §6.4), each name once in each.
@@ -3023,13 +3113,13 @@ pub fn compile_locating_for(
 
     // Declarations of every rule.
     let mut parsed: Vec<Decls> = Vec::with_capacity(raw.len());
-    for r in &raw {
+    for r in raw {
         let mut items = Vec::new();
         for (i, d) in r.decls.iter().enumerate() {
             if d.name.starts_with("--") {
                 continue;
             }
-            if let Some(v) = parse_decl(&mut ctx, r.file, d, &defs, Some(&declared)) {
+            if let Some(v) = parse_decl(ctx, r.file, d, &defs, Some(&declared)) {
                 items.push((i, v));
             }
         }
@@ -3039,16 +3129,16 @@ pub fn compile_locating_for(
     // Check the host after syntax validation, before the cascade.
     if profile == TargetProfile::RnLite {
         for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
-            crate::profile::filter_rn_lite_rule(&mut ctx, r, s, p);
+            crate::profile::filter_rn_lite_rule(ctx, r, s, p);
         }
     } else {
         for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
             if profile == TargetProfile::RnFull {
                 p.items.retain_mut(|(i, variants)| {
-                    crate::profile::filter_rn_decl(&mut ctx, r.file, &r.decls[*i], &r.decls, variants)
+                    crate::profile::filter_rn_decl(ctx, r.file, &r.decls[*i], &r.decls, variants)
                 });
             }
-            rule_warnings(&mut ctx, r, s, p);
+            rule_warnings(ctx, r, s, p);
         }
     }
 
@@ -3100,11 +3190,10 @@ pub fn compile_locating_for(
     }
 
     let mut sheet = StyleSheet {
-        properties: registered.clone(),
+        properties: registered.to_vec(),
         ..StyleSheet::default()
     };
     let mut media_index = MediaIndex::new();
-    let ranks = layer_ranks(&layer_names);
     let mut first = 0;
     for (k, ((r, s), p)) in raw.iter().zip(sels).zip(&parsed).enumerate() {
         if profile == TargetProfile::RnLite && (!r.containers.is_empty() || r.exit) {
@@ -3138,6 +3227,9 @@ pub fn compile_locating_for(
                         format!("`::{name}` is a part of {owners}"),
                         Some(format!("write {write}")),
                     );
+                }
+                if validate_only {
+                    continue;
                 }
                 let takes = |st: StyleProp| {
                     if profile.is_rn() && part == P::Placeholder {
@@ -3202,6 +3294,9 @@ pub fn compile_locating_for(
                 first = sheet.rules.len();
                 continue;
             }
+            if validate_only {
+                continue;
+            }
             emit(&mut sheet, &mut media_index, sel.selector, r, p, &customs[k]);
             // The rules just emitted are in the source rule's layer.
             let rank = r.layer.as_ref().and_then(|l| ranks.get(l)).copied();
@@ -3221,14 +3316,14 @@ pub fn compile_locating_for(
             None,
         );
     }
-    let fonts = crate::fonts::faces(&raw_faces, &mut ctx);
+    let fonts = crate::fonts::faces(raw_faces, ctx);
     // `@keyframes` and the names `animation-name` gives.
     sheet.keyframes = keyframes(
-        &mut ctx,
-        &raw_kf,
+        ctx,
+        raw_kf,
         &defs,
         &declared,
-        &ranks,
+        ranks,
         &mut sheet.media,
         &mut media_index,
         profile,
@@ -3241,6 +3336,9 @@ pub fn compile_locating_for(
             format!("more than {} image files", StyleSheet::MAX_IMAGES),
             None,
         );
+    }
+    if validate_only {
+        return (sheet, fonts);
     }
     let defined: Vec<&str> = raw_kf.iter().map(|k| k.name).collect();
     for (r, p) in raw.iter().zip(&parsed) {
@@ -3268,45 +3366,7 @@ pub fn compile_locating_for(
             }
         }
     }
-    // Their sizes are read with the files, by the caller: until then, 0.
-    sheet.images = ctx
-        .images
-        .iter()
-        .map(|i| css_schema::ImageInfo {
-            path: i.path.clone(),
-            scale: i.scale,
-            width: 0.0,
-            height: 0.0,
-            ratio: 0.0,
-        })
-        .collect();
-    let images = std::mem::take(&mut ctx.images);
-    let file_index = || {
-        let mut m: HashMap<&str, usize> = HashMap::with_capacity(names.len());
-        for (i, &n) in names.iter().enumerate() {
-            m.entry(n).or_insert(i);
-        }
-        m
-    };
-    if !ctx.errors.is_empty() {
-        let mut errors = ctx.errors;
-        let idx = file_index();
-        errors.sort_by_key(|e| (idx.get(e.file.as_str()).copied().unwrap_or(0), e.offset));
-        return Err(errors);
-    }
-    let custom = custom_names(&sheet);
-    let mut warnings = ctx.warnings;
-    let idx = file_index();
-    warnings.sort_by_key(|w| (idx.get(w.file.as_str()).copied().unwrap_or(0), w.offset));
-    let warnings = dedupe_warnings(warnings);
-    Ok(Compiled {
-        sheet,
-        fonts,
-        images,
-        files: names.iter().map(|n| (*n).to_owned()).collect(),
-        custom,
-        warnings,
-    })
+    (sheet, fonts)
 }
 
 /// Removes duplicate warnings from a list stably sorted by `(file, offset)`, keeping the first

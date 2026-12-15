@@ -258,6 +258,35 @@ fn visit(q: &MediaQuery, f: &mut dyn FnMut(Option<&MediaFeature>)) {
     }
 }
 
+/// Can the condition have this truth value on the given host? Only the
+/// platform is fixed. Leave runtime features and @supports to the engine.
+fn possible(q: &MediaQuery, host: Platform, want: bool) -> bool {
+    match q {
+        MediaQuery::Feature(Ext::Known(MediaFeature::Platform(p))) => (*p == host) == want,
+        MediaQuery::Not(inner) => possible(inner, host, !want),
+        MediaQuery::All(parts) | MediaQuery::Any(parts) => {
+            if matches!(q, MediaQuery::All(_)) == want {
+                parts.iter().all(|p| possible(p, host, want))
+            } else {
+                parts.iter().any(|p| possible(p, host, want))
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Nested blocks must all match the same platform. Without a specific Metro
+/// target a Fabric sheet must work on both iOS and Android.
+pub(crate) fn unreachable_on_fabric(conditions: &[MediaQuery], target: Option<Platform>) -> bool {
+    // A standalone false @supports or media type isn't a platform guard.
+    let matches = |host| conditions.iter().all(|q| possible(q, host, true));
+    conditions.iter().any(|q| reads(q, &|f| matches!(f, Some(MediaFeature::Platform(_)))))
+        && !match target {
+            Some(host) => matches(host),
+            None => matches(Platform::Ios) || matches(Platform::Android),
+        }
+}
+
 fn query(ts: &[T]) -> Result<MediaQuery, Problem> {
     let Some(first) = ts.first() else {
         return Err(Problem::new(0, 1, "an empty media query"));

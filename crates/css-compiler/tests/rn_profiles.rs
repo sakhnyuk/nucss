@@ -1844,3 +1844,46 @@ fn lite_recognizes_legacy_clamp_without_enabling_block_layout() {
     assert!(compile_for(&[("app.css", ".x { display:-webkit-box; -webkit-line-clamp:0 }")],
         TargetProfile::RnLite).is_err());
 }
+
+#[test]
+fn fabric_prunes_platform_impossibilities_after_validation() {
+    let dead = r#"
+        @media (platform: web) {
+            .web { display:inline-flex; scroll-snap-type:x mandatory; color:red; --web:1 }
+            span { width:5px }
+            @keyframes fade { to { opacity:0; position:fixed } }
+            @font-face { font-family:A; src:url(a.ttf) }
+            @container (width > 20px) { .c { display:block } }
+        }
+        .nested { @media (platform: ios) { @media (platform: android) { display:block; color:red } } }
+        @media not ((platform: ios) or (platform: android)) { .x { display:block; color:red } }
+        @media (platform: web) and (min-width: 400px), (platform: windows) { .y { color:red } }
+    "#;
+    for profile in RN {
+        let out = compile(profile, dead);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert!(out.sheet.rules.is_empty() && out.sheet.keyframes.is_empty());
+        assert!(out.sheet.media.is_empty() && out.custom.is_empty());
+        let out = compile_with_for(&[("app.css", "@import 'web.css' (platform:web);")],
+            &mut |_, _| Ok(".x { position:fixed; color:red }".into()), profile).unwrap();
+        assert!(out.sheet.rules.is_empty() && out.warnings.is_empty());
+        for invalid in [".bad { width:12ppx }", ".bad { widht:1px }", ".bad { --a:var(--a) }",
+                        "@keyframes bad { to { width:12ppx } }", "@font-face { font-family:A }"] {
+            let css = format!("@media (platform:web) {{ {invalid} }}");
+            assert!(compile_for(&[("app.css", &css)], profile).is_err(), "{css}");
+        }
+    }
+    assert!(!compile(TargetProfile::Nitro, dead).sheet.rules.is_empty());
+}
+
+#[test]
+fn native_keeps_possible_platform_branches_and_runtime_conditions() {
+    for q in ["(platform: ios)", "not (platform: web)", "(platform: web), (platform: android)",
+              "(platform: web) or (min-width: 20px)", "not ((platform: ios) and (min-width: 20px))"] {
+        let css = format!("@media {q} {{ .a {{ display:block; color:red }} }}");
+        let out = compile(TargetProfile::RnLite, &css);
+        assert_eq!(out.sheet.rules.len(), 1, "{css}");
+        assert!(out.sheet.rules[0].media.is_some());
+        assert_eq!(out.warnings.len(), 1, "{css}");
+    }
+}

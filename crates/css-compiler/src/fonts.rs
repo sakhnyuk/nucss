@@ -68,6 +68,7 @@ impl FontFaceDecl {
 /// An `@font-face` block as read.
 #[derive(Clone, Debug)]
 pub(crate) struct RawFace<'t> {
+    pub unreachable: bool,
     pub file: usize,
     /// Where `@font-face` starts.
     pub at: usize,

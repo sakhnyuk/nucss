@@ -1389,11 +1389,26 @@ describe('native Tailwind diagnostics', () => {
 
   const web = '@import "@nucss/tailwind/react-native-web.css";\n'
 
-  test('native Metro summarizes only Tailwind Preflight', async () => {
+  test('web-gated Preflight and web utilities never reach native Metro', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': web,
+      'App.tsx': '<View className="web:inline-flex web:snap-x web:snap-start web:select-none web:p-12" />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      const printed: string[] = []
+      const out = await compile({ projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) })
+      expect(out.warnings).toEqual([])
+      expect(printed).toEqual([])
+      expect(Buffer.from(out.bytes).includes('web:p-12')).toBe(false)
+    }
+  })
+
+  const ungated = '@import "tailwindcss/preflight.css"; @import "@nucss/tailwind";\n'
+  test('native Metro summarizes only ungated Tailwind Preflight', async () => {
     for (const target of ['rn-lite', 'rn-full'] as const) {
       for (const compile of compiler) {
         resetShownWarnings()
-        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const projectRoot = makeTempProject({ 'global.css': ungated }, { withTailwind: true })
         const printed: string[] = []
         const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
         const base = await compile(options)
@@ -1409,7 +1424,7 @@ describe('native Tailwind diagnostics', () => {
         resetShownWarnings()
         printed.length = 0
 
-        const mixed = web + '@import "./preflight.css";\n' +
+        const mixed = ungated + '@import "./preflight.css";\n' +
           '@layer base { button { color: red } }\n' +
           '@utility mine-cursor { cursor: wait }\n' +
           '@media (platform: web) { button { color: blue } }'
@@ -1421,7 +1436,7 @@ describe('native Tailwind diagnostics', () => {
         expect(report).toContain('preflight.css:1:1')
         expect(report).toContain('global.css:3:15')
         expect(report).toContain('global.css:4:')
-        expect(report).toContain('global.css:5:')
+        expect(report).not.toContain('global.css:5:')
         expect(report).toContain('w-[12ppx]')
         expect(report).not.toContain('tailwindcss/preflight.css:')
         expect(result.warnings.length).toBeGreaterThan(base.warnings.length)
@@ -1452,7 +1467,7 @@ describe('native Tailwind diagnostics', () => {
     for (const target of ['rn-lite', 'rn-full'] as const) {
       for (const compile of compiler) {
         resetShownWarnings()
-        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const projectRoot = makeTempProject({ 'global.css': ungated }, { withTailwind: true })
         const printed: string[] = []
         const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
         const silent = await compile({ ...options, silentWarnings: true })

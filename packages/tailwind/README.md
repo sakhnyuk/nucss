@@ -108,7 +108,8 @@ utilities unlayered so they follow the cascade by specificity and order and win 
 react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
 (`text-label`, `bg-background`) too. `source()` on it scopes the scan as on `@import "@nucss/tailwind"`.
 
-In native Metro builds, warnings from Tailwind's Preflight appear as a single count.
+Native Metro builds omit the web-only Preflight and other rules whose platform conditions
+cannot match iOS or Android. If you import Preflight on native, its warnings appear as a single count.
 Set `verboseWarnings: true` in `withNucss` to see them with their sources. Warnings about your
 CSS and utilities still name the original rule or the files where Tailwind found the class.
 
