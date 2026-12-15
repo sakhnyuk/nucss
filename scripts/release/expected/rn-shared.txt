@@ -7,6 +7,7 @@ jest/index.cjs
 jest/index.d.cts
 metro/compiler.d.ts
 metro/compiler.js
+metro/diagnostics.js
 metro/index.d.ts
 metro/index.js
 metro/metroWorker.d.ts

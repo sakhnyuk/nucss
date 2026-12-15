@@ -8,6 +8,8 @@ export type MetroCssPreprocessor = TailwindProcessor
 export interface MetroTailwindOptions {
   /** Verify compatible Tailwind CSS v4 package versions (`@tailwindcss/node`, `@tailwindcss/oxide`, optional `tailwindcss`). Default: true. */
   checkVersions?: boolean
+  /** Include source positions for native Metro diagnostics. */
+  diagnostics?: boolean
   /** Logger for non-fatal minor/patch version mismatch warnings. Defaults to `console.warn`. */
   warn?: (message: string) => void
 }

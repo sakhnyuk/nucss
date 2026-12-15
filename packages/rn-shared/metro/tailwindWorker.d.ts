@@ -4,11 +4,19 @@ export interface TailwindWorkerRequest {
   css: string
   tailwindModulePath: string
   checkVersions?: boolean
+  diagnostics?: boolean
   /** Scanned classes to leave out (their CSS did not compile). */
   exclude?: string[]
 }
 
 export interface TailwindWorkerResult {
+  /** Optional metadata for native Metro. All indices count UTF-16 code units. */
+  diagnostics?: {
+    sources: Array<{ file: string; hash?: string }>
+    /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
+    ranges: Uint32Array
+    usages: Map<string, Array<[sourceIndex: number, index: number]>>
+  }
   css: string
   dependencies?: string[]
   /** The classes of `exclude` the scan found and left out, with where they were found. */

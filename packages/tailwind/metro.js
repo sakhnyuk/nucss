@@ -14,5 +14,5 @@ export function createMetroTailwind(appRoot, options) {
   if (options?.checkVersions !== false) {
     checkVersions(appRoot, options?.warn ? { warn: options.warn } : undefined)
   }
-  return createTailwind(appRoot)
+  return createTailwind(appRoot, options?.diagnostics)
 }

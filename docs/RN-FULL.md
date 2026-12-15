@@ -161,6 +161,11 @@ Run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`
 
 `@nucss/rn/metro` exposes the same `withNucss(config, options)` options as [`@nucss/rn-lite/metro`](RN-LITE.md#withnucss-options) (`input`, `jsxRuntime`, `jsxInclude`, `tailwind`, `checkTailwindVersions`, `silentWarnings`, `verboseWarnings`, `watch`, `warn`), compiling every stylesheet with `TargetProfile::RnFull` (mode `4`).
 
+For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
+rules and `@utility` definitions. For generated utilities it names the class and up to three
+files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
+preprocessor output when Metro cannot verify the original location.
+
 When Metro reports an unknown element, check the spelling and case of the type selector.
 It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
 For a custom component, pass a class to its host view.

@@ -26,6 +26,7 @@ import {
   formatDiagnostics,
   wasmPath,
 } from './compiler.js'
+import { mapDiagnostics } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
@@ -203,7 +204,7 @@ export function reportCompileWarnings(relName, warnings, options = {}) {
     const { message, help } = list[0]
     const at = list
       .slice(0, 3)
-      .map((w) => (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
+      .map((w) => w.usage ?? (w.line ? `${w.file}:${w.line}:${w.column}` : w.file))
       .join(', ')
     lines.push(`  ${String(list.length).padStart(3)}× ${message} (${at}${list.length > 3 ? ', …' : ''})`)
     if (help) lines.push(`       ${help}`)
@@ -294,30 +295,43 @@ function stripCssComments(text) {
  * at-rules around it. `undefined` outside a style rule, or in one without a class (the theme, preflight).
  */
 export function classOfRuleAt(css, index) {
+  return classLookup(css)(index)
+}
+
+// Compiler diagnostics normally arrive in source order. Keep the parser cursor
+// so a sheet with many utility warnings needs only one pass over its rules.
+function classLookup(css) {
   const open = []
   let start = 0
-  for (let i = 0; i < index && i < css.length; i++) {
-    const char = css[i]
-    if (char === '/' && css[i + 1] === '*') {
-      const end = css.indexOf('*/', i + 2)
-      i = end === -1 ? css.length : end + 1
-    } else if (char === '"' || char === "'") {
-      for (i++; i < css.length && css[i] !== char; i++) if (css[i] === '\\') i++
-    } else if (char === '\\') {
-      i++
-    } else if (char === '{') {
-      open.push(stripCssComments(css.slice(start, i)).trim())
-      start = i + 1
-    } else if (char === '}') {
-      open.pop()
-      start = i + 1
-    } else if (char === ';') {
-      start = i + 1
+  let i = 0
+  return (index) => {
+    if (index < i) {
+      i = start = 0
+      open.length = 0
     }
+    for (; i < index && i < css.length; i++) {
+      const char = css[i]
+      if (char === '/' && css[i + 1] === '*') {
+        const end = css.indexOf('*/', i + 2)
+        i = end === -1 ? css.length : end + 1
+      } else if (char === '"' || char === "'") {
+        for (i++; i < css.length && css[i] !== char; i++) if (css[i] === '\\') i++
+      } else if (char === '\\') {
+        i++
+      } else if (char === '{') {
+        open.push(stripCssComments(css.slice(start, i)).trim())
+        start = i + 1
+      } else if (char === '}') {
+        open.pop()
+        start = i + 1
+      } else if (char === ';') {
+        start = i + 1
+      }
+    }
+    const rule = open.find((prelude) => !prelude.startsWith('@'))
+    const match = rule === undefined ? null : FIRST_CLASS.exec(rule)
+    return match === null ? undefined : unescapeCssIdentifier(match[1])
   }
-  const rule = open.find((prelude) => !prelude.startsWith('@'))
-  const match = rule === undefined ? null : FIRST_CLASS.exec(rule)
-  return match === null ? undefined : unescapeCssIdentifier(match[1])
 }
 
 /**
@@ -422,7 +436,17 @@ function commitBlameCaches(entries, compiledOk) {
   return extraWarnings
 }
 
+function applyTailwind(entry, processed) {
+  entry.css = processed.css
+  entry.dependencies = processed.dependencies ?? []
+  entry.excluded = processed.excluded ?? []
+  entry.diagnostics = processed.diagnostics
+}
+
 function finalizeCompiledEntries(entries, options, compiled, extraWarnings = []) {
+  if (options.target !== 'nitro') {
+    compiled = mapDiagnostics(entries, options.projectRoot, compiled, classLookup)
+  }
   const packageName = options.packageName ?? '@nucss/rn-lite'
   const warnings = [...extraWarnings, ...compiled.warnings]
   const summaryLabel = entries.length === 1 ? entries[0].relName : `${entries.length} stylesheets`
@@ -509,10 +533,9 @@ export function compileStylesheets(options) {
       exclude,
       tailwindModulePath: twPath,
       checkVersions: options.checkTailwindVersions !== false,
+      diagnostics: options.target !== 'nitro',
     })
-    entry.css = processed.css
-    entry.dependencies = processed.dependencies ?? []
-    entry.excluded = processed.excluded ?? []
+    applyTailwind(entry, processed)
   }
 
   if (twPath !== undefined) {
@@ -567,8 +590,8 @@ export function compileGlobalCss(options) {
 
 const tailwindProcessorCache = new Map()
 
-async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersions) {
-  const key = `${resolve(projectRoot)}\0${twPath}\0${checkVersions ? '1' : '0'}`
+async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersions, diagnostics = false) {
+  const key = `${resolve(projectRoot)}\0${twPath}\0${checkVersions ? '1' : '0'}\0${diagnostics}`
   let promise = tailwindProcessorCache.get(key)
   if (promise === undefined) {
     promise = (async () => {
@@ -577,7 +600,7 @@ async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersion
       if (typeof mod.createMetroTailwind !== 'function') {
         throw new Error(`[@nucss/rn-lite] Module "${twPath}" does not export createMetroTailwind`)
       }
-      return mod.createMetroTailwind(projectRoot, { checkVersions })
+      return mod.createMetroTailwind(projectRoot, { checkVersions, diagnostics })
     })().catch((error) => {
       tailwindProcessorCache.delete(key)
       throw error
@@ -615,15 +638,14 @@ export async function compileStylesheetsAsync(options) {
             options.projectRoot,
             twPath,
             options.checkTailwindVersions !== false,
+            options.target !== 'nitro',
           )
           for (const entry of tailwindEntries) {
             entry.usesTailwind = true
             initBlameForEntry(entry)
             const exclude = entry.blame.size > 0 ? [...entry.blame.keys()] : undefined
             const processed = await processor({ file: entry.absFile, css: entry.rawCss, exclude })
-            entry.css = processed.css
-            entry.dependencies = processed.dependencies ?? []
-            entry.excluded = processed.excluded ?? []
+            applyTailwind(entry, processed)
           }
         }
       } else if (tailwindMode === true) {
@@ -655,9 +677,7 @@ export async function compileStylesheetsAsync(options) {
         css: entry.rawCss,
         exclude: [...entry.blame.keys()],
       })
-      entry.css = processed.css
-      entry.dependencies = processed.dependencies ?? []
-      entry.excluded = processed.excluded ?? []
+      applyTailwind(entry, processed)
     }
     compiled = compileSourceList(
       entries.map((e) => ({ name: e.relName, css: e.css })),

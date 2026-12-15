@@ -214,3 +214,26 @@ test('relative Metro roots behave like absolute roots', () => {
   const result = spawnSync('node', ['-e', `(async () => {${script}})()`], { cwd: made.root, encoding: 'utf8' })
   expect(result.status, result.stderr).toBe(0)
 })
+
+test('diagnostic metadata preserves CSS, dependencies and rebased URLs', async () => {
+  const css = entry + '@import "./kit/icons.css";'
+  made = tailwindApp({
+    'src/global.css': css,
+    'src/kit/icons.css': '.icon { mask-image: url("../assets/icon.svg") }',
+    'src/App.tsx': '<View className="md:block" />',
+  })
+  const input = { file: made.path('src/global.css'), css }
+  const plain = await createMetroTailwind(made.root)(input)
+  const mapped = createMetroTailwind(made.root, { diagnostics: true })
+  const result = await mapped(input)
+  expect(result.css).toContain('./assets/icon.svg')
+  expect(result.css).toBe(plain.css)
+  expect(new Set(result.dependencies)).toEqual(new Set(plain.dependencies))
+  expect(plain.diagnostics).toBeUndefined()
+  expect(result.diagnostics?.ranges.length).toBeGreaterThan(0)
+  expect(structuredClone(result.diagnostics)).toEqual(result.diagnostics)
+  const repeat = await mapped(input)
+  expect(repeat.css).toBe(result.css)
+  expect(repeat.diagnostics).toEqual(result.diagnostics)
+  expect(new Set(repeat.dependencies)).toEqual(new Set(result.dependencies))
+})

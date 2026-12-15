@@ -201,6 +201,11 @@ CSS](#supported-and-dropped-css-targetprofilernlite)). A Metro process prints ea
 or recompile finds it: by default one summary per compile, with a line per message, its count and where the first
 ones are.
 
+For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
+rules and `@utility` definitions. For generated utilities it names the class and up to three
+files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
+preprocessor output when Metro cannot verify the original location.
+
 When Metro reports an unknown element, check the spelling and case of the type selector.
 It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
 For a custom component, pass a class to its host view.
