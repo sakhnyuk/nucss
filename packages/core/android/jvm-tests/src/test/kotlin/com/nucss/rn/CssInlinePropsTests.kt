@@ -13,6 +13,7 @@ import com.nucss.paint.Shadow
 import com.nucss.paint.StyleRecord
 import com.nucss.paint.StyleValue
 import com.nucss.paint.Transform3Function
+import com.nucss.paint.dispatchMixBlendMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,6 +25,80 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class CssInlinePropsTests {
+  @Test
+  fun paintBlendModeFollowsCssInlineRestorationAndReset() {
+    val id = SID.MIX_BLEND_MODE
+    val plus = StyleValue.Keyword(CssBlendMode.PLUS_LIGHTER.code)
+    val multiply = StyleValue.Keyword(CssBlendMode.MULTIPLY.code)
+    val cascade = InlineCascade()
+    val writes = mutableListOf<String?>()
+    fun paint(records: List<StyleRecord>) {
+      for (record in records) {
+        assertEquals(id, record.id)
+        assertTrue(dispatchMixBlendMode(record.value) { code ->
+          writes.add(code?.let { CssInlinePropsState.mixBlendModeCodeToString(it) })
+        })
+      }
+    }
+    fun css(value: StyleValue) = paint(cascade.filterCssBatch(listOf(StyleRecord(id, value))))
+    fun inlineMode(value: StyleValue?) = paint(cascade.applyInlineChanges(listOf(id to value)))
+
+    css(plus)
+    css(StyleValue.Null)
+    inlineMode(multiply)
+    css(plus) // !important overrides inline
+    css(StyleValue.Null) // restore multiply
+    css(StyleValue.Null) // already inline, no write
+    inlineMode(null)
+    inlineMode(plus)
+    inlineMode(StyleValue.Keyword(CssBlendMode.NORMAL.code))
+    inlineMode(null)
+    assertEquals(listOf("plus-lighter", null, "multiply", "plus-lighter", "multiply", null,
+      "plus-lighter", "normal", null), writes)
+
+    // An unsupported host retains the warning for non-null values only.
+    assertFalse(dispatchMixBlendMode(plus) { false })
+    assertTrue(dispatchMixBlendMode(StyleValue.Null) { false })
+  }
+
+  @Test
+  fun paintBlendModeClearsOnNullStateAndRecycle() {
+    val owner = CssPaintOwnershipTracker()
+    val baseline = BaselineBufferBuilder()
+      .u8(InlineBaselineCodec.TAG_MIX_BLEND_MODE).u8(CssBlendMode.PLUS_LIGHTER.code)
+      .build()
+    owner.onEnterCssPaint(baseline)
+    val cascade = InlineCascade()
+    val id = SID.MIX_BLEND_MODE
+    val snapshot = owner.inlinePropsOrNull!!.buildSnapshot(50f, 40f, isRtl = false)
+    cascade.applyInlineChanges(listOf(id to snapshot.records[id]))
+    cascade.onCssNonNull(id)
+    var mode: Int? = CssBlendMode.MULTIPLY.code
+    fun resetPaint() {
+      cascade.clear()
+      dispatchMixBlendMode(StyleValue.Null) { mode = it; true }
+    }
+    handleNullCssViewState(
+      inCreateView = false,
+      hasCssPaint = owner.hasCssPaint,
+      clearCreatedWithCommittedProps = {},
+      resetCssPaint = {
+        resetPaint()
+        assertNull(mode)
+        mode = owner.onExitCssPaint()?.mixBlendModeCode
+      },
+      resetRevisions = {},
+    )
+    assertEquals(CssBlendMode.PLUS_LIGHTER.code, mode)
+    owner.onEnterCssPaint(null)
+    resetPaint()
+    owner.resetForRecycle()
+    assertNull(mode)
+    assertTrue(cascade.isEmpty)
+    assertNull(owner.inlinePropsOrNull)
+    assertFalse(owner.hasCssPaint)
+  }
+
   @Test
   fun effectiveHitModeCombinesRnPointerEventsAndCssHitBits() {
     // No CSS hit restriction preserves RN pointerEvents verbatim.

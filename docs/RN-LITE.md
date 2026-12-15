@@ -201,6 +201,20 @@ CSS](#supported-and-dropped-css-targetprofilernlite)). A Metro process prints ea
 or recompile finds it: by default one summary per compile, with a line per message, its count and where the first
 ones are.
 
+For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
+rules and `@utility` definitions. For generated utilities it names the class and up to three
+files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
+preprocessor output when Metro cannot verify the original location.
+
+On iOS and Android, Metro summarizes warnings from Tailwind’s own `preflight.css` in one
+line. Your `@layer base` rules and local reset files still get individual diagnostics.
+Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
+to suppress printing. Both modes retain the full `warnings` array and report build errors.
+
+When Metro reports an unknown element, check the spelling and case of the type selector.
+It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
+For a custom component, pass a class to its host view.
+
 #### Config plugin options
 
 Plugin options configure prebuild validation and setup diagnostics. The plugin does not rewrite `metro.config.js` or require Babel configuration. It sets one value: `reactNativeArchitectures` in `android/gradle.properties`, to the ABIs `@nucss/rn-lite` ships native code for (`arm64-v8a` and `x86_64`), with a warning naming those it leaves out. Expo's template lists the 32-bit ABIs too, and an APK with them installs on a 32-bit device and fails there when it loads the library.
@@ -249,7 +263,7 @@ On Web and SSR, zero native code is bundled and zero `__nuc*` props are emitted 
 - **Foreign CSS:** On iOS and Android, dependency stylesheets (`node_modules/**/*.css`, such as CSS modules of Expo's `'use dom'` components) and CSS modules (`*.module.css`) style nothing: they are bundled as the empty module Expo gives them on native, with a warning once per file. On web they go to the browser unchanged.
 - **Zero-Babel JSX vs `jsxImportSource` vs `withCss()`:** `withNucss()` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` automatically in Metro (`jsxRuntime: 'auto'`), enabling CSS props on every app JSX element with stock Babel and zero overhead on third-party packages inside `node_modules/`. Non-Metro bundlers or classic JSX setups can configure `jsxImportSource: '@nucss/rn-lite'`, and projects that prefer opt-in per component can pass `jsxRuntime: false` and wrap individual components with `withCss(Component)`.
 - **Inline style priority:** Explicit inline `style` properties and direct JSX props (`color`, `tintColor`, `placeholderTextColor`, `resizeMode`, `trackColor`, `thumbColor`) override normal stylesheet rules, while CSS `!important` declarations override inline styles. This holds for elements created by code that the JSX runtime does not compile, such as a library built with React's own JSX runtime: the runtime reads their inline style from the props React hands Fabric, so a rule that reaches every element (Tailwind's preflight sets `border-width`, `margin` and `padding` to `0`) does not replace a library's inline `borderWidth` or `padding`.
-- **Tailwind CSS 4 and safe-area utilities:** Write `@import "@nucss/tailwind";` inside an entry `.css` file, or `@import "@nucss/tailwind/react-native-web.css";` when the app also runs on the web. `@nucss/rn-lite/metro` automatically detects `@nucss/tailwind`, runs Tailwind's oxide scanner over the project, and enables the `ios:`, `android:`, `native:` (iOS or Android) and `web:` variants alongside standard Tailwind CSS 4 utilities and safe-area utilities (`p/m/inset-*-safe` including RTL-aware `ps`/`pe`/`ms`/`me`/`start`/`end`, `*-safe-offset-*`, and `*-safe-or-*` over `env(safe-area-inset-*)`). Platform variants are `@media (platform: …)` queries: the compiler evaluates them on iOS and Android, and on web the Metro plugin does before the CSS reaches the browser, so `web:` needs no class on the page. See [TAILWIND.md](TAILWIND.md) for details.
+- **Tailwind CSS 4 and safe-area utilities:** Write `@import "@nucss/tailwind";` inside an entry `.css` file, or `@import "@nucss/tailwind/react-native-web.css";` when the app also runs on the web. `@nucss/rn-lite/metro` automatically detects `@nucss/tailwind`, runs Tailwind's oxide scanner over the project, and enables the `ios:`, `android:`, `native:` (iOS or Android) and `web:` variants alongside standard Tailwind CSS 4 utilities and safe-area utilities (`p/m/inset-*-safe` including RTL-aware `ps`/`pe`/`ms`/`me`/`start`/`end`, `*-safe-offset-*`, and `*-safe-or-*` over `env(safe-area-inset-*)`). The compiler stores each `@media (platform: …)` condition in the stylesheet. The native engine matches it against its build target (iOS or Android). On web, Metro resolves the queries before the CSS reaches the browser, so `web:` needs no class on the page. See [TAILWIND.md](TAILWIND.md) for details.
 
 On Android 16 with RN 0.88.2, an `Animated.View` can retain the last native-driven opacity after
 `Animated.timing` with `useNativeDriver: true` gives way to a number. This also occurs in stock RN.
@@ -301,18 +315,43 @@ Registrations made before native initialization are buffered and flushed automat
 
 ### Composite components and `*ClassName` props
 
-`className` styles the element React Native gives `style` to. `ActivityIndicator` and `ImageBackground` give `style`
-to an outer `View` and their other props to an inner indicator or `Image`, so on native the JSX runtime and `withCss()`
-pass their `className` inside `style` to that `View`, as `react-native-web` does. The indicator inherits `color` from
-it: `<ActivityIndicator className="absolute inset-0 text-white" />` covers its containing block, and the indicator
-is centered and white.
+On native, the JSX runtime and `withCss()` deliver `className` through `style` when a component forwards
+only selected props or splits them between hosts.
+
+| Component | Where the class applies |
+|---|---|
+| `TouchableOpacity` | The `Animated.View` that handles opacity feedback |
+| `TouchableHighlight` | The outer `View` that shows the underlay |
+| `Modal` | The inner content `View` |
+| `ActivityIndicator` | The outer `View`. The indicator inherits its `color` |
+| `ImageBackground` | The outer `View`. Use `imageClassName` for the image |
+
+For example, `<ActivityIndicator className="absolute inset-0 text-white" />` covers its containing block
+and centers a white indicator. The class travels with inline CSS variables and respects inline style
+priority. Other props such as `data-*` and motion handlers reach a host only if React Native forwards them.
+
+`TouchableWithoutFeedback` and `TouchableNativeFeedback` clone their only child. Put the class on that
+child and the press handler and accessibility props on the touchable. React Native controls which
+props it supplies to the clone.
+
+```tsx
+<TouchableWithoutFeedback onPress={open} accessibilityRole="button" accessibilityLabel="Open">
+  <View className="rounded-lg p-3">
+    <Text>Open</Text>
+  </View>
+</TouchableWithoutFeedback>
+```
+
+On Android with a `refreshControl`, `ScrollView` keeps its class on the inner scroll view. React Native
+moves some inline layout properties to the outer refresh control. To size the outer box using CSS,
+style a parent `View`.
 
 Built-in composite `*ClassName` props (native, web, and TypeScript declarations):
 
 - `ImageBackground`: `className` (outer container) and `imageClassName` (inner `<Image>` while preserving `imageStyle` inline priority)
-- `ScrollView` and `KeyboardAvoidingView`: `className` and `contentContainerClassName` (preserving `contentContainerStyle` inline priority)
+- `ScrollView` and `KeyboardAvoidingView`: `className` and `contentContainerClassName` (preserving `contentContainerStyle` inline priority). `KeyboardAvoidingView` renders its inner container only with `behavior="position"`.
 - `FlatList` and `SectionList`: `contentContainerClassName`, `columnWrapperClassName` (`FlatList` when `numColumns > 1`), `ListHeaderComponentClassName`, and `ListFooterComponentClassName` (preserving inline style priority on each inner target)
-- `SafeAreaView`, `TouchableOpacity`, `TouchableHighlight`, `TouchableWithoutFeedback`, `TouchableNativeFeedback`, `RefreshControl`, `Modal`, `Switch`, `ActivityIndicator`, `View`, `Text`, `TextInput`, `Image`, `Pressable`: `className` and all `NucRnLiteComponentProps` (`data-*`, `dir`, `inert`, motion event handlers)
+- `SafeAreaView`, `RefreshControl`, `Switch`, `View`, `Text`, `TextInput`, `Image` and `Pressable` forward `className` to their native host.
 
 On React Native `0.88+`, `VirtualizedListProps` is generated as a `type` alias, so `<FlatList>` and `<SectionList>` expose `ListHeaderComponentClassName` / `ListFooterComponentClassName` across all React Native versions while `<VirtualizedList>` inherits `className` and `contentContainerClassName` through `ScrollViewProps` (with standard `@react-native/typescript-config` where `skipLibCheck: true`).
 
@@ -344,7 +383,7 @@ A Tailwind class whose CSS is not CSS is a warning when the class brings that CS
 | Category | Properties & values |
 |---|---|
 | Layout (Yoga) | `display` (`flex`, `none`, `contents`; `block` and the other flow values are web-only, see below), `position` (`relative`, `absolute`, `static`), `flex-*`, `justify-content`, `align-items`, `align-self`, `align-content`, `gap`, `row-gap`, `column-gap`, `width`, `height`, `min-*`, `max-*`, `aspect-ratio`, `padding*`, `margin*`, `top`/`right`/`bottom`/`left`, logical `*-inline-*` / `*-block-*`, `overflow` (`visible`, `hidden`, `scroll`), `direction`, `z-index`, `box-sizing` |
-| Visuals | `background-color`, `opacity`, `border-*-width`, `border-*-color`, `border-*-style` (`solid`, `dotted`, `dashed`, `none`), `border-*-radius` (single length or `%`), `outline-width`, `outline-style` (`solid`, `dotted`, `dashed`, `none`), `outline-color`, `outline-offset`, outer `box-shadow`, `visibility`, `pointer-events`, `color-scheme`, `accent-color` |
+| Visuals | `background-color`, `opacity`, `border-*-width`, `border-*-color`, `border-*-style` (`solid`, `dotted`, `dashed`, `none`), `border-*-radius` (single length, `%`, or a calculation yielding one non-negative absolute length per corner, including Tailwind’s `rounded-full`), `outline-width`, `outline-style` (`solid`, `dotted`, `dashed`, `none`), `outline-color`, `outline-offset`, outer `box-shadow`, `visibility`, `pointer-events`, `color-scheme`, `accent-color` |
 | Transforms & compositing | `transform`, `translate`, `rotate`, `scale`, `transform-origin`, `perspective`, `backface-visibility`, `filter` (standard CSS filter functions), `mix-blend-mode` |
 | Typography | `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `line-height`, `letter-spacing`, `text-align`, `text-transform`, `text-decoration-line` (`none`, `underline`, `line-through`), `text-decoration-color`, `text-decoration-style` (`solid`, `double`, `dotted`, `dashed`), `font-variant-numeric`, `font-variant-caps`, `line-clamp`, `text-overflow`, `text-wrap`, single `text-shadow`, `user-select` |
 | Images | `object-fit` (`cover`, `contain`, `fill`, `none`) |
@@ -377,7 +416,7 @@ it is drawn solid.
 | Flow layout (web-only) | `display: block` / `flow-root` / `inline` / `inline-block` / `inline-flex` |
 | Positioning & sizing | `position: fixed` / `sticky`, `overflow: clip`, `min-content`, `max-content`, `fit-content`, `stretch`, `calc-size()`, mixed `%` + length `calc()` on Yoga dimensions, `interpolate-size: allow-keywords` |
 | Container queries | `container-type`, `container-name`, `cqw` / `cqh` / `cqi` / `cqb` / `cqmin` / `cqmax` units |
-| Custom paint & masks | `background-image` (except `none`), `background-size/position/repeat/origin/clip/blend-mode/attachment`, `mask-*`, `clip-path`, `corner-shape`, `backdrop-filter`, `filter: -nuc-material(...)`, inset `box-shadow`, elliptical `border-radius`, `calc()` in `border-radius`, `double`/`groove`/`ridge`/`inset`/`outset` borders |
+| Custom paint & masks | `background-image` (except `none`), `background-size/position/repeat/origin/clip/blend-mode/attachment`, `mask-*`, `clip-path`, `corner-shape`, `backdrop-filter`, `filter: -nuc-material(...)`, inset `box-shadow`, elliptical `border-radius`, radius calculations with percentages or relative units, `double`/`groove`/`ridge`/`inset`/`outset` borders |
 | 3D / compositing | `transform-box`, `transform-style`, `perspective-origin`, `isolation` |
 | Advanced typography & media | `text-decoration-line: overline`, `text-decoration-style: wavy`, multiple `text-shadow` layers, `text-underline-offset`, `text-decoration-thickness`, `hyphens`, `word-break`, `text-indent`, `font-variation-settings`, `font-feature-settings`, `font-kerning`, `word-spacing`, `tab-size`, `overflow-wrap`, `object-position`, `object-fit: scale-down` |
 | Scroll timelines & snapping | `scroll-timeline-*`, `view-timeline-*`, `animation-range-*`, `timeline-scope`, `view-transition-name`, `scroll-snap-*`, `scroll-padding-*`, `scroll-margin-*`, `overscroll-behavior-*`, `cursor`, `appearance` |

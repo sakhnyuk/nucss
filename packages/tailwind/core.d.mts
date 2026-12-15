@@ -16,6 +16,13 @@ export interface TailwindFoundAt {
 }
 
 export interface TailwindOutput {
+  /** Optional metadata for native Metro. All indices count UTF-16 code units. */
+  diagnostics?: {
+    sources: Array<{ file: string; hash?: string; preflight?: boolean }>
+    /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
+    ranges: Uint32Array
+    usages: Map<string, Array<[sourceIndex: number, index: number]>>
+  }
   css: string
   dependencies?: string[]
   /** The classes of `exclude` that the scan found and that were left out, with where they were found. */
@@ -25,7 +32,7 @@ export interface TailwindOutput {
 export type TailwindProcessor = (input: TailwindInput) => Promise<TailwindOutput>
 
 export declare class Root {
-  constructor(file: string, appRoot: string)
+  constructor(file: string, appRoot: string, diagnostics?: boolean)
   generate(css: string, exclude?: Iterable<string>): Promise<TailwindOutput | undefined>
 }
 
@@ -36,4 +43,4 @@ export interface CheckVersionsOptions {
 
 export declare function checkVersions(appRoot: string, options?: CheckVersionsOptions): void
 
-export declare function createTailwind(appRoot: string): TailwindProcessor
+export declare function createTailwind(appRoot: string, diagnostics?: boolean): TailwindProcessor

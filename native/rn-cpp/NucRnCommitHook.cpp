@@ -21,6 +21,7 @@
 #include <react/renderer/core/ShadowNodeTraits.h>
 #include <react/renderer/mounting/ShadowTree.h>
 
+#include "NucRnBlendMode.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnFlatTagMap.h"
 #ifdef __ANDROID__
@@ -489,27 +490,6 @@ inline const char* resizeModeString(uint8_t v) {
   }
 }
 
-inline const char* blendModeString(uint8_t v) {
-  switch (v) {
-    case NUC_RN_BLEND_MODE_MULTIPLY: return "multiply";
-    case NUC_RN_BLEND_MODE_SCREEN: return "screen";
-    case NUC_RN_BLEND_MODE_OVERLAY: return "overlay";
-    case NUC_RN_BLEND_MODE_DARKEN: return "darken";
-    case NUC_RN_BLEND_MODE_LIGHTEN: return "lighten";
-    case NUC_RN_BLEND_MODE_COLOR_DODGE: return "color-dodge";
-    case NUC_RN_BLEND_MODE_COLOR_BURN: return "color-burn";
-    case NUC_RN_BLEND_MODE_HARD_LIGHT: return "hard-light";
-    case NUC_RN_BLEND_MODE_SOFT_LIGHT: return "soft-light";
-    case NUC_RN_BLEND_MODE_DIFFERENCE: return "difference";
-    case NUC_RN_BLEND_MODE_EXCLUSION: return "exclusion";
-    case NUC_RN_BLEND_MODE_HUE: return "hue";
-    case NUC_RN_BLEND_MODE_SATURATION: return "saturation";
-    case NUC_RN_BLEND_MODE_COLOR: return "color";
-    case NUC_RN_BLEND_MODE_LUMINOSITY: return "luminosity";
-    default: return "normal";
-  }
-}
-
 inline const char* textAlignString(uint8_t v) {
   switch (v) {
     case NUC_RN_TEXT_ALIGN_LEFT: return "left";
@@ -843,7 +823,7 @@ void writeVisualProps(
     }
   }
   if ((mask & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
-    obj["mixBlendMode"] = blendModeString(patch.mix_blend_mode);
+    obj["mixBlendMode"] = blendMode<BlendMode>(patch.mix_blend_mode).name;
     outApplied |= NUC_RN_VISUAL_MIX_BLEND_MODE;
   }
   if ((mask & NUC_RN_VISUAL_TRANSFORM) != 0) {
@@ -1385,7 +1365,13 @@ void writeResetProps(
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_RIGHT_COLOR) != 0) obj["borderRightColor"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_BOTTOM_COLOR) != 0) obj["borderBottomColor"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) obj["borderLeftColor"] = nullptr;
-      if ((remResetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) obj["borderStyle"] = nullptr;
+      if ((remResetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
+        obj["borderStyle"] = "solid";
+#else
+        obj["borderStyle"] = nullptr;
+#endif
+      }
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS) != 0) obj["borderTopLeftRadius"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS) != 0) obj["borderTopRightRadius"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS) != 0) obj["borderBottomRightRadius"] = nullptr;
@@ -4052,7 +4038,16 @@ std::shared_ptr<const ShadowNode> applyClones(
                       "borderColor");
                 }
                 if ((syncVisual & kBorderColorSidesMask) != 0) restoreKey("borderColor");
-                if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) restoreKey("borderStyle");
+                if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#ifdef NUC_RN_FULL
+                  restoreKey("borderStyle");
+#else
+                  if (dynPatch.count("borderStyle") == 0) {
+                    dynPatch["borderStyle"] =
+                        baseView ? androidBorderStyleReset(baseView->borderStyles.all) : "solid";
+                  }
+#endif
+                }
                 auto restoreRadiusKey = [&](const char* key,
                                             const std::optional<ValueUnit>& corner,
                                             const std::optional<ValueUnit>& allCorner) {
@@ -4125,7 +4120,10 @@ std::shared_ptr<const ShadowNode> applyClones(
                 if ((syncVisual & NUC_RN_VISUAL_TRANSFORM_ORIGIN) != 0) restoreKey("transformOrigin");
                 if ((syncVisual & NUC_RN_VISUAL_BOX_SHADOW) != 0) restoreKey("boxShadow");
                 if ((syncVisual & NUC_RN_VISUAL_FILTER) != 0) restoreKey("filter");
-                if ((syncVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) restoreKey("mixBlendMode");
+                if ((syncVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0 && dynPatch.count("mixBlendMode") == 0) {
+                  dynPatch["mixBlendMode"] =
+                      baseView ? androidBlendModeReset(baseView->mixBlendMode) : "normal";
+                }
               }
             }
             if (syncText != 0 &&

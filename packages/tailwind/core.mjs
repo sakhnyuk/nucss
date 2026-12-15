@@ -3,9 +3,10 @@
 // Used by both `@nucss/tailwind/bundler` (NitroUI) and `@nucss/tailwind/metro` (@nucss/rn-lite).
 // Keeps zero dependency on `@nucss/core` and uses pure ESM JavaScript so stock Node.js >=22.18
 // can load it directly from `node_modules/` via `require()` or `import()` without a build step.
+import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as tailwindNode from '@tailwindcss/node'
 import * as tailwindOxide from '@tailwindcss/oxide'
@@ -139,6 +140,21 @@ function resolveTailwindCssFrom(id, req) {
   }
 }
 
+function tailwindCssEntry(id, appRoot) {
+  const nodeReq = getTailwindNodeRequire()
+  return (nodeReq && resolveTailwindCssFrom(id, nodeReq)) ??
+    resolveTailwindCssFrom(id, createRequire(join(appRoot, 'noop.js')))
+}
+
+function sameFile(path, resolved) {
+  if (!resolved) return false
+  try {
+    return realpathSync(path) === resolved
+  } catch {
+    return false
+  }
+}
+
 /**
  * A file as it is when read: its state (modification time, size, inode; `null` when it can't be read), and whether
  * it was written so recently that a second write could leave the same state. What was read from a young file is
@@ -232,6 +248,92 @@ function lineAndColumn(file, index) {
   return { line: before.split('\n').length, column: index - lineStart + 1 }
 }
 
+/** JS string offsets for Tailwind's one-based lines and zero-based columns. */
+function lineStarts(text) {
+  const starts = [0]
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1)
+  return starts
+}
+
+/**
+ * Tailwind emits the start and end of each selector or declaration on one output line.
+ * A folded selector list can have several source starts at the same generated column.
+ * Keep only closed spans from one source. A preceding mapping says nothing about a gap.
+ * The worker sends offsets and file names, never the full source texts.
+ */
+function diagnosticMap(compiler, css, appRoot) {
+  const map = compiler.buildSourceMap?.()
+  if (!map?.mappings?.length) return undefined
+  const preflight = tailwindCssEntry('tailwindcss/preflight.css', appRoot)
+  const lines = lineStarts(css)
+  const sources = []
+  const indices = new Map()
+  const ranges = []
+  const selectors = new Set()
+  const { mappings } = map
+  for (let i = 0; i < mappings.length;) {
+    const first = mappings[i++]
+    const gen = first.generatedPosition
+    const from = first.originalPosition
+    let valid = !!from?.source?.url && typeof from.source.content === 'string'
+    while (i < mappings.length && mappings[i].generatedPosition.line === gen.line) {
+      const next = mappings[i++]
+      const to = next.originalPosition
+      if (!to || to.source !== from?.source) valid = false
+      if (next.generatedPosition.column === gen.column) continue
+      if (!valid) break
+
+      let src = indices.get(from.source)
+      if (!src) {
+        src = { id: sources.length, lines: lineStarts(from.source.content) }
+        indices.set(from.source, src)
+        // Tailwind may reformat imported CSS while rebasing URLs. Its offsets
+        // are safe only if the text on disk still matches this source.
+        sources.push({
+          file: from.source.url,
+          preflight: sameFile(from.source.url, preflight),
+          hash: createHash('sha256').update(from.source.content).digest('hex'),
+        })
+      }
+      const start = lines[gen.line - 1] + gen.column
+      const end = lines[gen.line - 1] + next.generatedPosition.column
+      const original = src.lines[from.line - 1] + from.column
+      const limit = src.lines[to.line - 1] + to.column
+      if (start < end && original < limit) {
+        ranges.push(start, end, src.id, original, limit)
+        if (css[start] === '.') {
+          const name = /^\.((?:\\[\da-fA-F]{1,6}\s?|\\.|[\w\u00a0-\uffff-])+)/.exec(css.slice(start, end))
+          if (name) selectors.add(name[1])
+        }
+      }
+      break
+    }
+  }
+  return { sources, ranges: Uint32Array.from(ranges), selectors }
+}
+
+// A class can move between files without changing the generated CSS or its map.
+function withUsages(map, found) {
+  const sources = [...map.sources]
+  // Filter out scanner tokens (including ordinary prose) that generated no utility.
+  // Retain the first position per file, as for excluded classes, without re-reading it.
+  const usages = new Map()
+  for (const file of [...found.keys()].sort()) {
+    const entry = found.get(file)
+    if (!entry.positions) continue
+    let id
+    for (const [candidate, index] of entry.positions) {
+      if (!map.selectors.has(escaped(candidate))) continue
+      let at = usages.get(candidate)
+      if (!at) usages.set(candidate, (at = []))
+      if (at.length === 3) continue
+      id ??= sources.push({ file }) - 1
+      at.push([id, index])
+    }
+  }
+  return { sources, ranges: map.ranges, usages }
+}
+
 /** One `.css` file the app imports, as Tailwind sees it. */
 export class Root {
   #file
@@ -244,10 +346,14 @@ export class Root {
   #given = new Set()
   #written = ''
   #running = Promise.resolve()
+  #diagnostics
+  #map
+  #mappedOutput
 
-  constructor(file, appRoot) {
+  constructor(file, appRoot, diagnostics = false) {
+    this.#diagnostics = diagnostics
     this.#file = file
-    this.#appRoot = appRoot
+    this.#appRoot = resolve(appRoot)
   }
 
   #stale(css) {
@@ -263,11 +369,13 @@ export class Root {
     clearRequireCache([...this.#made.keys()])
     this.#made.clear()
     this.#compiler = undefined
+    this.#map = undefined
     this.#text = css
     this.#given = new Set()
     this.#written = ''
     this.#compiler = await compile(css, {
       base: dirname(this.#file),
+      from: this.#diagnostics ? this.#file : undefined,
       // A `url()` in an `@import`ed file is written relative to that file; Tailwind inlines the import, so the URL is
       // rebased onto the importing file, as Tailwind's own Vite and PostCSS plugins have it (their default). Without
       // it `url("../assets/x.svg")` in `src/kit/icons.css` named `assets/x.svg` beside the app folder.
@@ -284,13 +392,7 @@ export class Root {
           }
         }
         if (id === 'tailwindcss' || id.startsWith('tailwindcss/')) {
-          const nodeReq = getTailwindNodeRequire()
-          if (nodeReq) {
-            const resolved = resolveTailwindCssFrom(id, nodeReq)
-            if (resolved !== undefined) return resolved
-          }
-          const appResolved = resolveTailwindCssFrom(id, createRequire(join(this.#appRoot, 'noop.js')))
-          if (appResolved !== undefined) return appResolved
+          return tailwindCssEntry(id, this.#appRoot)
         }
         return undefined
       },
@@ -318,9 +420,11 @@ export class Root {
         known !== undefined && !known.young && now.state !== null && known.state === now.state
           ? known
           : { ...now, ...candidatesOf(scanner, file) }
+      if (current !== known) this.#mappedOutput = undefined
       found.set(file, current)
       for (const candidate of current.candidates) all.add(candidate)
     }
+    if (found.size !== this.#found.size) this.#mappedOutput = undefined
     this.#found = found
     return all
   }
@@ -405,6 +509,13 @@ export class Root {
     }
     const scanned = performance.now()
     const built = compiler.build([...candidates])
+    if (this.#diagnostics) {
+      if (!this.#map || this.#written !== built) {
+        this.#map = diagnosticMap(compiler, built, this.#appRoot)
+        this.#mappedOutput = undefined
+      }
+      if (this.#map) this.#mappedOutput ??= withUsages(this.#map, this.#found)
+    }
     this.#given = candidates
     this.#written = built
     // Every file that was scanned: when one changes (a class added in a component), Tailwind runs again.
@@ -417,7 +528,12 @@ export class Root {
           `${built.length} bytes of CSS: compiler ${ms(started, ready)} ms, scan ${ms(ready, scanned)} ms, build ${ms(scanned, performance.now())} ms`,
       )
     }
-    return { css: built, dependencies: [...dependencies], ...(excluded.length > 0 ? { excluded } : {}) }
+    return {
+      css: built,
+      dependencies: [...dependencies],
+      ...(excluded.length > 0 ? { excluded } : {}),
+      ...(this.#mappedOutput ? { diagnostics: this.#mappedOutput } : {}),
+    }
   }
 }
 
@@ -462,6 +578,12 @@ const warnedVersionMismatches = new Set()
  * because `customCssResolver` resolves Tailwind CSS files from `@tailwindcss/node`'s own context.
  */
 export function checkVersions(appRoot, options) {
+  // A symlink and its target are one project for version checks and warning deduplication.
+  try {
+    appRoot = realpathSync(appRoot)
+  } catch {
+    appRoot = resolve(appRoot)
+  }
   const here = dirname(fileURLToPath(import.meta.url))
   const node = versionOf('@tailwindcss/node', here)
   const oxide = versionOf('@tailwindcss/oxide', here)
@@ -510,12 +632,12 @@ export function checkVersions(appRoot, options) {
  * Creates a reusable Tailwind CSS 4 preprocessor bound to `appRoot` (where automatic source
  * detection starts). Files that do not use Tailwind features are passed through unchanged.
  */
-export function createTailwind(appRoot) {
+export function createTailwind(appRoot, diagnostics = false) {
   const roots = new Map()
   return async ({ file, css, exclude }) => {
     let root = roots.get(file)
     if (root === undefined) {
-      root = new Root(file, appRoot)
+      root = new Root(diagnostics ? resolve(appRoot, file) : file, appRoot, diagnostics)
       roots.set(file, root)
     }
     return (await root.generate(css, exclude)) ?? { css }

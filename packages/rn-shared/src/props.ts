@@ -810,15 +810,19 @@ declare const require: ((id: string) => unknown) | undefined
 
 let styleWrapperComposites: ReadonlySet<unknown> | undefined
 
-/**
- * React Native composites that give `style` to an outer `View` and spread their other props onto
- * an inner host: `ActivityIndicator` (the native indicator) and `ImageBackground` (the inner
- * `Image`). Loaded lazily, and only in CommonJS/Metro runtimes, so the JSX runtime adds no eager
- * `react-native` import.
- */
+// These components forward style but omit other props or send them to another host.
+// Resolve the actual exports lazily so importing the JSX runtime doesn't initialize RN.
+const styleWrapperExports = [
+  'ActivityIndicator',
+  'ImageBackground',
+  'TouchableOpacity',
+  'TouchableHighlight',
+  'Modal',
+] as const
+
 function getStyleWrapperComposites(): ReadonlySet<unknown> {
   if (styleWrapperComposites !== undefined) return styleWrapperComposites
-  let rn: { ActivityIndicator?: unknown; ImageBackground?: unknown } | undefined
+  let rn: Partial<Record<typeof styleWrapperExports[number], unknown>> | undefined
   if (typeof require === 'function') {
     try {
       rn = require('react-native') as typeof rn
@@ -827,8 +831,10 @@ function getStyleWrapperComposites(): ReadonlySet<unknown> {
     }
   }
   const found = new Set<unknown>()
-  if (rn?.ActivityIndicator != null) found.add(rn.ActivityIndicator)
-  if (rn?.ImageBackground != null) found.add(rn.ImageBackground)
+  for (const key of styleWrapperExports) {
+    const component = rn?.[key]
+    if (component != null) found.add(component)
+  }
   // Not cached while React Native is unavailable (Node, tests that load it later).
   if (found.size > 0) styleWrapperComposites = found
   return found
@@ -837,26 +843,24 @@ function getStyleWrapperComposites(): ReadonlySet<unknown> {
 /**
  * Normalizes the props of a React element of `type` (the JSX runtime entry point).
  *
- * `className` is applied where React Native applies `style`, as `react-native-web` does. For a
- * composite that gives `style` to a different host than its other props (`ActivityIndicator`,
- * `ImageBackground`), `className` travels inside `style` to that host instead of reaching the
- * inner one through `...rest`.
+ * Keep the class, custom properties and inline precedence together on the host that
+ * receives `style`, even when React Native forwards only selected props.
  */
 export function transformNucElementProps<P>(type: unknown, props: P): P {
   if (
     props != null &&
     typeof props === 'object' &&
     (typeof (props as Record<string, unknown>).className === 'string' ||
-      'imageClassName' in (props as Record<string, unknown>)) &&
+      'imageClassName' in props ||
+      'style' in props) &&
     (typeof type === 'function' || (typeof type === 'object' && type !== null)) &&
     getStyleWrapperComposites().has(type)
   ) {
     const raw = props as Record<string, unknown>
     const hasStyle = 'style' in raw
     const { className, style, ...rest } = raw
-    // `style` (with `className` and its inline keys/vars inside the carrier) goes to the outer
-    // `View`; transform only `rest` so outer `style` keys do not leak via `...rest` onto the
-    // inner `ActivityIndicatorView` or `Image`.
+    // Normalize the remaining props separately. For ImageBackground and ActivityIndicator
+    // they go to the inner host, which must not inherit the outer View's inline keys.
     const composite = buildCompositeStyle(className, style)
     const normalizedRest = transformNucProps(rest as P) as Record<string, unknown>
     if (composite.changed) {

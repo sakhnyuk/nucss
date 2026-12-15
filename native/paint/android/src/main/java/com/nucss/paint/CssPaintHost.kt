@@ -97,6 +97,11 @@ interface CssPaintHostAdapter {
   ): Boolean = false
 }
 
+/** Only hosts that composite children can apply a mode to the whole view. */
+internal interface MixBlendModeHost {
+  fun setPaintMixBlendMode(view: View, code: Int?): Boolean
+}
+
 /** Global host registry for `com.nucss.paint` / `com.nucss.motion` (UI thread). */
 object CssPaintHost {
   @Volatile var adapter: CssPaintHostAdapter = DefaultAdapter

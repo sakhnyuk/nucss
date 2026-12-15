@@ -22,6 +22,7 @@ android/src/main/java/com/nucss/rnlite/NucStateObserver.kt
 android/src/main/java/com/nucss/rnlite/PreallocOwners.kt
 app.plugin.d.ts
 app.plugin.js
+cpp/NucRnBlendMode.h
 cpp/NucRnCommitHook.cpp
 cpp/NucRnCommitHook.h
 cpp/NucRnCssViewLogic.h

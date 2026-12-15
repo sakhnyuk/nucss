@@ -8,6 +8,7 @@ import {
   NUC_INLINE_FLAGS_PROP,
   NUC_INLINE_KEYS_PROP,
   NUC_STYLE_CLASS_PROP,
+  NUC_STYLE_VARS_PROP,
   NUC_STYLE_INLINE_FLAGS_PROP,
   NUC_STYLE_INLINE_KEYS_PROP,
   NUC_VARS_PROP,
@@ -270,7 +271,7 @@ describe('transformNucProps & jsx-runtime', () => {
   })
 })
 
-describe('composites that give style to another host than their other props', () => {
+describe('React Native composite hosts', () => {
   // React Native's ActivityIndicator gives `style` to an outer View and spreads the rest onto
   // the native indicator; ImageBackground gives `style` to an outer View and the rest to an Image.
   function ActivityIndicator(): null {
@@ -279,11 +280,95 @@ describe('composites that give style to another host than their other props', ()
   function ImageBackground(): null {
     return null
   }
+  function TouchableOpacity() { return null }
+  function TouchableHighlight() { return null }
+  function Modal() { return null }
+  function TouchableWithoutFeedback() { return null }
+  function TouchableNativeFeedback() { return null }
+  function Pressable() { return null }
+
   mock.module('react-native', () => ({
     TurboModuleRegistry: { get: () => null },
     ActivityIndicator,
     ImageBackground,
+    TouchableOpacity,
+    TouchableHighlight,
+    Modal,
+    TouchableWithoutFeedback,
+    TouchableNativeFeedback,
+    Pressable,
   }))
+
+  for (const Component of [TouchableOpacity, TouchableHighlight, Modal]) {
+    test(`${Component.name} carries className to its styled host`, () => {
+      type Props = Record<string, unknown>
+      type Element = { type: unknown; props: Props }
+      const ref = { current: null }
+      const onPress = () => {}
+      const style = [{ width: 48 }, [false, { padding: 4, '--gap': '6px' }]]
+      const input = { className: '  card  ', style, onPress }
+      const Wrapped = withCss(Component) as unknown as { render: (p: Props, r: unknown) => Element }
+      for (const element of [
+        jsx(Component, { ...input, ref }) as Element,
+        jsxDEV(Component, { ...input, ref }, undefined, false) as Element,
+        Wrapped.render(input, ref),
+      ]) {
+        expect(element.type).toBe(Component)
+        const { props } = element
+        expect(props.ref).toBe(ref)
+        expect(props.onPress).toBe(onPress)
+        expect('className' in props).toBe(false)
+        expect(props[NUC_VARS_PROP]).toBeUndefined()
+        expect(props[NUC_INLINE_KEYS_PROP]).toBeUndefined()
+        expect(props.style).toEqual([
+          {
+            [NUC_STYLE_CLASS_PROP]: 'card',
+            [NUC_STYLE_VARS_PROP]: encodeFlatMap({ '--gap': '6px' }),
+            [NUC_STYLE_INLINE_FLAGS_PROP]: NucInlineFlag.HasInlineStyle,
+            [NUC_STYLE_INLINE_KEYS_PROP]: 'padding,width',
+          },
+          [{ width: 48 }, [false, { padding: 4 }]],
+        ])
+      }
+      const next = jsx(Component, { className: 'row' }) as Element
+      expect(next.props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'row' })
+      const inline = { width: 48 }
+      const cleared = jsx(Component, { className: '', style: inline }) as Element
+      expect(cleared.props.style).toBe(inline)
+      expect('className' in cleared.props).toBe(false)
+      const varsOnly = jsx(Component, { style: { '--gap': '2px' } }) as Element
+      expect(varsOnly.props.style).toEqual({ [NUC_STYLE_VARS_PROP]: encodeFlatMap({ '--gap': '2px' }) })
+    })
+  }
+
+  test('the single child of a feedback touchable keeps its own props', () => {
+    for (const Wrapper of [TouchableWithoutFeedback, TouchableNativeFeedback]) {
+      const ref = { current: null }
+      const onPress = () => {}
+      const onLayout = () => {}
+      const style = { width: 40 }
+      const child = jsx('View', { className: 'child', ref, style, onLayout, accessibilityLabel: 'Open' }) as {
+        props: Record<string, unknown>
+      }
+      const el = jsx(Wrapper, { children: child, onPress }) as { props: Record<string, unknown> }
+      expect(el.props.onPress).toBe(onPress)
+      expect(el.props.children).toBe(child)
+      expect(child.props.className).toBe('child')
+      expect(child.props.style).toBe(style)
+      expect(child.props.ref).toBe(ref)
+      expect(child.props.onLayout).toBe(onLayout)
+      expect(child.props.accessibilityLabel).toBe('Open')
+    }
+  })
+
+  test('Pressable and a user component named TouchableOpacity keep the class prop', () => {
+    const User = function TouchableOpacity() { return null }
+    for (const Component of [Pressable, User]) {
+      const el = jsx(Component, { className: 'card', style: { margin: 2 } }) as { props: Record<string, unknown> }
+      expect(el.props.className).toBe('card')
+      expect(el.props.style).toEqual({ margin: 2 })
+    }
+  })
 
   test('className travels inside style, where React Native applies style', () => {
     const spinner = jsx(ActivityIndicator, {

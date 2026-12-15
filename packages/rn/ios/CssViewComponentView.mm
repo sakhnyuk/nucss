@@ -25,6 +25,7 @@
 #include "CssViewComponentDescriptor.h"
 #include "CssViewShadowNode.h"
 #include "CssViewState.h"
+#include "NucRnBlendMode.h"
 #include "NucRnMotionStats.h"
 
 #if __has_include(<NucssRn/NucssRn-Swift.h>)
@@ -177,29 +178,6 @@ inline uint16_t mapOutlineStyleCode(OutlineStyle s) noexcept
     case OutlineStyle::Solid:
     default:
       return 0;
-  }
-}
-
-inline uint16_t mapBlendModeCode(BlendMode m) noexcept
-{
-  switch (m) {
-    case BlendMode::Multiply: return 1;
-    case BlendMode::Screen: return 2;
-    case BlendMode::Overlay: return 3;
-    case BlendMode::Darken: return 4;
-    case BlendMode::Lighten: return 5;
-    case BlendMode::ColorDodge: return 6;
-    case BlendMode::ColorBurn: return 7;
-    case BlendMode::HardLight: return 8;
-    case BlendMode::SoftLight: return 9;
-    case BlendMode::Difference: return 10;
-    case BlendMode::Exclusion: return 11;
-    case BlendMode::Hue: return 12;
-    case BlendMode::Saturation: return 13;
-    case BlendMode::Color: return 14;
-    case BlendMode::Luminosity: return 15;
-    case BlendMode::Normal:
-    default: return 0;
   }
 }
 
@@ -485,7 +463,7 @@ void encodeInlineVisualsFromViewProps(
 
   // Mix blend mode
   if (vp.mixBlendMode != BlendMode::Normal) {
-    pushKeywordRecord(out, kSidMixBlendMode, mapBlendModeCode(vp.mixBlendMode));
+    pushKeywordRecord(out, kSidMixBlendMode, nucss::rnlite::blendModeCode(vp.mixBlendMode));
   }
   // m4: `backfaceVisibility` is applied directly to `self.layer.doubleSided` (not drawn by CssPaint).
 }

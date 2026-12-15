@@ -1713,6 +1713,7 @@ fn a_supplied_channel_can_coexist_with_a_fallback_separator() {
             "rgb(var(--r,bad) 0 0 var(--a,/ 50%))",
             "rgb(var(--r,bad) 0 0 var(--a,))",
             "color-mix(var(--space,in srgb),var(--c,bad),green)",
+            "color-mix(var(--space,in var(--s,oklab) var(--h,)),var(--c,var()),green)",
         ] {
             let css = format!(".x {{ --r:255; --c:red; background:url(a.png),linear-gradient({color},blue) }}");
             let out = compile(profile, &css);
@@ -1779,6 +1780,42 @@ fn an_open_gradient_position_preserves_the_color_function_for_validation() {
                     assert_eq!(out.warnings.len(), usize::from(warn), "{profile:?} {css}");
                     if let Some(w) = out.warnings.first() {
                         assert_eq!(w.message.contains("image URLs"), asset, "{css}");
+                        assert_eq!(w.message.contains("fallback"), conditional, "{css}");
+                    }
+                    let pending = |p| styles(&out).iter().any(|s| matches!(s, Style::Pending { prop, .. } if *prop == p));
+                    assert!(pending(StyleProp::BackgroundColor));
+                    assert_eq!(pending(StyleProp::BackgroundImage), profile == TargetProfile::RnFull);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_gradient_color_argument_list_can_leave_its_channels_open() {
+    for profile in RN {
+        for (args, valid) in [
+            ("in srgb,var(--c,var()),green", true),
+            ("in srgb,var(--c,var(bad)),green", true),
+            ("in srgb,var(--c,red blue),var(--other,light-dark(red))", true),
+            ("in bogus,var(--c,var()),green", false),
+            ("in srgb,var(--c,var()) 150%,green", false),
+            ("in srgb,var(--c,var()),green,blue", false),
+            ("in srgb,var(bad,red),green", false),
+            ("in srgb,var(--,var()),green", false),
+            ("in srgb,var(--,red),green", false),
+            ("in srgb,var(--c extra,red),green", false),
+            ("in srgb,var(),green", false),
+            ("in srgb,light-dark(red),green", false),
+        ] {
+            for (declaration, position) in [("--c:red;", "10%"), ("", "var(--p,10%)")] {
+                let layers = format!("url(a.png),linear-gradient(color-mix(var(--args,{args})) {position},blue)");
+                for (value, conditional) in [(layers.clone(), false), (format!("var(--list,{layers})"), true)] {
+                    let css = format!(".x {{ {declaration} background:{value} }}");
+                    let out = compile(profile, &css);
+                    assert_eq!(out.warnings.len(), usize::from(valid), "{profile:?} {css}");
+                    if let Some(w) = out.warnings.first() {
+                        assert!(w.message.contains("image URLs"), "{css}");
                         assert_eq!(w.message.contains("fallback"), conditional, "{css}");
                     }
                     let pending = |p| styles(&out).iter().any(|s| matches!(s, Style::Pending { prop, .. } if *prop == p));

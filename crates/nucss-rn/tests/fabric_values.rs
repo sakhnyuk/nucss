@@ -285,3 +285,53 @@ fn composite_fallback_warnings_do_not_drop_the_live_branch() {
         assert_eq!(imp.visual_mask & NUC_RN_VISUAL_BACKGROUND_COLOR != 0, important);
     }
 }
+
+#[test]
+fn calculated_radii_reach_all_four_fabric_corners() {
+    let mut e = engine("
+        .round { width: 128px; height: 64px; border-radius: calc(infinity * 1px) }
+        .corners { border-radius: calc(1px + 2px) min(9px, 4px) max(2px, 5px) clamp(1px, 7px, 6px) }
+    ");
+    let corners = |p: NucRnStylePatch| {
+        [
+            p.border_top_left_radius, p.border_top_right_radius,
+            p.border_bottom_right_radius, p.border_bottom_left_radius,
+        ]
+    };
+    let mask = NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS
+        | NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS | NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS;
+    let (round, _, _) = apply(&mut e, "", ComponentKind::View, "round");
+    assert_eq!(round.present_visual_mask & mask, mask);
+    for dim in corners(round) {
+        assert_eq!(dim.unit, NUC_RN_DIM_PT);
+        assert!(dim.value.is_finite() && dim.value >= round.width.value.max(round.height.value) / 2.0);
+    }
+    let (mixed, _, _) = apply(&mut e, "", ComponentKind::View, "corners");
+    assert_eq!(mixed.present_visual_mask & mask, mask);
+    assert_eq!(corners(mixed), [3.0, 4.0, 5.0, 6.0].map(NucRnDim::pt));
+    let (cleared, _, _) = apply(&mut e, "", ComponentKind::View, "");
+    assert_eq!(cleared.present_visual_mask & mask, 0);
+}
+
+#[test]
+fn plus_lighter_reaches_fabric_and_releases_the_blend_mode_on_reset() {
+    let mut e = engine("
+        .plus { mix-blend-mode:plus-lighter }
+        .forced { mix-blend-mode:plus-lighter !important }
+        .normal { mix-blend-mode:normal }
+        .multiply { mix-blend-mode:multiply }
+    ");
+    let bit = NUC_RN_VISUAL_MIX_BLEND_MODE;
+    for (class, reset) in [("plus", "normal"), ("forced", "")] {
+        let (p, imp, _) = apply(&mut e, "", ComponentKind::View, class);
+        assert_ne!(p.present_visual_mask & bit, 0);
+        assert_eq!(p.mix_blend_mode, NUC_RN_BLEND_MODE_PLUS_LIGHTER);
+        assert_eq!(imp.visual_mask & bit != 0, class == "forced");
+
+        let (p, imp, delta) = apply(&mut e, "", ComponentKind::View, reset);
+        assert_eq!((p.present_visual_mask | imp.visual_mask) & bit, 0);
+        assert_ne!(delta.reset_visual_mask & bit, 0);
+    }
+    let (p, _, _) = apply(&mut e, "", ComponentKind::View, "multiply");
+    assert_eq!(p.mix_blend_mode, NUC_RN_BLEND_MODE_MULTIPLY);
+}

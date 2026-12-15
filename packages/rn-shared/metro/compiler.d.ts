@@ -8,6 +8,8 @@ export interface Diagnostic {
   message: string
   help: string | null
   text: string
+  /** Scanned Tailwind class and its source locations, when available in Metro. */
+  usage?: string
 }
 
 export interface Compiled {

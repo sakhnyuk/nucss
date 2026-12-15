@@ -10,7 +10,7 @@ use css_match::{
     NodeMatch, Reach, Sheet,
 };
 use css_paint::Inherited;
-use css_schema::{ComponentId, Contrast, Pseudo, Selector, State};
+use css_schema::{ComponentId, Contrast, Platform, Pseudo, Selector, State};
 use css_values::{Env as ValuesEnv, Insets as ValuesInsets, Lens, ROOT_FONT_SIZE, changed_vars, env_vars};
 use css_vars::Vars;
 
@@ -69,6 +69,7 @@ pub struct NucRnEngine {
     pub(crate) sheet_reads_disabled_attr: bool,
     pub(crate) disabled_attr_compounds: Vec<DisabledAttrCompound>,
     pub(crate) env: NucRnEnvironment,
+    platform: Platform,
     pub(crate) color_roles: ColorRoles,
     pub(crate) last_error: String,
     pub(crate) total_commits: u64,
@@ -99,6 +100,15 @@ impl NucRnEngine {
             sheet_reads_disabled_attr: false,
             disabled_attr_compounds: Vec::new(),
             env: NucRnEnvironment::default(),
+            // The native target is fixed for the engine's lifetime, independent of window updates.
+            platform: match std::env::consts::OS {
+                "android" => Platform::Android,
+                "ios" | "tvos" | "visionos" => Platform::Ios,
+                "macos" => Platform::Macos,
+                "windows" => Platform::Windows,
+                "linux" => Platform::Linux,
+                _ => Platform::Web,
+            },
             color_roles: ColorRoles::default(),
             last_error: String::new(),
             total_commits: 0,
@@ -2113,6 +2123,7 @@ impl NucRnEngine {
 
     pub(crate) fn to_match_env(&self) -> MatchEnv {
         let mut me = MatchEnv::new(self.env.width, self.env.height);
+        me.platform = self.platform;
         me.safe_area = MatchInsets {
             top: self.env.safe_area_top,
             right: self.env.safe_area_right,
@@ -2683,4 +2694,70 @@ fn compute_sheet_state_info(sheet: &Sheet) -> (u32, bool, Vec<DisabledAttrCompou
         out |= NUC_RN_STATE_DISABLED;
     }
     (out, reads_disabled_attr, disabled_compounds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ComponentKind;
+    use css_compiler::TargetProfile;
+
+    #[test]
+    fn default_engine_uses_the_build_target() {
+        let expected = match std::env::consts::OS {
+            "tvos" | "visionos" => Platform::Ios,
+            os => Platform::from_name(os).unwrap_or(Platform::Web),
+        };
+        assert_eq!(NucRnEngine::new().to_match_env().platform, expected);
+    }
+
+    #[test]
+    fn platform_media_follows_rn_target() {
+        let css = r#"
+            .probe { opacity: 0.25 }
+            @media (platform: ios) { .ios { opacity: 0.5 } }
+            @media (platform: android) { .android { opacity: 0.5 } }
+            @media (platform: ios), (platform: android) { .native { opacity: 0.5 } }
+            @media (platform: web) { .web { opacity: 0.5 } }
+            @media (prefers-color-scheme: dark) { .theme { opacity: 0.5 } }
+        "#;
+
+        for profile in [TargetProfile::RnLite, TargetProfile::RnFull] {
+            let compile = |css: &str| {
+                let compiled = css_compiler::compile_for(&[("test.css", css)], profile).unwrap();
+                assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+                postcard::to_allocvec(&compiled.sheet).unwrap()
+            };
+            let sheet = compile(css);
+            let replacement = compile(&css.replace("0.5", "0.75"));
+            for platform in [Platform::Android, Platform::Ios] {
+                let mut engine = NucRnEngine { platform, ..NucRnEngine::new() };
+                engine.set_stylesheet(&sheet).unwrap();
+                let cases = ["ios", "android", "native", "web", "theme"];
+                for (i, class) in cases.iter().enumerate() {
+                    let classes = format!("probe {class}");
+                    engine.upsert_node(1, i as i32 + 1, 0, ComponentKind::View as u32, &classes, &[], &[]);
+                }
+                let check = |engine: &mut NucRnEngine, dark: bool, active: f32| {
+                    engine.commit(1, |_| {});
+                    let matches = [platform == Platform::Ios, platform == Platform::Android, true, false, dark];
+                    for (i, (class, applies)) in cases.iter().zip(matches).enumerate() {
+                        let patch = engine.get_resolved(1, i as i32 + 1).unwrap();
+                        assert_eq!(
+                            patch.opacity,
+                            if applies { active } else { 0.25 },
+                            "{profile:?} {platform:?} {class} dark={dark}"
+                        );
+                    }
+                };
+                check(&mut engine, false, 0.5);
+                engine.set_environment(NucRnEnvironment { dark: 1, ..Default::default() });
+                check(&mut engine, true, 0.5);
+                engine.set_stylesheet(&replacement).unwrap();
+                check(&mut engine, true, 0.75);
+                engine.set_environment(NucRnEnvironment::default());
+                check(&mut engine, false, 0.75);
+            }
+        }
+    }
 }

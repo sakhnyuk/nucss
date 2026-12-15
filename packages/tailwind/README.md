@@ -27,6 +27,10 @@ and restart Metro. In an Expo prebuild, pass `{ "tailwind": true }` to the profi
 to check the installation. Metro uses the bundled copy of `base.css` when Core is absent.
 React Native apps need no NitroUI packages.
 
+When calling `createMetroTailwind` or `checkVersions` from `@nucss/tailwind/metro` directly,
+pass the app directory as an absolute path or relative to the working directory.
+For example, `createMetroTailwind('.')` scans the current project.
+
 ### NitroUI
 
 1. Install it beside `@nucss/core` and `@nucss/layout`:
@@ -103,6 +107,10 @@ behind `(platform: web)` (which the Fabric Metro wrapper unwraps for the browser
 utilities unlayered so they follow the cascade by specificity and order and win where their stylesheet comes after
 react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
 (`text-label`, `bg-background`) too. `source()` on it scopes the scan as on `@import "@nucss/tailwind"`.
+
+In native Metro builds, warnings from Tailwind's Preflight appear as a single count.
+Set `verboseWarnings: true` in `withNucss` to see them with their sources. Warnings about your
+CSS and utilities still name the original rule or the files where Tailwind found the class.
 
 ## Hairline borders
 

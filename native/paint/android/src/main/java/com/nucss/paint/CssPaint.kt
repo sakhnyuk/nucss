@@ -537,8 +537,11 @@ class ViewPaint : ViewMotion.Host, MotionSchedule.Client {
           return FLAG_SCHEME
         }
       }
-      SID.MIX_BLEND_MODE ->
-        if (value != StyleValue.Null) CssPaint.report("mix-blend-mode isn't drawn on Android yet")
+      SID.MIX_BLEND_MODE -> {
+        val host = CssPaintHost.adapter as? MixBlendModeHost
+        val handled = dispatchMixBlendMode(value) { code -> host?.setPaintMixBlendMode(view, code) == true }
+        if (!handled) CssPaint.report("mix-blend-mode isn't drawn on Android yet")
+      }
       SID.OBJECT_POSITION ->
         if (value != StyleValue.Null) CssPaint.report("object-position isn't drawn yet")
       SID.BACKDROP_FILTER ->

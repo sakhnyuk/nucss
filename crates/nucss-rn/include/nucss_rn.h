@@ -263,6 +263,7 @@ typedef struct NucRnTextShadow {
 #define NUC_RN_BLEND_MODE_SATURATION  13u
 #define NUC_RN_BLEND_MODE_COLOR       14u
 #define NUC_RN_BLEND_MODE_LUMINOSITY  15u
+#define NUC_RN_BLEND_MODE_PLUS_LIGHTER 16u
 
 /* ---- Text enum values ---- */
 #define NUC_RN_FONT_STYLE_NORMAL  0u

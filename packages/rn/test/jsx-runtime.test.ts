@@ -6,6 +6,7 @@ import {
   NUC_ATTRS_PROP,
   NUC_INLINE_FLAGS_PROP,
   NUC_INLINE_KEYS_PROP,
+  NUC_STYLE_CLASS_PROP,
   NUC_VARS_PROP,
 } from '@nucss/rn-shared/native/props'
 import { Fragment, jsx, jsxs } from '../jsx-runtime.ts'
@@ -156,4 +157,25 @@ describe('@nucss/rn transparent <View> -> <CssView> substitution', () => {
     const el = jsx(CustomMockView, { className: 'p-2' }) as { type: unknown }
     expect(el.type).toBe(CssView)
   })
+})
+
+describe('React Native composite hosts', () => {
+  for (const name of ['TouchableOpacity', 'TouchableHighlight', 'Modal']) {
+    test(`${name} carries className to its styled host`, () => {
+      const Component = (require('react-native') as Record<string, () => null>)[name]
+      const ref = createRef<unknown>()
+      const Wrapped = withCss(Component) as unknown as { render: (props: unknown, ref: unknown) => unknown }
+      for (const element of [
+        jsx(Component, { className: 'card', ref }),
+        jsxDEV(Component, { className: 'card', ref }, undefined, false),
+        Wrapped.render({ className: 'card' }, ref),
+      ]) {
+        const { type, props } = element as { type: unknown; props: Record<string, unknown> }
+        expect(type).toBe(Component)
+        expect(props.ref).toBe(ref)
+        expect('className' in props).toBe(false)
+        expect(props.style).toEqual({ [NUC_STYLE_CLASS_PROP]: 'card' })
+      }
+    })
+  }
 })

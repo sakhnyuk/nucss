@@ -1,4 +1,5 @@
 #include "NucRnPropsFastPath.h"
+#include "NucRnBlendMode.h"
 #include "NucRnCssViewLogic.h"
 
 #include <array>
@@ -206,27 +207,6 @@ inline PointerEventsMode mapPointerEvents(uint8_t v) {
 
 inline BackfaceVisibility mapBackfaceVisibility(uint8_t v) {
   return (v == NUC_RN_BACKFACE_HIDDEN) ? BackfaceVisibility::Hidden : BackfaceVisibility::Visible;
-}
-
-inline BlendMode mapBlendMode(uint8_t v) {
-  switch (v) {
-    case NUC_RN_BLEND_MODE_MULTIPLY: return BlendMode::Multiply;
-    case NUC_RN_BLEND_MODE_SCREEN: return BlendMode::Screen;
-    case NUC_RN_BLEND_MODE_OVERLAY: return BlendMode::Overlay;
-    case NUC_RN_BLEND_MODE_DARKEN: return BlendMode::Darken;
-    case NUC_RN_BLEND_MODE_LIGHTEN: return BlendMode::Lighten;
-    case NUC_RN_BLEND_MODE_COLOR_DODGE: return BlendMode::ColorDodge;
-    case NUC_RN_BLEND_MODE_COLOR_BURN: return BlendMode::ColorBurn;
-    case NUC_RN_BLEND_MODE_HARD_LIGHT: return BlendMode::HardLight;
-    case NUC_RN_BLEND_MODE_SOFT_LIGHT: return BlendMode::SoftLight;
-    case NUC_RN_BLEND_MODE_DIFFERENCE: return BlendMode::Difference;
-    case NUC_RN_BLEND_MODE_EXCLUSION: return BlendMode::Exclusion;
-    case NUC_RN_BLEND_MODE_HUE: return BlendMode::Hue;
-    case NUC_RN_BLEND_MODE_SATURATION: return BlendMode::Saturation;
-    case NUC_RN_BLEND_MODE_COLOR: return BlendMode::Color;
-    case NUC_RN_BLEND_MODE_LUMINOSITY: return BlendMode::Luminosity;
-    default: return BlendMode::Normal;
-  }
 }
 
 inline FontWeight mapFontWeight(uint16_t w) {
@@ -443,27 +423,6 @@ inline const char* pointerEventsStr(uint8_t v) {
   }
 }
 
-inline const char* blendModeStr(uint8_t v) {
-  switch (v) {
-    case NUC_RN_BLEND_MODE_MULTIPLY: return "multiply";
-    case NUC_RN_BLEND_MODE_SCREEN: return "screen";
-    case NUC_RN_BLEND_MODE_OVERLAY: return "overlay";
-    case NUC_RN_BLEND_MODE_DARKEN: return "darken";
-    case NUC_RN_BLEND_MODE_LIGHTEN: return "lighten";
-    case NUC_RN_BLEND_MODE_COLOR_DODGE: return "color-dodge";
-    case NUC_RN_BLEND_MODE_COLOR_BURN: return "color-burn";
-    case NUC_RN_BLEND_MODE_HARD_LIGHT: return "hard-light";
-    case NUC_RN_BLEND_MODE_SOFT_LIGHT: return "soft-light";
-    case NUC_RN_BLEND_MODE_DIFFERENCE: return "difference";
-    case NUC_RN_BLEND_MODE_EXCLUSION: return "exclusion";
-    case NUC_RN_BLEND_MODE_HUE: return "hue";
-    case NUC_RN_BLEND_MODE_SATURATION: return "saturation";
-    case NUC_RN_BLEND_MODE_COLOR: return "color";
-    case NUC_RN_BLEND_MODE_LUMINOSITY: return "luminosity";
-    default: return "normal";
-  }
-}
-
 inline const char* textAlignStr(uint8_t v) {
   switch (v) {
     case NUC_RN_TEXT_ALIGN_LEFT: return "left";
@@ -533,7 +492,14 @@ void writeViewVisualRawProps(
           resolveBorderColor(baseView.borderColors.left),
           "borderColor");
     }
-    if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) resetRawKey(raw, baselineRaw, "borderStyle");
+    if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#ifdef NUC_RN_FULL
+      // Full treats an explicit solid value as an inline override when CssPaint takes over.
+      resetRawKey(raw, baselineRaw, "borderStyle");
+#else
+      raw["borderStyle"] = androidBorderStyleReset(baseView.borderStyles.all);
+#endif
+    }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS) != 0) {
       resetRawRadiusKey(
           raw,
@@ -572,7 +538,9 @@ void writeViewVisualRawProps(
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_WIDTH) != 0) resetRawKey(raw, baselineRaw, "outlineWidth");
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_STYLE) != 0) resetRawKey(raw, baselineRaw, "outlineStyle");
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_OFFSET) != 0) resetRawKey(raw, baselineRaw, "outlineOffset");
-    if ((resetVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) resetRawKey(raw, baselineRaw, "mixBlendMode");
+    if ((resetVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
+      raw["mixBlendMode"] = androidBlendModeReset(baseView.mixBlendMode);
+    }
   }
   if (writeVisual != 0) {
     if ((writeVisual & NUC_RN_VISUAL_BACKGROUND_COLOR) != 0) {
@@ -625,7 +593,7 @@ void writeViewVisualRawProps(
       raw["outlineOffset"] = static_cast<double>(patch.outline_offset);
     }
     if ((writeVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
-      raw["mixBlendMode"] = blendModeStr(patch.mix_blend_mode);
+      raw["mixBlendMode"] = blendMode<BlendMode>(patch.mix_blend_mode).name;
     }
   }
   syncBorderColorShorthand(
@@ -1109,6 +1077,10 @@ void applyViewVisualFields(
     }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
       dst.borderStyles = base.borderStyles;
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
+      // Props 2.0 diffs the typed field instead of consuming rawProps.
+      if (!dst.borderStyles.all) dst.borderStyles.all = BorderStyle::Solid;
+#endif
     }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS) != 0) {
       dst.borderRadii.topLeft = base.borderRadii.topLeft;
@@ -1220,7 +1192,7 @@ void applyViewVisualFields(
       outAppliedVisual |= NUC_RN_VISUAL_OUTLINE_OFFSET;
     }
     if ((writeVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
-      dst.mixBlendMode = mapBlendMode(patch.mix_blend_mode);
+      dst.mixBlendMode = blendMode<BlendMode>(patch.mix_blend_mode).mode;
       outAppliedVisual |= NUC_RN_VISUAL_MIX_BLEND_MODE;
     }
   }
@@ -3359,27 +3331,6 @@ inline const char* motionPointerEventsModeStr(PointerEventsMode m) {
   }
 }
 
-inline const char* motionBlendModeStr(uint8_t v) {
-  switch (v) {
-    case NUC_RN_BLEND_MODE_MULTIPLY: return "multiply";
-    case NUC_RN_BLEND_MODE_SCREEN: return "screen";
-    case NUC_RN_BLEND_MODE_OVERLAY: return "overlay";
-    case NUC_RN_BLEND_MODE_DARKEN: return "darken";
-    case NUC_RN_BLEND_MODE_LIGHTEN: return "lighten";
-    case NUC_RN_BLEND_MODE_COLOR_DODGE: return "color-dodge";
-    case NUC_RN_BLEND_MODE_COLOR_BURN: return "color-burn";
-    case NUC_RN_BLEND_MODE_HARD_LIGHT: return "hard-light";
-    case NUC_RN_BLEND_MODE_SOFT_LIGHT: return "soft-light";
-    case NUC_RN_BLEND_MODE_DIFFERENCE: return "difference";
-    case NUC_RN_BLEND_MODE_EXCLUSION: return "exclusion";
-    case NUC_RN_BLEND_MODE_HUE: return "hue";
-    case NUC_RN_BLEND_MODE_SATURATION: return "saturation";
-    case NUC_RN_BLEND_MODE_COLOR: return "color";
-    case NUC_RN_BLEND_MODE_LUMINOSITY: return "luminosity";
-    default: return "normal";
-  }
-}
-
 } // namespace
 
 void applyVisualPatchToViewProps(
@@ -3495,7 +3446,11 @@ folly::dynamic buildMotionVisualDynamic(
   if ((writeVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
     obj["borderStyle"] = motionLineStyleStr(patch.border_style);
   } else if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
+    obj["borderStyle"] = baseView ? androidBorderStyleReset(baseView->borderStyles.all) : "solid";
+#else
     obj["borderStyle"] = nullptr;
+#endif
   }
 
   if ((writeVisual & NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS) != 0) {
@@ -3567,7 +3522,7 @@ folly::dynamic buildMotionVisualDynamic(
     obj["outlineOffset"] = 0.0;
   }
   if ((writeVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
-    obj["mixBlendMode"] = motionBlendModeStr(patch.mix_blend_mode);
+    obj["mixBlendMode"] = blendMode<BlendMode>(patch.mix_blend_mode).name;
   } else if ((resetVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
     obj["mixBlendMode"] = "normal";
   }

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "CssViewState.h"
+#include "NucRnBlendMode.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnMotionStats.h"
 #include "NucRnEngineUndo.h"
@@ -62,6 +63,40 @@ inline NucRnDim dimPt(float v) noexcept {
 
 inline NucRnDim dimPct(float v) noexcept {
   return NucRnDim{.value = v, .unit = NUC_RN_DIM_PERCENT, ._pad = {0, 0, 0}};
+}
+
+void testAndroidBorderStyleReset() {
+  using nucss::rnlite::androidBorderStyleReset;
+  enum class Style { Solid, Dotted, Dashed };
+  // Dropping the class must clear a cached dash even when React sent no style.
+  assert(std::string_view(androidBorderStyleReset(std::optional<Style>{})) == "solid");
+  for (auto [style, name] : {std::pair{Style::Solid, "solid"}, {Style::Dotted, "dotted"},
+                             {Style::Dashed, "dashed"}}) {
+    assert(std::string_view(androidBorderStyleReset(std::optional{style})) == name);
+  }
+}
+
+void testFabricBlendModes() {
+  // Deliberately use different ordinals from the wire codes.
+  enum class Mode {
+    Normal = 40, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight,
+    SoftLight, Difference, Exclusion, Hue, Saturation, Color, Luminosity, PlusLighter, Unknown,
+  };
+  constexpr std::string_view names[] = {
+      "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+      "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color",
+      "luminosity", "plus-lighter"};
+  static_assert(NUC_RN_BLEND_MODE_PLUS_LIGHTER == 16);
+  for (uint8_t code = 0; code < std::size(names); ++code) {
+    const auto entry = nucss::rnlite::blendMode<Mode>(code);
+    assert(entry.name == names[code]);
+    assert(entry.mode == static_cast<Mode>(static_cast<int>(Mode::Normal) + code));
+    assert(nucss::rnlite::blendModeCode(entry.mode) == code);
+    assert(nucss::rnlite::androidBlendModeReset(entry.mode) == names[code]);
+  }
+  const auto fallback = nucss::rnlite::blendMode<Mode>(255);
+  assert(fallback.mode == Mode::Normal && fallback.name == names[0]);
+  assert(nucss::rnlite::blendModeCode(Mode::Unknown) == NUC_RN_BLEND_MODE_NORMAL);
 }
 
 void testPixelSnappingZeroGaps() {
@@ -3535,6 +3570,10 @@ void testStockViewFactory() {
 } // namespace
 
 int main() {
+  testAndroidBorderStyleReset();
+  std::printf("[PASS] testAndroidBorderStyleReset\n");
+  testFabricBlendModes();
+  std::printf("[PASS] testFabricBlendModes\n");
   testStockViewFactory();
   testPixelSnappingZeroGaps();
   testPixelSnappingBitExactSizeAndChildRelUnder3xTranslation();

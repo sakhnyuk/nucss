@@ -87,6 +87,7 @@ cpp/CssViewProps.h
 cpp/CssViewShadowNode.cpp
 cpp/CssViewShadowNode.h
 cpp/CssViewState.h
+cpp/NucRnBlendMode.h
 cpp/NucRnCommitHook.cpp
 cpp/NucRnCommitHook.h
 cpp/NucRnCssViewLogic.h

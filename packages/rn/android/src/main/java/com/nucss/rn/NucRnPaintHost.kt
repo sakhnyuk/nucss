@@ -1,12 +1,14 @@
 package com.nucss.rn
 
 import android.content.Context
+import android.os.Build
 import android.view.View
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.common.LifecycleState
 import com.nucss.paint.CssPaintHost
 import com.nucss.paint.CssPaintHostAdapter
+import com.nucss.paint.MixBlendModeHost
 import com.nucss.paint.ViewPaint
 import java.lang.ref.WeakReference
 
@@ -59,13 +61,21 @@ internal object NucRnPaintHost {
     }
   }
 
-  private object RnAdapter : CssPaintHostAdapter {
+  private object RnAdapter : CssPaintHostAdapter, MixBlendModeHost {
     override val appContext: Context?
       get() = cachedAppContext ?: reactContextRef?.get()?.applicationContext
 
     override fun clipsToBounds(view: View): Boolean {
       val cssView = view as? CssViewGroup ?: return false
       return shouldReportPlatformClipsToBounds(cssView.hasCssPaint, cssView.inlineClipsContent)
+    }
+
+    override fun setPaintMixBlendMode(view: View, code: Int?): Boolean {
+      if (view !is CssViewGroup || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+      val manager = view.ownerManager ?: return false
+      val mode = if (code == null) null else CssInlinePropsState.mixBlendModeCodeToString(code) ?: return false
+      manager.applyPaintMixBlendMode(view, mode)
+      return true
     }
 
     override fun onPaintSynced(view: View, paint: ViewPaint) {

@@ -161,6 +161,20 @@ Run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`
 
 `@nucss/rn/metro` exposes the same `withNucss(config, options)` options as [`@nucss/rn-lite/metro`](RN-LITE.md#withnucss-options) (`input`, `jsxRuntime`, `jsxInclude`, `tailwind`, `checkTailwindVersions`, `silentWarnings`, `verboseWarnings`, `watch`, `warn`), compiling every stylesheet with `TargetProfile::RnFull` (mode `4`).
 
+For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
+rules and `@utility` definitions. For generated utilities it names the class and up to three
+files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
+preprocessor output when Metro cannot verify the original location.
+
+On iOS and Android, Metro summarizes warnings from Tailwind’s own `preflight.css` in one
+line. Your `@layer base` rules and local reset files still get individual diagnostics.
+Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
+to suppress printing. Both modes retain the full `warnings` array and report build errors.
+
+When Metro reports an unknown element, check the spelling and case of the type selector.
+It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
+For a custom component, pass a class to its host view.
+
 ### Web, Expo Web, Vite, and SSR
 
 No extra Web configuration is needed. Package conditional exports (plus a top-level `browser` field) route Web and SSR automatically to pure-ESM JavaScript modules under `@nucss/rn/web`:
@@ -182,6 +196,10 @@ On Web, `<CssView>` renders `react-native-web`'s `View` (adapting `className` an
 ## Supported CSS (`TargetProfile::RnFull`)
 
 Invalid CSS syntax or unknown properties fail compilation with a build error. Valid CSS not supported by the target emits a warning and is dropped cleanly.
+
+The compiler stores `@media (platform: …)` conditions in the stylesheet, including Tailwind's `ios:`,
+`android:`, `native:` (iOS or Android) and `web:` variants. The native engine matches them against its build
+target. On web, Metro resolves the queries before the CSS reaches the browser.
 
 ### Layout (Taffy via `css-layout`)
 
@@ -233,6 +251,11 @@ This rule applies only to Full and only to inline gaps.
 - **Inline style & `!important` cascade:** explicit inline `style` overrides normal CSS rules on both layout and visual channels; CSS `!important` overrides inline `style`. Removing an inline property restores the underlying stylesheet rule cleanly.
 - **Selectors & inheritance:** full cascade, `@layer`, `:root`, `:is()`, `:where()`, `:not()`, `:has()`, `:active`, `:focus`, `:focus-within`, `:disabled`, `:enabled`, `:checked`, `:invalid`, `:hover`, `:dir(ltr|rtl)`, `:nth-child()`, attribute selectors, and inheritance of custom properties (`--*`) and text styles across `<View>` / `<CssView>` / `<Text>` trees.
 - **JS values & theming:** `documentElement`, `setColorScheme`, `getColorSchemePreference`, `useColorScheme`, `getCSSVariable`, `useCSSVariable`, `subscribeCSSValues`, `<CSSScope>` (rendered as `<CssView>` so it stays inside the Taffy island), `setSafeAreaInsets`, `registerCssTarget`, composite `*ClassName` props, and 26 semantic platform color roles (`-nuc-color(...)`). See [JS-VALUES.md](JS-VALUES.md).
+
+On native, `className` on `TouchableOpacity`, `TouchableHighlight` and `Modal` styles the animated view,
+the underlay container and the modal content view respectively. For `TouchableWithoutFeedback` and
+`TouchableNativeFeedback`, put the class on their single child. See the
+[composite component examples and forwarding limits](RN-LITE.md#composite-components-and-classname-props).
 
 On Android 16 with RN 0.88.2, a stock `Animated.View` can retain its last opacity when switching
 from `Animated.timing` with `useNativeDriver: true` to a number, even without nucss.

@@ -4,6 +4,16 @@
 
 package com.nucss.paint
 
+/** Dispatch only the winning value. A null record removes the parent's blend operation. */
+internal inline fun dispatchMixBlendMode(value: StyleValue, apply: (Int?) -> Boolean): Boolean {
+  val code = when (value) {
+    is StyleValue.Keyword -> value.code
+    StyleValue.Null -> null
+    else -> return false
+  }
+  return apply(code) || code == null
+}
+
 class InlineCascade {
   private val _values = HashMap<Int, StyleValue>()
   private val _importantOverridden = HashSet<Int>()
