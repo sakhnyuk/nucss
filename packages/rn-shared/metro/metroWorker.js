@@ -99,6 +99,7 @@ export function createMetroWorker(defaults = {}) {
       css: cssSource,
       projectRoot: effectiveRoot,
       dev: options?.dev,
+      platform: options?.platform,
       envCfg,
       packageName,
       target,

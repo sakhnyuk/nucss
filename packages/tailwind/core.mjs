@@ -347,10 +347,12 @@ export class Root {
   #written = ''
   #running = Promise.resolve()
   #diagnostics
+  #platform
   #map
   #mappedOutput
 
-  constructor(file, appRoot, diagnostics = false) {
+  constructor(file, appRoot, diagnostics = false, platform) {
+    this.#platform = platform
     this.#diagnostics = diagnostics
     this.#file = file
     this.#appRoot = resolve(appRoot)
@@ -414,6 +416,12 @@ export class Root {
     const found = new Map()
     const all = new Set()
     for (const file of scanner.files) {
+      // Oxide enumerates the source tree. Keep platform files out of the
+      // candidate set, usage locations and dependencies before building CSS.
+      if (this.#platform) {
+        const suffix = /\.(web|ios|android)\.[^.]+$/.exec(basename(file))?.[1]
+        if (suffix === 'web' || (suffix && this.#platform !== 'native' && suffix !== this.#platform)) continue
+      }
       const now = seen(file)
       const known = this.#found.get(file)
       const current =
@@ -632,12 +640,12 @@ export function checkVersions(appRoot, options) {
  * Creates a reusable Tailwind CSS 4 preprocessor bound to `appRoot` (where automatic source
  * detection starts). Files that do not use Tailwind features are passed through unchanged.
  */
-export function createTailwind(appRoot, diagnostics = false) {
+export function createTailwind(appRoot, diagnostics = false, platform) {
   const roots = new Map()
   return async ({ file, css, exclude }) => {
     let root = roots.get(file)
     if (root === undefined) {
-      root = new Root(diagnostics ? resolve(appRoot, file) : file, appRoot, diagnostics)
+      root = new Root(diagnostics ? resolve(appRoot, file) : file, appRoot, diagnostics, platform)
       roots.set(file, root)
     }
     return (await root.generate(css, exclude)) ?? { css }

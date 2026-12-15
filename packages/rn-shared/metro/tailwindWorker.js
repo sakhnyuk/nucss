@@ -48,7 +48,7 @@ if (!isMainThread && workerData?.nucssTailwindWorker === true) {
   parentPort?.on('message', async (task) => {
     currentTask = task
     try {
-      const cacheKey = `${task.tailwindModulePath}\0${task.appRoot}\0${task.checkVersions ? '1' : '0'}\0${task.diagnostics}`
+      const cacheKey = `${task.tailwindModulePath}\0${task.appRoot}\0${task.checkVersions ? '1' : '0'}\0${task.diagnostics}\0${task.platform ?? ''}`
       let processor = processors.get(cacheKey)
       if (processor === undefined) {
         const modUrl = task.tailwindModulePath.startsWith('file://')
@@ -58,7 +58,7 @@ if (!isMainThread && workerData?.nucssTailwindWorker === true) {
         if (typeof mod.createMetroTailwind !== 'function') {
           throw new Error(`Module "${task.tailwindModulePath}" does not export createMetroTailwind`)
         }
-        processor = mod.createMetroTailwind(task.appRoot, { checkVersions: task.checkVersions, diagnostics: task.diagnostics })
+        processor = mod.createMetroTailwind(task.appRoot, { checkVersions: task.checkVersions, diagnostics: task.diagnostics, platform: task.platform })
         processors.set(cacheKey, processor)
       }
       const result = await processor({ file: task.file, css: task.css, exclude: task.exclude })
@@ -140,6 +140,7 @@ export function runTailwindSync(request, timeoutMs = 30_000) {
     tailwindModulePath: request.tailwindModulePath,
     checkVersions: request.checkVersions !== false,
     diagnostics: request.diagnostics === true,
+    platform: request.platform,
     signal,
     replyPort: channel.port2,
   }

@@ -32,7 +32,7 @@ export interface TailwindOutput {
 export type TailwindProcessor = (input: TailwindInput) => Promise<TailwindOutput>
 
 export declare class Root {
-  constructor(file: string, appRoot: string, diagnostics?: boolean)
+  constructor(file: string, appRoot: string, diagnostics?: boolean, platform?: 'ios' | 'android' | 'native')
   generate(css: string, exclude?: Iterable<string>): Promise<TailwindOutput | undefined>
 }
 
@@ -43,4 +43,4 @@ export interface CheckVersionsOptions {
 
 export declare function checkVersions(appRoot: string, options?: CheckVersionsOptions): void
 
-export declare function createTailwind(appRoot: string, diagnostics?: boolean): TailwindProcessor
+export declare function createTailwind(appRoot: string, diagnostics?: boolean, platform?: 'ios' | 'android' | 'native'): TailwindProcessor

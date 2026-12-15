@@ -263,9 +263,16 @@ function hashBytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+// Without a graph platform, keep both native hosts. Web preprocessing
+// bypasses this path and continues to scan the full Tailwind source set.
+function scanPlatform(options) {
+  if (options.target === 'nitro') return undefined
+  return options.platform === 'ios' || options.platform === 'android' ? options.platform : 'native'
+}
+
 function compileSourceList(sources, options) {
   const target = options.target ?? 'rn-lite'
-  return compileRnLite(sources, appFiles(options.projectRoot), target, options.packageName)
+  return compileRnLite(sources, appFiles(options.projectRoot), target, options.packageName, options.platform)
 }
 
 /** Unescapes a CSS identifier as a selector writes it: `w-\[12ppx\]` is `w-[12ppx]`, `\32 xl` is `2xl`. */
@@ -414,12 +421,13 @@ function normalizeFileEntries(projectRoot, files) {
   })
 }
 
-function initBlameForEntry(entry) {
-  const cached = blamedClassesByFile.get(entry.absFile)
+function initBlameForEntry(entry, options) {
+  entry.blameKey = `${entry.absFile}\0${options.target ?? 'rn-lite'}\0${scanPlatform(options)}`
+  const cached = blamedClassesByFile.get(entry.blameKey)
   if (cached !== undefined && cached.cssHash === entry.cssHash) {
     entry.blame = new Map(cached.blame)
   } else {
-    if (cached !== undefined) blamedClassesByFile.delete(entry.absFile)
+    if (cached !== undefined) blamedClassesByFile.delete(entry.blameKey)
     entry.blame = new Map()
   }
 }
@@ -437,12 +445,12 @@ function commitBlameCaches(entries, compiledOk) {
           if (active.has(candidate)) kept.set(candidate, error)
         }
         if (kept.size > 0) {
-          blamedClassesByFile.set(entry.absFile, { cssHash: entry.cssHash, blame: kept })
+          blamedClassesByFile.set(entry.blameKey, { cssHash: entry.cssHash, blame: kept })
         } else {
-          blamedClassesByFile.delete(entry.absFile)
+          blamedClassesByFile.delete(entry.blameKey)
         }
       } else {
-        blamedClassesByFile.delete(entry.absFile)
+        blamedClassesByFile.delete(entry.blameKey)
       }
     }
     for (const { candidate, at } of excluded) {
@@ -550,6 +558,7 @@ export function compileStylesheets(options) {
       tailwindModulePath: twPath,
       checkVersions: options.checkTailwindVersions !== false,
       diagnostics: options.target !== 'nitro',
+      platform: scanPlatform(options),
     })
     applyTailwind(entry, processed)
   }
@@ -558,7 +567,7 @@ export function compileStylesheets(options) {
     for (const entry of entries) {
       if (!mayUseTailwindCss(entry.rawCss)) continue
       entry.usesTailwind = true
-      initBlameForEntry(entry)
+      initBlameForEntry(entry, options)
       runTwEntry(entry)
     }
   }
@@ -606,8 +615,8 @@ export function compileGlobalCss(options) {
 
 const tailwindProcessorCache = new Map()
 
-async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersions, diagnostics = false) {
-  const key = `${resolve(projectRoot)}\0${twPath}\0${checkVersions ? '1' : '0'}\0${diagnostics}`
+async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersions, diagnostics = false, platform) {
+  const key = `${resolve(projectRoot)}\0${twPath}\0${checkVersions ? '1' : '0'}\0${diagnostics}\0${platform ?? ''}`
   let promise = tailwindProcessorCache.get(key)
   if (promise === undefined) {
     promise = (async () => {
@@ -616,7 +625,7 @@ async function getCachedAsyncTailwindProcessor(projectRoot, twPath, checkVersion
       if (typeof mod.createMetroTailwind !== 'function') {
         throw new Error(`[@nucss/rn-lite] Module "${twPath}" does not export createMetroTailwind`)
       }
-      return mod.createMetroTailwind(projectRoot, { checkVersions, diagnostics })
+      return mod.createMetroTailwind(projectRoot, { checkVersions, diagnostics, platform })
     })().catch((error) => {
       tailwindProcessorCache.delete(key)
       throw error
@@ -655,10 +664,11 @@ export async function compileStylesheetsAsync(options) {
             twPath,
             options.checkTailwindVersions !== false,
             options.target !== 'nitro',
+            scanPlatform(options),
           )
           for (const entry of tailwindEntries) {
             entry.usesTailwind = true
-            initBlameForEntry(entry)
+            initBlameForEntry(entry, options)
             const exclude = entry.blame.size > 0 ? [...entry.blame.keys()] : undefined
             const processed = await processor({ file: entry.absFile, css: entry.rawCss, exclude })
             applyTailwind(entry, processed)
@@ -810,6 +820,7 @@ export function compileNativeCssModule({
   css,
   projectRoot,
   dev,
+  platform,
   envCfg,
   packageName: defaultPkg = '@nucss/rn-lite',
   target: defaultTarget = 'rn-lite',
@@ -825,11 +836,12 @@ export function compileNativeCssModule({
   // Under `withNucss()`, every non-foreign app `.css` file forwards to the single shared sheet
   // module (`node_modules/.cache/nucss/global.sheet.js`), whose payload is compiled in exact DFS
   // module-graph order by `serializer.js` (and updated in-place by the dev watcher on Hot CSS reload).
-  const sheetFile = envCfg?.sheetFile ?? envCfg?.cacheFile
+  const paths = platform === 'android' && envCfg?.android ? envCfg.android : envCfg
+  const sheetFile = paths?.sheetFile ?? paths?.cacheFile
   if (sheetFile) {
     ensureSheetPlaceholderFile(sheetFile, packageName)
-    if (dev !== false && envCfg?.discoveredFile) {
-      recordDiscoveredCss(envCfg.discoveredFile, absFile)
+    if (dev !== false && paths?.discoveredFile) {
+      recordDiscoveredCss(paths.discoveredFile, absFile)
     }
     const relSheetPath = toImportSpecifier(absFile, sheetFile)
     return `import ${JSON.stringify(relSheetPath)};\n`
@@ -840,6 +852,7 @@ export function compileNativeCssModule({
     projectRoot,
     packageName,
     target,
+    platform,
     tailwind: envCfg?.tailwind,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
@@ -854,6 +867,7 @@ export async function compileNativeCssModuleAsync({
   css,
   projectRoot,
   dev,
+  platform,
   envCfg,
   packageName: defaultPkg = '@nucss/rn-lite',
   target: defaultTarget = 'rn-lite',
@@ -866,11 +880,12 @@ export async function compileNativeCssModuleAsync({
     return foreignNativeCssModuleCode(absFile)
   }
 
-  const sheetFile = envCfg?.sheetFile ?? envCfg?.cacheFile
+  const paths = platform === 'android' && envCfg?.android ? envCfg.android : envCfg
+  const sheetFile = paths?.sheetFile ?? paths?.cacheFile
   if (sheetFile) {
     ensureSheetPlaceholderFile(sheetFile, packageName)
-    if (dev !== false && envCfg?.discoveredFile) {
-      recordDiscoveredCss(envCfg.discoveredFile, absFile)
+    if (dev !== false && paths?.discoveredFile) {
+      recordDiscoveredCss(paths.discoveredFile, absFile)
     }
     const relSheetPath = toImportSpecifier(absFile, sheetFile)
     return `import ${JSON.stringify(relSheetPath)};\n`
@@ -881,6 +896,7 @@ export async function compileNativeCssModuleAsync({
     projectRoot,
     packageName,
     target,
+    platform,
     tailwind: envCfg?.tailwind,
     tailwindModulePath: envCfg?.tailwindModulePath,
     checkTailwindVersions: envCfg?.checkTailwindVersions,
@@ -981,12 +997,14 @@ export function getNucssCacheKeySegment(envCfg = readEnvConfig(), defaults = {})
   return createHash('sha256')
     .update(
       [
-        `${pkgName}/metro:v5`,
+        `${pkgName}/metro:v6`,
         target,
         envCfg?.input ?? '',
         String(envCfg?.tailwind ?? 'auto'),
         envCfg?.sheetFile ?? envCfg?.cacheFile ?? '',
         envCfg?.discoveredFile ?? '',
+        envCfg?.android?.sheetFile ?? '',
+        envCfg?.android?.discoveredFile ?? '',
         String(envCfg?.silentWarnings ?? false),
         String(envCfg?.verboseWarnings ?? false),
         getWasmStamp(),
@@ -1029,6 +1047,7 @@ export function createMetroTransformer(defaults = {}) {
       css: args.src,
       projectRoot,
       dev: args.options.dev,
+      platform: args.options.platform,
       envCfg,
       packageName,
       target,

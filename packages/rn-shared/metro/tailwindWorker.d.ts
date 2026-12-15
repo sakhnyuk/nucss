@@ -5,6 +5,7 @@ export interface TailwindWorkerRequest {
   tailwindModulePath: string
   checkVersions?: boolean
   diagnostics?: boolean
+  platform?: 'ios' | 'android' | 'native'
   /** Scanned classes to leave out (their CSS did not compile). */
   exclude?: string[]
 }

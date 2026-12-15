@@ -323,21 +323,23 @@ export function createNucssSerializer(config) {
       return delegate(entryPoint, preModules, graph, options)
     }
 
+    const session = config.sessionForPlatform?.(platform) ?? config
+
     // Partial/lazy split chunks (`modulesOnly: true`) only contain a subgraph of the app.
     // Delegate untouched so they never overwrite the main bundle's CSS list or re-register a
     // partial stylesheet, but report their DFS-ordered `.css` files additively to the dev watcher
     // (including an empty list if a chunk dropped its CSS imports).
     if (options?.modulesOnly === true) {
-      if (typeof config.onChunkCss === 'function') {
+      if (typeof session.onChunkCss === 'function') {
         const chunkCssFiles = collectOrderedCssFiles(entryPoint, graph, {
           projectRoot: config.projectRoot,
         })
-        config.onChunkCss(entryPoint, chunkCssFiles)
+        session.onChunkCss(entryPoint, chunkCssFiles)
       }
       return delegate(entryPoint, preModules, graph, options)
     }
 
-    const sheetKey = findSheetModuleKey(graph, config.sheetFile)
+    const sheetKey = findSheetModuleKey(graph, session.sheetFile)
     if (sheetKey === undefined) {
       return delegate(entryPoint, preModules, graph, options)
     }
@@ -348,7 +350,7 @@ export function createNucssSerializer(config) {
     })
 
     const extraCssFiles =
-      typeof config.getExtraCssFiles === 'function' ? config.getExtraCssFiles() : []
+      typeof session.getExtraCssFiles === 'function' ? session.getExtraCssFiles() : []
     const filesToCompile = [...orderedCssFiles]
     if (extraCssFiles.length > 0) {
       const seenCss = new Set(orderedCssFiles.map((f) => safeRealpath(f)))
@@ -371,6 +373,7 @@ export function createNucssSerializer(config) {
       projectRoot: config.projectRoot,
       packageName: config.packageName,
       target: config.target,
+      platform,
       tailwind: config.preprocess !== undefined ? false : config.tailwind,
       tailwindModulePath: config.tailwindModulePath,
       checkTailwindVersions: config.checkTailwindVersions,
@@ -380,7 +383,7 @@ export function createNucssSerializer(config) {
       warn: config.warn,
     })
 
-    config.onCompiled?.(orderedCssFiles, compiled)
+    session.onCompiled?.(orderedCssFiles, compiled)
 
     const patchedGraph = cloneGraphWithSheetModule(graph, sheetKey, compiled.base64, packageName)
     return delegate(entryPoint, preModules, patchedGraph, options)

@@ -1389,6 +1389,26 @@ describe('native Tailwind diagnostics', () => {
 
   const web = '@import "@nucss/tailwind/react-native-web.css";\n'
 
+  test('sync and async caches isolate platform-only utilities, diagnostics and exclusion retries', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'app.ios.tsx': 'cn("inline-flex w-[12ppx] p-4")',
+      'app.android.tsx': 'cn("fixed m-3")',
+      'app.web.tsx': 'cn("block w-[42ppx]")',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      const build = (platform: 'ios' | 'android') => compile({
+        projectRoot, files: ['global.css'], platform, silentWarnings: true,
+      })
+      const ios = await build('ios')
+      const android = await build('android')
+      expect(ios.warnings.map(w => w.file)).toEqual(['app.ios.tsx', 'app.ios.tsx'])
+      expect(android.warnings.map(w => w.file)).toEqual(['app.android.tsx'])
+      expect((await build('ios')).hash).toBe(ios.hash)
+      expect(ios.hash).not.toBe(android.hash)
+    }
+  })
+
   test('web-gated Preflight and web utilities never reach native Metro', async () => {
     const projectRoot = makeTempProject({
       'global.css': web,
@@ -1619,6 +1639,54 @@ describe('multi-file per-component CSS, DFS serializer, and multi-file Hot CSS r
       dependencies,
     }
   }
+
+  test('Hot CSS keeps platform graphs, scans and updates independent in one Metro process', async () => {
+    const css = '@import "@nucss/tailwind/react-native-web.css" source(".");'
+    const projectRoot = makeTempProject({
+      'src/global.css': css,
+      'src/app.tsx': '<View className="ios:p-2 android:p-3 native:p-4 web:p-5"/>',
+      'src/card.web.tsx': 'cn("fill-(--bg) will-change-[transform,opacity] [&>span]:line-clamp-1")',
+      'src/card.ios.tsx': 'cn("m-6")',
+      'src/card.android.tsx': 'cn("m-7")',
+      'upstream.cjs': 'exports.transform = ({ src }) => ({ src })',
+    }, { withTailwind: true })
+    const file = join(projectRoot, 'src/global.css')
+    const app = join(projectRoot, 'src/app.tsx')
+    const printed: string[] = []
+    const cfg = withNucss({
+      projectRoot,
+      transformer: { babelTransformerPath: join(projectRoot, 'upstream.cjs') },
+      serializer: { customSerializer: (_ep, _pre, graph) =>
+        [...graph.dependencies.values()].at(-1)!.output[0]!.data.code! },
+    }, { input: file, watch: true, warn: m => printed.push(m) })
+    async function bundle(platform: 'ios' | 'android') {
+      const { src } = transform({ filename: file, src: css, options: { projectRoot, platform, dev: true } }) as { src: string }
+      const sheet = resolve(dirname(file), JSON.parse(src.slice('import '.length, src.indexOf(';'))))
+      const graph = makeGraph(app, {
+        [app]: { deps: [file] }, [file]: { deps: [sheet] }, [sheet]: { code: readFileSync(sheet, 'utf8') },
+      }, platform)
+      const code = await cfg.serializer.customSerializer(app, [], graph, {})
+      const watcher = getActiveGlobalCssWatcher(sheet)!
+      const { result } = await watcher.rebuild()
+      expect(code).toContain(result!.base64)
+      const bytes = Buffer.from(result!.bytes)
+      for (const name of ['ios:p-2', 'm-6']) expect(bytes.includes(name)).toBe(platform === 'ios')
+      for (const name of ['android:p-3', 'm-7']) expect(bytes.includes(name)).toBe(platform === 'android')
+      expect(bytes.includes('native:p-4')).toBe(true)
+      expect(bytes.includes('web:p-5')).toBe(false)
+      return watcher
+    }
+    const [ios, android] = await Promise.all([bundle('ios'), bundle('android')])
+    expect(ios.cacheFile).not.toBe(android.cacheFile)
+    const before = readFileSync(ios.cacheFile, 'utf8')
+    writeFileSync(join(projectRoot, 'src/card.android.tsx'), 'cn("m-8")')
+    const [a, b] = await Promise.all([ios.rebuild(), android.rebuild()])
+    expect(a.updated).toBe(false)
+    expect(readFileSync(ios.cacheFile, 'utf8')).toBe(before)
+    expect(Buffer.from(b.result!.bytes).includes('m-8')).toBe(true)
+    expect(Buffer.from(b.result!.bytes).includes('m-7')).toBe(false)
+    expect(printed).toEqual([])
+  })
 
   test('collectOrderedCssFiles walks static imports in exact post-order DFS, handles cycles/diamonds, puts import() last, and excludes foreign CSS', () => {
     const projectRoot = makeTempProject({

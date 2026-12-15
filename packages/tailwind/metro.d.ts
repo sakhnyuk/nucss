@@ -6,6 +6,8 @@ export type MetroTailwindOutput = TailwindOutput
 export type MetroCssPreprocessor = TailwindProcessor
 
 export interface MetroTailwindOptions {
+  /** Native scan target. Web and an omitted target use Tailwind's full source set. */
+  platform?: 'ios' | 'android' | 'native' | 'web'
   /** Verify compatible Tailwind CSS v4 package versions (`@tailwindcss/node`, `@tailwindcss/oxide`, optional `tailwindcss`). Default: true. */
   checkVersions?: boolean
   /** Include source positions for native Metro diagnostics. */

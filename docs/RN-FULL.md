@@ -166,8 +166,11 @@ rules and `@utility` definitions. For generated utilities it names the class and
 files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
 preprocessor output when Metro cannot verify the original location.
 
-The native compiler checks CSS syntax even in platform queries that cannot match iOS or
-Android. It leaves those rules out of the sheet, including the web-only Preflight in
+Metro scans shared files, `*.native.*` and the target platform’s sources. An iOS scan skips
+`*.web.*` and `*.android.*`, and an Android scan skips `*.web.*` and `*.ios.*`. Web scans
+the full source set. Hot CSS keeps separate modules and hashes for iOS and Android.
+
+The native compiler checks CSS syntax even in platform queries that cannot match the target. It leaves those rules out of the sheet, including the web-only Preflight in
 `@nucss/tailwind/react-native-web.css`. If you import Preflight for native too, Metro groups
 its warnings on one line. Your `@layer base` rules and local reset files still get individual diagnostics.
 Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
@@ -199,9 +202,9 @@ On Web, `<CssView>` renders `react-native-web`'s `View` (adapting `className` an
 
 Invalid CSS syntax or unknown properties fail compilation with a build error. Valid CSS not supported by the target emits a warning and is dropped cleanly.
 
-The compiler stores `@media (platform: …)` conditions in the stylesheet, including Tailwind's `ios:`,
-`android:`, `native:` (iOS or Android) and `web:` variants. The native engine matches them against its build
-target. On web, Metro resolves the queries before the CSS reaches the browser.
+Metro omits rules whose `@media (platform: …)` condition cannot match the target, including Tailwind's
+`ios:`, `android:`, `native:` (iOS or Android) and `web:` variants. The native engine evaluates the remaining
+conditions. On web, Metro resolves the queries before the CSS reaches the browser.
 
 ### Layout (Taffy via `css-layout`)
 

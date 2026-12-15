@@ -257,6 +257,7 @@ export function createGlobalCssWatcher(options) {
     ? normalizeAbsolute(projectRoot, options.discoveredFile)
     : undefined
 
+  let platform = options.platform
   let graphFiles = dedupeFilePaths(projectRoot, initialInputs)
   const chunkFilesByEntry = new Map()
   const extraWatchFolders = Array.isArray(options.watchFolders) ? options.watchFolders : []
@@ -384,6 +385,7 @@ export function createGlobalCssWatcher(options) {
       }
       const result = await compileStylesheetsAsync({
         files,
+        platform,
         projectRoot,
         packageName: options.packageName,
         target: options.target,
@@ -442,8 +444,9 @@ export function createGlobalCssWatcher(options) {
     }, debounceMs)
   }
 
-  const start = () => {
+  const start = (host = options.platform) => {
     if (watcher !== undefined) return
+    platform = host
     isClosed = false
     watcher = watch(projectRoot, { recursive: true }, (_event, filename) => {
       if (shouldIgnore(filename)) return
@@ -682,41 +685,16 @@ export function createWithNucss(defaults) {
 
     // In non-watch / production builds (`!shouldWatch`), reset any stale dev sheet on disk back to
     // the safe empty placeholder so a path bypassing `customSerializer` can never ship stale dev CSS.
-    ensureSheetFileExists(sheetFile, !shouldWatch, packageName)
+    if (!shouldWatch) ensureSheetFileExists(sheetFile, true, packageName)
 
     const resolvedTailwindModulePath =
       options.tailwindModulePath ??
       (options.tailwind === false ? undefined : resolveTailwindMetroModule(projectRoot))
 
-    let watcher
-    if (shouldWatch) {
-      mkdirSync(cacheDir, { recursive: true })
-      writeFileSync(discoveredFile, '', 'utf8')
-      watcher = createGlobalCssWatcher({
-        projectRoot,
-        packageName,
-        target,
-        watchFolders: metroConfig.watchFolders,
-        input: absInput,
-        cacheFile: sheetFile,
-        discoveredFile,
-        tailwind: options.tailwind,
-        tailwindModulePath: resolvedTailwindModulePath,
-        checkTailwindVersions: options.checkTailwindVersions,
-        preprocess: options.preprocess,
-        silentWarnings: options.silentWarnings,
-        verboseWarnings: options.verboseWarnings,
-        warn: options.warn,
-      })
-      registerActiveWatcher(sheetFile, watcher)
-      watcher.start()
-    }
-
-    const customSerializer = createNucssSerializer({
+    const compileOptions = {
       projectRoot,
       packageName,
       target,
-      sheetFile,
       input: absInput,
       tailwind: options.tailwind,
       tailwindModulePath: resolvedTailwindModulePath,
@@ -725,14 +703,47 @@ export function createWithNucss(defaults) {
       silentWarnings: options.silentWarnings,
       verboseWarnings: options.verboseWarnings,
       warn: options.warn,
+    }
+
+    // A production serializer patches its own graph. Hot CSS writes to disk,
+    // so simultaneous builds need different modules, discovery logs and hashes.
+    // Keep the existing path for iOS and the platform-less fallback.
+    const android = shouldWatch ? {
+      sheetFile: join(dirname(sheetFile), 'android.' + basename(sheetFile)),
+      discoveredFile: resolve(cacheDir, 'android.discovered-css.txt'),
+    } : undefined
+    function devSession(paths) {
+      ensureSheetFileExists(paths.sheetFile, false, packageName)
+      mkdirSync(cacheDir, { recursive: true })
+      writeFileSync(paths.discoveredFile, '', 'utf8')
+      const watcher = createGlobalCssWatcher({
+        ...compileOptions,
+        watchFolders: metroConfig.watchFolders,
+        cacheFile: paths.sheetFile,
+        discoveredFile: paths.discoveredFile,
+      })
+      registerActiveWatcher(paths.sheetFile, watcher)
+      return {
+        sheetFile: paths.sheetFile,
+        start: watcher.start,
+        onCompiled: (files, compiled) => watcher.syncFromSerializer(files, compiled.hash),
+        onChunkCss: watcher.recordChunkFiles,
+        getExtraCssFiles: watcher.getChunkFiles,
+      }
+    }
+    const mainSession = shouldWatch && devSession({ sheetFile, discoveredFile })
+    const androidSession = android && devSession(android)
+    const customSerializer = createNucssSerializer({
+      ...compileOptions,
+      sheetFile,
       upstreamCustomSerializer: existingSerializer.customSerializer,
-      onCompiled: (orderedFiles, compiled) => {
-        watcher?.syncFromSerializer(orderedFiles, compiled.hash)
-      },
-      onChunkCss: (chunkEntry, chunkCssFiles) => {
-        watcher?.recordChunkFiles(chunkEntry, chunkCssFiles)
-      },
-      getExtraCssFiles: () => watcher?.getChunkFiles() ?? [],
+      // Start only for platforms actually requested by Metro. An idle watcher
+      // would compile the other platform's sources and print its warnings.
+      sessionForPlatform: shouldWatch ? (platform) => {
+        const session = platform === 'android' ? androidSession : mainSession
+        session.start(platform)
+        return session
+      } : undefined,
     })
 
     const upstreamBabelTransformerPath =
@@ -761,6 +772,7 @@ export function createWithNucss(defaults) {
       verboseWarnings: options.verboseWarnings,
       sheetFile,
       cacheFile: shouldWatch ? sheetFile : undefined,
+      android,
       discoveredFile,
     }
     process.env[envVar] = JSON.stringify(serialized)
