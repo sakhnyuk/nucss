@@ -65,11 +65,11 @@ Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms now requir
 `>=0.86.3 <0.89.0`. Update the host first, including its matching React version, native template changes
 and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
 
-1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.3.0`.
+1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.3.1`.
    If you use Tailwind, update both nucss packages together instead.
 
    ```sh
-   npm install --save-exact @nucss/rn-lite@0.3.0 @nucss/tailwind@0.3.0 tailwindcss@4
+   npm install --save-exact @nucss/rn-lite@0.3.1 @nucss/tailwind@0.3.1 tailwindcss@4
    ```
 
 2. Check `npm ls @nucss/rn-lite @nucss/rn-shared`
@@ -93,11 +93,11 @@ including Metro's build-time compiler (`metro/nuc_css.wasm`). No direct Shared d
 NitroUI packages or Rust toolchain are needed.
 
 ```sh
-npm install --save-exact @nucss/rn-lite@0.3.0
+npm install --save-exact @nucss/rn-lite@0.3.1
 ```
 
 For [Tailwind CSS 4](../packages/tailwind/README.md#react-native-fabric), also run
-`npm install --save-exact @nucss/tailwind@0.3.0 tailwindcss@4`. The profile and the Tailwind plugin
+`npm install --save-exact @nucss/tailwind@0.3.1 tailwindcss@4`. The profile and the Tailwind plugin
 must have the same nucss version. With Expo, skip the manual native project edits and use the
 [config plugin](#expo-development-builds).
 
