@@ -533,7 +533,9 @@ void writeViewVisualRawProps(
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_WIDTH) != 0) resetRawKey(raw, baselineRaw, "outlineWidth");
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_STYLE) != 0) resetRawKey(raw, baselineRaw, "outlineStyle");
     if ((resetVisual & NUC_RN_VISUAL_OUTLINE_OFFSET) != 0) resetRawKey(raw, baselineRaw, "outlineOffset");
-    if ((resetVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) resetRawKey(raw, baselineRaw, "mixBlendMode");
+    if ((resetVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
+      raw["mixBlendMode"] = androidBlendModeReset(baseView.mixBlendMode);
+    }
   }
   if (writeVisual != 0) {
     if ((writeVisual & NUC_RN_VISUAL_BACKGROUND_COLOR) != 0) {

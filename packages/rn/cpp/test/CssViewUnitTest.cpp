@@ -92,6 +92,7 @@ void testFabricBlendModes() {
     assert(entry.name == names[code]);
     assert(entry.mode == static_cast<Mode>(static_cast<int>(Mode::Normal) + code));
     assert(nucss::rnlite::blendModeCode(entry.mode) == code);
+    assert(nucss::rnlite::androidBlendModeReset(entry.mode) == names[code]);
   }
   const auto fallback = nucss::rnlite::blendMode<Mode>(255);
   assert(fallback.mode == Mode::Normal && fallback.name == names[0]);

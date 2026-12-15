@@ -50,4 +50,11 @@ constexpr uint8_t blendModeCode(Mode mode) noexcept {
   return NUC_RN_BLEND_MODE_NORMAL;
 }
 
+// Android rawProps may contain only the latest React delta. When an important
+// rule goes away, the typed baseline still carries the unchanged inline mode.
+template <typename Mode>
+constexpr const char* androidBlendModeReset(Mode baseline) noexcept {
+  return blendMode<Mode>(blendModeCode(baseline)).name;
+}
+
 } // namespace nucss::rnlite

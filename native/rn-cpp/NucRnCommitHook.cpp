@@ -4114,7 +4114,10 @@ std::shared_ptr<const ShadowNode> applyClones(
                 if ((syncVisual & NUC_RN_VISUAL_TRANSFORM_ORIGIN) != 0) restoreKey("transformOrigin");
                 if ((syncVisual & NUC_RN_VISUAL_BOX_SHADOW) != 0) restoreKey("boxShadow");
                 if ((syncVisual & NUC_RN_VISUAL_FILTER) != 0) restoreKey("filter");
-                if ((syncVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) restoreKey("mixBlendMode");
+                if ((syncVisual & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0 && dynPatch.count("mixBlendMode") == 0) {
+                  dynPatch["mixBlendMode"] =
+                      baseView ? androidBlendModeReset(baseView->mixBlendMode) : "normal";
+                }
               }
             }
             if (syncText != 0 &&
