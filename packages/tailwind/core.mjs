@@ -140,6 +140,21 @@ function resolveTailwindCssFrom(id, req) {
   }
 }
 
+function tailwindCssEntry(id, appRoot) {
+  const nodeReq = getTailwindNodeRequire()
+  return (nodeReq && resolveTailwindCssFrom(id, nodeReq)) ??
+    resolveTailwindCssFrom(id, createRequire(join(appRoot, 'noop.js')))
+}
+
+function sameFile(path, resolved) {
+  if (!resolved) return false
+  try {
+    return realpathSync(path) === resolved
+  } catch {
+    return false
+  }
+}
+
 /**
  * A file as it is when read: its state (modification time, size, inode; `null` when it can't be read), and whether
  * it was written so recently that a second write could leave the same state. What was read from a young file is
@@ -246,9 +261,10 @@ function lineStarts(text) {
  * Keep only closed spans from one source. A preceding mapping says nothing about a gap.
  * The worker sends offsets and file names, never the full source texts.
  */
-function diagnosticMap(compiler, css) {
+function diagnosticMap(compiler, css, appRoot) {
   const map = compiler.buildSourceMap?.()
   if (!map?.mappings?.length) return undefined
+  const preflight = tailwindCssEntry('tailwindcss/preflight.css', appRoot)
   const lines = lineStarts(css)
   const sources = []
   const indices = new Map()
@@ -275,6 +291,7 @@ function diagnosticMap(compiler, css) {
         // are safe only if the text on disk still matches this source.
         sources.push({
           file: from.source.url,
+          preflight: sameFile(from.source.url, preflight),
           hash: createHash('sha256').update(from.source.content).digest('hex'),
         })
       }
@@ -375,13 +392,7 @@ export class Root {
           }
         }
         if (id === 'tailwindcss' || id.startsWith('tailwindcss/')) {
-          const nodeReq = getTailwindNodeRequire()
-          if (nodeReq) {
-            const resolved = resolveTailwindCssFrom(id, nodeReq)
-            if (resolved !== undefined) return resolved
-          }
-          const appResolved = resolveTailwindCssFrom(id, createRequire(join(this.#appRoot, 'noop.js')))
-          if (appResolved !== undefined) return appResolved
+          return tailwindCssEntry(id, this.#appRoot)
         }
         return undefined
       },
@@ -500,7 +511,7 @@ export class Root {
     const built = compiler.build([...candidates])
     if (this.#diagnostics) {
       if (!this.#map || this.#written !== built) {
-        this.#map = diagnosticMap(compiler, built)
+        this.#map = diagnosticMap(compiler, built, this.#appRoot)
         this.#mappedOutput = undefined
       }
       if (this.#map) this.#mappedOutput ??= withUsages(this.#map, this.#found)

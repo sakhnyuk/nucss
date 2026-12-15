@@ -206,6 +206,11 @@ rules and `@utility` definitions. For generated utilities it names the class and
 files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
 preprocessor output when Metro cannot verify the original location.
 
+On iOS and Android, Metro summarizes warnings from Tailwind’s own `preflight.css` in one
+line. Your `@layer base` rules and local reset files still get individual diagnostics.
+Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
+to suppress printing. Both modes retain the full `warnings` array and report build errors.
+
 When Metro reports an unknown element, check the spelling and case of the type selector.
 It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
 For a custom component, pass a class to its host view.

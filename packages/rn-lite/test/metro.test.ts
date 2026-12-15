@@ -1386,6 +1386,96 @@ describe('native Tailwind diagnostics', () => {
     })
     expect(custom.warnings[0]).toMatchObject({ file: 'global.css', line: 2 })
   })
+
+  const web = '@import "@nucss/tailwind/react-native-web.css";\n'
+
+  test('native Metro summarizes only Tailwind Preflight', async () => {
+    for (const target of ['rn-lite', 'rn-full'] as const) {
+      for (const compile of compiler) {
+        resetShownWarnings()
+        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const printed: string[] = []
+        const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
+        const base = await compile(options)
+        expect(base.warnings.length).toBeGreaterThan(0)
+        const summary = `${base.warnings.length} Tailwind Preflight warnings`
+        expect(printed).toHaveLength(1)
+        expect(printed[0]).toContain(summary)
+        expect(printed[0]).toContain('verboseWarnings: true')
+        expect(printed[0]!.split('\n')).toHaveLength(1)
+        expect(base.warnings.every(w => w.file.endsWith('/tailwindcss/preflight.css'))).toBe(true)
+        await compile(options)
+        expect(printed).toHaveLength(1)
+        resetShownWarnings()
+        printed.length = 0
+
+        const mixed = web + '@import "./preflight.css";\n' +
+          '@layer base { button { color: red } }\n' +
+          '@utility mine-cursor { cursor: wait }\n' +
+          '@media (platform: web) { button { color: blue } }'
+        writeFileSync(join(projectRoot, 'preflight.css'), 'button { color: green }')
+        writeFileSync(join(projectRoot, 'App.tsx'), '<View className="mine-cursor w-[12ppx]" />')
+        const result = await compile({ ...options, files: [{ file: 'global.css', css: mixed }] })
+        const report = printed.join('\n')
+        expect(report).toContain(summary)
+        expect(report).toContain('preflight.css:1:1')
+        expect(report).toContain('global.css:3:15')
+        expect(report).toContain('global.css:4:')
+        expect(report).toContain('global.css:5:')
+        expect(report).toContain('w-[12ppx]')
+        expect(report).not.toContain('tailwindcss/preflight.css:')
+        expect(result.warnings.length).toBeGreaterThan(base.warnings.length)
+        expect(result.warnings.filter(w => w.file.endsWith('/tailwindcss/preflight.css'))).toEqual(base.warnings)
+        await expect(Promise.resolve().then(() => compile({
+          ...options, files: [{ file: 'global.css', css: web + '.bad { width: 12ppx }' }], silentWarnings: true,
+        }))).rejects.toThrow('12ppx')
+      }
+    }
+  })
+
+  test('Preflight is identified by its physical file, even through an alias', async () => {
+    const alias = '@import "./reset.css";\n@tailwind utilities source(none);'
+    const projectRoot = makeTempProject({ 'global.css': alias }, { withTailwind: true })
+    symlinkSync(join(tailwindCssPkg, 'preflight.css'), join(projectRoot, 'reset.css'))
+    const printed: string[] = []
+    const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+    const result = await compileStylesheetsAsync(options)
+    expect(printed[0]).toContain(`${result.warnings.length} Tailwind Preflight warnings`)
+    resetShownWarnings()
+    printed.length = 0
+    await compileStylesheetsAsync({ ...options, target: 'nitro' })
+    expect(printed.join('\n')).not.toContain('Tailwind Preflight')
+    expect(printed.join('\n')).toContain('NitroUI')
+  })
+
+  test('verbose and silent options preserve warning semantics', async () => {
+    for (const target of ['rn-lite', 'rn-full'] as const) {
+      for (const compile of compiler) {
+        resetShownWarnings()
+        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const printed: string[] = []
+        const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
+        const silent = await compile({ ...options, silentWarnings: true })
+        expect(printed).toEqual([])
+        const verbose = await compile({ ...options, verboseWarnings: true })
+        expect(verbose.warnings).toEqual(silent.warnings)
+        expect(verbose.hash).toBe(silent.hash)
+        expect(printed).toHaveLength(verbose.warnings.length)
+        for (const w of verbose.warnings) expect(printed.join('\n')).toContain(w.text)
+        await compile(options)
+        expect(printed).toHaveLength(verbose.warnings.length)
+        resetShownWarnings()
+        printed.length = 0
+        const legacy = join(projectRoot, 'legacy.mjs')
+        writeFileSync(legacy, `export const createMetroTailwind = () => async () => ({
+          css: '@layer base { button { color: red } }',
+        })`)
+        await compile({ ...options, tailwindModulePath: legacy })
+        expect(printed.join('\n')).toContain('button')
+        expect(printed.join('\n')).not.toContain('Tailwind Preflight')
+      }
+    }
+  })
 })
 
 describe('compiler warnings in a Metro session', () => {

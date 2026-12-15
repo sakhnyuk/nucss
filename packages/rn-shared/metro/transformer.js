@@ -26,7 +26,7 @@ import {
   formatDiagnostics,
   wasmPath,
 } from './compiler.js'
-import { mapDiagnostics } from './diagnostics.js'
+import { isPreflight, mapDiagnostics } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
@@ -157,8 +157,13 @@ export function resetForeignCssWarnings() {
 
 const shownWarnings = new Set()
 
-/** The identity of a warning across rebuilds: its message, help and source, regardless of position. */
+/** The identity of a warning across rebuilds: its message, help and source. */
 function warningKey(warning) {
+  // A folded Preflight selector list can have identical source lines in
+  // several rules. Each distinct position still contributes to the count.
+  if (isPreflight(warning)) {
+    return `preflight\0${warning.file}\0${warning.offset}\0${warning.message}\0${warning.help ?? ''}`
+  }
   const normalized = (warning.text || '')
     .replace(/:\d+:\d+/g, ':#:#')
     .replace(/^\s*\d*\s*\|/gm, ' # |')
@@ -189,17 +194,28 @@ export function reportCompileWarnings(relName, warnings, options = {}) {
     return
   }
   const groups = new Map()
+  let preflight = 0
   for (const warning of fresh) {
+    if (isPreflight(warning) && options.target !== 'nitro') {
+      preflight++
+      continue
+    }
     const key = `${warning.message}\0${warning.help ?? ''}`
     const group = groups.get(key)
     if (group) group.push(warning)
     else groups.set(key, [warning])
+  }
+  const summary = `${preflight} Tailwind Preflight ${preflight === 1 ? 'warning' : 'warnings'}`
+  if (preflight === fresh.length) {
+    emitWarn(`[${pkgName}] ${summary}. Show each source with verboseWarnings: true.`)
+    return
   }
   const lines = [
     `[${pkgName}] ${relName}: ${fresh.length} ${fresh.length === 1 ? 'warning' : 'warnings'}` +
       (fresh.length === warnings.length ? '' : ` (${warnings.length - fresh.length} shown before)`) +
       `: CSS that iOS and Android cannot apply is dropped.`,
   ]
+  if (preflight) lines.push(`  ${summary}`)
   for (const list of [...groups.values()].sort((a, b) => b.length - a.length)) {
     const { message, help } = list[0]
     const at = list

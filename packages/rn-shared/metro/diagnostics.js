@@ -4,6 +4,13 @@ import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
 import { appName } from './compiler.js'
 
+// Origin is only relevant to printing. Keep it out of the public diagnostic object.
+const preflightWarnings = new WeakSet()
+
+export function isPreflight(warning) {
+  return preflightWarnings.has(warning)
+}
+
 function indexText(text) {
   const lines = [0]
   const bytes = [0]
@@ -72,7 +79,7 @@ function mapEntry(entry, name, read, lookupClass) {
     const { ranges, sources, usages } = map
     const i = floorIndex(ranges, index, 5)
     if (i < 0 || index >= ranges[i + 1]) return generated(diagnostic)
-    const { file, hash } = sources[ranges[i + 2]]
+    const { file, hash, preflight } = sources[ranges[i + 2]]
     const source = read(file)
     const start = ranges[i + 3]
     const end = ranges[i + 4]
@@ -105,7 +112,9 @@ function mapEntry(entry, name, read, lookupClass) {
     const place = exact
       ? location(name(file), source, start + at, start + at + token.length)
       : location(name(file), source, start, end)
-    return atSource(diagnostic, place, error)
+    const mapped = atSource(diagnostic, place, error)
+    if (preflight && !error) preflightWarnings.add(mapped)
+    return mapped
   }
 }
 

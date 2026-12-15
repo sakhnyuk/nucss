@@ -12,7 +12,7 @@ export interface TailwindWorkerRequest {
 export interface TailwindWorkerResult {
   /** Optional metadata for native Metro. All indices count UTF-16 code units. */
   diagnostics?: {
-    sources: Array<{ file: string; hash?: string }>
+    sources: Array<{ file: string; hash?: string; preflight?: boolean }>
     /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
     ranges: Uint32Array
     usages: Map<string, Array<[sourceIndex: number, index: number]>>
