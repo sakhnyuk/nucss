@@ -21,6 +21,7 @@
 #include <react/renderer/core/ShadowNodeTraits.h>
 #include <react/renderer/mounting/ShadowTree.h>
 
+#include "NucRnBlendMode.h"
 #include "NucRnCssViewLogic.h"
 #include "NucRnFlatTagMap.h"
 #ifdef __ANDROID__
@@ -489,27 +490,6 @@ inline const char* resizeModeString(uint8_t v) {
   }
 }
 
-inline const char* blendModeString(uint8_t v) {
-  switch (v) {
-    case NUC_RN_BLEND_MODE_MULTIPLY: return "multiply";
-    case NUC_RN_BLEND_MODE_SCREEN: return "screen";
-    case NUC_RN_BLEND_MODE_OVERLAY: return "overlay";
-    case NUC_RN_BLEND_MODE_DARKEN: return "darken";
-    case NUC_RN_BLEND_MODE_LIGHTEN: return "lighten";
-    case NUC_RN_BLEND_MODE_COLOR_DODGE: return "color-dodge";
-    case NUC_RN_BLEND_MODE_COLOR_BURN: return "color-burn";
-    case NUC_RN_BLEND_MODE_HARD_LIGHT: return "hard-light";
-    case NUC_RN_BLEND_MODE_SOFT_LIGHT: return "soft-light";
-    case NUC_RN_BLEND_MODE_DIFFERENCE: return "difference";
-    case NUC_RN_BLEND_MODE_EXCLUSION: return "exclusion";
-    case NUC_RN_BLEND_MODE_HUE: return "hue";
-    case NUC_RN_BLEND_MODE_SATURATION: return "saturation";
-    case NUC_RN_BLEND_MODE_COLOR: return "color";
-    case NUC_RN_BLEND_MODE_LUMINOSITY: return "luminosity";
-    default: return "normal";
-  }
-}
-
 inline const char* textAlignString(uint8_t v) {
   switch (v) {
     case NUC_RN_TEXT_ALIGN_LEFT: return "left";
@@ -843,7 +823,7 @@ void writeVisualProps(
     }
   }
   if ((mask & NUC_RN_VISUAL_MIX_BLEND_MODE) != 0) {
-    obj["mixBlendMode"] = blendModeString(patch.mix_blend_mode);
+    obj["mixBlendMode"] = blendMode<BlendMode>(patch.mix_blend_mode).name;
     outApplied |= NUC_RN_VISUAL_MIX_BLEND_MODE;
   }
   if ((mask & NUC_RN_VISUAL_TRANSFORM) != 0) {

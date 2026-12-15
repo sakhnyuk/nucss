@@ -312,3 +312,26 @@ fn calculated_radii_reach_all_four_fabric_corners() {
     let (cleared, _, _) = apply(&mut e, "", ComponentKind::View, "");
     assert_eq!(cleared.present_visual_mask & mask, 0);
 }
+
+#[test]
+fn plus_lighter_reaches_fabric_and_releases_the_blend_mode_on_reset() {
+    let mut e = engine("
+        .plus { mix-blend-mode:plus-lighter }
+        .forced { mix-blend-mode:plus-lighter !important }
+        .normal { mix-blend-mode:normal }
+        .multiply { mix-blend-mode:multiply }
+    ");
+    let bit = NUC_RN_VISUAL_MIX_BLEND_MODE;
+    for (class, reset) in [("plus", "normal"), ("forced", "")] {
+        let (p, imp, _) = apply(&mut e, "", ComponentKind::View, class);
+        assert_ne!(p.present_visual_mask & bit, 0);
+        assert_eq!(p.mix_blend_mode, NUC_RN_BLEND_MODE_PLUS_LIGHTER);
+        assert_eq!(imp.visual_mask & bit != 0, class == "forced");
+
+        let (p, imp, delta) = apply(&mut e, "", ComponentKind::View, reset);
+        assert_eq!((p.present_visual_mask | imp.visual_mask) & bit, 0);
+        assert_ne!(delta.reset_visual_mask & bit, 0);
+    }
+    let (p, _, _) = apply(&mut e, "", ComponentKind::View, "multiply");
+    assert_eq!(p.mix_blend_mode, NUC_RN_BLEND_MODE_MULTIPLY);
+}

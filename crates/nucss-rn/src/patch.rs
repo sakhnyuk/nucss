@@ -167,6 +167,7 @@ pub const NUC_RN_BLEND_MODE_HUE: u8 = 12;
 pub const NUC_RN_BLEND_MODE_SATURATION: u8 = 13;
 pub const NUC_RN_BLEND_MODE_COLOR: u8 = 14;
 pub const NUC_RN_BLEND_MODE_LUMINOSITY: u8 = 15;
+pub const NUC_RN_BLEND_MODE_PLUS_LIGHTER: u8 = 16;
 
 /* ---- Text enum values ---- */
 pub const NUC_RN_FONT_STYLE_NORMAL: u8 = 0;
