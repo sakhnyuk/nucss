@@ -5,7 +5,7 @@
 // can load it directly from `node_modules/` via `require()` or `import()` without a build step.
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { basename, dirname, extname, join, relative } from 'node:path'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as tailwindNode from '@tailwindcss/node'
 import * as tailwindOxide from '@tailwindcss/oxide'
@@ -247,7 +247,7 @@ export class Root {
 
   constructor(file, appRoot) {
     this.#file = file
-    this.#appRoot = appRoot
+    this.#appRoot = resolve(appRoot)
   }
 
   #stale(css) {
@@ -462,6 +462,12 @@ const warnedVersionMismatches = new Set()
  * because `customCssResolver` resolves Tailwind CSS files from `@tailwindcss/node`'s own context.
  */
 export function checkVersions(appRoot, options) {
+  // A symlink and its target are one project for version checks and warning deduplication.
+  try {
+    appRoot = realpathSync(appRoot)
+  } catch {
+    appRoot = resolve(appRoot)
+  }
   const here = dirname(fileURLToPath(import.meta.url))
   const node = versionOf('@tailwindcss/node', here)
   const oxide = versionOf('@tailwindcss/oxide', here)

@@ -178,3 +178,39 @@ test('automatic scan ignores ios/Pods and android/build even without .gitignore'
   expect(out.css).not.toContain('tid:')
   expect(out.css).not.toContain('bad:')
 })
+
+test('relative Metro roots behave like absolute roots', () => {
+  made = tailwindApp({
+    'global.css': entry,
+    'src/App.tsx': '<View className="p-4" />',
+    'node_modules/tailwindcss/package.json': JSON.stringify({ name: 'tailwindcss', version: '4.0.0' }),
+  }, ['tailwindcss'])
+  symlinkSync(made.root, made.path('node_modules/app-alias'))
+  const script = `
+    const { createMetroTailwind, checkVersions } = require('@nucss/tailwind/metro')
+    const assert = require('node:assert/strict')
+    const { resolve } = require('node:path')
+    const warnings = []
+    const warn = message => warnings.push(message)
+    const input = { file: resolve('global.css'), css: ${JSON.stringify(entry)} }
+    const expected = await createMetroTailwind(process.cwd(), { warn })(input)
+    assert.match(expected.css, /[.]p-4 [{]/)
+    assert.ok(expected.dependencies.includes(resolve('src/App.tsx')))
+    assert.ok(expected.dependencies.includes(require.resolve('@nucss/core/base.css')))
+    const app = process.cwd()
+    for (const root of ['.', app, './' + require('node:path').basename(app)]) {
+      if (root.startsWith('./')) process.chdir('..')
+      checkVersions(root, { warn })
+      for (const checkVersions of [true, false]) {
+        const result = await createMetroTailwind(root, { checkVersions, warn })(input)
+        assert.equal(result.css, expected.css)
+        assert.deepEqual(new Set(result.dependencies), new Set(expected.dependencies))
+      }
+    }
+    process.chdir(app)
+    checkVersions('./node_modules/app-alias', { warn })
+    assert.equal(warnings.length, 1)
+  `
+  const result = spawnSync('node', ['-e', `(async () => {${script}})()`], { cwd: made.root, encoding: 'utf8' })
+  expect(result.status, result.stderr).toBe(0)
+})
