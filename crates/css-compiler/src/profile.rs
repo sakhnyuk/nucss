@@ -371,6 +371,25 @@ fn has_container_unit(style: &Style) -> bool {
     found
 }
 
+/// Evaluate only absolute lengths. Check each intermediate result so that min/max cannot
+/// hide an overflowing product or a dependency on a percentage basis, font or viewport.
+fn static_length_px(calc: &Calc) -> Option<f32> {
+    let px = match calc {
+        Calc::Length(l) if l.unit == css_schema::LengthUnit::Px => l.value,
+        Calc::Length(_) | Calc::Env { .. } | Calc::Percent(_) => return None,
+        Calc::Scale(term, factor) => static_length_px(term)? * factor,
+        Calc::Sum(terms) => terms.iter().map(static_length_px).sum::<Option<f32>>()?,
+        Calc::Min(terms) | Calc::Max(terms) => {
+            let combine = if matches!(calc, Calc::Min(_)) { f32::min } else { f32::max };
+            let (first, rest) = terms.split_first()?;
+            rest.iter().try_fold(static_length_px(first)?, |acc, term| {
+                Some(combine(acc, static_length_px(term)?))
+            })?
+        }
+    };
+    px.is_finite().then_some(px)
+}
+
 fn multiple_text_shadows(style: &Style) -> bool {
     match style {
         Style::Shadows(StyleProp::TextShadow, list) => list.len() > 1,
@@ -595,7 +614,7 @@ fn check_style(profile: TargetProfile, style: &Style) -> Result<bool, RnRejectio
             ))
         }
 
-        // Elliptical border-radius (`h != v`) and `RadiusCalc`
+        // Fabric accepts one radius per corner. Two expressions can yield the same length.
         Style::Radius(p, h, v) if h != v => Err(RnRejection::value(
             format!(
                 "elliptical `{}` (different horizontal and vertical radii) is not supported in `@nucss/rn-lite`",
@@ -603,6 +622,10 @@ fn check_style(profile: TargetProfile, style: &Style) -> Result<bool, RnRejectio
             ),
             "use a single radius length or percentage, or upgrade to `@nucss/rn` (full profile)",
         )),
+        Style::RadiusCalc(_, h, v)
+            if static_length_px(h).is_some_and(|px| {
+                (0.0..=crate::value::CALC_MAX).contains(&px) && static_length_px(v) == Some(px)
+            }) => Ok(true),
         Style::RadiusCalc(p, ..) => Err(RnRejection::value(
             format!(
                 "`calc()` in `{}` is not supported in `@nucss/rn-lite`",
@@ -1944,6 +1967,45 @@ mod tests {
         );
         assert!(!out.sheet.rules.is_empty());
         assert_eq!(out.sheet.keyframes.len(), 1);
+    }
+
+    #[test]
+    fn calculated_radii_follow_the_profile_and_supports() {
+        for (value, lite) in [
+            ("calc(infinity * 1px)", true),
+            ("calc(3px + 2px) / 5px", true),
+            ("calc(0px) min(2px, 4px) max(3px, 1px) clamp(1px, 6px, 8px)", true),
+            ("calc(1px - 2px)", false),
+            ("calc(50%)", false),
+            ("calc(50% - 2px)", false),
+            ("min(2px, 4vw)", false),
+            ("calc(1rem + 2px)", false),
+            ("calc(2px * 4) / 5px", false),
+            ("calc(1e30px * 1e20)", false),
+        ] {
+            let css = format!(
+                ".a {{ border-radius: {value} }} @supports (border-radius: {value}) {{ .b {{ opacity: 0.5 }} }}"
+            );
+            for profile in [TargetProfile::RnLite, TargetProfile::RnFull, TargetProfile::Nitro] {
+                let out = compile_for(&[("app.css", &css)], profile).unwrap();
+                let accepted = lite || profile != TargetProfile::RnLite;
+                let corners = out.sheet.rules.iter().flat_map(|rule| &rule.decls)
+                    .filter(|decl| matches!(decl.known(), Some(Style::RadiusCalc(..))))
+                    .count();
+                assert_eq!(corners, if accepted { 4 } else { 0 }, "{profile:?} {value}");
+                assert_eq!(out.warnings.is_empty(), accepted, "{profile:?} {value}");
+                assert_eq!(matches!(out.sheet.media[0], MediaQuery::Supports(_)), accepted, "{profile:?} {value}");
+            }
+        }
+    }
+
+    #[test]
+    fn lite_rejects_non_finite_radius_math_even_inside_min() {
+        for factor in [f32::INFINITY, f32::NAN, f32::MAX] {
+            let calc = Calc::min([Calc::px(4.0), Calc::px(2.0).scale(factor)]);
+            let corner = Style::RadiusCalc(StyleProp::BorderTopLeftRadius, calc.clone(), calc);
+            assert!(check_style(TargetProfile::RnLite, &corner).is_err());
+        }
     }
 
     #[test]
