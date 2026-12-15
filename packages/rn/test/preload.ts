@@ -24,4 +24,7 @@ mock.module('react-native', () => ({
   },
   View: MockRnView,
   Text: MockRnText,
+  TouchableOpacity: () => null,
+  TouchableHighlight: () => null,
+  Modal: () => null,
 }))

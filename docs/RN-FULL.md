@@ -238,6 +238,11 @@ This rule applies only to Full and only to inline gaps.
 - **Selectors & inheritance:** full cascade, `@layer`, `:root`, `:is()`, `:where()`, `:not()`, `:has()`, `:active`, `:focus`, `:focus-within`, `:disabled`, `:enabled`, `:checked`, `:invalid`, `:hover`, `:dir(ltr|rtl)`, `:nth-child()`, attribute selectors, and inheritance of custom properties (`--*`) and text styles across `<View>` / `<CssView>` / `<Text>` trees.
 - **JS values & theming:** `documentElement`, `setColorScheme`, `getColorSchemePreference`, `useColorScheme`, `getCSSVariable`, `useCSSVariable`, `subscribeCSSValues`, `<CSSScope>` (rendered as `<CssView>` so it stays inside the Taffy island), `setSafeAreaInsets`, `registerCssTarget`, composite `*ClassName` props, and 26 semantic platform color roles (`-nuc-color(...)`). See [JS-VALUES.md](JS-VALUES.md).
 
+On native, `className` on `TouchableOpacity`, `TouchableHighlight` and `Modal` styles the animated view,
+the underlay container and the modal content view respectively. For `TouchableWithoutFeedback` and
+`TouchableNativeFeedback`, put the class on their single child. See the
+[composite component examples and forwarding limits](RN-LITE.md#composite-components-and-classname-props).
+
 On Android 16 with RN 0.88.2, a stock `Animated.View` can retain its last opacity when switching
 from `Animated.timing` with `useNativeDriver: true` to a number, even without nucss.
 Use one source for opacity on that element. A CSS `!important` rule cannot prevent a later native driver write.
