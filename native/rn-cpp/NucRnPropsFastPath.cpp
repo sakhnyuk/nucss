@@ -493,7 +493,12 @@ void writeViewVisualRawProps(
           "borderColor");
     }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#ifdef NUC_RN_FULL
+      // Full treats an explicit solid value as an inline override when CssPaint takes over.
+      resetRawKey(raw, baselineRaw, "borderStyle");
+#else
       raw["borderStyle"] = androidBorderStyleReset(baseView.borderStyles.all);
+#endif
     }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS) != 0) {
       resetRawRadiusKey(
@@ -1072,7 +1077,7 @@ void applyViewVisualFields(
     }
     if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
       dst.borderStyles = base.borderStyles;
-#ifdef RN_SERIALIZABLE_STATE
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
       // Props 2.0 diffs the typed field instead of consuming rawProps.
       if (!dst.borderStyles.all) dst.borderStyles.all = BorderStyle::Solid;
 #endif
@@ -3441,7 +3446,7 @@ folly::dynamic buildMotionVisualDynamic(
   if ((writeVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
     obj["borderStyle"] = motionLineStyleStr(patch.border_style);
   } else if ((resetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
-#ifdef RN_SERIALIZABLE_STATE
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
     obj["borderStyle"] = baseView ? androidBorderStyleReset(baseView->borderStyles.all) : "solid";
 #else
     obj["borderStyle"] = nullptr;

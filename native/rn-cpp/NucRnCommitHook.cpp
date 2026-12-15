@@ -1366,7 +1366,7 @@ void writeResetProps(
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_BOTTOM_COLOR) != 0) obj["borderBottomColor"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_LEFT_COLOR) != 0) obj["borderLeftColor"] = nullptr;
       if ((remResetVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
-#ifdef RN_SERIALIZABLE_STATE
+#if defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
         obj["borderStyle"] = "solid";
 #else
         obj["borderStyle"] = nullptr;
@@ -4038,9 +4038,15 @@ std::shared_ptr<const ShadowNode> applyClones(
                       "borderColor");
                 }
                 if ((syncVisual & kBorderColorSidesMask) != 0) restoreKey("borderColor");
-                if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0 && dynPatch.count("borderStyle") == 0) {
-                  dynPatch["borderStyle"] =
-                      baseView ? androidBorderStyleReset(baseView->borderStyles.all) : "solid";
+                if ((syncVisual & NUC_RN_VISUAL_BORDER_STYLE) != 0) {
+#ifdef NUC_RN_FULL
+                  restoreKey("borderStyle");
+#else
+                  if (dynPatch.count("borderStyle") == 0) {
+                    dynPatch["borderStyle"] =
+                        baseView ? androidBorderStyleReset(baseView->borderStyles.all) : "solid";
+                  }
+#endif
                 }
                 auto restoreRadiusKey = [&](const char* key,
                                             const std::optional<ValueUnit>& corner,
