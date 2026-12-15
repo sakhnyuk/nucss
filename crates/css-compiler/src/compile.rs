@@ -1524,7 +1524,7 @@ fn keyframes(
                     continue;
                 };
                 if profile.is_rn()
-                    && !crate::profile::filter_rn_decl(ctx, k.file, d, &mut variants)
+                    && !crate::profile::filter_rn_decl(ctx, k.file, d, &b.decls, &mut variants)
                 {
                     continue;
                 }
@@ -3045,7 +3045,7 @@ pub fn compile_locating_for(
         for ((r, s), p) in raw.iter().zip(&sels).zip(&mut parsed) {
             if profile == TargetProfile::RnFull {
                 p.items.retain_mut(|(i, variants)| {
-                    crate::profile::filter_rn_decl(&mut ctx, r.file, &r.decls[*i], variants)
+                    crate::profile::filter_rn_decl(&mut ctx, r.file, &r.decls[*i], &r.decls, variants)
                 });
             }
             rule_warnings(&mut ctx, r, s, p);

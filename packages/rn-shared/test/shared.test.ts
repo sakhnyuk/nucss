@@ -76,6 +76,15 @@ describe('@nucss/rn-shared package invariants', () => {
     })
   })
 
+  test('Lite drops the legacy clamp display and reports its authored name when used alone', () => {
+    const css = '.a { display:-webkit-box } .b { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }'
+    const result = compileRnLite([{ name: 'test.css', css }])
+    expect(result.ok).toBe(true)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]!.message).toContain('display: -webkit-box')
+    expect(result.rules).toBe(1)
+  })
+
   test('compileRnFull (mode 4) compiles grid, @container, linear-gradient, mask-image, inset box-shadow with 0 warnings while compileRnLite (mode 3) warns', () => {
     const css = [
       '.grid-box { display: grid; grid-template-columns: 1fr 2fr; width: calc(50% - 8px); }',

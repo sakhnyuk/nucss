@@ -1826,3 +1826,21 @@ fn a_gradient_color_argument_list_can_leave_its_channels_open() {
         }
     }
 }
+
+#[test]
+fn lite_recognizes_legacy_clamp_without_enabling_block_layout() {
+    let css = ".a { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }
+               .b { -webkit-line-clamp:3; display: /* legacy */ -WEBKIT-BOX !important }";
+    let out = compile(TargetProfile::RnLite, css);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let kept = styles(&out);
+    assert!(kept.contains(&&Style::LineClamp(2)) && kept.contains(&&Style::LineClamp(3)));
+    assert!(!kept.iter().any(|s| matches!(s, Style::Display(_))));
+    let out = compile(TargetProfile::RnLite,
+        ".a { display:-webkit-box } .b { display:block; -webkit-line-clamp:2 }");
+    assert_eq!(out.warnings.len(), 2);
+    assert!(out.warnings[0].message.contains("display: -webkit-box"));
+    assert!(out.warnings[1].message.contains("display: block"));
+    assert!(compile_for(&[("app.css", ".x { display:-webkit-box; -webkit-line-clamp:0 }")],
+        TargetProfile::RnLite).is_err());
+}
