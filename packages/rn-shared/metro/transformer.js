@@ -26,7 +26,7 @@ import {
   formatDiagnostics,
   wasmPath,
 } from './compiler.js'
-import { isPreflight, mapDiagnostics } from './diagnostics.js'
+import { isAuxiliary, isPreflight, mapDiagnostics } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
@@ -179,6 +179,7 @@ function warningKey(warning) {
 export function reportCompileWarnings(relName, warnings, options = {}) {
   const pkgName = options.packageName ?? '@nucss/rn-lite'
   const emitWarn = options.warn ?? ((msg) => console.warn(msg))
+  if (!options.verboseWarnings) warnings = warnings.filter(w => !isAuxiliary(w))
   const fresh = []
   for (const warning of warnings) {
     const key = warningKey(warning)
@@ -388,7 +389,8 @@ export function resetBlamedClasses() {
 function leftOutWarning(relName, candidate, at, error) {
   const place = at[0] ?? { file: relName }
   const where = at.map((a) => (a.line ? `${a.file}:${a.line}:${a.column}` : a.file)).join(', ') || relName
-  const message = `\`${candidate}\` is not CSS${error ? ` (${error.message})` : ''}: the class is left out`
+  const note = at.length && at.every(a => a.auxiliary) ? ' (only found in tests or non-source files)' : ''
+  const message = `\`${candidate}\` is not CSS${error ? ` (${error.message})` : ''}: the class is left out${note}`
   return {
     file: place.file,
     line: place.line,

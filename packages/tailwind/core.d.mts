@@ -13,12 +13,13 @@ export interface TailwindFoundAt {
   file: string
   line?: number
   column?: number
+  auxiliary?: boolean
 }
 
 export interface TailwindOutput {
   /** Optional metadata for native Metro. All indices count UTF-16 code units. */
   diagnostics?: {
-    sources: Array<{ file: string; hash?: string; preflight?: boolean }>
+    sources: Array<{ file: string; hash?: string; preflight?: boolean; auxiliary?: boolean }>
     /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
     ranges: Uint32Array
     usages: Map<string, Array<[sourceIndex: number, index: number]>>

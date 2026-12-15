@@ -163,7 +163,10 @@ Run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`
 
 For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
 rules and `@utility` definitions. For generated utilities it names the class and up to three
-files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
+files where Tailwind found it. Matches in `className`, `cn()` and `cva()` rank above plain
+words in the same source tier. Warnings for utilities found only in tests, mocks or files
+outside JS/TS appear with `verboseWarnings: true` and remain in the result. Invalid classes
+left out of the build still appear in the summary. A location marked `generated Tailwind CSS` refers to the
 preprocessor output when Metro cannot verify the original location.
 
 Metro scans shared files, `*.native.*` and the target platform’s sources. An iOS scan skips

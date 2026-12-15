@@ -1358,6 +1358,39 @@ describe('native Tailwind diagnostics', () => {
     }
   })
 
+  test('only tests and non-source matches stay available in verbose mode and the result', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'a.test.tsx': '// fixed block',
+      'b.spec.js': 'cn("fixed")',
+      '__tests__/c.tsx': 'cva("block")',
+      '__mocks__/d.ts': 'cn("inline-flex")',
+      'design.pen': '"list-item"',
+      'readme.md': 'inline-flex',
+      'api/client.ts': '/* auto-generated */ const note = "sticky"',
+      'card.tsx': '// sticky\n<View className={active && "sticky"}/>',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(5)
+      expect(printed).toHaveLength(1)
+      expect(printed[0]).toContain('global.css: 1 warning:')
+      expect(printed[0]).toContain('`sticky` found in card.tsx:2:')
+      expect(printed[0]).not.toMatch(/fixed|block|inline-flex|list-item/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed).toHaveLength(4)
+      for (const file of ['a.test.tsx', 'b.spec.js', '__tests__/c.tsx', '__mocks__/d.ts', 'design.pen', 'readme.md']) {
+        expect(printed.join('\n')).toContain(file)
+      }
+    }
+  })
+
   test('unmapped output never borrows a source line', async () => {
     const projectRoot = makeTempProject({
       'global.css': entry,

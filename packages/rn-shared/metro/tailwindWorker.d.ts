@@ -13,7 +13,7 @@ export interface TailwindWorkerRequest {
 export interface TailwindWorkerResult {
   /** Optional metadata for native Metro. All indices count UTF-16 code units. */
   diagnostics?: {
-    sources: Array<{ file: string; hash?: string; preflight?: boolean }>
+    sources: Array<{ file: string; hash?: string; preflight?: boolean; auxiliary?: boolean }>
     /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
     ranges: Uint32Array
     usages: Map<string, Array<[sourceIndex: number, index: number]>>
@@ -21,7 +21,7 @@ export interface TailwindWorkerResult {
   css: string
   dependencies?: string[]
   /** The classes of `exclude` the scan found and left out, with where they were found. */
-  excluded?: Array<{ candidate: string; at: Array<{ file: string; line?: number; column?: number }> }>
+  excluded?: Array<{ candidate: string; at: Array<{ file: string; line?: number; column?: number; auxiliary?: boolean }> }>
 }
 
 /**
