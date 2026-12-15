@@ -161,6 +161,10 @@ Run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`
 
 `@nucss/rn/metro` exposes the same `withNucss(config, options)` options as [`@nucss/rn-lite/metro`](RN-LITE.md#withnucss-options) (`input`, `jsxRuntime`, `jsxInclude`, `tailwind`, `checkTailwindVersions`, `silentWarnings`, `verboseWarnings`, `watch`, `warn`), compiling every stylesheet with `TargetProfile::RnFull` (mode `4`).
 
+When Metro reports an unknown element, check the spelling and case of the type selector.
+It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
+For a custom component, pass a class to its host view.
+
 ### Web, Expo Web, Vite, and SSR
 
 No extra Web configuration is needed. Package conditional exports (plus a top-level `browser` field) route Web and SSR automatically to pure-ESM JavaScript modules under `@nucss/rn/web`:

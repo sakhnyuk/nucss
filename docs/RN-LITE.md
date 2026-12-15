@@ -201,6 +201,10 @@ CSS](#supported-and-dropped-css-targetprofilernlite)). A Metro process prints ea
 or recompile finds it: by default one summary per compile, with a line per message, its count and where the first
 ones are.
 
+When Metro reports an unknown element, check the spelling and case of the type selector.
+It matches a React Native host type (`View`, `Text`, `ScrollView`, `Image` or `TextInput`).
+For a custom component, pass a class to its host view.
+
 #### Config plugin options
 
 Plugin options configure prebuild validation and setup diagnostics. The plugin does not rewrite `metro.config.js` or require Babel configuration. It sets one value: `reactNativeArchitectures` in `android/gradle.properties`, to the ABIs `@nucss/rn-lite` ships native code for (`arm64-v8a` and `x86_64`), with a warning naming those it leaves out. Expo's template lists the 32-bit ABIs too, and an APK with them installs on a 32-bit device and fails there when it loads the library.

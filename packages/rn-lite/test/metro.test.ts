@@ -34,7 +34,7 @@ import {
   shutdownTailwindWorker,
   withNucss,
 } from '../metro/index.js'
-import { appFiles, appName } from '@nucss/rn-shared/metro/compiler'
+import { appFiles, appName, compileCss } from '@nucss/rn-shared/metro/compiler'
 import { runTailwindSync } from '@nucss/rn-shared/metro/tailwindWorker'
 import {
   classOfRuleAt,
@@ -148,6 +148,26 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
       const content = readFileSync(file, 'utf8')
       expect(content).not.toMatch(/['"]@nucss\/core/)
       expect(content).not.toMatch(/\bbridge\b/i)
+    }
+  })
+
+  test('selector help matches the target profile in the Metro compiler', () => {
+    for (const target of ['rn-lite', 'rn-full', 'nitro'] as const) {
+      const compile = (css: string) => compileCss([{ name: 'app.css', css }], undefined, target)
+      const expected = target === 'nitro' ? 'NitroUI' : 'React Native'
+      const unknown = compile('button { color: red }')
+      expect(unknown.ok).toBe(true)
+      expect(unknown.warnings[0]!.help).toContain(expected)
+      const wrongCase = compile('text { color: red }')
+      expect(wrongCase.ok).toBe(false)
+      expect(wrongCase.errors[0]!.help).toContain(expected)
+      expect(wrongCase.errors[0]!.help).toContain('case-sensitive: `Text`')
+      expect(compile('ScrollVew { color: red }').warnings[0]!.help).toBe('did you mean `ScrollView`?')
+      const valid = compile('View, Text, ScrollView, Image, TextInput { opacity: 0.5 }')
+      expect(valid.ok).toBe(true)
+      expect(valid.warnings).toEqual([])
+      const asset = compile('.a { background-image: url("./icon.bmp") }')
+      expect(asset.warnings.some(w => w.text.includes('NitroUI'))).toBe(target === 'nitro')
     }
   })
 

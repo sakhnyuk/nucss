@@ -531,16 +531,17 @@ impl<'t> Parser<'t> {
                 }
                 c if (ident_char(c) || c == '\\') && self.pos == first => {
                     let name = self.word();
-                    match component_of(&name, at)? {
+                    match component_of(&name, at, self.profile)? {
                         Some(id) => sel.component = Some(id),
                         // An element that doesn't exist here (`button`, `img` of an HTML reset)
                         // is a valid type selector that selects nothing, as in CSS.
                         None => {
                             let tags = ELEMENTS.iter().map(|(t, _)| *t);
                             let help = did_you_mean(&name, tags).unwrap_or_else(|| {
-                                "type selectors are NitroUI's component names: `View`, `Text`, \
-                                 `ScrollView`, `Image`, `TextInput`"
-                                    .into()
+                                format!(
+                                    "type selectors are {}: `View`, `Text`, `ScrollView`, `Image`, `TextInput`",
+                                    component_names(self.profile)
+                                )
                             });
                             self.notes.push(Note {
                                 problem: Problem::new(
@@ -1198,10 +1199,15 @@ fn anb(text: &str) -> Option<(i32, i32)> {
     Some((a, b))
 }
 
-/// The elements a type selector can name: NitroUI's components, by the names an author writes in
-/// JSX, case-sensitive. Each is given the id of the component closest to it
-/// (`css_schema::catalog::component`), which the rest of the
-/// compiler and the engine know.
+fn component_names(profile: TargetProfile) -> &'static str {
+    if profile.is_rn() {
+        "React Native host component names"
+    } else {
+        "NitroUI's component names"
+    }
+}
+
+/// Case-sensitive type selectors and their engine component ids, shared by all profiles.
 pub const ELEMENTS: &[(&str, css_schema::ComponentId)] = &[
     ("View", component::BOX),
     ("Text", component::TEXT),
@@ -1212,7 +1218,11 @@ pub const ELEMENTS: &[(&str, css_schema::ComponentId)] = &[
 
 /// The element a type selector names; `None` for a name no element here has, which selects
 /// nothing. A name that is one of ours in another case is a mistake: `text` for `Text`.
-fn component_of(name: &str, at: usize) -> Result<Option<css_schema::ComponentId>, Problem> {
+fn component_of(
+    name: &str,
+    at: usize,
+    profile: TargetProfile,
+) -> Result<Option<css_schema::ComponentId>, Problem> {
     if let Some((_, id)) = ELEMENTS.iter().find(|(tag, _)| *tag == name) {
         return Ok(Some(*id));
     }
@@ -1223,7 +1233,8 @@ fn component_of(name: &str, at: usize) -> Result<Option<css_schema::ComponentId>
     {
         return Err(
             Problem::new(at, name.len(), format!("unknown element `{name}`")).help(format!(
-                "type selectors are NitroUI's component names, case-sensitive: `{t}`"
+                "type selectors are {}, case-sensitive: `{t}`",
+                component_names(profile)
             )),
         );
     }
@@ -1314,6 +1325,32 @@ mod tests {
             assert_eq!(anb(t), Some(ab), "{t}");
         }
         assert_eq!(anb("2x"), None);
+    }
+
+    #[test]
+    fn selector_help_matches_target_profile() {
+        for profile in [TargetProfile::Nitro, TargetProfile::RnLite, TargetProfile::RnFull] {
+            let expected = if profile.is_rn() { "React Native" } else { "NitroUI" };
+            let unknown = selectors_for("button", profile).unwrap();
+            let help = unknown[0].notes[0].problem.help.as_deref().unwrap();
+            let case = selectors_for("text", profile).unwrap_err().help.unwrap();
+            for hint in [help, &case] {
+                assert!(hint.contains(expected), "{hint}");
+                assert_eq!(hint.contains("NitroUI"), !profile.is_rn(), "{hint}");
+            }
+            assert!(case.contains("case-sensitive") && case.contains("`Text`"));
+            let typo = selectors_for("ScrollVew", profile).unwrap();
+            assert_eq!(
+                typo[0].notes[0].problem.help.as_deref(),
+                Some("did you mean `ScrollView`?")
+            );
+            for &(name, id) in ELEMENTS {
+                assert!(help.contains(name), "{help}");
+                let valid = selectors_for(name, profile).unwrap();
+                assert!(valid[0].notes.is_empty());
+                assert_eq!(valid[0].selector.subject.component, Some(id));
+            }
+        }
     }
 
     #[test]
