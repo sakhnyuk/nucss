@@ -2,6 +2,7 @@ package com.nucss.rn
 
 import android.graphics.Color
 import android.view.View
+import com.facebook.react.R
 import com.facebook.react.bridge.ColorPropConverter
 import com.facebook.react.bridge.Dynamic
 import com.facebook.react.bridge.ReadableArray
@@ -322,6 +323,13 @@ class CssViewManager : ReactViewManager() {
       }
     }
     super.setFilter(view, filter)
+  }
+
+  // The parent composites the whole child. Bypass our inline setter so a CSS value
+  // cannot become its own baseline. Reset batches also visit views that never blended.
+  internal fun applyPaintMixBlendMode(view: CssViewGroup, mode: String?) {
+    if (mode == null && view.getTag(R.id.mix_blend_mode) == null) return
+    super.setMixBlendMode(view, mode)
   }
 
   override fun setMixBlendMode(view: ReactViewGroup, mixBlendMode: String?) {

@@ -320,6 +320,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
       val toRestore = inlinePropsOrNull
       inlinePropsOrNull = null
       ownerManager?.restoreInlinePropsToReactView(this, toRestore)
+      inlineMixBlendModeRaw = null
     }
   }
 
@@ -337,7 +338,7 @@ class CssViewGroup(context: Context) : ReactViewGroup(context), CssContainerView
     BackgroundStyleApplicator.reset(this)
     super.overflow = "visible"
     setTag(R.id.filter, null)
-    setTag(R.id.mix_blend_mode, null)
+    ownerManager?.applyPaintMixBlendMode(this, null)
     setTag(R.id.transform, null)
     setTag(R.id.transform_origin, null)
     setTag(R.id.invalidate_transform, null)
