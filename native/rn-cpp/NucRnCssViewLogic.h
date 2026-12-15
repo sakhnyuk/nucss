@@ -22,6 +22,17 @@
 
 namespace nucss::rnlite {
 
+// Android BorderDrawable only updates its cached PathEffect for a non-null style.
+// A raw prop delta can omit the inline style, so use the typed React baseline.
+template <typename Style>
+constexpr const char* androidBorderStyleReset(std::optional<Style> baseline) {
+  switch (baseline.value_or(Style::Solid)) {
+    case Style::Dotted: return "dotted";
+    case Style::Dashed: return "dashed";
+    default: return "solid";
+  }
+}
+
 inline constexpr uint64_t kBorderWidthSidesMask =
     NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
     NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;

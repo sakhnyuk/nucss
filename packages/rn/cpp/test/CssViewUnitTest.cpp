@@ -65,6 +65,17 @@ inline NucRnDim dimPct(float v) noexcept {
   return NucRnDim{.value = v, .unit = NUC_RN_DIM_PERCENT, ._pad = {0, 0, 0}};
 }
 
+void testAndroidBorderStyleReset() {
+  using nucss::rnlite::androidBorderStyleReset;
+  enum class Style { Solid, Dotted, Dashed };
+  // Dropping the class must clear a cached dash even when React sent no style.
+  assert(std::string_view(androidBorderStyleReset(std::optional<Style>{})) == "solid");
+  for (auto [style, name] : {std::pair{Style::Solid, "solid"}, {Style::Dotted, "dotted"},
+                             {Style::Dashed, "dashed"}}) {
+    assert(std::string_view(androidBorderStyleReset(std::optional{style})) == name);
+  }
+}
+
 void testFabricBlendModes() {
   // Deliberately use different ordinals from the wire codes.
   enum class Mode {
@@ -3558,6 +3569,8 @@ void testStockViewFactory() {
 } // namespace
 
 int main() {
+  testAndroidBorderStyleReset();
+  std::printf("[PASS] testAndroidBorderStyleReset\n");
   testFabricBlendModes();
   std::printf("[PASS] testFabricBlendModes\n");
   testStockViewFactory();
