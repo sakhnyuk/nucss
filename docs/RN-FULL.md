@@ -183,6 +183,10 @@ On Web, `<CssView>` renders `react-native-web`'s `View` (adapting `className` an
 
 Invalid CSS syntax or unknown properties fail compilation with a build error. Valid CSS not supported by the target emits a warning and is dropped cleanly.
 
+The compiler stores `@media (platform: …)` conditions in the stylesheet, including Tailwind's `ios:`,
+`android:`, `native:` (iOS or Android) and `web:` variants. The native engine matches them against its build
+target. On web, Metro resolves the queries before the CSS reaches the browser.
+
 ### Layout (Taffy via `css-layout`)
 
 - **Display modes:** `display: grid`, `inline-grid`, `flex`, `inline-flex`, `block`, `flow-root`, `contents`, `none` (dynamically switchable on the same `<CssView>` without unmounting).
