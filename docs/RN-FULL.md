@@ -274,6 +274,20 @@ On Android 16 with RN 0.88.2, a stock `Animated.View` can retain its last opacit
 from `Animated.timing` with `useNativeDriver: true` to a number, even without nucss.
 Use one source for opacity on that element. A CSS `!important` rule cannot prevent a later native driver write.
 
+### Centering modal content
+
+React Native gives the modal content view `flex: 1`. With Tailwind, put the alignment classes
+directly on `Modal` to center a button in the available content area. System bars and the
+presentation style can change the size of that area.
+
+```tsx
+<Modal visible={open} transparent onRequestClose={close} className="items-center justify-center">
+  <Pressable onPress={close}>
+    <Text>Close</Text>
+  </Pressable>
+</Modal>
+```
+
 ## Current boundaries
 
 Both native Fabric profiles use React Native text. Both apply `resolution` queries using the
