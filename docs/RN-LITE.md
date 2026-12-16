@@ -415,8 +415,10 @@ it is drawn solid.
 
 ### Known issues on Android
 
-- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
-  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
+- **Text shadows.** On Android 16 with React Native 0.88.2, `text-shadow: 4px 5px 0 blue`
+  produced no visible shadow. The same happened with `textShadowRadius: 0` in a plain React
+  Native app. If a soft edge is acceptable, try `text-shadow: 4px 5px 3px blue`. For a sharp
+  offset, draw a second copy of the text behind the first and hide it from accessibility.
 - **Hairline borders.** Switching a container to RTL can swap `border-l-hairline` and
   `border-r-hairline` while keeping `border-s-hairline` on the left and `border-e-hairline`
   on the right. Check asymmetric borders in both directions.

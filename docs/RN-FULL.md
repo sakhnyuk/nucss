@@ -295,8 +295,10 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
 
 ### Known issues on Android
 
-- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
-  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
+- **Text shadows.** On Android 16 with React Native 0.88.2, `text-shadow: 4px 5px 0 blue`
+  produced no visible shadow. The same happened with `textShadowRadius: 0` in a plain React
+  Native app. If a soft edge is acceptable, try `text-shadow: 4px 5px 3px blue`. For a sharp
+  offset, draw a second copy of the text behind the first and hide it from accessibility.
 - **Additive blending.** With `mix-blend-mode: plus-lighter`, a blue layer over a red background
   can appear solid blue where the overlap should be magenta. This affects both bare React Native
   and Expo. For a fixed background, you can use a precomputed color for the overlap.
