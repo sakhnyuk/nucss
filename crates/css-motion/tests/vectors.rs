@@ -2,9 +2,9 @@
 //! curves on a grid of inputs, and where a keyframe animation is at a grid of times.
 //!
 //! A host that plays motion itself (Android: `packages/core/android`, the `motion` package) has its own
-//! reader of the records and its own port of the curves and of the timing model. Its tests read the files this test
-//! writes, so the two can't drift apart unnoticed. The files in `tests/vectors/` are committed; this test fails when
-//! they differ from what the code produces. `MOTION_VECTORS_WRITE=1` rewrites them.
+//! reader of the records and its own port of the curves and of the timing model. Its tests read the committed files
+//! in `tests/vectors/`. These tests check them against what the code produces. Only the contents of `easing.txt`
+//! depend on the platform math library and are checked separately. `MOTION_VECTORS_WRITE=1` rewrites all files.
 //!
 //! Text forms (one line each, fields separated by a space):
 //!
@@ -528,7 +528,7 @@ fn timing_text() -> String {
     out
 }
 
-fn files() -> Vec<(String, Vec<u8>)> {
+fn records_and_timing() -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     for (name, records) in batches() {
         let bytes = wire::encode(&records);
@@ -541,19 +541,24 @@ fn files() -> Vec<(String, Vec<u8>)> {
     assert_eq!(records_text(&wire::decode(&bytes).expect("decodes")), text);
     out.push(("records-unknown-kinds.bin".to_owned(), bytes));
     out.push(("records-unknown-kinds.txt".to_owned(), text.into_bytes()));
-    out.push(("easing.txt".to_owned(), easing_text().into_bytes()));
     out.push(("timing.txt".to_owned(), timing_text().into_bytes()));
     out
 }
 
+fn writing_vectors() -> bool {
+    std::env::var_os("MOTION_VECTORS_WRITE").is_some()
+}
+
+const EASING: &str = "easing.txt";
+
 #[test]
-fn the_committed_vectors_are_what_the_code_produces() {
+fn committed_records_timing_and_vector_file_set() {
     let dir = dir();
-    let write = std::env::var_os("MOTION_VECTORS_WRITE").is_some();
+    let write = writing_vectors();
     if write {
         std::fs::create_dir_all(&dir).expect("the vectors directory");
     }
-    let files = files();
+    let files = records_and_timing();
     let mut stale = Vec::new();
     for (name, bytes) in &files {
         let path = dir.join(name);
@@ -563,8 +568,16 @@ fn the_committed_vectors_are_what_the_code_produces() {
             stale.push(name.clone());
         }
     }
+    // Keep a single writer for the whole directory, even when the tests run in parallel.
+    let easing = dir.join(EASING);
+    if write {
+        std::fs::write(easing, easing_text()).expect(EASING);
+    } else if !easing.is_file() {
+        stale.push(EASING.to_owned());
+    }
     // A file here that the code no longer produces would be read by a host's tests as a vector.
-    let known: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let mut known: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    known.push(EASING);
     for entry in std::fs::read_dir(&dir).expect("tests/vectors") {
         let name = entry.expect("an entry").file_name().to_string_lossy().into_owned();
         if !known.contains(&name.as_str()) {
@@ -574,5 +587,17 @@ fn the_committed_vectors_are_what_the_code_produces() {
     assert!(
         stale.is_empty(),
         "tests/vectors differs from the code: {stale:?}. Run with MOTION_VECTORS_WRITE=1 and check the diff."
+    );
+}
+
+#[test]
+fn committed_easing_matches_platform_math() {
+    if writing_vectors() {
+        return;
+    }
+    let committed = std::fs::read(dir().join(EASING)).expect(EASING);
+    assert!(
+        committed == easing_text().as_bytes(),
+        "tests/vectors/easing.txt differs from the code. Run with MOTION_VECTORS_WRITE=1 and check the diff."
     );
 }

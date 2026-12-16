@@ -185,9 +185,10 @@ release.
 
 Two things to know when a job fails:
 
-- On Linux, `rust.sh` leaves out one test: css-motion's comparison with its committed vectors. `easing.txt` comes out
-  different there, because the easing math goes through the platform's math library and the vectors are written on
-  a Mac. The test runs in the macOS jobs and locally.
+- On Linux, `rust.sh` checks the css-motion vector file set, including the presence of `easing.txt`, decodes the
+  records and compares all five binary and text pairs and `timing.txt` byte for byte. It skips only the contents
+  of `easing.txt` because the platform math library can change the last digits. The vectors are written on a Mac.
+  The macOS jobs and an unfiltered local test run compare all 12 files byte for byte.
 - The plugins' hot-update tests wait for file events and can run out of time on a machine that is busy with other
   builds.
 
