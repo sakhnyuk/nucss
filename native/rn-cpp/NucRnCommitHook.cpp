@@ -1179,26 +1179,6 @@ void writeTextProps(
   }
 }
 
-bool inlineKeysContains(const std::string& csv, std::string_view key) {
-  if (csv.empty() || key.empty()) {
-    return false;
-  }
-  size_t start = 0;
-  const size_t n = csv.size();
-  while (start < n) {
-    size_t comma = csv.find(',', start);
-    if (comma == std::string::npos) {
-      comma = n;
-    }
-    if (comma - start == key.size() &&
-        std::memcmp(csv.data() + start, key.data(), key.size()) == 0) {
-      return true;
-    }
-    start = comma + 1;
-  }
-  return false;
-}
-
 void channelMasks(CssChannel ch, uint64_t& visualBit, uint64_t& textBit) {
   visualBit = 0;
   textBit = 0;
@@ -1730,6 +1710,10 @@ struct DiffContext {
   FlatTagSet seenTags;
   FlatTagSet reapplyTags;
 #ifdef __ANDROID__
+#ifndef NUC_RN_FULL
+  bool swapRtlBorders{false};
+  bool rtlRoot{false};
+#endif
   FlatTagSet freshReactTags;
   std::vector<std::shared_ptr<const ShadowNode>> pendingMountInputs;
 #endif
@@ -2568,8 +2552,22 @@ void diffWalk(
       uint64_t text = staged.applied.appliedTextMask;
       auto baselineInput = incomingProps;
       bool hasReactDelta = false;
+      uint64_t retainedColors = 0;
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
-      if ((layout || visual || text) && usesStockViewProps(staged.componentName)) {
+#ifndef NUC_RN_FULL
+      const auto commonInline = committedMeta.inlineMasks.visualMask &
+          effectiveMeta->inlineMasks.visualMask;
+      if (ctx.rtlRoot && ctx.swapRtlBorders &&
+          (commonInline & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR)) &&
+          newNode->getComponentName() == ViewComponentName &&
+          newNode->getComponentHandle() == ViewShadowNode::Handle()) {
+        const auto& raw = incomingProps->rawProps;
+        retainedColors = retainedAndroidBorderColors(
+            commonInline, committedMeta.inlineStyleKeys, effectiveMeta->inlineStyleKeys,
+            [&](const char* key) { return freshReactProps && raw.isObject() && raw.count(key); });
+      }
+#endif
+      if ((layout || visual || text || retainedColors) && usesStockViewProps(staged.componentName)) {
         const auto& old = committedMeta.inlineMasks;
         const auto& next = effectiveMeta->inlineMasks;
         const bool tracked = hasPendingMeta && committedMeta.version && effectiveMeta->version;
@@ -2622,10 +2620,12 @@ void diffWalk(
             staged.lastAppliedProps.lock(),
             baselineInput,
             layout,
-            visual,
+            visual | retainedColors,
             text,
             effectiveMeta->inlineMasks.layoutMask,
-            effectiveMeta->inlineMasks.visualMask,
+            // These keys need unconditional preservation. Comparing the
+            // cleared typed fields with lastApplied cannot recover a color.
+            effectiveMeta->inlineMasks.visualMask & ~retainedColors,
             effectiveMeta->inlineMasks.textMask,
             /*hasTrackedInlineMasks=*/effectiveMeta->version != 0,
             hasReactDelta || baselineInput != incomingProps) : nullptr;
@@ -4674,6 +4674,16 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     diffCtx.disableSkip = reg.isDisableSkip();
     diffCtx.targetTable = targetTable.get();
     diffCtx.pending = pending.get();
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+    // Only delta rawProps are a separate delivery channel. Props 1.5
+    // may replay the accumulated map into typed fields and exclusive
+    // Props 2.0 reads typed fields directly. With an RTL root RN also
+    // rewrites Yoga edges to start/end.
+    const auto& rootProps = newRootShadowNode->getConcreteProps();
+    diffCtx.rtlRoot = rootProps.layoutConstraints.layoutDirection == LayoutDirection::RightToLeft;
+    diffCtx.swapRtlBorders = rootProps.layoutContext.swapLeftAndRightInRTL &&
+        !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+#endif
     const size_t pendingMetaCount = surface.pendingMeta.nodeCount();
     if (oldRootShadowNode == nullptr) {
       const size_t initialHint = std::max<size_t>(64, pendingMetaCount * 2);
@@ -5073,14 +5083,8 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       CloneStats cloneStats(diffCtx.rejectedViewBaselines);
 #ifdef __ANDROID__
 #ifndef NUC_RN_FULL
-      // Only delta rawProps are a separate delivery channel. Props 1.5
-      // may replay the accumulated map into typed fields and exclusive
-      // Props 2.0 reads typed fields directly. With an RTL root RN also
-      // rewrites Yoga edges to start/end.
-      const auto& rootProps = newRootShadowNode->getConcreteProps();
-      cloneStats.rtlRoot = rootProps.layoutConstraints.layoutDirection == LayoutDirection::RightToLeft;
-      cloneStats.swapRtlBorders = rootProps.layoutContext.swapLeftAndRightInRTL &&
-          !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+      cloneStats.rtlRoot = diffCtx.rtlRoot;
+      cloneStats.swapRtlBorders = diffCtx.swapRtlBorders;
 #endif
       cloneStats.mountOutputs = std::move(mountOutputs);
       cloneStats.needsPreallocPatch = needsPreallocDelta(

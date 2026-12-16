@@ -2902,6 +2902,24 @@ void testAndroidReactDeltas() {
     const std::string& getString() const { return *this; }
   };
   using Delta = std::map<Key, std::variant<std::nullptr_t, int>>;
+  // The previous commit may contain no CSS borders at all. After Yoga
+  // moves both typed colors to start/end, the original physical keys
+  // must survive a class-only update, removal and reapplication.
+  const std::string both = "borderLeftColor,borderRightColor";
+  auto retained = [&](const std::string& oldKeys, const std::string& nextKeys,
+                      const Delta& delta) {
+    return retainedAndroidBorderColors(left | right, oldKeys, nextKeys,
+        [&](const char* key) { return delta.count(Key(key)); });
+  };
+  assert(retained(both, both, {}) == (left | right));
+  assert(retained(both, both, {{"borderRightColor", 202}}) == left);
+  assert(retained(both, both, {{"borderLeftColor", nullptr}}) == right);
+  assert(retained(both, both, {{"borderColor", 303}}) == (left | right));
+  assert(retained(both, "borderRightColor,borderStartColor", {}) == right);
+  assert(retained("borderColor", both, {}) == 0);
+  assert(retained(both, "", {}) == 0);
+  assert(retained("", both, {}) == 0);
+  assert(retained("borderLeftColor", "borderLeftColor", {{"opacity", 90}}) == left);
   auto carry = [&](const Delta& delta) {
     const Masks current{0, color | alpha, 0};
     auto written = freshInlineMasks(

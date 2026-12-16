@@ -13,6 +13,7 @@
 #include <optional>
 #include <typeinfo>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1062,6 +1063,43 @@ inline BaselineRefreshLayoutMasks computeBaselineRefreshLayoutMasks(
     out.compareOverlap |= untrackedFlexItem;
   }
   return out;
+}
+
+inline bool inlineKeysContains(const std::string& csv, std::string_view key) {
+  if (csv.empty() || key.empty()) {
+    return false;
+  }
+  size_t start = 0;
+  const size_t n = csv.size();
+  while (start < n) {
+    size_t comma = csv.find(',', start);
+    if (comma == std::string::npos) {
+      comma = n;
+    }
+    if (comma - start == key.size() &&
+        std::memcmp(csv.data() + start, key.data(), key.size()) == 0) {
+      return true;
+    }
+    start = comma + 1;
+  }
+  return false;
+}
+
+// With an RTL surface and swapping enabled RN moves typed left/right colors
+// to start/end during Yoga layout. An unchanged longhand can therefore be
+// missing from both a React delta and its typed props, even after CSS was
+// removed. Keep only physical keys still declared by React. Shorthands and
+// logical keys can share mask bits but do not own these longhands.
+template <class Written>
+inline uint64_t retainedAndroidBorderColors(
+    uint64_t commonInline, const std::string& oldKeys, const std::string& newKeys,
+    Written written) {
+  auto keep = [&](uint64_t bit, const char* key) -> uint64_t {
+    return (commonInline & bit) && inlineKeysContains(oldKeys, key) &&
+        inlineKeysContains(newKeys, key) && !written(key) ? bit : 0;
+  };
+  return keep(NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor") |
+      keep(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor");
 }
 
 // A removed inline declaration revokes the old baseline only for the bits
