@@ -138,6 +138,20 @@ where
         if n == self.root {
             if let Some(kw) = self.root_known.width {
                 inputs.known_dimensions.width = Some(kw);
+            } else if self.measure_only && inputs.available_space.width.is_definite() {
+                // Yoga AtMost is a flex item's width limit. compute_root_layout
+                // assumes an independent block root and stretches auto width to
+                // that limit. Let the block algorithm measure the contents while
+                // keeping the containing width for percentages and wrapping.
+                let parent = self.tree.node(from_node_id(n)).parent;
+                let style = self.style(n);
+                if parent != NO_NODE && parent != ROOT_IDX
+                    && self.tree.node(parent).kind != ComponentKind::CssView
+                    && style.is_block() && style.size().width.is_auto()
+                    && !style.position().is_out_of_flow()
+                {
+                    inputs.known_dimensions.width = None;
+                }
             }
             if let Some(kh) = self.root_known.height {
                 inputs.known_dimensions.height = Some(kh);
