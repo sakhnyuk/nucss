@@ -3031,6 +3031,9 @@ struct CloneStats {
   ByteBufferDedupCache byteBufferCache;
 #endif
 #ifdef __ANDROID__
+#ifndef NUC_RN_FULL
+  bool swapLocalRtlBorders{false};
+#endif
   std::vector<MountOutput> mountOutputs;
   std::unordered_map<PreallocDedupKey, SharedDynamic, PreallocDedupKeyHash> preallocPropsCache;
   std::vector<FirstPreallocStyle> firstStyles;
@@ -3730,6 +3733,28 @@ std::shared_ptr<const ShadowNode> applyClones(
             .outCanonicalBaseline = &staged.baselineProps,
         };
 
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+        const bool hasHorizontalBorders =
+            (effPresentLayout & (NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH)) ||
+            (effPresentVisual & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR));
+        if ((staged.mirroredBorderPairs || (stats.swapLocalRtlBorders && hasHorizontalBorders)) &&
+            kind == NUC_RN_KIND_VIEW && !fpReq.isCustomTarget &&
+            node->getComponentName() == ViewComponentName &&
+            node->getComponentHandle() == ViewShadowNode::Handle()) {
+          bool rtl = patch.direction == NUC_RN_DIRECTION_RTL;
+          if (effInlineMasks.layoutMask & NUC_RN_LAYOUT_DIRECTION) {
+            if (const auto* base = dynamic_cast<const ViewProps*>(staged.baselineProps.get())) {
+              const auto direction = base->yogaStyle.direction();
+              if (direction != facebook::yoga::Direction::Inherit) {
+                rtl = direction == facebook::yoga::Direction::RTL;
+              }
+            }
+          }
+          fpReq.androidBorders = androidBorderRoute(
+              stats.swapLocalRtlBorders, rtl, staged.mirroredBorderPairs,
+              effPresentLayout, effPresentVisual);
+        }
+#endif
         uint64_t writtenLayout = 0;
         uint64_t writtenVisual = 0;
         uint64_t writtenText = 0;
@@ -4194,6 +4219,23 @@ std::shared_ptr<const ShadowNode> applyClones(
               newProps = node->getComponentDescriptor().cloneProps(
                   context, sourceProps, RawProps(std::move(dynPatch)));
             }
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+            // Parse physical fields for Yoga first. The alias path does not
+            // have parseStockViewProps' private, mutable object guarantee.
+            if (fpReq.androidBorders.mirrored || fpReq.androidBorders.restore) {
+              if constexpr (kDistinctViewProps) {
+                fpReq.projectAndroidBorders(std::const_pointer_cast<Props>(newProps)->rawProps);
+              } else {
+                const auto* view = dynamic_cast<const ViewProps*>(newProps.get());
+                if (!view || std::strcmp(typeid(*view).name(), typeid(ViewProps).name()) != 0) {
+                  return finishClone();
+                }
+                auto copy = clonePropsObject(*view, surfaceId, /*preserveBaselineRaw=*/true);
+                fpReq.projectAndroidBorders(copy->rawProps);
+                newProps = std::move(copy);
+              }
+            }
+#endif
             stats.propsCloned++;
           }
         }
@@ -4223,6 +4265,9 @@ std::shared_ptr<const ShadowNode> applyClones(
           const uint64_t firstCommit =
               (staged.applied.firstStyledCommit > 0) ? staged.applied.firstStyledCommit : commitIndex;
 #ifdef __ANDROID__
+#ifndef NUC_RN_FULL
+          staged.mirroredBorderPairs = fpReq.androidBorders.mirrored;
+#endif
           prepareMount = staged.mountPair && surface.mountPairs && surface.mountPairs->index.tracks(*node);
           const auto* previous = (stats.needsPreallocPatch && !staged.mountPair && !isNew)
               ? preallocReplacement(surface.waitingPrealloc, tag, staged.firstSeenCommit,
@@ -4303,6 +4348,9 @@ std::shared_ptr<const ShadowNode> applyClones(
                       impVisual,
                       impText,
                       stagedMeta.inlineStyleKeys);
+#ifndef NUC_RN_FULL
+                  fpReq.projectAndroidBorders(visualDelta, true);
+#endif
                   if (!visualDelta.empty()) {
                     sharedDelta = std::make_shared<const folly::dynamic>(std::move(visualDelta));
                   }
@@ -4321,6 +4369,9 @@ std::shared_ptr<const ShadowNode> applyClones(
                     impVisual,
                     impText,
                     stagedMeta.inlineStyleKeys);
+#ifndef NUC_RN_FULL
+                fpReq.projectAndroidBorders(visualDelta, true);
+#endif
                 if (!visualDelta.empty()) {
                   sharedDelta = std::make_shared<const folly::dynamic>(std::move(visualDelta));
                 }
@@ -5002,6 +5053,13 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       CloneStats cloneStats(diffCtx.rejectedViewBaselines);
 #ifdef __ANDROID__
+#ifndef NUC_RN_FULL
+      // With an RTL root RN also rewrites Yoga edges to start/end. Only
+      // compensate when the drawable alone swaps the local View's edges.
+      const auto& rootProps = newRootShadowNode->getConcreteProps();
+      cloneStats.swapLocalRtlBorders = rootProps.layoutContext.swapLeftAndRightInRTL &&
+          rootProps.layoutConstraints.layoutDirection != LayoutDirection::RightToLeft;
+#endif
       cloneStats.mountOutputs = std::move(mountOutputs);
       cloneStats.needsPreallocPatch = needsPreallocDelta(
           ReactNativeFeatureFlags::disableViewPreallocationAndroid(),

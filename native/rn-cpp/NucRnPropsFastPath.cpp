@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <typeinfo>
 
 #include <folly/dynamic.h>
@@ -2383,6 +2384,41 @@ Props::Shared refreshBaselineProps(
   return incomingProps;
 }
 
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+void FastPathRequest::projectAndroidBorders(folly::dynamic& raw, bool prealloc) const {
+  auto route = androidBorders;
+  // The first-mount map contains only current CSS. The mount pair / JNI
+  // replacement already reconciles the previous map with React's origin.
+  if (prealloc) route.restore = 0;
+  if (!(route.mirrored | route.restore)) return;
+  const auto* base = dynamic_cast<const ViewProps*>(baselineProps.get());
+  if (!base || !raw.isObject()) return;
+  route.write(raw, patch, effPresentLayout, effPresentVisual,
+              [&](const char* key, const char* source) {
+    // Delta mode may have dropped an unchanged inline side. Prefer the
+    // original raw value (including dynamic colors), then the typed longhand.
+    if (base->rawProps.isObject()) {
+      auto it = base->rawProps.find(source);
+      if (it != base->rawProps.items().end()) {
+        raw[key] = it->second;
+        return;
+      }
+    }
+    const std::string_view side(source);
+    const bool left = side.starts_with("borderLeft");
+    if (side.ends_with("Width")) {
+      using facebook::yoga::Edge;
+      const auto width = base->yogaStyle.border(left ? Edge::Left : Edge::Right);
+      if (width.isPoints()) raw[key] = static_cast<double>(width.value().unwrap());
+      else raw[key] = nullptr;
+    } else {
+      const auto& color = left ? base->borderColors.left : base->borderColors.right;
+      resetRawColorKey(raw, nullptr, key, color.value_or(SharedColor{}), nullptr);
+    }
+  });
+}
+#endif
+
 Props::Shared tryFastPathCloneProps(
     const FastPathRequest& req,
     FastPathCommitCache& cache,
@@ -2536,7 +2572,11 @@ Props::Shared tryFastPathCloneProps(
     }
   }
 
-  const bool canUpdateDedup = !req.isFullReapply && req.patch.style_hash != 0;
+  const bool canUpdateDedup =
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+      !req.androidBorders.restore &&
+#endif
+      !req.isFullReapply && req.patch.style_hash != 0;
   UpdatePropsDedupKey updateKey{};
   if (canUpdateDedup) {
     updateKey = UpdatePropsDedupKey{
@@ -2665,6 +2705,11 @@ Props::Shared tryFastPathCloneProps(
             updateCollapsable,
             nextCollapsable);
       }
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+      if (mode != AndroidRawPropsMode::Props20Exclusive) {
+        req.projectAndroidBorders(dstView.rawProps);
+      }
+#endif
 #endif
     };
 

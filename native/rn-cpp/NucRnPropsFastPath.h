@@ -344,6 +344,10 @@ struct FastPathRequest {
   bool isNewNode{false};
   bool isFullReapply{false};
   bool freshReactProps{false};
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+  AndroidBorderRoute androidBorders{};
+  void projectAndroidBorders(folly::dynamic& raw, bool prealloc = false) const;
+#endif
   bool isCustomTarget{false};
   bool wantNonCollapsable{false};
   bool prevForcedNonCollapsable{false};

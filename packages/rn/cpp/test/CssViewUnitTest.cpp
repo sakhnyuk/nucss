@@ -65,6 +65,99 @@ inline NucRnDim dimPct(float v) noexcept {
   return NucRnDim{.value = v, .unit = NUC_RN_DIM_PERCENT, ._pad = {0, 0, 0}};
 }
 
+void testAndroidBorderDelivery() {
+  using namespace nucss::rnlite;
+  using Map = std::map<std::string, double>;
+  constexpr auto left = NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+  constexpr auto right = NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+  constexpr auto red = static_cast<int32_t>(0xffff0000);
+  constexpr auto blue = static_cast<int32_t>(0xff0000ff);
+  constexpr auto leftColor = NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  constexpr auto rightColor = NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  const Map baseline{{"borderLeftWidth", 6}, {"borderRightWidth", 2},
+                     {"borderLeftColor", 11}, {"borderRightColor", 22}};
+  for (bool swap : {false, true}) {
+    Map view = baseline;
+    uint8_t previous = 0;
+    auto deliver = [&](bool rtl, uint64_t widths, uint64_t colors, bool directionOnly) {
+      NucRnStylePatch patch{};
+      patch.border_left_width = 3;
+      patch.border_right_width = 7;
+      patch.border_left_color = static_cast<uint32_t>(red);
+      patch.border_right_color = static_cast<uint32_t>(blue);
+      Map delta{{"opacity", 1}, {"borderTopWidth", 4}};
+      if (!directionOnly) {
+        delta["borderLeftWidth"] = (widths & left) ? 3 : 6;
+        delta["borderRightWidth"] = (widths & right) ? 7 : 2;
+        delta["borderLeftColor"] = (colors & leftColor) ? red : 11;
+        delta["borderRightColor"] = (colors & rightColor) ? blue : 22;
+      }
+      const auto original = delta;
+      const auto route = androidBorderRoute(swap, rtl, previous, widths, colors);
+      route.write(delta, patch, widths, colors, [&](const char* key, const char* source) {
+        delta[key] = baseline.at(source);
+      });
+      previous = route.mirrored;
+      if (!swap || (!widths && !colors && !route.restore)) assert(delta == original);
+      for (const auto& [k, v] : delta) view[k] = v;
+      assert(view.at("opacity") == 1 && view.at("borderTopWidth") == 4);
+      const bool reverse = rtl && swap;
+      auto edge = [&](bool physicalLeft, const char* suffix) {
+        return view.at(std::string(physicalLeft != reverse ? "borderLeft" : "borderRight") + suffix);
+      };
+      if (widths) {
+        assert(edge(true, "Width") == ((widths & left) ? 3 : 6));
+        assert(edge(false, "Width") == ((widths & right) ? 7 : 2));
+      } else {
+        assert(view.at("borderLeftWidth") == 6 && view.at("borderRightWidth") == 2);
+      }
+      if (colors) {
+        assert(edge(true, "Color") == ((colors & leftColor) ? red : 11));
+        assert(edge(false, "Color") == ((colors & rightColor) ? blue : 22));
+      } else {
+        assert(view.at("borderLeftColor") == 11 && view.at("borderRightColor") == 22);
+      }
+    };
+    deliver(true, 0, 0, true); // Inline only, keep RN's own swap behavior.
+    deliver(false, left, leftColor, false);
+    deliver(true, left, leftColor, true);
+    deliver(false, left, leftColor, true);
+    deliver(true, right, rightColor, false);
+    deliver(true, left | right, leftColor | rightColor, false);
+    deliver(true, left, rightColor, false);
+    deliver(true, 0, 0, false);
+    deliver(true, left, 0, false);
+    deliver(true, 0, rightColor, false);
+    deliver(false, 0, 0, false);
+  }
+
+  // A direction-only delta omits both sides. Null is a setter reset, while
+  // omitting the key would leave the old paint on the native View.
+  using Delta = std::map<std::string, std::optional<double>>;
+  NucRnStylePatch patch{};
+  patch.border_left_width = 3;
+  patch.border_right_color = static_cast<uint32_t>(blue);
+  uint8_t previous = 0;
+  auto update = [&](Delta delta, uint64_t widths, uint64_t colors) {
+    const auto route = androidBorderRoute(true, true, previous, widths, colors);
+    route.write(delta, patch, widths, colors, [&](const char* key, const char*) {
+      delta[key] = std::nullopt;
+    });
+    previous = route.mirrored;
+    return delta;
+  };
+  const auto flipped = update({}, left, rightColor);
+  assert(!flipped.at("borderLeftWidth") && flipped.at("borderRightWidth") == 3);
+  assert(flipped.at("borderLeftColor") == blue && !flipped.at("borderRightColor"));
+  const auto dropWidth = update({{"borderLeftWidth", std::nullopt}}, 0, rightColor);
+  assert(!dropWidth.at("borderLeftWidth") && !dropWidth.at("borderRightWidth"));
+  assert(dropWidth.at("borderLeftColor") == blue);
+  const auto dropColor = update({{"borderRightColor", std::nullopt}}, 0, 0);
+  assert(!dropColor.at("borderLeftColor") && !dropColor.at("borderRightColor"));
+  assert(!dropColor.contains("borderLeftWidth") && !dropColor.contains("borderRightWidth"));
+  assert(update({}, 0, 0).empty());
+}
+
 void testAndroidBorderStyleReset() {
   using nucss::rnlite::androidBorderStyleReset;
   enum class Style { Solid, Dotted, Dashed };
@@ -3570,6 +3663,8 @@ void testStockViewFactory() {
 } // namespace
 
 int main() {
+  testAndroidBorderDelivery();
+  std::printf("[PASS] testAndroidBorderDelivery\n");
   testAndroidBorderStyleReset();
   std::printf("[PASS] testAndroidBorderStyleReset\n");
   testFabricBlendModes();

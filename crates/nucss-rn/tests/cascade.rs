@@ -166,6 +166,58 @@ fn logical_properties_resolve_by_direction_rtl() {
 }
 
 #[test]
+fn border_sides_and_deltas_across_inherited_direction_changes() {
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_bytes(r#"
+        .rtl { direction: rtl }
+        .physical { border-left: 3px solid red; border-right: 7px solid blue }
+        .logical { border-inline-start: 3px solid red; border-inline-end: 7px solid blue }
+        .start { border-inline-start: 3px solid red }
+    "#)).unwrap();
+    let view = ComponentKind::View as u32;
+    engine.upsert_node(1, 1, 0, view, "", &[], &[]);
+    engine.upsert_node(1, 2, 1, view, "physical", &[], &[]);
+    engine.upsert_node(1, 3, 1, view, "logical", &[], &[]);
+    engine.upsert_node(1, 4, 1, view, "start", &[], &[]);
+    let widths = NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+    let colors = NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+    let sides = |p: &NucRnStylePatch| {
+        assert_eq!(p.present_layout_mask & widths, widths);
+        assert_eq!(p.present_visual_mask & colors, colors);
+        ((p.border_left_width, p.border_left_color), (p.border_right_width, p.border_right_color))
+    };
+    let red = (3.0, 0xffff0000);
+    let blue = (7.0, 0xff0000ff);
+    let first = commit_map(&mut engine, 1);
+    assert_eq!(sides(&first[&2]), (red, blue));
+    assert_eq!(sides(&first[&3]), (red, blue));
+
+    for rtl in [true, false] {
+        engine.upsert_node(1, 1, 0, view, if rtl { "rtl" } else { "" }, &[], &[]);
+        let updates = commit_map(&mut engine, 1);
+        let physical = &updates[&2];
+        // The host can get a direction-only delta even when its drawable needs new props.
+        let direction = physical.changed_layout_mask | physical.reset_layout_mask;
+        assert_ne!(direction & NUC_RN_LAYOUT_DIRECTION, 0);
+        assert_eq!(physical.changed_layout_mask & widths, 0);
+        assert_eq!(physical.changed_visual_mask & colors, 0);
+        assert_eq!(sides(physical), (red, blue));
+        let logical = &updates[&3];
+        assert_eq!(logical.changed_layout_mask & widths, widths);
+        assert_eq!(logical.changed_visual_mask & colors, colors);
+        assert_eq!(sides(logical), if rtl { (blue, red) } else { (red, blue) });
+
+        let start = &updates[&4];
+        let width = if rtl { NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH } else { NUC_RN_LAYOUT_BORDER_LEFT_WIDTH };
+        let color = if rtl { NUC_RN_VISUAL_BORDER_RIGHT_COLOR } else { NUC_RN_VISUAL_BORDER_LEFT_COLOR };
+        assert_eq!(start.present_layout_mask & widths, width);
+        assert_eq!(start.reset_layout_mask & widths, widths & !width);
+        assert_eq!(start.present_visual_mask & colors, color);
+        assert_eq!(start.reset_visual_mask & colors, colors & !color);
+    }
+}
+
+#[test]
 fn vars_at_property_light_dark_inline_vars_oklch_color_mix_and_color_roles() {
     let css = r#"
         @property --gap-size {

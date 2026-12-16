@@ -154,6 +154,9 @@ struct CommittedNodeState {
 #ifdef __ANDROID__
   bool canStartPrealloc{false};
   bool mountPair{false};
+#ifndef NUC_RN_FULL
+  uint8_t mirroredBorderPairs{0};
+#endif
 #endif
   std::weak_ptr<const facebook::react::Props> lastAppliedProps;
   AppliedStyleState applied;
