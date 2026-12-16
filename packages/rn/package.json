@@ -1,6 +1,6 @@
 {
   "name": "@nucss/rn",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Full CSS and Tailwind CSS 4 for React Native Fabric (>=0.86.3 <0.89.0): Taffy CSS layout (Grid, Flex, Block, calc, @container), native CSS painting, cascade, inheritance, variables, and Hot CSS reload",
   "keywords": [
     "react-native",
@@ -121,10 +121,10 @@
     "THIRD-PARTY-NOTICES.md"
   ],
   "dependencies": {
-    "@nucss/rn-shared": "0.3.1"
+    "@nucss/rn-shared": "0.3.2"
   },
   "peerDependencies": {
-    "@nucss/tailwind": "0.3.1",
+    "@nucss/tailwind": "0.3.2",
     "react": "*",
     "react-native": ">=0.86.3 <0.89.0"
   },

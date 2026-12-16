@@ -48,7 +48,7 @@ that made it. A `files` entry that starts with `!` leaves a folder out: `!ios/Pa
 
 ## Local release checks
 
-Run `bun scripts/release/set-version.ts 0.3.1` for this release. Also align the Core peer in
+Run `bun scripts/release/set-version.ts 0.3.2` for this release. Also align the Core peer in
 `packages/tailwind/bun.lock`, the example tag in the publish workflow input and the three local entries
 in each Fabric bench's npm lock. Preserve their `file:` paths and optional peers. Check the diff for unrelated
 upgrades. In each of `apps/rn-full-bench` and `apps/rn-lite-bench`, run `npm ci --install-links`.
