@@ -1,7 +1,11 @@
 # nucss — notes for agents
 
-nucss runs CSS in [NitroUI](https://github.com/margelo/nitro-ui) apps: a CSS compiler that runs at build time, a
-native engine that is NitroUI's layout provider, and a painter each for iOS and Android.
+nucss compiles CSS at build time for React Native Fabric and NitroUI on iOS and Android.
+[Full](docs/RN-FULL.md) and [Lite](docs/RN-LITE.md) share Metro and a Fabric commit hook. Lite uses Yoga and
+stock views. Full adds Taffy layout and native painting. NitroUI uses nucss as its layout provider.
+
+Edit shared painters in `native/paint/` and Fabric C++ in `native/rn-cpp/`. Run `bun scripts/sync-native-shared.ts`
+to refresh the generated package copies. See [shared native sources](CONTRIBUTING.md#shared-native-sources).
 
 Read first: [CONTRIBUTING.md](CONTRIBUTING.md) (build and test), [architecture](docs/internals/ARCHITECTURE.md),
 [NitroUI](docs/internals/NITRO-UI.md) (what nucss uses from it, and the pinned commit).

@@ -94,3 +94,27 @@ test('a page of a release does not speak of a pre-release; a color\'s alpha is n
   // While the packages are a pre-release themselves, the pages may say so.
   expect(check({ ...packages('0.2.0-beta.1'), 'README.md': 'Not part of the beta.\n' })).toEqual({ code: 0, out: 'check-docs: ok\n' })
 })
+
+test('the release guide lists the workflow jobs, including matrix jobs only once', () => {
+  const pages = {
+    '.github/workflows/ci.yml': 'jobs:\n  rn-minimum:\n    name: Release\n    strategy:\n      matrix:\n        platform: [ios, android]\n',
+    'docs/internals/RELEASE.md': '| Job ID | Check |\n|---|---|\n| `rn-minimum` | Release |\n',
+  }
+  expect(check(pages).code).toBe(0)
+  const guide = 'docs/internals/RELEASE.md'
+  expect(check({ ...pages, [guide]: pages[guide] + '| `rn-minimum` | Again |\n' }).out).toContain('duplicate CI job rn-minimum')
+  const { code, out } = check({ ...pages, [guide]: pages[guide].replace('rn-minimum', 'old') })
+  expect(code).toBe(1)
+  expect(out).toContain('missing CI job rn-minimum')
+  expect(out).toContain('unknown CI job old')
+})
+
+test('script paths in setup commands resolve from the root', () => {
+  const { code, out } = check({
+    'CONTRIBUTING.md': '```sh\nbun scripts/types.ts\nscripts/ci/gone.sh --run\n```',
+    'scripts/types.ts': '',
+  })
+  expect(code).toBe(1)
+  expect(out).toContain('CONTRIBUTING.md:3: missing script scripts/ci/gone.sh')
+  expect(out).toContain('check-docs: 1 problem(s)')
+})

@@ -124,25 +124,25 @@ A release needs every cell: bun and npm, iOS and Android, Debug and Release, wit
 
 ## CI
 
-`.github/workflows/ci.yml`: every job is one script in `scripts/ci/`, so the local run and the CI run are the same
-command. In a fresh checkout, run `scripts/ci/setup.sh` first.
+The job IDs below match [the CI workflow](../../.github/workflows/ci.yml). Most scripts live in
+[`scripts/ci/`](../../scripts/ci/). Use [setup](../../scripts/ci/setup.sh) with the targets for your job.
 
-| Job | Script | Runner |
-|---|---|---|
-| What the change touches | `changes.sh` | Linux |
-| Rust tests | `rust.sh` (workspace Rust + C++20 Fabric unit tests) | Linux |
-| Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`, quarantine & reporter tests) | Linux |
-| Compiler, plugins, types | `compiler.sh` | Linux |
-| Chrome, provider harnesses, and nuc-bench | `chrome.sh` (M1, CDP Chrome frames, paint checks, per-node vars, `bench.sh`) | macOS |
-| Packages, and an app installed from them | `rust.sh`, `paint-tests-macos.sh`, `pack.sh`, `install.sh` | macOS |
-| App for an iOS simulator | `app-ios.sh` (`NUC_APP_TESTS=1` on `main` and manual runs) | macOS |
-| App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
-| Bench and painter tests (iOS) | `app-ios-test.sh` (bench main + kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
-| Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main + kit, `engine-tests-android.sh`) | Linux |
-| Fabric npm consumers | `rn-install.sh quick` on 0.88.2 with the pack artifact | Linux |
-| React Native minimum | `rn-compat.sh check` builds Full and Lite Release on 0.86.3 from that artifact | macOS (iOS arm64), Linux (Android x86_64) |
-| React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
-| React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |
+| Job ID | Check | Script | Runner |
+|---|---|---|---|
+| `changes` | What the change touches | `changes.sh` | Linux |
+| `rust` | Rust tests | `rust.sh` (workspace Rust + C++20 Fabric unit tests) | Linux |
+| `licenses` | Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`, quarantine & reporter tests) | Linux |
+| `compiler` | Compiler, plugins, types | `compiler.sh` | Linux |
+| `chrome` | Chrome, provider harnesses, and nuc-bench | `chrome.sh` (M1, CDP Chrome frames, paint checks, per-node vars, `bench.sh`) | macOS |
+| `pack` | Packages, and an app installed from them | `rust.sh`, `paint-tests-macos.sh`, `pack.sh`, `install.sh` | macOS |
+| `app-ios` | App for an iOS simulator | `app-ios.sh` (`NUC_APP_TESTS=1` on `main` and manual runs) | macOS |
+| `app-android` | App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
+| `app-ios-test` | Bench and painter tests (iOS) | `app-ios-test.sh` (bench main + kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
+| `app-android-test` | Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main + kit, `engine-tests-android.sh`) | Linux |
+| `rn-consumers` | Fabric npm consumers | `rn-install.sh quick` on 0.88.2 with the pack artifact | Linux |
+| `rn-minimum` | React Native minimum | `rn-compat.sh check` builds Full and Lite Release on 0.86.3 from that artifact | macOS (iOS arm64), Linux (Android x86_64) |
+| `rn-ios` | React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
+| `rn-android` | React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |
 
 Pull requests run three required Linux checks after change detection. Configure the branch ruleset with
 `Rust tests`, `Compiler, plugins, types` and `Licences and workflow lint`. The last check runs even for prose alone.

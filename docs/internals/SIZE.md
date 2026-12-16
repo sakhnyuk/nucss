@@ -3,7 +3,7 @@
 What nucss adds to an app and to `node_modules`, where the bytes are, and which build settings keep them down. For
 contributors who change the build or add a dependency.
 
-In the [NitroUI bench](#what-nucss-adds-to-an-app), nucss adds about 3.2 MB to the stripped arm64
+In the [NitroUI 0.4.0 bench](#what-nucss-adds-to-an-app), nucss adds about 3.2 MB to the stripped arm64
 iPhone binary over the default layout provider and 3.3 MB of native code and bytecode to the arm64 Android APK.
 The [npm download sizes](#the-npm-tarballs) below measure a different cost. The bench does not measure the
 change in a React Native app's binary size.

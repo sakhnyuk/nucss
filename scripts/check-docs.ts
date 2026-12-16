@@ -6,6 +6,7 @@
 //   4. a version written beside a package's name in a public page (`bun add tailwindcss@4.3.5`,
 //      `create-nitro-ui@0.4.0`) is the one the packages declare, and no public page speaks of a pre-release (an
 //      "alpha" stage, a `@beta` tag, a `1.0.0-rc.1`) while the packages' version is a release.
+//   5. the release guide lists every CI job, and script paths in contributor instructions exist.
 //
 // A placeholder still waiting for its numbers, pictures or a release's version (`TODO(docs)`, `<nitro-ui-version>`) is
 // listed and fails only with `--release`.
@@ -32,7 +33,7 @@ const files = git.stdout
 /** Not ours to check: other projects' files. */
 const foreign = (f: string) => /^(third_party|vendor\/taffy\/src|patches)\/|^vendor\/taffy\/README\.md$/.test(f)
 const publicPage = (f: string) =>
-  /^(README|ROADMAP|CONTRIBUTING|CLAUDE)\.md$/.test(f) || /^(docs|\.github)\//.test(f) || /^(packages\/[^/]+|showcase)\/README\.md$/.test(f)
+  /^(README|ROADMAP|CONTRIBUTING|CLAUDE)\.md$/.test(f) || /^(docs|\.github)\//.test(f) || /^(packages\/[^/]+|apps\/[^/]+|showcase)\/README\.md$/.test(f)
 
 /** The versions the packages declare (scripts/release/set-version.ts keeps them in agreement). */
 function declared(): { ours: string; names: string[]; nitro: string | undefined; tailwind: string | undefined } {
@@ -149,6 +150,25 @@ function checkTarget(from: string, line: number, target: string): void {
   }
 }
 
+const workflow = '.github/workflows/ci.yml'
+const guide = 'docs/internals/RELEASE.md'
+if (files.includes(workflow)) {
+  const { jobs } = Bun.YAML.parse(text(join(root, workflow))) as { jobs: Record<string, unknown> }
+  const body = files.includes(guide) ? withoutFences(text(join(root, guide))) : ''
+  const rows = body.match(/^\| Job ID \|[^\n]*\n(?:\|[^\n]*\n?)*/m)?.[0] ?? ''
+  const documented = new Set<string>()
+  for (const [, id] of rows.matchAll(/^\| `([\w-]+)` \|/gm)) {
+    if (documented.has(id)) problems.push(`${guide}: duplicate CI job ${id}`)
+    documented.add(id)
+  }
+  for (const id of Object.keys(jobs)) {
+    if (!documented.has(id)) problems.push(`${guide}: missing CI job ${id}`)
+  }
+  for (const id of documented) {
+    if (!Object.hasOwn(jobs, id)) problems.push(`${guide}: unknown CI job ${id}`)
+  }
+}
+
 for (const file of files) {
   if (foreign(file) || file === relative(root, import.meta.path) || /check-docs\.test\.ts$/.test(file)) continue
   // Every text file, whatever its name (a script without an extension, a manifest, an ignore file).
@@ -175,6 +195,9 @@ for (const file of files) {
 
   if (publicPage(file)) {
     content.split('\n').forEach((line, i) => {
+      for (const [script] of line.matchAll(/(?<![\w./-])scripts\/[\w/-]+\.(?:sh|ts|py)\b/g)) {
+        if (!existsSync(join(root, script))) problems.push(`${file}:${i + 1}: missing script ${script}`)
+      }
       if (line.includes('TODO(docs)') || /<[a-z-]*-version>/.test(line)) (release ? problems : pending).push(`${file}:${i + 1}: a placeholder: ${line.trim().slice(0, 120)}`)
       for (const [pattern, what] of LEFTOVERS) if (pattern.test(line)) problems.push(`${file}:${i + 1}: ${what}: ${line.trim().slice(0, 120)}`)
       if (versions === undefined) return
