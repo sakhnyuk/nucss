@@ -39,7 +39,8 @@ inline constexpr uint64_t kBorderWidthSidesMask =
 
 // Android's BorderInsets and BorderColors optionally interpret left/right as
 // start/end on an RTL View. Rust has already resolved CSS to physical sides.
-// Keep Yoga's inputs physical and project only the ViewManager delivery.
+// With an RTL surface RN also converts Yoga's physical widths to start/end.
+// On an LTR surface only the ViewManager needs the mirrored pair.
 // Remember each pair independently so removing CSS restores the original RN
 // setters, including the opposite key used for a one-sided RTL border.
 struct AndroidBorderRoute {
@@ -47,6 +48,20 @@ struct AndroidBorderRoute {
   static constexpr uint8_t colors = 2;
   uint8_t mirrored{0};
   uint8_t restore{0};
+  bool rtlRoot{false};
+
+  // An unrelated update can start from an already projected clone. Rebuild
+  // both edges from CSS and React's original inputs instead of swapping it.
+  template <class Style, class Edge>
+  void writeYogaWidths(Style& dst, const Style& base, Edge left, Edge right,
+                       const NucRnStylePatch& patch, uint64_t layout) const {
+    if (!rtlRoot || !((mirrored | restore) & widths)) return;
+    const bool flip = mirrored & widths;
+    dst.setBorder(flip ? right : left, layout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH
+        ? Style::Length::points(patch.border_left_width) : base.border(left));
+    dst.setBorder(flip ? left : right, layout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH
+        ? Style::Length::points(patch.border_right_width) : base.border(right));
+  }
 
   template <class Raw, class Baseline>
   void write(Raw& raw, const NucRnStylePatch& patch, uint64_t layout, uint64_t visual,
@@ -73,7 +88,7 @@ struct AndroidBorderRoute {
 };
 
 inline constexpr AndroidBorderRoute androidBorderRoute(
-    bool swap, bool rtl, uint8_t previous, uint64_t layout, uint64_t visual) {
+    bool swap, bool rtlRoot, bool rtl, uint8_t previous, uint64_t layout, uint64_t visual) {
   uint8_t mirrored = 0;
   if (swap && rtl) {
     if (layout & (NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH))
@@ -81,7 +96,7 @@ inline constexpr AndroidBorderRoute androidBorderRoute(
     if (visual & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR))
       mirrored |= AndroidBorderRoute::colors;
   }
-  return {mirrored, static_cast<uint8_t>(previous & ~mirrored)};
+  return {mirrored, static_cast<uint8_t>(previous & ~mirrored), rtlRoot};
 }
 
 // Layout values also consumed by Android ViewManager setters. Keep the

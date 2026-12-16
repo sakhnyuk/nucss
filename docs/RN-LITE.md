@@ -419,9 +419,10 @@ it is drawn solid.
   produced no visible shadow. The same happened with `textShadowRadius: 0` in a plain React
   Native app. If a soft edge is acceptable, try `text-shadow: 4px 5px 3px blue`. For a sharp
   offset, draw a second copy of the text behind the first and hide it from accessibility.
-- **Hairline borders.** Switching a container to RTL can swap `border-l-hairline` and
-  `border-r-hairline` while keeping `border-s-hairline` on the left and `border-e-hairline`
-  on the right. Check asymmetric borders in both directions.
+- **Border direction.** CSS left and right borders stay on their physical sides. In RTL,
+  start moves to the right and end to the left. This also applies to hairlines. Inline-only
+  borders follow React Native’s RTL settings. Test asymmetric borders separately if you
+  enable experimental Fabric modes that accumulate or bypass raw props.
 
 ### Dropped with a build warning
 

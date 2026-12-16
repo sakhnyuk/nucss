@@ -2385,14 +2385,20 @@ Props::Shared refreshBaselineProps(
 }
 
 #if defined(__ANDROID__) && !defined(NUC_RN_FULL)
-void FastPathRequest::projectAndroidBorders(folly::dynamic& raw, bool prealloc) const {
+void FastPathRequest::projectAndroidBorders(folly::dynamic& raw, ViewProps* view) const {
   auto route = androidBorders;
   // The first-mount map contains only current CSS. The mount pair / JNI
   // replacement already reconciles the previous map with React's origin.
-  if (prealloc) route.restore = 0;
+  if (!view) route.restore = 0;
   if (!(route.mirrored | route.restore)) return;
   const auto* base = dynamic_cast<const ViewProps*>(baselineProps.get());
-  if (!base || !raw.isObject()) return;
+  if (!base) return;
+  if (view) {
+    using facebook::yoga::Edge;
+    route.writeYogaWidths(view->yogaStyle, base->yogaStyle, Edge::Left, Edge::Right,
+                          patch, effPresentLayout);
+  }
+  if (!raw.isObject()) return;
   route.write(raw, patch, effPresentLayout, effPresentVisual,
               [&](const char* key, const char* source) {
     // Delta mode may have dropped an unchanged inline side. Prefer the
@@ -2706,8 +2712,8 @@ Props::Shared tryFastPathCloneProps(
             nextCollapsable);
       }
 #if defined(__ANDROID__) && !defined(NUC_RN_FULL)
-      if (mode != AndroidRawPropsMode::Props20Exclusive) {
-        req.projectAndroidBorders(dstView.rawProps);
+      if (mode == AndroidRawPropsMode::DeltaRawProps) {
+        req.projectAndroidBorders(dstView.rawProps, &dstView);
       }
 #endif
 #endif

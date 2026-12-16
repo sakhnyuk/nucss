@@ -346,7 +346,7 @@ struct FastPathRequest {
   bool freshReactProps{false};
 #if defined(__ANDROID__) && !defined(NUC_RN_FULL)
   AndroidBorderRoute androidBorders{};
-  void projectAndroidBorders(folly::dynamic& raw, bool prealloc = false) const;
+  void projectAndroidBorders(folly::dynamic& raw, facebook::react::ViewProps* view) const;
 #endif
   bool isCustomTarget{false};
   bool wantNonCollapsable{false};

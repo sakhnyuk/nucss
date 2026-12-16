@@ -110,10 +110,21 @@ void testAndroidBorderDelivery() {
   constexpr auto rightColor = NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
   const Map baseline{{"borderLeftWidth", 6}, {"borderRightWidth", 2},
                      {"borderLeftColor", 11}, {"borderRightColor", 22}};
-  for (bool swap : {false, true}) {
+  struct Style {
+    struct Length {
+      static float points(float value) { return value; }
+    };
+    float values[2]{6, 2};
+    float border(int i) const { return values[i]; }
+    void setBorder(int i, float value) { values[i] = value; }
+  };
+  for (auto [rtlRoot, swap] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
+    auto react = baseline;
+    Style yoga, base;
     Map view = baseline;
     uint8_t previous = 0;
-    auto deliver = [&](bool rtl, uint64_t widths, uint64_t colors, bool directionOnly) {
+    auto deliver = [&](bool rtl, uint64_t widths, uint64_t colors, bool directionOnly,
+                       int changedRight = 0) {
       NucRnStylePatch patch{};
       patch.border_left_width = 3;
       patch.border_right_width = 7;
@@ -126,10 +137,24 @@ void testAndroidBorderDelivery() {
         delta["borderLeftColor"] = (colors & leftColor) ? red : 11;
         delta["borderRightColor"] = (colors & rightColor) ? blue : 22;
       }
+      if (changedRight) {
+        react["borderRightWidth"] = delta["borderRightWidth"] = changedRight;
+        react["borderRightColor"] = delta["borderRightColor"] = 11 * changedRight;
+        base.setBorder(1, changedRight);
+        yoga.setBorder(1, changedRight);
+      }
       const auto original = delta;
-      const auto route = androidBorderRoute(swap, rtl, previous, widths, colors);
+      const auto route = androidBorderRoute(swap, rtlRoot, rtl, previous, widths, colors);
+      if (!directionOnly) {
+        yoga.setBorder(0, (widths & left) ? 3 : 6);
+        yoga.setBorder(1, (widths & right) ? 7 : base.border(1));
+      }
+      route.writeYogaWidths(yoga, base, 0, 1, patch, widths);
+      const bool reverseYoga = rtlRoot && rtl && swap && widths;
+      assert(yoga.border(reverseYoga ? 1 : 0) == ((widths & left) ? 3 : 6));
+      assert(yoga.border(reverseYoga ? 0 : 1) == ((widths & right) ? 7 : base.border(1)));
       route.write(delta, patch, widths, colors, [&](const char* key, const char* source) {
-        delta[key] = baseline.at(source);
+        delta[key] = react.at(source);
       });
       previous = route.mirrored;
       if (!swap || (!widths && !colors && !route.restore)) assert(delta == original);
@@ -141,13 +166,13 @@ void testAndroidBorderDelivery() {
       };
       if (widths) {
         assert(edge(true, "Width") == ((widths & left) ? 3 : 6));
-        assert(edge(false, "Width") == ((widths & right) ? 7 : 2));
+        assert(edge(false, "Width") == ((widths & right) ? 7 : react.at("borderRightWidth")));
       } else {
         assert(view.at("borderLeftWidth") == 6 && view.at("borderRightWidth") == 2);
       }
       if (colors) {
         assert(edge(true, "Color") == ((colors & leftColor) ? red : 11));
-        assert(edge(false, "Color") == ((colors & rightColor) ? blue : 22));
+        assert(edge(false, "Color") == ((colors & rightColor) ? blue : react.at("borderRightColor")));
       } else {
         assert(view.at("borderLeftColor") == 11 && view.at("borderRightColor") == 22);
       }
@@ -155,7 +180,11 @@ void testAndroidBorderDelivery() {
     deliver(true, 0, 0, true); // Inline only, keep RN's own swap behavior.
     deliver(false, left, leftColor, false);
     deliver(true, left, leftColor, true);
+    deliver(true, left, leftColor, true); // Reapply on a projected clone.
+    deliver(true, left, leftColor, true, 5); // React changes only the unstyled side.
+    deliver(true, left, leftColor, true); // Its raw keys are absent again.
     deliver(false, left, leftColor, true);
+    deliver(true, left, leftColor, true, 2);
     deliver(true, right, rightColor, false);
     deliver(true, left | right, leftColor | rightColor, false);
     deliver(true, left, rightColor, false);
@@ -173,7 +202,7 @@ void testAndroidBorderDelivery() {
   patch.border_right_color = static_cast<uint32_t>(blue);
   uint8_t previous = 0;
   auto update = [&](Delta delta, uint64_t widths, uint64_t colors) {
-    const auto route = androidBorderRoute(true, true, previous, widths, colors);
+    const auto route = androidBorderRoute(true, false, true, previous, widths, colors);
     route.write(delta, patch, widths, colors, [&](const char* key, const char*) {
       delta[key] = std::nullopt;
     });

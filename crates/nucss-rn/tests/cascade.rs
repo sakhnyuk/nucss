@@ -170,6 +170,7 @@ fn border_sides_and_deltas_across_inherited_direction_changes() {
     let mut engine = NucRnEngine::new();
     engine.set_stylesheet(&compile_bytes(r#"
         .rtl { direction: rtl }
+        .ltr { direction: ltr }
         .physical { border-left: 3px solid red; border-right: 7px solid blue }
         .logical { border-inline-start: 3px solid red; border-inline-end: 7px solid blue }
         .start { border-inline-start: 3px solid red }
@@ -215,6 +216,19 @@ fn border_sides_and_deltas_across_inherited_direction_changes() {
         assert_eq!(start.present_visual_mask & colors, color);
         assert_eq!(start.reset_visual_mask & colors, colors & !color);
     }
+
+    // The Android host must use the resolved direction of the leaf even
+    // when its surface is RTL and an intermediate ancestor overrides it.
+    assert!(engine.set_root_attr("dir", Some("rtl")));
+    let inherited = commit_map(&mut engine, 1);
+    assert_eq!(inherited[&2].direction, NUC_RN_DIRECTION_RTL);
+    assert_eq!(sides(&inherited[&2]), (red, blue));
+    assert_eq!(sides(&inherited[&3]), (blue, red));
+    engine.upsert_node(1, 1, 0, view, "ltr", &[], &[]);
+    let local = commit_map(&mut engine, 1);
+    assert_ne!(local[&2].direction, NUC_RN_DIRECTION_RTL);
+    assert_eq!(sides(&local[&2]), (red, blue));
+    assert_eq!(sides(&local[&3]), (red, blue));
 }
 
 #[test]
