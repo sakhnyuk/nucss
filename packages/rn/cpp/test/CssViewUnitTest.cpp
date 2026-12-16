@@ -194,6 +194,30 @@ void testAndroidBorderDelivery() {
     deliver(false, 0, 0, false);
   }
 
+  // After inline direction:inherit masks the only changed bit, a physical
+  // edge still needs delivery when its parent switches LTR -> RTL -> LTR.
+  for (bool root : {false, true}) {
+    uint8_t last = 0;
+    for (bool rtl : {false, true, true, false, false}) {
+      uint64_t layoutDelta = 0, visualDelta = 0;
+      const auto route = androidBorderRoute(true, root, rtl, last, left, rightColor);
+      route.includeRouteChanges(last, left, rightColor, layoutDelta, visualDelta);
+      const bool transition = rtl != (last != 0);
+      assert(layoutDelta == (transition ? left : 0));
+      assert(visualDelta == (transition ? rightColor : 0));
+      last = route.mirrored;
+    }
+    uint64_t layoutDelta = NUC_RN_LAYOUT_HEIGHT, visualDelta = 0;
+    const auto off = androidBorderRoute(false, root, true, 0, right, leftColor);
+    off.includeRouteChanges(0, right, leftColor, layoutDelta, visualDelta);
+    assert(layoutDelta == NUC_RN_LAYOUT_HEIGHT && visualDelta == 0);
+    const auto partial = androidBorderRoute(true, root, true, AndroidBorderRoute::colors,
+                                            right, leftColor);
+    partial.includeRouteChanges(AndroidBorderRoute::colors, right, leftColor,
+                                layoutDelta, visualDelta);
+    assert(layoutDelta == (NUC_RN_LAYOUT_HEIGHT | right) && visualDelta == 0);
+  }
+
   // A direction-only delta omits both sides. Null is a setter reset, while
   // omitting the key would leave the old paint on the native View.
   using Delta = std::map<std::string, std::optional<double>>;

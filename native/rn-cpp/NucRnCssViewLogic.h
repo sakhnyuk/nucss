@@ -51,6 +51,21 @@ struct AndroidBorderRoute {
   uint8_t restore{0};
   bool rtlRoot{false};
 
+  // An inline direction of "inherit" masks the cascade's direction delta.
+  // Re-emit only active CSS sides whose delivery changes so both the fast
+  // writer and the dynamic parser see a non-empty update. A removed side
+  // already has its own reset and must never be written as a CSS value.
+  void includeRouteChanges(uint8_t previous, uint64_t layout, uint64_t visual,
+                           uint64_t& changedLayout, uint64_t& changedVisual) const {
+    const auto changed = previous ^ mirrored;
+    if (changed & widths) {
+      changedLayout |= layout & (NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH);
+    }
+    if (changed & colors) {
+      changedVisual |= visual & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR);
+    }
+  }
+
   // An unrelated update can start from an already projected clone. Rebuild
   // both edges from CSS and React's original inputs instead of swapping it.
   template <class Style, class Edge>
