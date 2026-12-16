@@ -1,9 +1,23 @@
 # Architecture
 
-For contributors. nucss is three things: a CSS compiler that runs at build time, a NitroUI layout provider written in
-Rust (the engine), and two painters, one in Swift and one in Kotlin.
+The Rust compiler runs at build time. The host determines how the stylesheet enters the app,
+which views receive styles and who lays them out. Each native app uses one runtime.
+
+## React Native Fabric
+
+Metro uses [Shared](../../packages/rn-shared/) to compile CSS for the selected profile. Both profiles use
+[`nucss-rn`](../../crates/nucss-rn/) and the [Fabric commit hook](../../native/rn-cpp/) to apply styles
+to the shadow tree. Neither requires a NitroUI checkout.
+
+- [Lite](../RN-LITE.md) uses stock React Native views and Yoga. The compiler warns about declarations
+  that require Full, such as Grid layout.
+- [Full](../RN-FULL.md#architecture) adds `CssViewShadowNode`. Subtrees that need CSS layout use Taffy.
+  Yoga handles the surrounding tree. Full shares its [native painters](../../native/paint/) with NitroUI.
+  Both Fabric profiles use React Native text.
 
 ## From a `.css` file to pixels
+
+The following path describes the NitroUI bundler and layout provider.
 
 ```
  BUILD (Bun, on the developer's machine)
@@ -53,11 +67,14 @@ changes nothing CSS does not declare.
 | The visual half of a computed style, and the value buffer the painters read | `crates/css-paint` |
 | Transitions and animations: easing and state | `crates/css-motion` |
 | The engine: NitroUI's provider contract, the node tree, the cascade, layout | `crates/nucss-engine` |
+| Shared container queries, containment and pixel rounding | [`crates/css-layout`](../../crates/css-layout/) (Full and NitroUI) |
 | Layout algorithms | `vendor/taffy`, a [fork](../../vendor/taffy/FORK.md) of Taffy |
 | Components and the JS runtime | `packages/core/src` |
-| Painters | `packages/core/ios`, `packages/core/android` |
+| Shared painters and motion players | [`native/paint`](../../native/paint/), [synced into Core and Full](../../CONTRIBUTING.md#shared-native-sources) |
 | The provider package NitroUI loads | `packages/layout` |
-| React Native Fabric engine and package (stock Yoga, C++20 Fabric commit hook, Metro/Expo/Web) | `crates/nucss-rn`, `packages/rn-lite` ([guide](../RN-LITE.md)) |
+| Fabric runtime and shared C++ | [`crates/nucss-rn`](../../crates/nucss-rn/), [`native/rn-cpp`](../../native/rn-cpp/) |
+| Fabric packages | [Full](../../packages/rn/), [Lite](../../packages/rn-lite/), [Shared](../../packages/rn-shared/) (Metro, Expo, web and Jest) |
+| Tailwind integration | [`packages/tailwind`](../../packages/tailwind/) (Metro and NitroUI bundler) |
 | Test tools: a benchmark without a screen, and the paint records as JSON | `crates/nuc-bench`, `crates/nuc-paint-dump` |
 
 ## What crosses the C interface

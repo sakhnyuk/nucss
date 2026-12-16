@@ -11,7 +11,8 @@ Flagship Expo Development Build showcasing [`@nucss/rn`](../../docs/RN-FULL.md) 
 
 ## Running Locally
 
-1. Ensure the prebuilt `@nucss/rn` native artifacts and compiler WASM are present (see [CONTRIBUTING.md](../../CONTRIBUTING.md)).
+1. From the repository root, [build the shared artifacts and the Full library](../../CONTRIBUTING.md#react-native-fabric)
+   for the platform you want to run. Include `x86_64` for an Intel Android emulator.
 2. Install dependencies (`--install-links` copies workspace `@nucss/*` packages like published tarballs, and `--legacy-peer-deps` bypasses npm strict peer resolution between React 19.3 and transitive peer ranges):
 
 ```sh
@@ -22,11 +23,14 @@ npm install --install-links --legacy-peer-deps
 3. Generate native projects via Continuous Native Generation (`ios/` and `android/` are gitignored) and launch on port `8087`:
 
 ```sh
-npx expo prebuild
-npx expo run:ios --port 8087
+npx expo prebuild --platform ios
+npm run ios
 # or
-npx expo run:android --port 8087
+npx expo prebuild --platform android
+npm run android
 ```
+
+After rebuilding local packages, refresh the copies in `node_modules` before rebuilding the app.
 
 To start Metro separately on port `8087`:
 

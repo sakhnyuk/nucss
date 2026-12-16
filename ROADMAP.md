@@ -1,10 +1,23 @@
 # Roadmap
 
-What nucss does not do yet, and what an app gets instead. "Next" is in the order of work; the rest is not ordered
-and has no dates.
+The lists below have no delivery dates or priority order. Scrolling, text, painting and CSS describe
+NitroUI unless a React Native profile is named.
 
 For one property, selector or function, see [CSS support](docs/CSS-SUPPORT.md). If something is missing,
 [open an issue](https://github.com/sakhnyuk/nucss/issues/new/choose) with the CSS you wanted to write.
+
+## React Native Fabric
+
+These limits affect the choice of package. They do not imply that Lite will adopt Full's layout engine or painter.
+
+| Profile | Current limit | What to use |
+|---|---|---|
+| Both | Metro does not package image and font files from CSS | React Native `Image` and platform or Expo font linking |
+| Both | Native text supports one text shadow | Use a single shadow and check [Android rendering](docs/RN-FULL.md#known-issues-on-android) |
+| Full | `interpolate-size: allow-keywords` is dropped | Transition between explicit lengths |
+| Lite | Yoga and stock views lack CSS Grid, container queries and gradient painting | Use Flexbox or [switch to Full](docs/RN-LITE.md#updating-lite) |
+
+See [Full's current boundaries](docs/RN-FULL.md#current-boundaries) and the [Lite guide](docs/RN-LITE.md).
 
 ## Scrolling
 
@@ -72,14 +85,14 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 | The layout provider inside `@nucss/core` | The app installs `@nucss/layout` beside `@nucss/core` |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
 | `armeabi-v7a` in `@nucss/rn-lite` | `arm64-v8a` and `x86_64`; the config plugin sets `reactNativeArchitectures` to them |
-| Builds on a Linux or Windows host (NitroUI builds Android there) | Built and tested on macOS only |
+| Local Android setup on Linux and Windows | The installer targets Apple silicon. [CI](docs/internals/RELEASE.md) builds and tests Android on Linux |
 
 `armeabi-v7a` in `@nucss/rn-lite` takes: the Rust target `armv7-linux-androideabi` in
 `scripts/build-rn-lite-android.sh` and `scripts/install-android-tools.sh`; a `prebuilt/armeabi-v7a` archive in the
 package; the ABI lists in `packages/rn-lite/android/build.gradle` and the config plugin; and a test run on a real
 32-bit device or in a device farm. 32-bit `x86` is not planned.
 
-For contributors: engine tests on an x86_64 emulator in CI; motion test vectors independent of the platform's math
+For contributors: motion test vectors independent of the platform's math
 library; a Chrome comparison of nested text that needs no device; unattended Yoga and Starlight bench builds on
 Android.
 

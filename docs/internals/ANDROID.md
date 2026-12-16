@@ -31,7 +31,7 @@ source scripts/android-env.sh
 export PATH="$NUC_TOOLS/venv/bin:$PATH"     # cmake and ninja for NitroUI's own `bun install`
 emulator -avd nuc-android -no-snapshot-save -no-boot-anim   # shows up as emulator-5554
 scripts/build-engine-android.sh             # the engine, into packages/layout/android/arm64-v8a (or ABIS="arm64-v8a x86_64")
-scripts/bench-setup.sh                      # the bench app (BENCH.md)
+scripts/bench-setup.sh --platform android   # the bench app (BENCH.md)
 scripts/bench-test.sh android emulator-5554 # its tests
 scripts/engine-tests-android.sh emulator-5554 # native Rust bionic/thread tests (auto-detects device ABI; pass --abi arm64-v8a|x86_64 to override)
 scripts/ci/paint-jvm.sh                     # pure-JVM Kotlin painter/motion unit tests (packages/core/android/jvm-tests)

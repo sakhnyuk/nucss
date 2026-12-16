@@ -9,7 +9,7 @@ Bug reports and requests for CSS help the most:
   from React Native goes into [From React Native](docs/FROM-REACT-NATIVE.md).
 - **Valid CSS that is not supported is a warning** and is dropped, as a browser drops what it lacks. Text that is not
   CSS is a build error. Nothing is accepted silently and then ignored.
-- **Nothing is styled by default.** A view without visual declarations looks as NitroUI draws it.
+- **Nothing is styled by default.** A view without visual declarations looks as the host draws it.
 - **Speed and size are never bought by dropping CSS or React Native behavior,** and no change is fitted to a
   benchmark.
 - **A fix has a test** that fails without it. Checks and tolerances are not loosened to make a change pass.
@@ -30,11 +30,44 @@ Bug reports and requests for CSS help the most:
 
 ## What you need
 
-macOS with Xcode, CMake and Ninja; [Bun](https://bun.sh); Rust through `rustup`, at the version pinned in
-`rust-toolchain.toml`. Android also needs the tools that `scripts/install-android-tools.sh` puts into `.tools`. The
-comparisons with Chrome need Chrome.
+Use [Bun](https://bun.sh) and the Rust version in `rust-toolchain.toml`. Chrome comparisons need Chrome.
+NitroUI builds need CMake and Ninja. React Native apps need Node.js and npm.
+
+- **iOS** requires macOS and Xcode. Install the Rust targets `aarch64-apple-ios` and `aarch64-apple-ios-sim`
+  for devices and Apple silicon simulators. React Native also needs CocoaPods.
+- **Android** requires the Android SDK. On Apple silicon run `scripts/install-android-tools.sh` and
+  `source scripts/android-env.sh` in your build shell. See [Android tools](docs/internals/ANDROID.md#tools).
+  For the Linux CI environment see [the workflow](.github/workflows/ci.yml) and [setup](scripts/ci/setup.sh).
 
 ## Build
+
+Run commands from the repository root. Choose the host and target platform you need.
+
+### React Native Fabric
+
+Build the shared artifacts before installing a local app. The compiler script writes the WebAssembly module
+into both Metro and the NitroUI bundler. The type generator can install its tools in a temporary directory.
+
+```sh
+scripts/build-compiler-wasm.sh
+bun scripts/rn-types.ts
+bun scripts/sync-native-shared.ts
+```
+
+Build one native library for your profile and platform. The Android examples include phones and x86_64 emulators.
+
+| Profile | iOS | Android |
+|---|---|---|
+| Full | `scripts/build-rn-full-ios.sh` | `ABIS="arm64-v8a x86_64" scripts/build-rn-full-android.sh` |
+| Lite | `scripts/build-rn-lite-ios.sh` | `ABIS="arm64-v8a x86_64" scripts/build-rn-lite-android.sh` |
+
+For a Full example, continue with [Expo Showcase](apps/rn-showcase/README.md#running-locally).
+The [Full](apps/rn-full-bench/) and [Lite](apps/rn-lite-bench/) benchmarks share [test code](apps/rn-bench-shared/).
+[Stock React Native](apps/rn-stock-bench/) provides the baseline. To build and run the Fabric smoke tests
+for both profiles, use `scripts/ci/rn-ios.sh --run-smoke` or `scripts/ci/rn-android.sh --run-smoke`
+with a simulator or emulator available. These scripts build the artifacts themselves.
+
+### NitroUI
 
 ```sh
 scripts/nitro-checkout.sh           # NitroUI at the pinned commit, into third_party/
@@ -43,11 +76,11 @@ scripts/build-engine-android.sh     # the engine for Android
 scripts/build-compiler-wasm.sh      # the CSS compiler the bundler plugin runs
 ```
 
-Two apps: `bench/` for the tests and benchmarks, [`showcase/`](showcase/README.md) for app authors.
+NitroUI apps: `bench/` for the tests and benchmarks, [`showcase/`](showcase/README.md) for app authors.
 
 ```sh
 scripts/showcase-setup.sh                      # then, in showcase/: bun run start, bun run ios --device <UDID>
-scripts/bench-setup.sh                         # makes bench/ ready to build
+scripts/bench-setup.sh                         # add --platform android for Android
 scripts/bench-test.sh ios <simulator UDID>     # the app tests; `android <serial>` for Android
 ```
 
@@ -74,7 +107,7 @@ NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPOR
 
 ## Shared native sources
 
-Platform-independent native sources shared across `@nucss/core`, `@nucss/rn-lite`, and `@nucss/rn` live in two canonical directories:
+Native sources shared across `@nucss/core`, `@nucss/rn-lite`, and `@nucss/rn` live in two canonical directories:
 
 - `native/paint/` — NitroUI-free iOS (`Swift`) and Android (`Kotlin`, `com.nucss.paint` / `com.nucss.motion`) painters and motion players, synced into `packages/core` and `packages/rn`.
 - `native/rn-cpp/` — shared C++20 React Native Fabric layer, synced into `packages/rn-lite/cpp` and `packages/rn/cpp`.
@@ -83,7 +116,8 @@ Edit the canonical files under `native/` and synchronize the package copies:
 
 ```sh
 bun scripts/sync-native-shared.ts          # copy canonical sources into packages and prune stale files
-bun scripts/sync-native-shared.ts --check  # verify byte-for-byte sync and NitroUI-free boundary (run by scripts/ci/lint.sh)
+bun scripts/sync-native-shared.ts --check  # compare generated copies and check boundaries
+bun scripts/sync-native-shared.ts --check-boundaries  # CI lint checks sources without generated copies
 ```
 
 `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations (`types/`) are generated, not checked in: `scripts/release/pack.sh` and

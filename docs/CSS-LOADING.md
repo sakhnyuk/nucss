@@ -192,15 +192,40 @@ there first. The Rolldown behaviors the plugin works around are listed in
   a trap: the loader reports it and makes a new instance.
 - **The same bytes as native.** The module calls the two functions the CLI calls. Tests compare its output with a
   golden report of the engine's tests and with the native CLI on the same files.
-- **Build.** `scripts/build-compiler-wasm.sh` writes `packages/core/bundler/nuc_css.wasm`, about 1.4 MB. The file is
-  a build product, ignored by git, and ships in the npm package: an app author needs no Rust.
+- **Build.** `scripts/build-compiler-wasm.sh` writes identical copies to `packages/core/bundler/nuc_css.wasm`
+  and `packages/rn-shared/metro/nuc_css.wasm`. The nucss 0.3.2 release build with Rust 1.100.0 produced
+  1,565,948 bytes per copy (505,673 bytes with `gzip -9n`). Each integration ships its compiler in npm.
+  The module runs on the build host and stays out of the app.
 
 ## Speed
+
+### Compiler on Linux
+
+Measured with nucss 0.3.2 on an AMD EPYC Linux VM (4 vCPUs, x86_64), Rust 1.100.0 and Bun 1.3.14.
+This benchmark compiles CSS directly, without Metro or NitroUI. The gallery contains 16 source files.
+The CLI and WebAssembly module receive the same relative paths and produce identical bytes.
+
+```sh
+scripts/build-compiler-wasm.sh
+cargo build --release -p nuc-css
+(cd packages/core/bundler && bun bench/compile.ts)
+```
+
+Times are milliseconds, median (min–max). First calls use seven fresh processes. Later calls and CLI
+runs each use 21 samples after two warmups. The CLI column includes process startup and file I/O.
+
+| Sheet | Rules | Output bytes | Module, first call | Module, later calls | Native CLI |
+|---|---|---|---|---|---|
+| small | 21 | 1,085 | 12.48 (11.07–15.17) | 0.30 (0.20–1.14) | 1.04 (0.72–1.38) |
+| gallery | 618 | 41,699 | 31.48 (25.50–35.24) | 4.65 (3.65–10.55) | 5.56 (3.42–9.14) |
+| gallery × 10 | 6,180 | 415,587 | 137.50 (111.54–175.96) | 25.85 (20.80–35.81) | 38.11 (29.69–49.03) |
+
+### Compiler and hot reload on Apple silicon
 
 Measured on an Apple M4 Pro with NitroUI `15814d51d052`, Rolldown 1.3.4 and Bun 1.4.4. The gallery stylesheet is the
 bench app's: 15 files, 611 rules, 50 920 bytes. Times are milliseconds, median (min–max).
 
-One compile (`bun bench/compile.ts` in `packages/core/bundler`, 21 runs):
+The following figures use that 15-file gallery and the Apple host throughout.
 
 | Sheet | Rules | Bytes | Module, first call of a process | Module, later calls | Native CLI as a process |
 |---|---|---|---|---|---|

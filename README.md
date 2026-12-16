@@ -166,6 +166,9 @@ dark mode. No state, no event handlers, no React re-render.
 
 ## Cost
 
+The repository pinned NitroUI 0.4.0 (`2d2f0b0d660b`) when these measurements were published.
+They cover the NitroUI bench and showcase. For React Native, see [how to run the Fabric benchmark](docs/internals/BENCH.md#react-native-fabric-1000-card-benchmark).
+
 **App size** over NitroUI's default layout engine: +3.2 MB in the iPhone binary, +3.3 MB of code in the arm64
 Android APK ([how it is measured](docs/internals/SIZE.md)).
 
