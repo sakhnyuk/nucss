@@ -423,10 +423,11 @@ it is drawn solid.
   start moves to the right and end to the left. This also applies to hairlines. Inline-only
   borders follow React Native’s RTL settings. Test asymmetric borders separately if you
   enable experimental Fabric modes that accumulate or bypass raw props.
-- **Changing border colors on Android.** On Android 16 with React Native 0.86.3,
-  switching a rectangular view from a single border color to different colors on each
-  side can make the borders look thicker than their layout insets. This also happens
-  with inline styles in plain React Native.
+- **Changing border colors.** On Android 16 with React Native 0.86.3, 0.87.0 and 0.88.2,
+  switching a rectangular view from one border color to different colors per side can
+  make the borders look thicker than their layout insets. This also happens with inline
+  styles in plain React Native. To check for this behavior, compare the updated view
+  with a newly mounted view that has the same final styles.
 
 ### Dropped with a build warning
 
