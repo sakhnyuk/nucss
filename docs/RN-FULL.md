@@ -299,9 +299,11 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
   produced no visible shadow. The same happened with `textShadowRadius: 0` in a plain React
   Native app. If a soft edge is acceptable, try `text-shadow: 4px 5px 3px blue`. For a sharp
   offset, draw a second copy of the text behind the first and hide it from accessibility.
-- **Additive blending.** With `mix-blend-mode: plus-lighter`, a blue layer over a red background
-  can appear solid blue where the overlap should be magenta. This affects both bare React Native
-  and Expo. For a fixed background, you can use a precomputed color for the overlap.
+- **Additive blending.** Earlier Android builds could show solid blue for an opaque blue layer
+  over red with `mix-blend-mode: plus-lighter`. On Android 16 with React Native 0.88.2, both bare
+  React Native and Expo 58.1.2 produced the expected magenta on solid and gradient layers.
+  When checking another device or version, switch the same layers to `normal` (blue) and
+  `multiply` (black) to verify that the blend mode changes.
 
 ## Tests (Jest)
 
