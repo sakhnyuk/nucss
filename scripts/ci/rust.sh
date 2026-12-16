@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # The Rust tests of every crate, with every feature.
 #
-# On Linux one test is left out: css-motion's `the_committed_vectors_are_what_the_code_produces`. The vectors
-# (crates/css-motion/tests/vectors, read by the Swift and Kotlin players' tests too) are written on a Mac, and on a
-# GitHub Linux runner (x86_64, glibc) `easing.txt` comes out different: the easing
-# math goes through the platform's math library. The test runs on every Mac: locally and in the macOS jobs.
+# The css-motion vectors are written on a Mac. The platform math library can change the last digits in
+# easing.txt, so Linux skips only its byte comparison. It still checks the file set, records and timing.
 source "$(dirname "$0")/common.sh"
 step "nucss-rn: zero taffy and no-default-features crates"
 if cargo tree --locked -p nucss-rn | grep -iq taffy; then
@@ -16,8 +14,8 @@ cargo test --locked -p css-paint --no-default-features
 cargo test --locked -p nucss-rn --no-default-features
 step "cargo test --workspace --all-features"
 if [[ "$(uname -s)" == Linux ]]; then
-  echo "rust: on Linux without css-motion's vectors test (see this script's header)"
-  cargo test --locked --workspace --all-features -- --skip the_committed_vectors_are_what_the_code_produces
+  echo "rust: skipping only the css-motion easing.txt byte comparison on Linux"
+  cargo test --locked --workspace --all-features -- --skip committed_easing_matches_platform_math
 else
   cargo test --locked --workspace --all-features
 fi
