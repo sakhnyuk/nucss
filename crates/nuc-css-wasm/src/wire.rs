@@ -12,7 +12,7 @@
 //! A warning or an error is `{"file","line","column","offset","len","message","help","text"}`: the place as
 //! `css_compiler::CssError` has it (1-based line and column), and `text`, the message as `nuc-css` prints it.
 
-use css_compiler::{CssError, Loader, Locator, TargetProfile};
+use css_compiler::{CssError, Loader, Locator, Platform, TargetProfile};
 
 /// What a request asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,11 @@ pub enum Mode {
     CompileRnLite,
     /// The compiled stylesheet for `@nucss/rn` (`TargetProfile::RnFull`).
     CompileRnFull,
+    /// Platform-specific builds. Modes 3 and 4 still produce shared native sheets.
+    LiteIos,
+    LiteAndroid,
+    FullIos,
+    FullAndroid,
 }
 
 /// A request read back: what is asked and the listed files, `(name, text)` in cascade order.
@@ -68,6 +73,10 @@ pub fn read_request(bytes: &[u8]) -> Result<Request, String> {
         Some(2) => Mode::Images,
         Some(3) => Mode::CompileRnLite,
         Some(4) => Mode::CompileRnFull,
+        Some(5) => Mode::LiteIos,
+        Some(6) => Mode::LiteAndroid,
+        Some(7) => Mode::FullIos,
+        Some(8) => Mode::FullAndroid,
         Some(m) => return Err(format!("unknown request mode {m}")),
         None => return Err("the request is empty".to_owned()),
     };
@@ -93,6 +102,10 @@ pub fn write_request(mode: Mode, files: &[(&str, &str)]) -> Vec<u8> {
         Mode::Images => 2,
         Mode::CompileRnLite => 3,
         Mode::CompileRnFull => 4,
+        Mode::LiteIos => 5,
+        Mode::LiteAndroid => 6,
+        Mode::FullIos => 7,
+        Mode::FullAndroid => 8,
     }];
     out.extend((files.len() as u32).to_le_bytes());
     for (name, text) in files {
@@ -292,12 +305,16 @@ pub fn answer(
         texts.push((name.to_owned(), text.clone()));
         Ok(text)
     };
-    let profile = match mode {
-        Mode::CompileRnLite => TargetProfile::RnLite,
-        Mode::CompileRnFull => TargetProfile::RnFull,
-        _ => TargetProfile::Nitro,
+    let (profile, platform) = match mode {
+        Mode::CompileRnLite => (TargetProfile::RnLite, None),
+        Mode::CompileRnFull => (TargetProfile::RnFull, None),
+        Mode::LiteIos => (TargetProfile::RnLite, Some(Platform::Ios)),
+        Mode::LiteAndroid => (TargetProfile::RnLite, Some(Platform::Android)),
+        Mode::FullIos => (TargetProfile::RnFull, Some(Platform::Ios)),
+        Mode::FullAndroid => (TargetProfile::RnFull, Some(Platform::Android)),
+        _ => (TargetProfile::Nitro, None),
     };
-    let compiled = css_compiler::compile_locating_for(&roots, locate, &mut reading, profile);
+    let compiled = css_compiler::compile_locating_on(&roots, locate, &mut reading, profile, platform);
     let text_of = |file: &str| {
         texts
             .iter()

@@ -43,6 +43,7 @@ export declare function compileCss(
   files?: Files,
   target?: RnCompileTarget,
   packageName?: string,
+  platform?: 'ios' | 'android',
 ): Compiled
 
 /** Compiles CSS sources using the `@nucss/rn-lite` target profile (mode 3) by default. */
@@ -51,6 +52,7 @@ export declare function compileRnLite(
   files?: Files,
   target?: RnLiteCompileTarget,
   packageName?: string,
+  platform?: 'ios' | 'android',
 ): Compiled
 
 /** Compiles CSS sources using the `@nucss/rn` full target profile (mode 4: Taffy + CssPaint). */
@@ -58,6 +60,7 @@ export declare function compileRnFull(
   sources: Source[],
   files?: Files,
   packageName?: string,
+  platform?: 'ios' | 'android',
 ): Compiled
 
 /** Lists all files contributing to the stylesheet (listed files + `@import`s) in cascade order. */

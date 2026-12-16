@@ -203,11 +203,24 @@ ones are.
 
 For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
 rules and `@utility` definitions. For generated utilities it names the class and up to three
-files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
-preprocessor output when Metro cannot verify the original location.
+files where Tailwind found it. Metro lists app code first and favors matches in `className`,
+`cn()` and `cva()` over plain words. A location marked `generated Tailwind CSS` refers to
+the preprocessor output when Metro cannot verify the original location.
 
-On iOS and Android, Metro summarizes warnings from Tailwind’s own `preflight.css` in one
-line. Your `@layer base` rules and local reset files still get individual diagnostics.
+The summary groups `file:` utilities on one line because React Native has no file input.
+Warnings for utilities found only in tests, mocks or files outside JS/TS appear with
+`verboseWarnings: true` and remain in the result. Invalid classes left out of the build
+still appear in the summary.
+
+Metro scans shared files, `*.native.*` and the target platform’s sources. An iOS scan skips
+`*.web.*` and `*.android.*`, and an Android scan skips `*.web.*` and `*.ios.*`. Web scans
+the full source set. Hot CSS keeps separate modules and hashes for iOS and Android.
+
+The native compiler checks CSS syntax even in platform queries that cannot match the target.
+It omits those rules and selectors that can never match, including the web-only Preflight
+in `@nucss/tailwind/react-native-web.css`. If you import Preflight for native too, Metro
+groups its warnings on one line. Your `@layer base` rules and local reset files still get
+individual diagnostics.
 Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
 to suppress printing. Both modes retain the full `warnings` array and report build errors.
 
@@ -263,7 +276,7 @@ On Web and SSR, zero native code is bundled and zero `__nuc*` props are emitted 
 - **Foreign CSS:** On iOS and Android, dependency stylesheets (`node_modules/**/*.css`, such as CSS modules of Expo's `'use dom'` components) and CSS modules (`*.module.css`) style nothing: they are bundled as the empty module Expo gives them on native, with a warning once per file. On web they go to the browser unchanged.
 - **Zero-Babel JSX vs `jsxImportSource` vs `withCss()`:** `withNucss()` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` automatically in Metro (`jsxRuntime: 'auto'`), enabling CSS props on every app JSX element with stock Babel and zero overhead on third-party packages inside `node_modules/`. Non-Metro bundlers or classic JSX setups can configure `jsxImportSource: '@nucss/rn-lite'`, and projects that prefer opt-in per component can pass `jsxRuntime: false` and wrap individual components with `withCss(Component)`.
 - **Inline style priority:** Explicit inline `style` properties and direct JSX props (`color`, `tintColor`, `placeholderTextColor`, `resizeMode`, `trackColor`, `thumbColor`) override normal stylesheet rules, while CSS `!important` declarations override inline styles. This holds for elements created by code that the JSX runtime does not compile, such as a library built with React's own JSX runtime: the runtime reads their inline style from the props React hands Fabric, so a rule that reaches every element (Tailwind's preflight sets `border-width`, `margin` and `padding` to `0`) does not replace a library's inline `borderWidth` or `padding`.
-- **Tailwind CSS 4 and safe-area utilities:** Write `@import "@nucss/tailwind";` inside an entry `.css` file, or `@import "@nucss/tailwind/react-native-web.css";` when the app also runs on the web. `@nucss/rn-lite/metro` automatically detects `@nucss/tailwind`, runs Tailwind's oxide scanner over the project, and enables the `ios:`, `android:`, `native:` (iOS or Android) and `web:` variants alongside standard Tailwind CSS 4 utilities and safe-area utilities (`p/m/inset-*-safe` including RTL-aware `ps`/`pe`/`ms`/`me`/`start`/`end`, `*-safe-offset-*`, and `*-safe-or-*` over `env(safe-area-inset-*)`). The compiler stores each `@media (platform: …)` condition in the stylesheet. The native engine matches it against its build target (iOS or Android). On web, Metro resolves the queries before the CSS reaches the browser, so `web:` needs no class on the page. See [TAILWIND.md](TAILWIND.md) for details.
+- **Tailwind CSS 4 and safe-area utilities:** Write `@import "@nucss/tailwind";` inside an entry `.css` file, or `@import "@nucss/tailwind/react-native-web.css";` when the app also runs on the web. `@nucss/rn-lite/metro` automatically detects `@nucss/tailwind`, runs Tailwind's oxide scanner over the project, and enables the `ios:`, `android:`, `native:` (iOS or Android) and `web:` variants alongside standard Tailwind CSS 4 utilities and safe-area utilities (`p/m/inset-*-safe` including RTL-aware `ps`/`pe`/`ms`/`me`/`start`/`end`, `*-safe-offset-*`, and `*-safe-or-*` over `env(safe-area-inset-*)`). Metro omits rules whose `@media (platform: …)` condition cannot match the target. The native engine evaluates the remaining conditions. On web, Metro resolves the queries before the CSS reaches the browser, so `web:` needs no class on the page. See [TAILWIND.md](TAILWIND.md) for details.
 
 On Android 16 with RN 0.88.2, an `Animated.View` can retain the last native-driven opacity after
 `Animated.timing` with `useNativeDriver: true` gives way to a number. This also occurs in stock RN.

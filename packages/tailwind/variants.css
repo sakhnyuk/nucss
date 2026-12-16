@@ -1,6 +1,6 @@
 /* Platform variants: `ios:pt-4 android:pt-2 native:flex web:hidden`. Plain Tailwind variants over nucss's media
-   feature `platform` (the platform the app runs on). The compiler stores the condition in the sheet.
-   The native engine matches it against its build target. On web, Metro resolves it before the browser loads
+   feature `platform` (the platform the app runs on). The Fabric compiler omits unreachable rules.
+   The native engine matches the remaining conditions. On web, Metro resolves it before the browser loads
    the CSS, so `web:` needs no class on the page. `native:` is iOS or Android. */
 @custom-variant ios (@media (platform: ios));
 @custom-variant android (@media (platform: android));

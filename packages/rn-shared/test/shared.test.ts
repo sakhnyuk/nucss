@@ -76,6 +76,34 @@ describe('@nucss/rn-shared package invariants', () => {
     })
   })
 
+  test('Lite drops the legacy clamp display and reports its authored name when used alone', () => {
+    const css = '.a { display:-webkit-box } .b { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }'
+    const result = compileRnLite([{ name: 'test.css', css }])
+    expect(result.ok).toBe(true)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]!.message).toContain('display: -webkit-box')
+    expect(result.rules).toBe(1)
+  })
+
+  test('native WASM modes prune only unreachable platform rules and still validate them', () => {
+    const css = '@media (platform:web){.w{display:inline-flex;scroll-snap-type:x mandatory;color:red}}' +
+      '@media (platform:ios){.apple{color:blue}} @media (platform:android){.droid{color:green}}'
+    for (const target of ['rn-lite', 'rn-full'] as const) {
+      const sources = [{ name: 't.css', css }]
+      const shared = compileRnLite(sources, undefined, target)
+      expect(shared.warnings).toEqual([])
+      expect(shared.rules).toBe(2)
+      for (const platform of ['ios', 'android'] as const) {
+        const out = compileRnLite(sources, undefined, target, undefined, platform)
+        expect(out.rules).toBe(1)
+        expect(Buffer.from(out.bytes).includes('apple')).toBe(platform === 'ios')
+        expect(Buffer.from(out.bytes).includes('droid')).toBe(platform === 'android')
+      }
+      expect(compileRnLite([{ name: 't.css', css: '@media (platform:web){.x{width:12ppx}}' }],
+        undefined, target).ok).toBe(false)
+    }
+  })
+
   test('compileRnFull (mode 4) compiles grid, @container, linear-gradient, mask-image, inset box-shadow with 0 warnings while compileRnLite (mode 3) warns', () => {
     const css = [
       '.grid-box { display: grid; grid-template-columns: 1fr 2fr; width: calc(50% - 8px); }',

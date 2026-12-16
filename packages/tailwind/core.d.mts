@@ -13,12 +13,13 @@ export interface TailwindFoundAt {
   file: string
   line?: number
   column?: number
+  auxiliary?: boolean
 }
 
 export interface TailwindOutput {
   /** Optional metadata for native Metro. All indices count UTF-16 code units. */
   diagnostics?: {
-    sources: Array<{ file: string; hash?: string; preflight?: boolean }>
+    sources: Array<{ file: string; hash?: string; preflight?: boolean; auxiliary?: boolean }>
     /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
     ranges: Uint32Array
     usages: Map<string, Array<[sourceIndex: number, index: number]>>
@@ -32,7 +33,7 @@ export interface TailwindOutput {
 export type TailwindProcessor = (input: TailwindInput) => Promise<TailwindOutput>
 
 export declare class Root {
-  constructor(file: string, appRoot: string, diagnostics?: boolean)
+  constructor(file: string, appRoot: string, diagnostics?: boolean, platform?: 'ios' | 'android' | 'native')
   generate(css: string, exclude?: Iterable<string>): Promise<TailwindOutput | undefined>
 }
 
@@ -43,4 +44,4 @@ export interface CheckVersionsOptions {
 
 export declare function checkVersions(appRoot: string, options?: CheckVersionsOptions): void
 
-export declare function createTailwind(appRoot: string, diagnostics?: boolean): TailwindProcessor
+export declare function createTailwind(appRoot: string, diagnostics?: boolean, platform?: 'ios' | 'android' | 'native'): TailwindProcessor

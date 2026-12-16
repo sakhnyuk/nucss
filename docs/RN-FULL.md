@@ -163,11 +163,24 @@ Run `npx expo prebuild` followed by `npx expo run:ios` or `npx expo run:android`
 
 For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported
 rules and `@utility` definitions. For generated utilities it names the class and up to three
-files where Tailwind found it. A location marked `generated Tailwind CSS` refers to the
-preprocessor output when Metro cannot verify the original location.
+files where Tailwind found it. Metro lists app code first and favors matches in `className`,
+`cn()` and `cva()` over plain words. A location marked `generated Tailwind CSS` refers to
+the preprocessor output when Metro cannot verify the original location.
 
-On iOS and Android, Metro summarizes warnings from Tailwind’s own `preflight.css` in one
-line. Your `@layer base` rules and local reset files still get individual diagnostics.
+The summary groups `file:` utilities on one line because React Native has no file input.
+Warnings for utilities found only in tests, mocks or files outside JS/TS appear with
+`verboseWarnings: true` and remain in the result. Invalid classes left out of the build
+still appear in the summary.
+
+Metro scans shared files, `*.native.*` and the target platform’s sources. An iOS scan skips
+`*.web.*` and `*.android.*`, and an Android scan skips `*.web.*` and `*.ios.*`. Web scans
+the full source set. Hot CSS keeps separate modules and hashes for iOS and Android.
+
+The native compiler checks CSS syntax even in platform queries that cannot match the target.
+It omits those rules and selectors that can never match, including the web-only Preflight
+in `@nucss/tailwind/react-native-web.css`. If you import Preflight for native too, Metro
+groups its warnings on one line. Your `@layer base` rules and local reset files still get
+individual diagnostics.
 Use `verboseWarnings: true` for every warning with its source or `silentWarnings: true`
 to suppress printing. Both modes retain the full `warnings` array and report build errors.
 
@@ -197,9 +210,9 @@ On Web, `<CssView>` renders `react-native-web`'s `View` (adapting `className` an
 
 Invalid CSS syntax or unknown properties fail compilation with a build error. Valid CSS not supported by the target emits a warning and is dropped cleanly.
 
-The compiler stores `@media (platform: …)` conditions in the stylesheet, including Tailwind's `ios:`,
-`android:`, `native:` (iOS or Android) and `web:` variants. The native engine matches them against its build
-target. On web, Metro resolves the queries before the CSS reaches the browser.
+Metro omits rules whose `@media (platform: …)` condition cannot match the target, including Tailwind's
+`ios:`, `android:`, `native:` (iOS or Android) and `web:` variants. The native engine evaluates the remaining
+conditions. On web, Metro resolves the queries before the CSS reaches the browser.
 
 ### Layout (Taffy via `css-layout`)
 

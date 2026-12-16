@@ -1358,6 +1358,39 @@ describe('native Tailwind diagnostics', () => {
     }
   })
 
+  test('only tests and non-source matches stay available in verbose mode and the result', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'a.test.tsx': '// fixed block',
+      'b.spec.js': 'cn("fixed")',
+      '__tests__/c.tsx': 'cva("block")',
+      '__mocks__/d.ts': 'cn("inline-flex")',
+      'design.pen': '"list-item"',
+      'readme.md': 'inline-flex',
+      'api/client.ts': '/* auto-generated */ const note = "sticky"',
+      'card.tsx': '// sticky\n<View className={active && "sticky"}/>',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(5)
+      expect(printed).toHaveLength(1)
+      expect(printed[0]).toContain('global.css: 1 warning:')
+      expect(printed[0]).toContain('`sticky` found in card.tsx:2:')
+      expect(printed[0]).not.toMatch(/fixed|block|inline-flex|list-item/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed).toHaveLength(4)
+      for (const file of ['a.test.tsx', 'b.spec.js', '__tests__/c.tsx', '__mocks__/d.ts', 'design.pen', 'readme.md']) {
+        expect(printed.join('\n')).toContain(file)
+      }
+    }
+  })
+
   test('unmapped output never borrows a source line', async () => {
     const projectRoot = makeTempProject({
       'global.css': entry,
@@ -1389,11 +1422,124 @@ describe('native Tailwind diagnostics', () => {
 
   const web = '@import "@nucss/tailwind/react-native-web.css";\n'
 
-  test('native Metro summarizes only Tailwind Preflight', async () => {
+  test('sync and async caches isolate platform-only utilities, diagnostics and exclusion retries', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'app.ios.tsx': 'cn("inline-flex w-[12ppx] p-4")',
+      'app.android.tsx': 'cn("fixed m-3")',
+      'app.web.tsx': 'cn("block w-[42ppx]")',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      const build = (platform: 'ios' | 'android') => compile({
+        projectRoot, files: ['global.css'], platform, silentWarnings: true,
+      })
+      const ios = await build('ios')
+      const android = await build('android')
+      expect(ios.warnings.map(w => w.file)).toEqual(['app.ios.tsx', 'app.ios.tsx'])
+      expect(android.warnings.map(w => w.file)).toEqual(['app.android.tsx'])
+      expect((await build('ios')).hash).toBe(ios.hash)
+      expect(ios.hash).not.toBe(android.hash)
+    }
+  })
+
+  test('Metro transforms the same project for iOS and web with one actionable native warning', () => {
+    const css = '@import "@nucss/tailwind/react-native-web.css" source(".");'
+    const projectRoot = makeTempProject({
+      'src/global.css': css,
+      'src/app.tsx': '<View className="line-clamp-2 web:inline-flex" />',
+      'src/tooltip.web.tsx': '<View className="will-change-[transform,opacity] [&>span]:line-clamp-1" />',
+      'src/input.tsx': '<View className="file:border-0" />',
+      'src/foo.test.tsx': '// fixed block',
+      'src/design.pen': '"list-item"',
+      'upstream.cjs': 'exports.transform = ({ src }) => ({ src })',
+    }, { withTailwind: true })
+    const filename = join(projectRoot, 'src/global.css')
+    process.env[NUC_RN_LITE_METRO_ENV] = JSON.stringify({
+      projectRoot, input: filename, upstreamTransformerPath: join(projectRoot, 'upstream.cjs'), tailwind: true,
+    })
+    const run = (platform: string) => (transform({
+      filename, src: css, options: { projectRoot, dev: false, platform },
+    }) as { src: string }).src
+    const printed: string[] = []
+    const warn = console.warn
+    try {
+      console.warn = message => printed.push(message)
+      const ios = run('ios')
+      const bytes = Buffer.from(/registerEncodedStyles\("([^"]+)"/.exec(ios)![1]!, 'base64')
+      expect(bytes.includes('line-clamp-2')).toBe(true)
+      for (const name of ['web:inline-flex', 'file:border-0', '[&>span]:line-clamp-1', 'will-change-']) {
+        expect(bytes.includes(name)).toBe(false)
+      }
+      expect(printed).toEqual([[
+        '[@nucss/rn-lite] src/global.css: 1 warning: CSS that iOS and Android cannot apply is dropped.',
+        '    1× `file:` variant has no effect on iOS and Android (`file:border-0` found in src/input.tsx:1:18)',
+        '  Each warning with its source: withNucss(config, { verboseWarnings: true }).',
+      ].join('\n')])
+      printed.length = 0
+      const web = run('web')
+      expect(printed).toEqual([])
+      expect(web).toContain('.web\\:inline-flex {')
+      expect(web).toContain('will-change: transform,opacity')
+      expect(web).toContain('line-clamp-1 > span')
+      expect(web).toContain('.file\\:border-0::file-selector-button')
+      expect(web).toContain('.list-item {')
+      expect(web).not.toContain('registerEncodedStyles')
+      expect(run('ios')).toBe(ios)
+      expect(printed).toEqual([])
+    } finally {
+      console.warn = warn
+    }
+  })
+
+  test('generated selector warnings name the variant and source and group file utilities once', async () => {
+    const variants = ['file:border-0', 'file:text-sm', 'file:bg-transparent', 'md:file:p-2',
+      '[&>span]:line-clamp-1', 'md:[&>span]:block', '[&[type=text]]:p-4', '[[type=text]_&]:p-2',
+      '[.card_&>span]:p-3']
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'input.tsx': '/* 🐈 */\n<View className="' + variants.join(' ') + '" />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const out = await compile(options)
+      for (const name of variants) {
+        const w = out.warnings.find(w => w.usage?.startsWith('`' + name + '` found in input.tsx:2:'))
+        expect(w, name).toBeDefined()
+        expect(w!.file).toBe('input.tsx')
+      }
+      const report = printed.join('\n')
+      expect(report).not.toContain('generated Tailwind CSS')
+      expect(report.match(/`file:` variant/g)).toHaveLength(1)
+      expect(report).toContain('4× `file:` variant')
+      resetShownWarnings()
+      printed.length = 0
+      await compile({ ...options, verboseWarnings: true })
+      expect(printed.filter(m => m.includes('::file-selector-button'))).toHaveLength(4)
+    }
+  })
+
+  test('web-gated Preflight and web utilities never reach native Metro', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': web,
+      'App.tsx': '<View className="web:inline-flex web:snap-x web:snap-start web:select-none web:p-12" />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      const printed: string[] = []
+      const out = await compile({ projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) })
+      expect(out.warnings).toEqual([])
+      expect(printed).toEqual([])
+      expect(Buffer.from(out.bytes).includes('web:p-12')).toBe(false)
+    }
+  })
+
+  const ungated = '@import "tailwindcss/preflight.css"; @import "@nucss/tailwind";\n'
+  test('native Metro summarizes only ungated Tailwind Preflight', async () => {
     for (const target of ['rn-lite', 'rn-full'] as const) {
       for (const compile of compiler) {
         resetShownWarnings()
-        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const projectRoot = makeTempProject({ 'global.css': ungated }, { withTailwind: true })
         const printed: string[] = []
         const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
         const base = await compile(options)
@@ -1409,7 +1555,7 @@ describe('native Tailwind diagnostics', () => {
         resetShownWarnings()
         printed.length = 0
 
-        const mixed = web + '@import "./preflight.css";\n' +
+        const mixed = ungated + '@import "./preflight.css";\n' +
           '@layer base { button { color: red } }\n' +
           '@utility mine-cursor { cursor: wait }\n' +
           '@media (platform: web) { button { color: blue } }'
@@ -1421,7 +1567,7 @@ describe('native Tailwind diagnostics', () => {
         expect(report).toContain('preflight.css:1:1')
         expect(report).toContain('global.css:3:15')
         expect(report).toContain('global.css:4:')
-        expect(report).toContain('global.css:5:')
+        expect(report).not.toContain('global.css:5:')
         expect(report).toContain('w-[12ppx]')
         expect(report).not.toContain('tailwindcss/preflight.css:')
         expect(result.warnings.length).toBeGreaterThan(base.warnings.length)
@@ -1452,7 +1598,7 @@ describe('native Tailwind diagnostics', () => {
     for (const target of ['rn-lite', 'rn-full'] as const) {
       for (const compile of compiler) {
         resetShownWarnings()
-        const projectRoot = makeTempProject({ 'global.css': web }, { withTailwind: true })
+        const projectRoot = makeTempProject({ 'global.css': ungated }, { withTailwind: true })
         const printed: string[] = []
         const options = { projectRoot, target, files: ['global.css'], warn: (m: string) => printed.push(m) }
         const silent = await compile({ ...options, silentWarnings: true })
@@ -1604,6 +1750,54 @@ describe('multi-file per-component CSS, DFS serializer, and multi-file Hot CSS r
       dependencies,
     }
   }
+
+  test('Hot CSS keeps platform graphs, scans and updates independent in one Metro process', async () => {
+    const css = '@import "@nucss/tailwind/react-native-web.css" source(".");'
+    const projectRoot = makeTempProject({
+      'src/global.css': css,
+      'src/app.tsx': '<View className="ios:p-2 android:p-3 native:p-4 web:p-5"/>',
+      'src/card.web.tsx': 'cn("fill-(--bg) will-change-[transform,opacity] [&>span]:line-clamp-1")',
+      'src/card.ios.tsx': 'cn("m-6")',
+      'src/card.android.tsx': 'cn("m-7")',
+      'upstream.cjs': 'exports.transform = ({ src }) => ({ src })',
+    }, { withTailwind: true })
+    const file = join(projectRoot, 'src/global.css')
+    const app = join(projectRoot, 'src/app.tsx')
+    const printed: string[] = []
+    const cfg = withNucss({
+      projectRoot,
+      transformer: { babelTransformerPath: join(projectRoot, 'upstream.cjs') },
+      serializer: { customSerializer: (_ep, _pre, graph) =>
+        [...graph.dependencies.values()].at(-1)!.output[0]!.data.code! },
+    }, { input: file, watch: true, warn: m => printed.push(m) })
+    async function bundle(platform: 'ios' | 'android') {
+      const { src } = transform({ filename: file, src: css, options: { projectRoot, platform, dev: true } }) as { src: string }
+      const sheet = resolve(dirname(file), JSON.parse(src.slice('import '.length, src.indexOf(';'))))
+      const graph = makeGraph(app, {
+        [app]: { deps: [file] }, [file]: { deps: [sheet] }, [sheet]: { code: readFileSync(sheet, 'utf8') },
+      }, platform)
+      const code = await cfg.serializer.customSerializer(app, [], graph, {})
+      const watcher = getActiveGlobalCssWatcher(sheet)!
+      const { result } = await watcher.rebuild()
+      expect(code).toContain(result!.base64)
+      const bytes = Buffer.from(result!.bytes)
+      for (const name of ['ios:p-2', 'm-6']) expect(bytes.includes(name)).toBe(platform === 'ios')
+      for (const name of ['android:p-3', 'm-7']) expect(bytes.includes(name)).toBe(platform === 'android')
+      expect(bytes.includes('native:p-4')).toBe(true)
+      expect(bytes.includes('web:p-5')).toBe(false)
+      return watcher
+    }
+    const [ios, android] = await Promise.all([bundle('ios'), bundle('android')])
+    expect(ios.cacheFile).not.toBe(android.cacheFile)
+    const before = readFileSync(ios.cacheFile, 'utf8')
+    writeFileSync(join(projectRoot, 'src/card.android.tsx'), 'cn("m-8")')
+    const [a, b] = await Promise.all([ios.rebuild(), android.rebuild()])
+    expect(a.updated).toBe(false)
+    expect(readFileSync(ios.cacheFile, 'utf8')).toBe(before)
+    expect(Buffer.from(b.result!.bytes).includes('m-8')).toBe(true)
+    expect(Buffer.from(b.result!.bytes).includes('m-7')).toBe(false)
+    expect(printed).toEqual([])
+  })
 
   test('collectOrderedCssFiles walks static imports in exact post-order DFS, handles cycles/diamonds, puts import() last, and excludes foreign CSS', () => {
     const projectRoot = makeTempProject({

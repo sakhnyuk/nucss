@@ -35,11 +35,13 @@ export interface SerializedMetroConfig {
   sheetFile?: string
   cacheFile?: string
   discoveredFile?: string
+  android?: { sheetFile: string; discoveredFile: string }
 }
 
 export type CssFileEntry = string | { file: string; css?: string }
 
 export interface CompileStylesheetsOptions {
+  platform?: 'ios' | 'android'
   files: ReadonlyArray<CssFileEntry>
   projectRoot: string
   packageName?: string
@@ -58,6 +60,7 @@ export interface CompileStylesheetsAsyncOptions extends CompileStylesheetsOption
 }
 
 export interface CompileGlobalCssOptions {
+  platform?: 'ios' | 'android'
   file: string
   css?: string
   projectRoot: string

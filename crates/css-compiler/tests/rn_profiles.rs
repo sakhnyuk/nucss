@@ -1826,3 +1826,78 @@ fn a_gradient_color_argument_list_can_leave_its_channels_open() {
         }
     }
 }
+
+#[test]
+fn lite_recognizes_legacy_clamp_without_enabling_block_layout() {
+    let css = ".a { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }
+               .b { -webkit-line-clamp:3; display: /* legacy */ -WEBKIT-BOX !important }";
+    let out = compile(TargetProfile::RnLite, css);
+    assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    let kept = styles(&out);
+    assert!(kept.contains(&&Style::LineClamp(2)) && kept.contains(&&Style::LineClamp(3)));
+    assert!(!kept.iter().any(|s| matches!(s, Style::Display(_))));
+    let out = compile(TargetProfile::RnLite,
+        ".a { display:-webkit-box } .b { display:block; -webkit-line-clamp:2 }");
+    assert_eq!(out.warnings.len(), 2);
+    assert!(out.warnings[0].message.contains("display: -webkit-box"));
+    assert!(out.warnings[1].message.contains("display: block"));
+    assert!(compile_for(&[("app.css", ".x { display:-webkit-box; -webkit-line-clamp:0 }")],
+        TargetProfile::RnLite).is_err());
+}
+
+#[test]
+fn fabric_prunes_platform_impossibilities_after_validation() {
+    let dead = r#"
+        @media (platform: web) {
+            .web { display:inline-flex; scroll-snap-type:x mandatory; color:red; --web:1 }
+            span { width:5px }
+            @keyframes fade { to { opacity:0; position:fixed } }
+            @font-face { font-family:A; src:url(a.ttf) }
+            @container (width > 20px) { .c { display:block } }
+        }
+        .nested { @media (platform: ios) { @media (platform: android) { display:block; color:red } } }
+        @media not ((platform: ios) or (platform: android)) { .x { display:block; color:red } }
+        @media (platform: web) and (min-width: 400px), (platform: windows) { .y { color:red } }
+    "#;
+    for profile in RN {
+        let out = compile(profile, dead);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert!(out.sheet.rules.is_empty() && out.sheet.keyframes.is_empty());
+        assert!(out.sheet.media.is_empty() && out.custom.is_empty());
+        let out = compile_with_for(&[("app.css", "@import 'web.css' (platform:web);")],
+            &mut |_, _| Ok(".x { position:fixed; color:red }".into()), profile).unwrap();
+        assert!(out.sheet.rules.is_empty() && out.warnings.is_empty());
+        for invalid in [".bad { width:12ppx }", ".bad { widht:1px }", ".bad { --a:var(--a) }",
+                        "@keyframes bad { to { width:12ppx } }", "@font-face { font-family:A }"] {
+            let css = format!("@media (platform:web) {{ {invalid} }}");
+            assert!(compile_for(&[("app.css", &css)], profile).is_err(), "{css}");
+        }
+    }
+    assert!(!compile(TargetProfile::Nitro, dead).sheet.rules.is_empty());
+}
+
+#[test]
+fn native_keeps_possible_platform_branches_and_runtime_conditions() {
+    for q in ["(platform: ios)", "not (platform: web)", "(platform: web), (platform: android)",
+              "(platform: web) or (min-width: 20px)", "not ((platform: ios) and (min-width: 20px))"] {
+        let css = format!("@media {q} {{ .a {{ display:block; color:red }} }}");
+        let out = compile(TargetProfile::RnLite, &css);
+        assert_eq!(out.sheet.rules.len(), 1, "{css}");
+        assert!(out.sheet.rules[0].media.is_some());
+        assert_eq!(out.warnings.len(), 1, "{css}");
+    }
+}
+
+#[test]
+fn fabric_omits_dead_selector_branches_but_keeps_diagnostics_and_live_alternatives() {
+    for profile in RN {
+        let out = compile(profile, ".file::file-selector-button { color: red } .x > span { width: 3px }
+            .x[type=text] { opacity:.2 } .ok, .dead::file-selector-button { opacity:.5 }
+            .other:not(span) { color:blue }");
+        assert_eq!(out.sheet.rules.len(), 2, "{profile:?}");
+        for token in ["::file-selector-button", "span", "[type]"] {
+            assert!(out.warnings.iter().any(|w| w.message.contains(token)), "{:?}", out.warnings);
+        }
+        assert!(compile_for(&[("app.css", ".x::file-selector-button { width:12ppx }")], profile).is_err());
+    }
+}

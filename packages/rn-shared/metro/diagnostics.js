@@ -6,6 +6,16 @@ import { appName } from './compiler.js'
 
 // Origin is only relevant to printing. Keep it out of the public diagnostic object.
 const preflightWarnings = new WeakSet()
+const auxiliaryWarnings = new WeakSet()
+const fileVariants = new WeakSet()
+
+export function summaryMessage(warning) {
+  return fileVariants.has(warning) ? '`file:` variant has no effect on iOS and Android' : warning.message
+}
+
+export function isAuxiliary(warning) {
+  return auxiliaryWarnings.has(warning)
+}
 
 export function isPreflight(warning) {
   return preflightWarnings.has(warning)
@@ -90,9 +100,14 @@ function mapEntry(entry, name, read, lookupClass) {
 
     // The directive generated the rule, but the useful location is the scanned class.
     if (/^@tailwind\s+utilities\b/.test(original)) {
-      const candidate = classAt(index)
+      // A selector diagnostic precedes its opening brace. Tailwind maps the
+      // entire selector up to that brace, including any ancestor or variant.
+      // Advance over it so the same rule lookup handles both kinds of warning.
+      const end = ranges[i + 1]
+      const candidate = classAt(entry.css[end] === '{' ? end + 1 : index, usages)
       const places = []
-      for (const [id, pos] of usages?.get(candidate) ?? []) {
+      const matches = usages?.get(candidate) ?? []
+      for (const [id, pos] of matches) {
         const path = sources[id].file
         const scanned = read(path)
         if (scanned?.text.startsWith(candidate, pos)) {
@@ -101,7 +116,12 @@ function mapEntry(entry, name, read, lookupClass) {
       }
       if (!places.length) return generated(diagnostic, candidate)
       const usage = `\`${candidate}\` found in ${places.map(address).join(', ')}`
-      return atSource(diagnostic, places[0], error, usage)
+      const mapped = atSource(diagnostic, places[0], error, usage)
+      if (/(?:^|:)file:/.test(candidate) && output.toString('utf8', offset, offset + len) === '::file-selector-button') {
+        fileVariants.add(mapped)
+      }
+      if (!error && matches.every(([id]) => sources[id].auxiliary)) auxiliaryWarnings.add(mapped)
+      return mapped
     }
 
     // Tailwind may change spacing, or fold a multiline selector list. Refine the

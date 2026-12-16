@@ -179,6 +179,7 @@ export declare function resolveRnPrivateInterfacePath(
  * Creates a hash-deduplicated Hot CSS reload manager for one or more app `.css` files.
  */
 export declare function createGlobalCssWatcher(options: {
+  platform?: 'ios' | 'android'
   projectRoot: string
   packageName?: string
   target?: RnCompileTarget

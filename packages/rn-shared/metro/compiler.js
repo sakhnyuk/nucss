@@ -15,6 +15,10 @@ const MODE_NITRO = 0
 const MODE_FILES = 1
 const MODE_RN_LITE = 3
 const MODE_RN_FULL = 4
+const NATIVE_MODES = {
+  ios: { 'rn-lite': 5, 'rn-full': 7 },
+  android: { 'rn-lite': 6, 'rn-full': 8 },
+}
 
 export const wasmPath = fileURLToPath(new URL('./nuc_css.wasm', import.meta.url))
 const encoder = new TextEncoder()
@@ -132,8 +136,7 @@ function callCompiler(mode, sources, files, packageName = '@nucss/rn-shared') {
     const header = JSON.parse(decoder.decode(response.subarray(4, 4 + headerLength)))
     if (header.failure !== undefined) {
       if (
-        header.failure.includes('unknown request mode 3') ||
-        header.failure.includes('unknown request mode 4')
+        mode >= MODE_RN_LITE && header.failure.includes('unknown request mode')
       ) {
         throw new Error(
           `[${packageName}] ${wasmPath} is outdated and does not support RN target profiles (${header.failure}). ` +
@@ -165,20 +168,20 @@ function callCompiler(mode, sources, files, packageName = '@nucss/rn-shared') {
 }
 
 /** Compiles CSS sources using the given target profile (`'rn-lite'` mode 3, `'rn-full'` mode 4, `'nitro'` mode 0). */
-export function compileCss(sources, files = diskFiles, target = 'rn-lite', packageName) {
-  const mode = target === 'rn-lite' ? MODE_RN_LITE : target === 'rn-full' ? MODE_RN_FULL : MODE_NITRO
+export function compileCss(sources, files = diskFiles, target = 'rn-lite', packageName, platform) {
+  const shared = target === 'rn-lite' ? MODE_RN_LITE : target === 'rn-full' ? MODE_RN_FULL : MODE_NITRO
   const resolvedPkg = packageName ?? (target === 'rn-full' ? '@nucss/rn' : '@nucss/rn-lite')
-  return callCompiler(mode, sources, files, resolvedPkg)
+  return callCompiler(NATIVE_MODES[platform]?.[target] ?? shared, sources, files, resolvedPkg)
 }
 
 /** Compiles CSS sources using the `@nucss/rn-lite` target profile (mode 3) by default. */
-export function compileRnLite(sources, files = diskFiles, target = 'rn-lite', packageName) {
-  return compileCss(sources, files, target, packageName)
+export function compileRnLite(sources, files = diskFiles, target = 'rn-lite', packageName, platform) {
+  return compileCss(sources, files, target, packageName, platform)
 }
 
 /** Compiles CSS sources using the `@nucss/rn` full target profile (mode 4: Taffy + CssPaint). */
-export function compileRnFull(sources, files = diskFiles, packageName = '@nucss/rn') {
-  return callCompiler(MODE_RN_FULL, sources, files, packageName)
+export function compileRnFull(sources, files = diskFiles, packageName = '@nucss/rn', platform) {
+  return compileCss(sources, files, 'rn-full', packageName, platform)
 }
 
 /** Lists all files contributing to the stylesheet (listed files + `@import`s) in cascade order. */

@@ -399,6 +399,13 @@ fn multiple_text_shadows(style: &Style) -> bool {
     }
 }
 
+fn web_only_display(value: &str) -> RnRejection {
+    RnRejection::value(
+        format!("`display: {value}` is web-only in `@nucss/rn-lite`: on iOS and Android a view is always a flex container"),
+        "to show a view hidden with `hidden`, use `flex` (for example `hidden md:flex`); the web keeps this value",
+    )
+}
+
 /// Check shared Fabric limits before the Yoga-only ones. A silent drop is an
 /// initial value with no effect on the target.
 fn check_style(profile: TargetProfile, style: &Style) -> Result<bool, RnRejection> {
@@ -486,15 +493,7 @@ fn check_style(profile: TargetProfile, style: &Style) -> Result<bool, RnRejectio
             | Display::FlowRoot
             | Display::Inline
             | Display::InlineBlock
-            | Display::InlineFlex => Err(RnRejection::value(
-                // Web-only by design: `@nucss/rn-lite` lays out with Yoga, where every view is a flex container.
-                // Flow layout (block and inline boxes) is for a separate library, not this one.
-                format!(
-                    "`display: {}` is web-only in `@nucss/rn-lite`: on iOS and Android a view is always a flex container",
-                    d.name().unwrap_or("?")
-                ),
-                "to show a view hidden with `hidden`, use `flex` (for example `hidden md:flex`); the web keeps this value",
-            )),
+            | Display::InlineFlex => Err(web_only_display(d.name().unwrap_or("?"))),
             _ => Err(RnRejection::value(
                 "`display` value is not supported in `@nucss/rn-lite`",
                 "Yoga supports `flex`, `none` and `contents`; upgrade to `@nucss/rn` (full profile)",
@@ -1519,9 +1518,22 @@ pub(crate) fn filter_rn_decl(
     ctx: &mut Ctx<'_>,
     file: usize,
     d: &RawDecl<'_>,
+    siblings: &[RawDecl<'_>],
     variants: &mut Variants,
 ) -> bool {
     let profile = ctx.profile;
+    // The shared grammar lowers -webkit-box to block. Yoga needs only the
+    // clamp itself, and an unrelated block declaration must still warn.
+    if profile == TargetProfile::RnLite && d.name.eq_ignore_ascii_case("display")
+        && crate::value::tokens(d.value).is_ok_and(|ts| matches!(ts.as_slice(),
+            [t] if t.ident().is_some_and(|v| v.eq_ignore_ascii_case("-webkit-box"))))
+    {
+        if !siblings.iter().any(|other| other.name.eq_ignore_ascii_case("-webkit-line-clamp")) {
+            let reason = web_only_display("-webkit-box");
+            ctx.warn(file, d.value_at, d.value.len(), reason.message, reason.help);
+        }
+        return false;
+    }
     let background = d.name.eq_ignore_ascii_case("background");
     let mut warned_prop = false;
 
@@ -1719,7 +1731,7 @@ pub(crate) fn filter_rn_lite_rule(
 
     p.items.retain_mut(|(i, variants)| {
         let d = &r.decls[*i];
-        filter_rn_decl(ctx, r.file, d, variants)
+        filter_rn_decl(ctx, r.file, d, &r.decls, variants)
     });
 }
 
@@ -2183,7 +2195,7 @@ mod tests {
             (Vec::new(), vec![Style::OutlineStyle(LineStyle::Double)]),
             (Vec::new(), vec![Style::OutlineStyle(LineStyle::Double)]),
         ];
-        assert!(!filter_rn_decl(&mut ctx, 0, &decl, &mut variants));
+        assert!(!filter_rn_decl(&mut ctx, 0, &decl, &[], &mut variants));
         assert_eq!(ctx.warnings_len(), 1);
 
         // m2: dropped `background-image: url(...)` must not emit NitroUI bundler/remote warnings.
