@@ -4233,7 +4233,10 @@ std::shared_ptr<const ShadowNode> applyClones(
               // though the descriptor exposes it as shared_ptr<const Props>.
               if (fpReq.androidBorders.mirrored || fpReq.androidBorders.restore) {
                 auto* view = const_cast<ViewProps*>(dynamic_cast<const ViewProps*>(newProps.get()));
-                if (!view) return finishClone();
+                if (!view) {
+                  newProps.reset();
+                  return finishClone();
+                }
                 fpReq.projectAndroidBorders(view->rawProps, view);
               }
 #endif
@@ -4247,6 +4250,7 @@ std::shared_ptr<const ShadowNode> applyClones(
               if (fpReq.androidBorders.mirrored || fpReq.androidBorders.restore) {
                 const auto* view = dynamic_cast<const ViewProps*>(newProps.get());
                 if (!view || std::strcmp(typeid(*view).name(), typeid(ViewProps).name()) != 0) {
+                  newProps.reset();
                   return finishClone();
                 }
                 auto copy = clonePropsObject(*view, surfaceId, /*preserveBaselineRaw=*/true);
