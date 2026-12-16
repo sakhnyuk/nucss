@@ -2484,11 +2484,24 @@ void diffWalk(
 #endif
   const NodeMeta& committedMeta =
       (!isNew && committedIt->second.meta) ? *committedIt->second.meta : *emptyNodeMeta();
-  const bool inlineMaskChanged =
+  bool inlineMaskChanged =
       (!isNew && hasPendingMeta &&
        (committedMeta.inlineMasks.layoutMask != effectiveMeta->inlineMasks.layoutMask ||
         committedMeta.inlineMasks.visualMask != effectiveMeta->inlineMasks.visualMask ||
         committedMeta.inlineMasks.textMask != effectiveMeta->inlineMasks.textMask));
+
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
+  // Losing a physical key under an unchanged shorthand (or vice versa)
+  // can leave all four mask bits unchanged even on a metadata-only edit.
+  if (!inlineMaskChanged && !isNew && hasPendingMeta &&
+      ((committedMeta.inlineMasks.layoutMask & kBorderWidthSidesMask) == kBorderWidthSidesMask ||
+       (committedMeta.inlineMasks.visualMask & kBorderColorSidesMask) == kBorderColorSidesMask) &&
+      compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle() &&
+      committedMeta.inlineStyleKeys != effectiveMeta->inlineStyleKeys &&
+      !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid()) {
+    inlineMaskChanged = true;
+  }
+#endif
 
   if (reactUpdatedProps || inlineMaskChanged) {
     ctx.reapplyTags.insert(tag);
@@ -2552,6 +2565,7 @@ void diffWalk(
       uint64_t text = staged.applied.appliedTextMask;
       auto baselineInput = incomingProps;
       bool hasReactDelta = false;
+      uint64_t retainedWidths = 0;
       uint64_t retainedColors = 0;
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
 #ifndef NUC_RN_FULL
@@ -2593,16 +2607,35 @@ void diffWalk(
 #endif
         const auto appliedLayout = layout;
         const auto appliedVisual = visual;
+        AndroidBorderBaseline widths, colors;
+#ifndef NUC_RN_FULL
+        if (((layout & kBorderWidthSidesMask) || (visual & kBorderColorSidesMask)) &&
+            compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle() &&
+            !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid()) {
+          const auto& raw = incomingProps->rawProps;
+          const auto wrote = [&](const char* key) {
+            return hasReactDelta && raw.isObject() && raw.count(key);
+          };
+          widths = androidBorderBaseline(layout, true, committedMeta.inlineStyleKeys,
+                                         effectiveMeta->inlineStyleKeys, wrote);
+          colors = androidBorderBaseline(visual, false, committedMeta.inlineStyleKeys,
+                                         effectiveMeta->inlineStyleKeys, wrote);
+          retainedWidths = widths.retain;
+          retainedColors |= colors.retain;
+        }
+#endif
         layout = baselineCarryMask(layout, old.layoutMask, next.layoutMask, tracked, written.layoutMask);
         visual = baselineCarryMask(
             visual, opacityBaselineMask(old.visualMask), opacityBaselineMask(next.visualMask),
             tracked, opacityBaselineMask(written.visualMask));
         text = baselineCarryMask(text, old.textMask, next.textMask, tracked, written.textMask);
+        layout &= ~widths.reset;
+        visual &= ~colors.reset;
         if (tracked && inlineMaskChanged) {
           const InlineStyleMasks removed{
-              appliedLayout & old.layoutMask & ~next.layoutMask,
-              appliedVisual & opacityBaselineMask(old.visualMask) &
-                  ~opacityBaselineMask(next.visualMask),
+              (appliedLayout & old.layoutMask & ~next.layoutMask) | widths.reset,
+              (appliedVisual & opacityBaselineMask(old.visualMask) &
+                  ~opacityBaselineMask(next.visualMask)) | colors.reset,
               staged.applied.appliedTextMask & old.textMask & ~next.textMask};
           if (removed.layoutMask || removed.visualMask || removed.textMask) {
             baselineInput = resetMissingInlineProps(
@@ -2619,12 +2652,12 @@ void diffWalk(
             staged.baselineProps,
             staged.lastAppliedProps.lock(),
             baselineInput,
-            layout,
+            layout | retainedWidths,
             visual | retainedColors,
             text,
-            effectiveMeta->inlineMasks.layoutMask,
-            // These keys need unconditional preservation. Comparing the
-            // cleared typed fields with lastApplied cannot recover a color.
+            // Exact longhand carry is unconditional. A shorthand update
+            // writes only the aggregate, even when it covers these bits.
+            effectiveMeta->inlineMasks.layoutMask & ~retainedWidths,
             effectiveMeta->inlineMasks.visualMask & ~retainedColors,
             effectiveMeta->inlineMasks.textMask,
             /*hasTrackedInlineMasks=*/effectiveMeta->version != 0,
@@ -3190,6 +3223,14 @@ std::shared_ptr<const ShadowNode> applyClones(
 #endif
     bool havePatch = false;
     const auto* existingNode = findNodeState(surface, pending, tag);
+    bool refreshWidthSetters = false;
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+    // A projected View can return to pure inline styling. Do not leave
+    // materialized side widths behind on its next React shorthand update.
+    refreshWidthSetters = freshReactProps && existingNode && stats.swapRtlBorders &&
+        AndroidBorderRoute::refreshWidthSetters(
+            existingNode->projectedWidthSetters, node->getProps()->rawProps);
+#endif
     if (isChanged) {
       patchPtr = &changedIt->second.patch;
       havePatch = true;
@@ -3201,7 +3242,7 @@ std::shared_ptr<const ShadowNode> applyClones(
         havePatch = true;
       } else if (
           existingNode != nullptr &&
-          (existingNode->applied.appliedLayoutMask != 0 ||
+          (refreshWidthSetters || existingNode->applied.appliedLayoutMask != 0 ||
            existingNode->applied.appliedVisualMask != 0 ||
            existingNode->applied.appliedTextMask != 0 ||
            existingNode->applied.forcedNonCollapsable)) {
@@ -3690,7 +3731,8 @@ std::shared_ptr<const ShadowNode> applyClones(
       const bool hasHorizontalBorders =
           (effPresentLayout & (NUC_RN_LAYOUT_BORDER_LEFT_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH)) ||
           (effPresentVisual & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR));
-      if ((staged.mirroredBorderPairs || (stats.swapRtlBorders && hasHorizontalBorders)) &&
+      if ((refreshWidthSetters || staged.mirroredBorderPairs ||
+           (stats.swapRtlBorders && hasHorizontalBorders)) &&
           kind == NUC_RN_KIND_VIEW && !(rule && rule->isCustom) &&
           node->getComponentName() == ViewComponentName &&
           node->getComponentHandle() == ViewShadowNode::Handle()) {
@@ -3706,6 +3748,9 @@ std::shared_ptr<const ShadowNode> applyClones(
         androidBorders = androidBorderRoute(
             stats.swapRtlBorders, stats.rtlRoot, rtl, staged.mirroredBorderPairs,
             effPresentLayout, effPresentVisual);
+        if (refreshWidthSetters && !(androidBorders.mirrored & AndroidBorderRoute::widths)) {
+          androidBorders.restore |= AndroidBorderRoute::widths;
+        }
         androidBorders.includeRouteChanges(staged.mirroredBorderPairs, effPresentLayout,
                                           effPresentVisual, effChangedLayout, effChangedVisual);
       }
@@ -3725,7 +3770,7 @@ std::shared_ptr<const ShadowNode> applyClones(
 #endif
 
       const bool shouldUpdate =
-          anyChanged || anyReset || restoreBaselineCollapsable ||
+          anyChanged || anyReset || restoreBaselineCollapsable || refreshWidthSetters ||
           (needFullReapply && (anyPresent || hadPreviouslyApplied));
 
       if (shouldUpdate) {
@@ -4217,7 +4262,7 @@ std::shared_ptr<const ShadowNode> applyClones(
               staged.applied.appliedTextMask, effPresentText, dynPatch);
           mountSvgReset = svgReset;
 #endif
-          if (!dynPatch.empty() || cloneFromBaseline) {
+          if (!dynPatch.empty() || cloneFromBaseline || refreshWidthSetters) {
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
             // In delta mode cloneProps serializes only its RawProps argument.
             // Preserve untouched React fields without overriding CSS or resets.
@@ -4296,6 +4341,9 @@ std::shared_ptr<const ShadowNode> applyClones(
 #ifdef __ANDROID__
 #ifndef NUC_RN_FULL
           staged.mirroredBorderPairs = fpReq.androidBorders.mirrored;
+          if (staged.mirroredBorderPairs & AndroidBorderRoute::widths) {
+            staged.projectedWidthSetters = true;
+          }
 #endif
           prepareMount = staged.mountPair && surface.mountPairs && surface.mountPairs->index.tracks(*node);
           const auto* previous = (stats.needsPreallocPatch && !staged.mountPair && !isNew)

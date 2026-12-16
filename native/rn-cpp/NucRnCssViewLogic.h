@@ -38,6 +38,10 @@ inline constexpr uint64_t kBorderWidthSidesMask =
     NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
     NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH | NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
 
+inline constexpr uint64_t kBorderColorSidesMask =
+    NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
+    NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+
 // Android's BorderInsets and BorderColors optionally interpret left/right as
 // start/end on an RTL View. Rust has already resolved CSS to physical sides.
 // With an RTL surface RN also converts Yoga's physical widths to start/end.
@@ -64,6 +68,20 @@ struct AndroidBorderRoute {
     if (changed & colors) {
       changedVisual |= visual & (NUC_RN_VISUAL_BORDER_LEFT_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR);
     }
+  }
+
+  // On RN 0.86 a null side reaches BorderInsets as NaN, which shadows
+  // the ALL fallback. Materialize the effective width for paint only.
+  template <class Length>
+  static Length paintWidth(Length side, Length all) {
+    return side.isPoints() ? side : all;
+  }
+
+  template <class Raw>
+  static bool refreshWidthSetters(bool projected, const Raw& delta) {
+    return projected && delta.isObject() &&
+        (delta.count("borderWidth") || delta.count("borderLeftWidth") ||
+         delta.count("borderRightWidth"));
   }
 
   // An unrelated update can start from an already projected clone. Rebuild
@@ -1115,6 +1133,58 @@ inline uint64_t retainedAndroidBorderColors(
   };
   return keep(NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor") |
       keep(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor");
+}
+
+// The cascade mask for borderWidth or borderColor covers four sides,
+// but React updates only Edge::All or borderColors.all. A clone can still
+// contain CSS in each individual field, including the opposite RTL edge.
+struct AndroidBorderBaseline {
+  uint64_t retain{0};
+  uint64_t reset{0};
+
+  // The same decision governs typed All and the aggregate raw key. A
+  // parser-generated null for a metadata-only removal is a write too.
+  template <class Raw>
+  static bool keepAll(bool delta, const Raw& raw, const char* key) {
+    return !delta || !raw.isObject() || !raw.count(key);
+  }
+};
+
+template <class Written>
+inline AndroidBorderBaseline androidBorderBaseline(
+    uint64_t applied, bool widths, const std::string& oldKeys,
+    const std::string& nextKeys, Written written) {
+  applied &= widths ? kBorderWidthSidesMask : kBorderColorSidesMask;
+  if (!applied) return {};
+  const char* all = widths ? "borderWidth" : "borderColor";
+  const bool hadAll = inlineKeysContains(oldKeys, all);
+  const bool hasAll = inlineKeysContains(nextKeys, all);
+  if (!hadAll && !hasAll && !written(all)) return {};
+
+  AndroidBorderBaseline result;
+  // A surviving longhand can hide the disappearance of the shorthand
+  // from the mask diff. Ask the RN parser to reset only missing keys.
+  if (hadAll && !hasAll) result.reset = applied;
+  auto side = [&](uint64_t bit, const char* key) {
+    if (!(applied & bit) || written(key)) return;
+    if (inlineKeysContains(oldKeys, key) && !inlineKeysContains(nextKeys, key)) {
+      result.reset |= bit;
+    } else {
+      result.retain |= bit;
+    }
+  };
+  if (widths) {
+    side(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, "borderLeftWidth");
+    side(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, "borderRightWidth");
+    side(NUC_RN_LAYOUT_BORDER_TOP_WIDTH, "borderTopWidth");
+    side(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, "borderBottomWidth");
+  } else {
+    side(NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor");
+    side(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor");
+    side(NUC_RN_VISUAL_BORDER_TOP_COLOR, "borderTopColor");
+    side(NUC_RN_VISUAL_BORDER_BOTTOM_COLOR, "borderBottomColor");
+  }
+  return result;
 }
 
 // A removed inline declaration revokes the old baseline only for the bits

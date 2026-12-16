@@ -2153,14 +2153,12 @@ Props::Shared refreshBaselineProps(
   bool preserveBorderColor = true;
   bool preserveBorderWidth = true;
 #ifdef RN_SERIALIZABLE_STATE
-  if (hasReactDelta && incomingProps->rawProps.isObject()) {
-    const auto& raw = incomingProps->rawProps;
-    if (prevAppliedVisual & kBorderColorSidesMask) {
-      preserveBorderColor = !raw.count("borderColor");
-    }
-    if (prevAppliedLayout & kBorderWidthSidesMask) {
-      preserveBorderWidth = !raw.count("borderWidth");
-    }
+  const auto& raw = incomingProps->rawProps;
+  if (prevAppliedVisual & kBorderColorSidesMask) {
+    preserveBorderColor = AndroidBorderBaseline::keepAll(hasReactDelta, raw, "borderColor");
+  }
+  if (prevAppliedLayout & kBorderWidthSidesMask) {
+    preserveBorderWidth = AndroidBorderBaseline::keepAll(hasReactDelta, raw, "borderWidth");
   }
 #endif
 
@@ -2370,8 +2368,15 @@ Props::Shared refreshBaselineProps(
               nextView->rawProps = folly::dynamic::object();
             }
 #endif
-            copyBaselineLayoutFields(*nextView, *prevView, preserveLayout, preserveFlexShorthand);
-            copyBaselineVisualFields(*nextView, *prevView, preserveVisual);
+            // A stock View alias can reach the descriptor fallback across DSOs.
+            bool stockAlias = false;
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+            stockAlias = !kDistinctViewProps && node.getComponentName() == ViewComponentName;
+#endif
+            copyBaselineLayoutFields(*nextView, *prevView, preserveLayout, preserveFlexShorthand,
+                                     !stockAlias || preserveBorderWidth);
+            copyBaselineVisualFields(*nextView, *prevView, preserveVisual,
+                                     !stockAlias || preserveBorderColor);
             return cloned;
           }
         }
@@ -2399,10 +2404,28 @@ void FastPathRequest::projectAndroidBorders(folly::dynamic& raw, ViewProps* view
                           patch, effPresentLayout);
   }
   if (!raw.isObject()) return;
+  // A delta can omit an unchanged shorthand. If the raw writer had no
+  // baseline key to restore, recover All without putting it in Yoga sides.
+  if (((route.mirrored | route.restore) & AndroidBorderRoute::widths) &&
+      raw.count("borderWidth") && raw["borderWidth"].isNull() &&
+      (!base->rawProps.isObject() || !base->rawProps.count("borderWidth"))) {
+    const auto all = base->yogaStyle.border(facebook::yoga::Edge::All);
+    if (all.isPoints()) raw["borderWidth"] = static_cast<double>(all.value().unwrap());
+  }
   route.write(raw, patch, effPresentLayout, effPresentVisual,
               [&](const char* key, const char* source) {
-    // Delta mode may have dropped an unchanged inline side. Prefer the
-    // original raw value (including dynamic colors), then the typed longhand.
+    const std::string_view side(source);
+    const bool left = side.starts_with("borderLeft");
+    if (side.ends_with("Width")) {
+      using facebook::yoga::Edge;
+      const auto& style = base->yogaStyle;
+      const auto width = AndroidBorderRoute::paintWidth(
+          style.border(left ? Edge::Left : Edge::Right), style.border(Edge::All));
+      if (width.isPoints()) raw[key] = static_cast<double>(width.value().unwrap());
+      else raw[key] = nullptr;
+      return;
+    }
+    // Keep the original raw value for dynamic colors.
     if (base->rawProps.isObject()) {
       auto it = base->rawProps.find(source);
       if (it != base->rawProps.items().end()) {
@@ -2410,17 +2433,8 @@ void FastPathRequest::projectAndroidBorders(folly::dynamic& raw, ViewProps* view
         return;
       }
     }
-    const std::string_view side(source);
-    const bool left = side.starts_with("borderLeft");
-    if (side.ends_with("Width")) {
-      using facebook::yoga::Edge;
-      const auto width = base->yogaStyle.border(left ? Edge::Left : Edge::Right);
-      if (width.isPoints()) raw[key] = static_cast<double>(width.value().unwrap());
-      else raw[key] = nullptr;
-    } else {
-      const auto& color = left ? base->borderColors.left : base->borderColors.right;
-      resetRawColorKey(raw, nullptr, key, color.value_or(SharedColor{}), nullptr);
-    }
+    const auto& color = left ? base->borderColors.left : base->borderColors.right;
+    resetRawColorKey(raw, nullptr, key, color.value_or(SharedColor{}), nullptr);
   });
 }
 #endif

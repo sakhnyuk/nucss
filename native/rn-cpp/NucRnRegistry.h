@@ -156,6 +156,9 @@ struct CommittedNodeState {
   bool mountPair{false};
 #ifndef NUC_RN_FULL
   uint8_t mirroredBorderPairs{0};
+  // Once both Android width setters have been addressed, later inline
+  // shorthand changes may need to replace explicit fallback values.
+  bool projectedWidthSetters{false};
 #endif
 #endif
   std::weak_ptr<const facebook::react::Props> lastAppliedProps;
