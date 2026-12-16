@@ -783,6 +783,25 @@ fn unknown_color_arg(token: &Component) -> bool {
         && matches!(args.first().and_then(|a| a.first()), Some(Ident(n)) if !crate::compile::is_role(n)))
 }
 
+/// Keep the paths to the first comma-separated fallbacks in this group.
+/// A var() can forward another list, but other functions own their commas.
+/// Leave each list's contents intact for the next pass.
+fn retain_color_lists(args: &mut [Vec<Component>]) -> bool {
+    let mut found = false;
+    for token in args.iter_mut().flatten() {
+        if let Component::Function(f, fields) = token
+            && f == "var" && fields.len() > 1
+        {
+            if fields.len() > 2 || retain_color_lists(&mut fields[1..]) {
+                found = true;
+            } else {
+                fields.truncate(1);
+            }
+        }
+    }
+    found
+}
+
 /// Keep relative channel expressions intact for the channel grammar, including
 /// its own function names, arities and parentheses. Only operands are unknown.
 fn relative_operands(tokens: &mut [Component], xyz: &mut bool) -> bool {
@@ -924,7 +943,7 @@ impl Fallback {
         // An optional alpha or interpolation method may come from a
         // fallback while a supplied channel ignores its own bad fallback.
         let mut shape = args.clone();
-        let (mut scalar, mut sequence, mut list) = (false, false, false);
+        let (mut scalar, mut sequence) = (false, false);
         for token in shape.iter_mut().flatten() {
             if let Component::Function(f, fields) = token
                 && f == "var" && fields.len() > 1
@@ -934,20 +953,31 @@ impl Fallback {
                     fields.truncate(1);
                 } else {
                     sequence = true;
-                    list |= fields.len() > 2 && fields[1..].iter().any(|a| Component::reads_var(a));
                 }
             }
         }
         let pos = FallbackSlot::ColorArgs { in_gradient: false };
-        // A comma-separated fallback can supply the argument list itself.
-        // Check its channels as if written directly, before trying all fallbacks.
-        for (needed, slot) in [(scalar && sequence, pos), (list, FallbackSlot::ColorList)] {
-            if needed && let Some(parts) = self.arguments(&shape, slot) {
-                let candidate = color(parts);
-                if valid(&candidate) {
-                    return candidate;
-                }
+        if scalar && sequence && let Some(parts) = self.arguments(&shape, pos) {
+            let candidate = color(parts);
+            if valid(&candidate) {
+                return candidate;
             }
+        }
+        // Open one group of lists at a time. A channel with its own comma
+        // fallback may already fit, so try the outer list before opening it.
+        // Each pass adds an argument. Only legacy channel syntax takes
+        // up to four arguments, and color-mix takes at most three.
+        let limit = if name == "color-mix" { 3 } else { 4 };
+        let mut parts = args.clone();
+        while parts.len() < limit && retain_color_lists(&mut parts)
+            && let Some(next) = self.arguments(&parts, FallbackSlot::ColorList)
+            && next.len() > parts.len()
+        {
+            let candidate = color(next.clone());
+            if valid(&candidate) {
+                return candidate;
+            }
+            parts = next;
         }
         // Failure to expand an optional fallback must not skip validation
         // of fixed arguments or later layers in the enclosing declaration.
@@ -976,7 +1006,6 @@ impl Fallback {
                     } else if rest.is_empty() || matches!(pos, FallbackSlot::Gradient
                         | FallbackSlot::ColorArgs { in_gradient: true }
                         | FallbackSlot::Decoration { fixed: true })
-                        || (matches!(pos, FallbackSlot::ColorList) && rest.len() == 1)
                     {
                         match pos {
                             FallbackSlot::Value => return None,
@@ -992,7 +1021,7 @@ impl Fallback {
                             pos, FallbackSlot::Value | FallbackSlot::Decoration { .. }
                         );
                         let inner = match pos {
-                            FallbackSlot::ColorList => FallbackSlot::ColorArgs { in_gradient: true },
+                            FallbackSlot::ColorList if rest.len() > 1 => FallbackSlot::ColorArgs { in_gradient: true },
                             _ => pos,
                         };
                         for (i, arg) in rest.iter().enumerate() {
@@ -1026,7 +1055,9 @@ impl Fallback {
                     out.push(Component::Ident("from-font".into()));
                 }
                 Component::Function(f, args) => {
-                    let inner = if matches!(pos, FallbackSlot::ColorArgs { .. } | FallbackSlot::ColorList) {
+                    let inner = if matches!(pos, FallbackSlot::ColorList) {
+                        FallbackSlot::ColorArgs { in_gradient: true }
+                    } else if matches!(pos, FallbackSlot::ColorArgs { .. }) {
                         pos
                     } else if is_gradient(f) {
                         FallbackSlot::Gradient
