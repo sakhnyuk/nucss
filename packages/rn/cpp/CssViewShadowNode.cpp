@@ -336,7 +336,9 @@ Size measureLeafClone(
   auto& layoutable = static_cast<LayoutableShadowNode&>(*clone);
   auto localContext = layoutContext;
   localContext.affectedNodes = nullptr;
-  layoutable.layoutTree(localContext, constraints);
+  layoutable.layoutTree(localContext, nucss::rnlite::foreignLeafConstraints(
+      constraints, leaf.getTraits().check(ShadowNodeTraits::Trait::RootNodeKind),
+      leaf.getComponentName()));
   return layoutable.getLayoutMetrics().frame.size;
 }
 
@@ -856,11 +858,14 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
           }
           layoutableChild->layoutTree(
               *ctx.layoutContext,
-              LayoutConstraints{
-                  .minimumSize = exactSize,
-                  .maximumSize = exactSize,
-                  .layoutDirection = ctx.layoutDirection,
-              });
+              nucss::rnlite::foreignLeafConstraints(
+                  LayoutConstraints{
+                      .minimumSize = exactSize,
+                      .maximumSize = exactSize,
+                      .layoutDirection = ctx.layoutDirection,
+                  },
+                  child->getTraits().check(ShadowNodeTraits::Trait::RootNodeKind),
+                  child->getComponentName()));
           LayoutMetrics childMetrics = layoutableChild->getLayoutMetrics();
           childMetrics.frame.origin = Point{.x = relX, .y = relY};
           layoutableChild->setLayoutMetrics(childMetrics);

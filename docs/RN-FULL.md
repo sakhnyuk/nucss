@@ -278,7 +278,8 @@ Use one source for opacity on that element. A CSS `!important` rule cannot preve
 
 React Native gives the modal content view `flex: 1`. With Tailwind, put the alignment classes
 directly on `Modal` to center a button in the available content area. System bars and the
-presentation style can change the size of that area.
+presentation style can change the size of that area. Padding on the parent that opens the
+modal stays outside the modal window.
 
 ```tsx
 <Modal visible={open} transparent onRequestClose={close} className="items-center justify-center">

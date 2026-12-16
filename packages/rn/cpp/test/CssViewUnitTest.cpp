@@ -65,6 +65,40 @@ inline NucRnDim dimPct(float v) noexcept {
   return NucRnDim{.value = v, .unit = NUC_RN_DIM_PERCENT, ._pad = {0, 0, 0}};
 }
 
+void testModalViewportConstraints() {
+  using nucss::rnlite::foreignLeafConstraints;
+  struct Size { float width, height; };
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  struct Constraints {
+    Size minimumSize{};
+    Size maximumSize{inf, inf};
+    int layoutDirection{};
+  };
+  for (int direction : {1, 2}) {
+    for (float padding : {62.f, 120.f, 0.f, 62.f}) {
+      for (bool finalLayout : {false, true}) {
+        const Size content{600.f, 1024.f - padding};
+        const Constraints parent{finalLayout ? content : Size{}, content, direction};
+        const auto modal = foreignLeafConstraints(parent, true, "ModalHostView");
+        assert(modal.minimumSize.width == 0 && modal.minimumSize.height == 0);
+        assert(modal.maximumSize.width == inf && modal.maximumSize.height == inf);
+        assert(modal.layoutDirection == direction);
+        auto unchanged = [&](bool root, const char* name) {
+          const auto child = foreignLeafConstraints(parent, root, name);
+          assert(child.minimumSize.width == parent.minimumSize.width);
+          assert(child.minimumSize.height == parent.minimumSize.height);
+          assert(child.maximumSize.width == content.width && child.maximumSize.height == content.height);
+          assert(child.layoutDirection == direction);
+        };
+        unchanged(false, "View");
+        unchanged(false, "ModalHostView");
+        unchanged(true, "InputAccessoryView");
+        unchanged(true, "CustomRoot");
+      }
+    }
+  }
+}
+
 void testAndroidBorderDelivery() {
   using namespace nucss::rnlite;
   using Map = std::map<std::string, double>;
@@ -3663,6 +3697,8 @@ void testStockViewFactory() {
 } // namespace
 
 int main() {
+  testModalViewportConstraints();
+  std::printf("[PASS] testModalViewportConstraints\n");
   testAndroidBorderDelivery();
   std::printf("[PASS] testAndroidBorderDelivery\n");
   testAndroidBorderStyleReset();
@@ -3715,6 +3751,6 @@ int main() {
   testReconcileYogaFlexShorthandPreservesGrowAndShrink();
   testReconcileCssViewStateProgressesNullNodeFromMostRecent();
   testBaselineRefreshMasksForUnstyledYogaBlockChildren();
-  std::printf("ALL CssViewUnitTest PASSED (31/31)\n");
+  std::printf("ALL CssViewUnitTest PASSED\n");
   return 0;
 }

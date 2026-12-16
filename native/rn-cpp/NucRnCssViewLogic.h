@@ -796,6 +796,21 @@ inline void collectSubtreeTags(
   }
 }
 
+// ModalHostViewComponentDescriptor::adopt sets the Yoga size from the window.
+// A parent content-box min/max would clamp it again in Yoga's layoutTree.
+// RootNodeKind alone also covers InputAccessoryView and third-party roots,
+// which can have different sizing contracts.
+template <class Constraints>
+inline Constraints foreignLeafConstraints(
+    Constraints parent, bool isRoot, const char* componentName) {
+  if (isRoot && componentName && std::strcmp(componentName, "ModalHostView") == 0) {
+    Constraints viewport{};
+    viewport.layoutDirection = parent.layoutDirection;
+    return viewport;
+  }
+  return parent;
+}
+
 // Decision for updating a direct foreign leaf (e.g. `<Paragraph>`, `<Image>`, `<RNSVGSvgView>`)
 // during `CssViewShadowNode::applyChildrenFrames`.
 enum class ForeignLeafUpdateAction : uint8_t {
