@@ -713,6 +713,64 @@ void testB2ReentrancyAndMaj1TrackerConvergenceResetAndUnmount() {
   std::printf("[PASS] testB2ReentrancyAndMaj1TrackerConvergenceResetAndUnmount\n");
 }
 
+void testReentrantLayoutUsesReactInputs() {
+  struct Node { std::shared_ptr<int> baselineProps; };
+  struct Surface { std::map<int, Node> committedNodes; } surface;
+  struct Pending { std::map<int, Node> stagedNodes; } pending;
+  surface.committedNodes[1].baselineProps = std::make_shared<int>(1);
+  pending.stagedNodes[2].baselineProps = std::make_shared<int>(2);
+  auto signature = [&](const int* clone) {
+    using nucss::rnlite::cssViewInputProps;
+    std::pair<uintptr_t, uintptr_t> child{2, cssViewInputProps(surface, &pending, 2, clone)};
+    return computeCssViewSemanticInputSig(
+        cssViewInputProps(surface, &pending, 1, clone), &child, 1);
+  };
+
+  CssViewReentrantTracker tracker;
+  int clones[3]{};
+  const auto original = signature(&clones[0]);
+  assert(tracker.onReentrantPass(1, original, 320, 44));
+  surface.committedNodes.merge(pending.stagedNodes);
+  assert(!tracker.onReentrantPass(1, signature(&clones[1]), 320, 44));
+  pending.stagedNodes[2].baselineProps = std::make_shared<int>(3);
+  assert(signature(&clones[2]) != original);
+  std::printf("[PASS] testReentrantLayoutUsesReactInputs\n");
+}
+
+void testConcurrentLayoutCommitOwnership() {
+  struct Pending { uint64_t commitIndex; bool activeInEngine; };
+  std::vector<std::unique_ptr<Pending>> commits;
+  commits.push_back(std::make_unique<Pending>(1, false));
+  commits.push_back(std::make_unique<Pending>(2, true));
+  std::vector<int> operations;
+  auto select = [&](uint64_t index) {
+    return nucss::rnlite::activateLayoutCommit(
+        commits, index,
+        [&](Pending& active) {
+          assert(active.activeInEngine);
+          operations.push_back(-static_cast<int>(active.commitIndex));
+          active.activeInEngine = false;
+        },
+        [&](Pending& requested) {
+          assert(!requested.activeInEngine);
+          operations.push_back(static_cast<int>(requested.commitIndex));
+        });
+  };
+  // The second willCommit displaced the first before measure. Both trees
+  // may still run layout, in either order, until Fabric picks a winner.
+  assert(select(1) == commits[0].get());
+  assert(select(1) == commits[0].get());
+  assert(select(2) == commits[1].get());
+  assert(select(1) == commits[0].get());
+  assert((operations == std::vector<int>{-2, 1, -1, 2, -2, 1}));
+  assert(commits[0]->activeInEngine && !commits[1]->activeInEngine);
+  operations.clear();
+  commits.clear();
+  assert(select(2) == nullptr);
+  assert(operations.empty());
+  std::printf("[PASS] testConcurrentLayoutCommitOwnership\n");
+}
+
 void testNestedAutoSizedForeignContainerZeroCollapseConvergence() {
   using nucss::rnlite::mergeLastMeasuredBorderBox;
   using nucss::rnlite::resolveCssViewMeasureAxis;
@@ -3889,6 +3947,8 @@ int main() {
   testB1MeasurementInvalidation();
   testB2ReentrancyAndMaj1TrackerConvergenceResetAndUnmount();
   testNestedAutoSizedForeignContainerZeroCollapseConvergence();
+  testReentrantLayoutUsesReactInputs();
+  testConcurrentLayoutCommitOwnership();
   testInlineFlexShorthandWithHintAndSubtreeResetReapply();
   testForeignLeafUpdateDecision();
   testPendingLayoutDirtyQueueConcurrentGenerationSafety();

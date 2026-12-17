@@ -609,10 +609,48 @@ inline void adjustCssViewRootContentBox(
   }
 }
 
-// M-3: Computes a semantic input signature for `CssViewReentrantTracker` from inputs that a
-// follow-up convergence commit does NOT mutate: root `props` pointer + direct children's
-// `(familyPtr, propsPtr)` pairs. Intentionally excludes `layoutVersion` and `children_.get()`,
-// both of which change on every follow-up commit.
+// Fabric runs layout on the thread that called willCommit. A competing willCommit
+// can roll its engine changes back before either measureContent or layout. Switch
+// only for a still-pending revision, never resurrect a loser after finalization.
+template <typename Pending, typename Rollback, typename Replay>
+Pending* activateLayoutCommit(
+    const std::vector<std::unique_ptr<Pending>>& commits,
+    uint64_t commitIndex,
+    Rollback rollback,
+    Replay replay) {
+  Pending* active = nullptr;
+  Pending* requested = nullptr;
+  for (const auto& entry : commits) {
+    if (!entry) continue;
+    if (entry->activeInEngine) active = entry.get();
+    if (entry->commitIndex == commitIndex) requested = entry.get();
+  }
+  if (!requested || requested == active) return active;
+  if (active) rollback(*active);
+  replay(*requested);
+  requested->activeInEngine = true;
+  return requested;
+}
+
+// Reapplying CSS can clone props even when React supplied no new input.
+// Use the React baseline from this revision for both root and direct children.
+template <typename Surface, typename Pending>
+uintptr_t cssViewInputProps(
+    const Surface& surface, const Pending* pending, int32_t tag, const void* fallback) {
+  if (pending) {
+    auto staged = pending->stagedNodes.find(tag);
+    if (staged != pending->stagedNodes.end()) {
+      const auto& props = staged->second.baselineProps;
+      return reinterpret_cast<uintptr_t>(props ? props.get() : fallback);
+    }
+  }
+  auto committed = surface.committedNodes.find(tag);
+  if (committed != surface.committedNodes.end() && committed->second.baselineProps) {
+    return reinterpret_cast<uintptr_t>(committed->second.baselineProps.get());
+  }
+  return reinterpret_cast<uintptr_t>(fallback);
+}
+
 inline uint64_t mixCssViewInputHash(uint64_t h, uint64_t v) noexcept {
   return h ^ (v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
 }

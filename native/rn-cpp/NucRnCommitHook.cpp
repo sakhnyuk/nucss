@@ -4630,6 +4630,24 @@ void fillCommitCountSample(
 
 } // namespace
 
+#ifdef NUC_RN_FULL
+PendingCommitState* NucRnRegistry::activateLayoutCommitLocked(SurfaceId surfaceId) {
+  auto it = surfaces_.find(surfaceId);
+  if (it == surfaces_.end()) return nullptr;
+  auto& surface = it->second;
+  return activateLayoutCommit(
+      surface.inFlightCommits,
+      tlLastInFlightCommit.surfaceId == surfaceId ? tlLastInFlightCommit.commitIndex : 0,
+      [&](PendingCommitState& active) { rollbackCommitEngineOpsLocked(surfaceId, surface, active); },
+      [&](PendingCommitState& pending) {
+        // The original transaction was consumed by rollback. The replay is
+        // speculative too, so another layout or the winner can undo it again.
+        pending.motionTxnId = nuc_rn_motion_begin_commit(engineLocked(), surfaceId);
+        replayCommitEngineOpsLocked(surfaceId, surface, pending);
+      });
+}
+#endif
+
 void NucRnCommitHook::commitHookWasRegistered(const UIManager& /*uiManager*/) noexcept {
   NucRnRuntime::logLine("[nucss-rn] commit hook registered");
 }
