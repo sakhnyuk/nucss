@@ -109,6 +109,19 @@ jobs:
           key: nitro-ui-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
       - run: scripts/ci/setup.sh rust wasm nitro
       - run: scripts/ci/compiler.sh
+      # The full matrix runs the same frame check in the macOS Chrome job.
+      - name: Compare CSS layout with headless Chrome
+        if: github.event_name == 'pull_request'
+        run: |
+          scripts/ci/setup.sh chrome
+          scripts/ci/chrome-layout.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure() && github.event_name == 'pull_request'
+        with:
+          name: chrome-layout
+          path: conformance/css/build/report.json
+          if-no-files-found: ignore
+          retention-days: 7
       - run: scripts/ci/licenses.sh
 
   chrome:
@@ -285,8 +298,9 @@ jobs:
         with:
           path: .tools/compile-cache
           key: compile-cache-ios-${{ steps.xcode.outputs.version }}-${{ hashFiles('scripts/nitro-pin', 'patches/**') }}
-      - run: scripts/ci/setup.sh rust ios wasm nitro
-      - run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/app-ios-test.sh
+      - run: scripts/ci/setup.sh rust ios wasm nitro chrome
+      - id: suites
+        run: NUC_COMPILE_CACHE="${NUC_COMPILE_CACHE:-$GITHUB_WORKSPACE/.tools/compile-cache}" scripts/ci/app-ios-test.sh
         env:
           NUC_SKIP_MACOS_PAINT_TESTS: '1'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -297,6 +311,15 @@ jobs:
             target/ci-bench-ios-*.log
             target/ci-bench-ios-*.ips
             target/paint-tests-ios/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure() && steps.suites.outputs.pixel_run != ''
+        with:
+          name: pixels-ios
+          path: |
+            conformance/matrix/build/${{ steps.suites.outputs.pixel_run }}/*.png
+            conformance/matrix/build/${{ steps.suites.outputs.pixel_run }}/*.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -345,8 +368,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: scripts/ci/setup.sh rust android wasm nitro ccache
-      - run: scripts/ci/app-android-test.sh
+      - run: scripts/ci/setup.sh rust android wasm nitro ccache chrome
+      - id: suites
+        run: scripts/ci/app-android-test.sh
         env:
           NUC_COMPILE_CACHE: ${{ github.workspace }}/.tools/compile-cache
           NUC_SKIP_JVM_TESTS: '1'
@@ -357,6 +381,15 @@ jobs:
           path: |
             target/ci-bench-android-*.log
             target/ci-android-emulator*.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure() && steps.suites.outputs.pixel_run != ''
+        with:
+          name: pixels-android
+          path: |
+            conformance/matrix/build/${{ steps.suites.outputs.pixel_run }}/*.png
+            conformance/matrix/build/${{ steps.suites.outputs.pixel_run }}/*.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -552,6 +585,7 @@ jobs:
           path: |
             target/rn-ci/android/*.json
             target/rn-ci/android/*.log
+            target/rn-ci/android/rn-lite-S7*.png
             target/rn-ci/android/smoke.md
             target/ci-android-emulator*.log
           if-no-files-found: ignore

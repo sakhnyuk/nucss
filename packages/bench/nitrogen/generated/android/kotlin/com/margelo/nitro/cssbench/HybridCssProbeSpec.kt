@@ -11,6 +11,7 @@ import androidx.annotation.Keep
 import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import dalvik.annotation.optimization.FastNative
+import com.margelo.nitro.core.Promise
 import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.cssbench.HybridCssProbe
 import com.margelo.nitro.core.HybridObject
@@ -70,6 +71,10 @@ abstract class HybridCssProbeSpec: HybridObject() {
   @DoNotStrip
   @Keep
   abstract fun sample(view: com.margelo.nitro.renderer.HybridViewSpec, x: Double, y: Double): Double
+
+  @DoNotStrip
+  @Keep
+  abstract fun capture(view: com.margelo.nitro.renderer.HybridViewSpec): Promise<String>
 
   @DoNotStrip
   @Keep

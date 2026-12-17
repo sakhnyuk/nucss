@@ -3,6 +3,7 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "@nucss/tailwind/hairline.css";
 
 :root {
   --smk-tone: #ffffff;
@@ -27,3 +28,10 @@
 /* S7e: :active from a native touch. */
 .smk-press { width: 120px; height: 40px; background-color: #2563eb; }
 .smk-press:active { background-color: #1d4ed8; }
+
+/* S7f/S7g: physical and logical sides, including removal over an inline fallback. */
+.smk-ltr { direction: ltr; }
+.smk-rtl { direction: rtl; }
+.smk-left { border-left: 4px solid blue; }
+.smk-start { border-inline-start: 4px solid blue; }
+.smk-force { border-left: 4px solid red !important; }

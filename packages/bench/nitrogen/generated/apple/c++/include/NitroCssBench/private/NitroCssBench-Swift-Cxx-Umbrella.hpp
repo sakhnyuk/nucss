@@ -30,6 +30,7 @@
 #include <NitroCssBench/private/HybridCssProbeSpec_cxx-Swift.hpp>
 #include <NitroModules/NitroModules-Swift-Cxx-Umbrella.hpp>
 #include <NitroModules/JSIConverter+SwiftString.hpp>
+#include <NitroModules/Promise.hpp>
 #include <NitroModules/JSIConverter+SwiftArray.hpp>
 #include <NitroUIRenderer/private/HybridViewSpec_cxx-Swift.hpp>
 #include <NitroModules/Result.hpp>

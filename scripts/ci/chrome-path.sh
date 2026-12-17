@@ -21,4 +21,6 @@ if [[ -z "${CHROME:-}" ]]; then
   [[ -n "$CHROME" ]] || { echo "no Chrome for Testing $version in ${search_dirs[*]}: run scripts/ci/setup.sh chrome" >&2; exit 2; }
   export CHROME
 fi
-echo "Chrome: $("$CHROME" --version)"
+# Fail here if the executable exists but cannot load its system libraries.
+chrome_version="$("$CHROME" --version)"
+echo "Chrome: $chrome_version"

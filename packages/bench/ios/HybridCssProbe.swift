@@ -115,6 +115,43 @@ final class HybridCssProbe: HybridCssProbeSpec {
     return url.path
   }
 
+  /// Snapshot the whole scene on the renderer's UI thread, then encode off that thread.
+  func capture(view: any HybridViewSpec) throws -> any Promise<String> {
+    let v = view.view
+    guard let window = v.window else {
+      throw NSError(domain: "CssProbe.detached", code: 1)
+    }
+    let rect = v.convert(v.bounds, to: window)
+    let scale = window.screen.scale
+    guard !rect.isEmpty, window.bounds.contains(rect), rect.size == v.bounds.size else {
+      throw NSError(domain: "CssProbe.invalidCaptureBounds", code: 1)
+    }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.preferredRange = .standard
+    var complete = false
+    let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { _ in
+      complete = v.drawHierarchy(in: v.bounds, afterScreenUpdates: true)
+    }
+    guard complete, let cg = image.cgImage else {
+      throw NSError(domain: "CssProbe.incompleteHierarchy", code: 1)
+    }
+    return .parallel {
+      guard let context = CGContext(data: nil, width: cg.width, height: cg.height,
+                                    bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+        throw NSError(domain: "CssProbe.sRGB", code: 1)
+      }
+      context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+      guard let converted = context.makeImage(), let png = UIImage(cgImage: converted).pngData() else {
+        throw NSError(domain: "CssProbe.png", code: 1)
+      }
+      let result: [String: Any] = ["png": png.base64EncodedString(), "scale": scale,
+                                   "window": [rect.minX * scale, rect.minY * scale, cg.width, cg.height] as [Any]]
+      return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
+    }
+  }
+
   /// Android's system color resources only: none on iOS.
   func systemColor(name: String) throws -> Double { -1 }
 

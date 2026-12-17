@@ -58,3 +58,18 @@
 /* S6: list rows. */
 .smk-row-native { height: 40px; background-color: #ef4444; }
 .smk-row-paint { height: 40px; background-image: linear-gradient(90deg, #22c55e, #0ea5e9); }
+
+/* S8: the column has a width, the icon only padding and a fixed-size child. */
+.smk-column { flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.smk-flex { display: flex; }
+.smk-block { display: block; }
+.smk-w72 { width: 72px; }
+.smk-w85 { width: 85px; }
+.smk-w120 { width: 120px; }
+.smk-icon { border-radius: 50%; background-color: #a3e635; }
+.smk-p12 { padding: 12px; }
+.smk-p9 { padding: 9px; }
+.smk-p10 { padding: 10px; }
+
+/* S9: Modal forwards the class to its content view. */
+.smk-center { align-items: center; justify-content: center; }

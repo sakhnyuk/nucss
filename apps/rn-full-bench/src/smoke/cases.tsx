@@ -7,6 +7,8 @@ import { FlatList, Image, ScrollView, Switch, Text, View } from 'react-native';
 import { CSSScope, documentElement, getCSSVariable, setColorScheme, useCSSVariable } from '@nucss/rn';
 import { nextFrame, waitUntil, type SmokeCase, type SmokeRecorder } from '../../../rn-bench-shared/smokeRunner';
 import type { SmokeMetricsSums } from '../../../rn-bench-shared/smokeTypes';
+import { S8 } from './autoWidth';
+import { S9 } from './modal';
 import type { SmokeContext } from './SmokeStage';
 
 type Case = SmokeCase<SmokeContext>;
@@ -614,4 +616,4 @@ const S6: Case = {
   },
 };
 
-export const FULL_CASES: readonly Case[] = [S1, S2, S3, S4, S5, S6];
+export const FULL_CASES: readonly Case[] = [S1, S2, S3, S4, S5, S6, S8, S9];

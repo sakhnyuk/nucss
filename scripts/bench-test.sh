@@ -8,7 +8,8 @@
 # `--kit` runs the other suite, bench/harness/kit: the showcase's kit and Docs examples read back from the views, with
 # the showcase's stylesheet (bench/src/kit.css) instead of the probe stylesheets — so in a run of its own, with the app
 # switched to the flavor `kit` for it (its bundler plugins) and back to `css` after. It needs scripts/showcase-setup.sh
-# (the showcase's npm packages, which its sources import).
+# (the showcase's npm packages, which its sources import). Rebuild when switching flavors, even in Debug.
+# A css build lacks the SVG masks the kit entry packages as native resources.
 #
 # A regex keeps the main suite's files (bench/harness/*.harness.tsx) whose file name matches it (`sticky`, `^paint`);
 # none: every file. Options after `--` go to `nitro-ui test` as they are (`--skip-build`, `-t <test name regex>`).

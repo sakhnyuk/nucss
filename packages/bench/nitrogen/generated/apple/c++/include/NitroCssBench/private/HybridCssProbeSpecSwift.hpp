@@ -67,6 +67,7 @@ namespace margelo::nitro::cssbench {
     void colorSchemeChanged();
     double systemColor(const swift::String& name);
     double sample(const ::NitroUIRenderer::HybridViewSpec_cxx& view, double x, double y);
+    Promise<swift::String> capture(const ::NitroUIRenderer::HybridViewSpec_cxx& view);
     swift::Array<double> measure(const ::NitroUIRenderer::HybridViewSpec_cxx& view, double width, double widthMode, double height, double heightMode);
     double hit(const ::NitroUIRenderer::HybridViewSpec_cxx& root, double x, double y, const swift::Array<::NitroUIRenderer::HybridViewSpec_cxx>& candidates);
     bool press(const ::NitroUIRenderer::HybridViewSpec_cxx& root, double x, double y, bool down);

@@ -2,13 +2,13 @@
 // CSS conformance: lays out every scenario in headless Chrome and in nucss's engine and compares every
 // node's frame (x, y relative to the parent's border box, width, height).
 //
-//   bun compare.ts [--tolerance 0.05] [--filter <substring>] [--jobs 6] [--all] [--details]
+//   bun compare.ts [--tolerance 0.05] [--filter <substring>] [--jobs 6] [--all] [--details] [--check]
 //
 // Prints a Markdown table (one row per differing / failing scenario, or every scenario with --all), with --details
 // every differing node of every differing scenario, and a summary;
-// writes build/report.json. Needs target/debug/nuc-css and ../build/libprovider-css.dylib (see README.md).
+// writes build/report.json. Needs target/debug/nuc-css and the CSS provider (see README.md).
 import { mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromeVersion, runChrome } from './chrome'
 import { CSS_DYLIB, NUC_CSS, ROOT, runEngine } from './engine'
@@ -24,11 +24,14 @@ const { values } = parseArgs({
     filter: { type: 'string' },
     jobs: { type: 'string', default: '6' },
     all: { type: 'boolean', default: false },
+    check: { type: 'boolean', default: false },
     details: { type: 'boolean', default: false },
   },
 })
 const tolerance = Number(values.tolerance)
+if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('--tolerance must be a finite nonnegative number')
 const scenarios = allScenarios.filter((s) => !values.filter || s.name.includes(values.filter))
+if (values.check && !scenarios.length) throw new Error('No CSS scenarios selected')
 {
   const names = new Set<string>()
   for (const s of allScenarios) {
@@ -62,15 +65,8 @@ interface HitRow {
 }
 
 const delta = (a: Frame, b: Frame) => Math.max(...a.map((v, i) => Math.abs(v - b[i])))
-const fmt = (f: Frame) =>
-  '[' +
-  f
-    .map((x) => {
-      const r = Math.round(x * 100) / 100
-      return Object.is(r, -0) ? '0' : String(r)
-    })
-    .join(' ') +
-  ']'
+// Keep both values readable even when a strict tolerance catches a subpixel difference.
+const fmt = (f: Frame) => '[' + f.map((x) => (tolerance < 0.01 ? x : Math.round(x * 100) / 100)).join(' ') + ']'
 
 const [version, chrome, engine] = await Promise.all([
   chromeVersion(),
@@ -157,7 +153,7 @@ console.log(`Chrome: ${version}`)
 console.log(
   `NitroUI: ${nitroCommit.slice(0, 12)}, repository: ${repoCommit.slice(0, 12)}` +
     `${engineDirty.length ? ` + ${engineDirty.length} uncommitted engine-side file(s)` : ''}, ` +
-    `libprovider-css.dylib built ${dylibBuilt}, tolerance ${tolerance} pt\n`,
+    `${basename(CSS_DYLIB)} built ${dylibBuilt}, tolerance ${tolerance} pt\n`,
 )
 console.log('| scenario | result | first differing node | Chrome | engine |')
 console.log('|---|---|---|---|---|')
@@ -241,3 +237,4 @@ const report = {
 }
 await Bun.write(resolve(BUILD, 'report.json'), JSON.stringify(report, (_, v) => (v === Infinity ? 'Infinity' : v), 1))
 console.log(`report: ${resolve(BUILD, 'report.json')}`)
+if (values.check && count('identical') !== scenarios.length) process.exitCode = 1

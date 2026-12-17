@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the bench APK for a single Android ABI and runs the NitroUI bench test suites (main + --kit) at 420 dpi,
+# Builds the bench APK for a single Android ABI and runs the NitroUI bench test suites (main, pixels, kit) at 420 dpi,
 # the Android JVM painter unit tests, and the native Android engine integration tests (scripts/engine-tests-android.sh).
 #
 #   scripts/ci/app-android-test.sh [adb serial]
@@ -85,6 +85,7 @@ run_device_phase() {
 
   # tailwind.harness.tsx needs conformance/bench/build/tailwind-record.json (generated via Chrome in nuc-bench export).
   run_bench_suite "bench main" "$ROOT/target/ci-bench-android-main.log" "tailwind.harness.tsx" -- --skip-build --test-timeout "$TEST_TIMEOUT"
+  scripts/ci/bench-pixels.sh android "$serial" || failed=1
   # `--kit` switches to the `kit` flavor whose entry packages `src/kit-icons.css` SVGs into the APK assets,
   # so it rebuilds (reusing ccache + Gradle cache) rather than passing --skip-build.
   run_bench_suite "bench kit" "$ROOT/target/ci-bench-android-kit.log" "" --kit -- --test-timeout "$TEST_TIMEOUT"

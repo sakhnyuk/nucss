@@ -77,7 +77,10 @@ if [[ $BUILD == 1 ]]; then
     dir="$(rn_app_dir "$t")/android"
     step "apps/rn-$t-bench, Release APK ($ABI, index.smoke.js)"
     log="$OUT/build-$t.log"
-    if ! (cd "$dir" && ./gradlew assembleRelease --no-daemon -PnucSmoke=1 -PreactNativeArchitectures="$ABI") \
+    # Metro also reads the shared smoke code and the local CSS compiler outside the app.
+    # Rebundle those inputs on each build while keeping the native build incremental.
+    if ! (cd "$dir" && ./gradlew --no-daemon -PnucSmoke=1 -PreactNativeArchitectures="$ABI" \
+      :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease) \
       >"$log" 2>&1; then
       grep -E '^e: |error:|FAILURE|What went wrong' -A3 "$log" | head -60 >&2 || true
       tail -40 "$log" >&2
@@ -109,6 +112,8 @@ DEVICE="$(prop ro.product.manufacturer) $(prop ro.product.model) (Android $(prop
 a shell input keyevent KEYCODE_WAKEUP
 a shell wm dismiss-keyguard >/dev/null 2>&1 || true
 
+# Attach only failures reported by this smoke run. Other files may survive an APK reinstall.
+rm -f "$OUT"/rn-lite-S7[fg]-*.png
 results=()
 for t in "${RN_TARGETS[@]}"; do
   rn_target_runs "$t" android || continue
@@ -149,6 +154,12 @@ for t in "${RN_TARGETS[@]}"; do
   done
   a logcat -d -v brief -s NucBench1000:I ReactNativeJS:V AndroidRuntime:E nucss-rn:V >"$OUT/$tid.log" 2>&1 || true
   grep -F '[NucSmoke]' "$OUT/$tid.log" | sed 's/^.*\[NucSmoke\]/[NucSmoke]/' || true
+  if [[ "$t" == lite ]]; then
+    while IFS= read -r frame; do
+      a pull "$files/$frame" "$OUT/$tid-$frame" >/dev/null ||
+        echo "rn-android: could not collect $frame (see $tid.log)" >&2
+    done < <(sed -nE 's@^.*\[NucSmoke\] .* failed frame: .*/(S7[fg]-[A-Za-z0-9-]+\.png)[[:space:]]*$@\1@p' "$OUT/$tid.log" | sort -u)
+  fi
   case "$outcome" in
     done) a pull "$files/$result_name" "$json" >/dev/null ;;
     crash)

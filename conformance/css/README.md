@@ -9,23 +9,29 @@ device:
 | Tailwind parity | `bun tailwind.ts` | frames and paint values for every Tailwind class and variant |
 | Paint checks | `bun paint-chrome.ts` | what the other two cannot ask: motion timing under a forced state, values in flight at a set time |
 
-Chrome is taken from `/Applications/Google Chrome.app`; set `CHROME=/path/to/binary` for another one. Everything a
-check writes stays in `build/`.
+The CI scripts use the pinned Chrome for Testing. Direct Bun commands read `CHROME` and fall back to
+`/Applications/Google Chrome.app`. Each check writes its results to `build/`.
 
 ## Frames
 
-```sh
-# from the repository root: the CSS compiler, the engine, the provider dylib
-cargo build -p nuc-css
-conformance/build-providers.sh            # cargo build --release -p nucss-engine, then the dylibs
+Run these commands in Bash from the repository root.
 
+```bash
+# On Linux or macOS
+scripts/ci/setup.sh nitro chrome          # once
+scripts/ci/chrome-layout.sh               # the PR check, including the provider build
+
+# To inspect individual scenarios with the same browser
+source scripts/ci/common.sh
+source scripts/ci/chrome-path.sh
 cd conformance/css
 bun compare.ts                            # differing scenarios and a summary; writes build/report.json
 bun compare.ts --all --details            # every scenario; every differing node with both frames
 bun compare.ts --filter grid/ --tolerance 0.01 --jobs 4
 ```
 
-Every scenario is expected to be identical: CI fails when one differs, does not compile, or ends in an error.
+CI passes `--check` to fail if no scenarios match, a scenario differs, compilation fails or a check ends in
+an error. Without it, the command reports differences for inspection.
 
 `build/report.json` holds the summary, every row and every frame of both sides, with Chrome's version, the NitroUI
 and repository commits, whether the engine's sources had uncommitted changes, and when the dylib was built.

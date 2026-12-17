@@ -17,8 +17,8 @@ fi
 
 "$CXX" -std=c++20 -Wall -Wextra -Werror \
   -DNUC_RN_UNIT_TEST_NO_FABRIC=1 -DNUC_RN_FULL=1 \
-  -I packages/rn/cpp \
   -I native/rn-cpp \
+  -I packages/rn/cpp \
   -I crates/nucss-rn/include \
   packages/rn/cpp/test/CssViewUnitTest.cpp \
   native/rn-cpp/NucRnTargetRegistry.cpp \

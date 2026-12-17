@@ -192,8 +192,46 @@ flavor's `app.json` entries, and `scripts/bench-setup.sh --flavor <name>` writes
 - On Android the probe is compiled into one Kotlin module with nucss, so the `yoga` and `starlight` builds have
   none: their bench starts with a tap on Run, shows its table only and writes no samples file.
 - `kit` exists so that the showcase carries no probe and no bench. It imports the showcase's sources and needs
-  `scripts/showcase-setup.sh`. Its suite runs separately (`scripts/bench-test.sh ios <UDID> --kit`), because its
-  stylesheet is not the probe stylesheets'.
+  `scripts/showcase-setup.sh`. Run its suite separately with `scripts/bench-test.sh ios <UDID> --kit` or
+  `scripts/bench-test.sh android <serial> --kit`. Rebuild when switching flavors. Even in Debug the app reads
+  the kit's SVG masks from native resources. Reusing a `css` build with `--skip-build` leaves the icons blank.
+
+### Compare native pixels with Chrome
+
+Run `scripts/test-pixels.sh ios <UDID>` or `scripts/test-pixels.sh android <serial>` after preparing the
+CSS bench for that platform and installing the [pinned Chrome](../../scripts/ci/chrome-version).
+The test uses port 18763 on localhost. It builds a Debug app by default. Use `--skip-build` only to
+reuse an up-to-date CSS build. The regular app tests run separately and do not need this server.
+
+On pushes to `main` and manual CI runs, both app test jobs reuse the CSS build after bench main and
+before the kit rebuild. A failed job uploads the available PNGs and JSON from this run as `pixels-ios`
+or `pixels-android`. The platform’s bench logs include the output of the pixel test.
+
+The device and Chrome each lay out the [same boxes](../../bench/harness/pixels/scenes.ts) from the
+[same CSS](../../bench/harness/pixels/scenes.css). A color marker identifies each scene. The test
+checks the box positions and sizes at the device's pixel scale, then compares the whole 288 × 128 CSS
+pixel region. On iOS the probe draws the scene’s view hierarchy. On Android it requests a frame, waits for
+a commit on hardware-accelerated API 29+ or a draw and the next frame otherwise, then reads the window
+once with PixelCopy. The overlap scene also compares four Android samples with that capture.
+
+| Scene | What can fail | Maximum channel difference |
+|---|---|---|
+| `overlap` | A sibling disappears or a child escapes its parent's clip | 4 |
+| `angle` | A diagonal gradient follows the wrong direction in a wide box | 6 |
+| `periods` | Thin stripes disappear in a repeating gradient with 150 periods | 4 |
+| `corners` | Content escapes a rounded corner or the edge moves | 4, with the arc rule below |
+| `shadow` | A blurred shadow changes or its solid edge moves | 24 on 2 × 2 averages and sharp edges |
+
+At a circular edge, two renderers can cover different fractions of a pixel. Only pixel squares intersecting
+the arc qualify. Both colors must be opaque mixtures of the same foreground and background, and the
+difference in estimated coverage must be less than one third. The report counts these cases under
+`stats.aa`. At a sharp edge in the shadow scene the comparison also checks individual pixels before averaging.
+
+Open the directory printed after `Pixel artifacts` under `conformance/matrix/build/`. For each scene,
+compare `.chrome.png` with `.device.png` and inspect `.diff.png` for amplified differences. The JSON
+records the capture rectangle, device scale, versions, layouts and first failing coordinates. Missing
+or invalid images and results from a different run fail verification. To exercise the comparison and
+report checks on the host, run `bun test ./conformance/matrix`.
 
 ### Adding a test
 
@@ -327,10 +365,19 @@ does, without a lockfile, so it follows Expo's current releases within the range
 | S5 | full | 100 views styled in their first commit; a `<CSSScope>` variable through `useCSSVariable`; the color scheme; a root variable read right after it is set |
 | S6 | full | A `FlatList` scrolled down and back, then its rows switched between NativePaint and CssPaint: each row's paint mode, state and screen color match its class |
 | S7a–S7e | lite | Tailwind frames and first-commit styling; the color scheme; `:disabled` and `[data-*]`; `transitionend` after a class change; `:active` from a native touch (Android only) |
+| S7f | lite, Android | Physical and logical borders through LTR → RTL → LTR, hairlines, changing inline values under CSS and restoring them when the class is removed |
+| S7g | lite, Android | Border thickness after a change from one color to distinct side colors, compared with an inline React Native update and a fresh view |
+| S8 | full | Icon size and position in `TouchableOpacity` and `View` columns across three sizes and implicit, flex and block display |
+| S9 | full | The viewport and button center of a reopened `Modal` compared with a root modal as the opener's padding changes |
 
-Every check reads structure (frames, the runtime's `inspectNode`, the platform view of a tag, the commit counters of
-`getMetrics()`), not pixels and not time: the NitroUI app tests compare the painters' pixels. A case fails when a check
-fails, when it throws, or when it takes over 10 s; a window that overflows the runtime's 512-commit ring fails too.
+Most checks read frames, the runtime's `inspectNode`, the platform view of a tag or the commit counters
+of `getMetrics()`. S7f and S7g also use Android PixelCopy to read the middle row of each border box.
+A color marker identifies the scene. The inner view's bounds measure the space reserved for the border
+independently of the pixels. A failed comparison saves the affected area under `target/rn-ci/android/`
+when the device returns the image. Look for `rn-lite-S7*.png` alongside the JSON and the smoke log.
+
+A case fails if a check fails, the case throws or it takes over 10 s. Overflowing the runtime's
+512-commit ring also fails the run.
 `--only <text>` runs only the cases whose id contains it (the app reads it as `NucSmokeOnly`), and only the targets
 that have such a case; a text that no case id contains stops the script before the build. The report fails a run of a
 target it was not told to expect, and a result file that is not what the app writes.

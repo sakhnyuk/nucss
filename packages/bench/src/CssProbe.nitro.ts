@@ -73,6 +73,9 @@ export declare class CssProbe extends HybridObject {
    */
   sample(view: View, x: number, y: number): number
 
+  /** The visible scene in physical pixels as JSON (base64 sRGB PNG, scale and window coordinates). */
+  capture(view: View): Promise<string>
+
   /**
    * The view's own measure function (NitroUI's label for a text) under the given constraints, called directly
    * through the engine (`nuc_node_measure`: no reuse, nothing kept): `[width, height]`, or `[]` for a view without
