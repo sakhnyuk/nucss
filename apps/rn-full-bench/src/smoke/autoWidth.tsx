@@ -47,8 +47,14 @@ export const S8: SmokeCase<SmokeContext> = {
         const size = leaf + 2 * padding;
         const width = Wrapper === View && display !== 'flex' ? column : size;
         rec.px(id + ' column width', parent.width, column);
-        rec.px(id + ' icon width', icon.width, width);
-        rec.px(id + ' icon height', icon.height, size);
+        if (Wrapper === TouchableOpacity) {
+          // The CSS icon is a measured Yoga leaf only under the native wrapper.
+          rec.yogaMeasuredSize(id + ' icon width', icon.width, width);
+          rec.yogaMeasuredSize(id + ' icon height', icon.height, size);
+        } else {
+          rec.px(id + ' icon width', icon.width, width);
+          rec.px(id + ' icon height', icon.height, size);
+        }
         rec.px(id + ' icon x', icon.x, (column - width) / 2);
         rec.px(id + ' leaf x', square.x, padding);
         rec.px(id + ' leaf y', square.y, padding);

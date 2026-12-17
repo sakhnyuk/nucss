@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { runSmokeSuite, type SmokeFatalSlot } from '../../apps/rn-bench-shared/smokeRunner';
+import { runSmokeSuite, SmokeRecorder, type SmokeFatalSlot } from '../../apps/rn-bench-shared/smokeRunner';
 import type { SmokeCaseResult, SmokeRunOutput, SmokeTarget } from '../../apps/rn-bench-shared/smokeTypes';
 import {
   evaluateSmokeRuns,
@@ -271,6 +271,18 @@ describe('cli', () => {
 });
 
 describe('runner', () => {
+  test('measured Yoga leaves cover both edges at fractional scale without relaxing other frames', () => {
+    const rec = new SmokeRecorder(2.625);
+    // A 44 dp icon spans 115.5 px. Its left edge can start at 0 or 0.75 px within a pixel.
+    for (const px of [116, 117]) expect(rec.yogaMeasuredSize('width', px / 2.625, 44)).toBe(true);
+    for (const px of [115, 116.5, 118]) expect(rec.yogaMeasuredSize('width', px / 2.625, 44)).toBe(false);
+    expect(rec.yogaMeasuredSize('height', 52.57143020629883, 52)).toBe(true);
+    expect(rec.yogaMeasuredSize('width', 72, 44)).toBe(false);
+    expect(rec.px('ordinary frame', 117 / 2.625, 44)).toBe(false);
+    expect(rec.yogaMeasuredSize('whole', 32, 32)).toBe(true);
+    expect(rec.yogaMeasuredSize('whole', 85 / 2.625, 32)).toBe(false);
+  });
+
   const environment = { platform: 'ios', rnVersion: '0.88.2', pixelRatio: 3, window: { width: 402, height: 874 } };
 
   function suite(fatal: SmokeFatalSlot, during: () => void) {

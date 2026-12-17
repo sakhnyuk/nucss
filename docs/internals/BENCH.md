@@ -370,6 +370,10 @@ does, without a lockfile, so it follows Expo's current releases within the range
 | S8 | full | Icon size and position in `TouchableOpacity` and `View` columns across three sizes and implicit, flex and block display |
 | S9 | full | The viewport and button center of a reopened `Modal` compared with a root modal as the opener's padding changes |
 
+In S8, Yoga measures the icon under `TouchableOpacity`. A whole-pixel size stays exact. For a fractional
+size Yoga rounds the start down and the end up, so the icon spans the ceiling of its size in pixels
+or one more pixel depending on its origin. Icons inside CSS columns use the regular frame check.
+
 Most checks read frames, the runtime's `inspectNode`, the platform view of a tag or the commit counters
 of `getMetrics()`. S7f and S7g also use Android PixelCopy to read the middle row of each border box.
 A color marker identifies the scene. The inner view's bounds measure the space reserved for the border

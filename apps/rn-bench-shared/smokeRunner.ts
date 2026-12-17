@@ -151,6 +151,19 @@ export class SmokeRecorder {
     return this.check(name, Math.abs(actual - expected) <= tolerance, expected, actual);
   }
 
+  /** Yoga's PixelGrid rounds a measured leaf's fractional span outwards at both edges.
+   * Depending on the absolute origin, ceil(end) - floor(start) is ceil(size) or one more.
+   * A size that already spans whole pixels stays exact. */
+  yogaMeasuredSize(name: string, actual: number, expected: number): boolean {
+    const size = expected * this.pixelRatio;
+    const pixels = actual * this.pixelRatio;
+    const whole = Math.abs(size - Math.round(size)) < 1e-3;
+    const min = whole ? Math.round(size) : Math.ceil(size);
+    const max = whole ? min : min + 1;
+    const ok = Math.abs(pixels - min) < 1e-3 || Math.abs(pixels - max) < 1e-3;
+    return this.check(name, ok, whole ? `${min} px` : `${min} or ${max} px`, `${pixels.toFixed(3)} px`);
+  }
+
   atMost(name: string, actual: number, limit: number): boolean {
     return this.check(name, actual <= limit, `<= ${limit}`, actual);
   }
