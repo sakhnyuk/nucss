@@ -274,6 +274,21 @@ On Android 16 with RN 0.88.2, a stock `Animated.View` can retain its last opacit
 from `Animated.timing` with `useNativeDriver: true` to a number, even without nucss.
 Use one source for opacity on that element. A CSS `!important` rule cannot prevent a later native driver write.
 
+### Centering modal content
+
+React Native gives the modal content view `flex: 1`. With Tailwind, put the alignment classes
+directly on `Modal` to center a button in the available content area. System bars and the
+presentation style can change the size of that area. Padding on the parent that opens the
+modal stays outside the modal window.
+
+```tsx
+<Modal visible={open} transparent onRequestClose={close} className="items-center justify-center">
+  <Pressable onPress={close}>
+    <Text>Close</Text>
+  </Pressable>
+</Modal>
+```
+
 ## Current boundaries
 
 Both native Fabric profiles use React Native text. Both apply `resolution` queries using the
@@ -295,11 +310,15 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
 
 ### Known issues on Android
 
-- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
-  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
-- **Additive blending.** With `mix-blend-mode: plus-lighter`, a blue layer over a red background
-  can appear solid blue where the overlap should be magenta. This affects both bare React Native
-  and Expo. For a fixed background, you can use a precomputed color for the overlap.
+- **Text shadows.** On Android 16 with React Native 0.88.2, `text-shadow: 4px 5px 0 blue`
+  produces no visible shadow. Plain React Native shows the same behavior with
+  `textShadowRadius: 0`. For a soft edge, try `text-shadow: 4px 5px 3px blue`. For a sharp
+  offset, draw a second copy of the text behind the first and hide it from accessibility.
+- **Additive blending.** On Android 16 with React Native 0.88.2, an opaque blue layer over
+  red with `mix-blend-mode: plus-lighter` produces magenta in both bare React Native and
+  Expo 58.1.2. This applies to solid and gradient layers.
+  When checking another device or version, switch the same layers to `normal` (blue) and
+  `multiply` (black) to verify that the blend mode changes.
 
 ## Tests (Jest)
 

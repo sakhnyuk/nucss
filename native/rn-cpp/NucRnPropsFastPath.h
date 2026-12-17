@@ -58,10 +58,6 @@ inline void syncBorderWidthShorthand(
   raw["borderWidth"] = nullptr;
 }
 
-inline constexpr uint64_t kBorderColorSidesMask =
-    NUC_RN_VISUAL_BORDER_TOP_COLOR | NUC_RN_VISUAL_BORDER_RIGHT_COLOR |
-    NUC_RN_VISUAL_BORDER_BOTTOM_COLOR | NUC_RN_VISUAL_BORDER_LEFT_COLOR;
-
 // The one color for the four sides, when nucss gives every side it colors the same one,
 // inline style colors none, and inline style does not give a width to an uncolored side. A
 // side without a border width has no color in the patch (it draws nothing), so with
@@ -344,6 +340,10 @@ struct FastPathRequest {
   bool isNewNode{false};
   bool isFullReapply{false};
   bool freshReactProps{false};
+#if defined(__ANDROID__) && !defined(NUC_RN_FULL)
+  AndroidBorderRoute androidBorders{};
+  void projectAndroidBorders(folly::dynamic& raw, facebook::react::ViewProps* view) const;
+#endif
   bool isCustomTarget{false};
   bool wantNonCollapsable{false};
   bool prevForcedNonCollapsable{false};

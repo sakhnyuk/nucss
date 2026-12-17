@@ -1811,6 +1811,55 @@ fn r2_b_m7_foreign_leaf_content_box_border_box_min_width_and_auto_measure() {
 }
 
 #[test]
+fn yoga_at_most_measures_an_auto_block_flex_item_by_its_contents() {
+    let css = r#"
+        * { box-sizing: border-box }
+        .host { display: flex; flex-direction: column; align-items: center }
+        .item { display: block; align-content: center; padding: 6px 9px }
+        .child { width: 27px; height: 13px }
+        .percent { width: 75% }
+        .limits { min-width: 51px; max-width: 60px }
+        .wide { width: 80px }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    let view = ComponentKind::View as u32;
+    let css_view = ComponentKind::CssView as u32;
+    engine.upsert_node(1, 1, 0, view, "host", &[], &[]);
+    // align-content keeps the item on the Taffy path even with simple children.
+    engine.upsert_node(1, 2, 1, css_view, "item", &[], &[]);
+    engine.upsert_node(1, 3, 2, css_view, "child", &[], &[]);
+    engine.commit(1, |_| {});
+    assert_eq!(engine.get_css_view_meta(1, 2).unwrap().is_taffy_island_root, 1);
+
+    let measure = |engine: &mut NucRnEngine, known, available, width| {
+        let result = engine.layout_island(
+            1, 2, known, f32::NAN, available, f32::NAN,
+            NUC_RN_SPACE_DEFINITE, NUC_RN_SPACE_MAX_CONTENT, 2.0,
+            NUC_RN_LAYOUT_FLAG_MEASURE_ONLY,
+            |_, _, _, _, _, _, _| panic!("no foreign leaves"),
+            |_| panic!("measurement must not emit frames"),
+        ).unwrap();
+        assert!(approx(result.root_width, width), "expected {width}, got {}", result.root_width);
+        assert!(approx(result.root_height, 25.0));
+    };
+    measure(&mut engine, f32::NAN, 100.0, 45.0);
+    measure(&mut engine, 100.0, 100.0, 100.0); // Yoga stretch
+    let (_, frames) = layout_map(&mut engine, 1, 2, 100.0, 25.0);
+    assert!(approx(frames[&3].x, 9.0));
+    // A previous exact layout at the same limit must not satisfy this query.
+    measure(&mut engine, f32::NAN, 100.0, 45.0);
+    for (class, expected) in [("item percent", 75.0), ("item limits", 51.0), ("item", 45.0)] {
+        engine.upsert_node(1, 2, 1, css_view, class, &[], &[]);
+        engine.commit(1, |_| {});
+        measure(&mut engine, f32::NAN, 100.0, expected);
+    }
+    engine.upsert_node(1, 3, 2, css_view, "child wide", &[], &[]);
+    engine.commit(1, |_| {});
+    measure(&mut engine, f32::NAN, 120.0, 98.0);
+}
+
+#[test]
 fn r2_m1_measure_only_matches_real_layout_for_root_margin_min_max_and_oof() {
     let css = r#"
         .root-margin {

@@ -415,11 +415,19 @@ it is drawn solid.
 
 ### Known issues on Android
 
-- **Text shadows.** A zero-blur shadow such as `text-shadow: 4px 5px 0 blue` can disappear.
-  If a soft edge is acceptable, try a positive blur radius and check the result on the target device.
-- **Hairline borders.** Switching a container to RTL can swap `border-l-hairline` and
-  `border-r-hairline` while keeping `border-s-hairline` on the left and `border-e-hairline`
-  on the right. Check asymmetric borders in both directions.
+- **Text shadows.** On Android 16 with React Native 0.88.2, `text-shadow: 4px 5px 0 blue`
+  produces no visible shadow. Plain React Native shows the same behavior with
+  `textShadowRadius: 0`. For a soft edge, try `text-shadow: 4px 5px 3px blue`. For a sharp
+  offset, draw a second copy of the text behind the first and hide it from accessibility.
+- **Border direction.** CSS left and right borders stay on their physical sides. In RTL,
+  start moves to the right and end to the left. This also applies to hairlines. Inline-only
+  borders follow React Native’s RTL settings. Test asymmetric borders separately if you
+  enable experimental Fabric modes that accumulate or bypass raw props.
+- **Changing border colors.** On Android 16 with React Native 0.86.3, 0.87.0 and 0.88.2,
+  switching a rectangular view from one border color to different colors per side can
+  make the borders look thicker than their layout insets. This also happens with inline
+  styles in plain React Native. To check for this behavior, compare the updated view
+  with a newly mounted view that has the same final styles.
 
 ### Dropped with a build warning
 

@@ -65,6 +65,186 @@ inline NucRnDim dimPct(float v) noexcept {
   return NucRnDim{.value = v, .unit = NUC_RN_DIM_PERCENT, ._pad = {0, 0, 0}};
 }
 
+void testModalViewportConstraints() {
+  using nucss::rnlite::foreignLeafConstraints;
+  struct Size { float width, height; };
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  struct Constraints {
+    Size minimumSize{};
+    Size maximumSize{inf, inf};
+    int layoutDirection{};
+  };
+  for (int direction : {1, 2}) {
+    for (float padding : {62.f, 120.f, 0.f, 62.f}) {
+      for (bool finalLayout : {false, true}) {
+        const Size content{600.f, 1024.f - padding};
+        const Constraints parent{finalLayout ? content : Size{}, content, direction};
+        const auto modal = foreignLeafConstraints(parent, true, "ModalHostView");
+        assert(modal.minimumSize.width == 0 && modal.minimumSize.height == 0);
+        assert(modal.maximumSize.width == inf && modal.maximumSize.height == inf);
+        assert(modal.layoutDirection == direction);
+        auto unchanged = [&](bool root, const char* name) {
+          const auto child = foreignLeafConstraints(parent, root, name);
+          assert(child.minimumSize.width == parent.minimumSize.width);
+          assert(child.minimumSize.height == parent.minimumSize.height);
+          assert(child.maximumSize.width == content.width && child.maximumSize.height == content.height);
+          assert(child.layoutDirection == direction);
+        };
+        unchanged(false, "View");
+        unchanged(false, "ModalHostView");
+        unchanged(true, "InputAccessoryView");
+        unchanged(true, "CustomRoot");
+      }
+    }
+  }
+}
+
+void testAndroidBorderDelivery() {
+  using namespace nucss::rnlite;
+  using Map = std::map<std::string, double>;
+  constexpr auto left = NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+  constexpr auto right = NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+  constexpr auto red = static_cast<int32_t>(0xffff0000);
+  constexpr auto blue = static_cast<int32_t>(0xff0000ff);
+  constexpr auto leftColor = NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  constexpr auto rightColor = NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  const Map baseline{{"borderLeftWidth", 6}, {"borderRightWidth", 2},
+                     {"borderLeftColor", 11}, {"borderRightColor", 22}};
+  struct Style {
+    struct Length {
+      static float points(float value) { return value; }
+    };
+    float values[2]{6, 2};
+    float border(int i) const { return values[i]; }
+    void setBorder(int i, float value) { values[i] = value; }
+  };
+  for (auto [rtlRoot, swap] : {std::pair{false, false}, {false, true}, {true, false}, {true, true}}) {
+    auto react = baseline;
+    Style yoga, base;
+    Map view = baseline;
+    uint8_t previous = 0;
+    auto deliver = [&](bool rtl, uint64_t widths, uint64_t colors, bool directionOnly,
+                       int changedRight = 0) {
+      NucRnStylePatch patch{};
+      patch.border_left_width = 3;
+      patch.border_right_width = 7;
+      patch.border_left_color = static_cast<uint32_t>(red);
+      patch.border_right_color = static_cast<uint32_t>(blue);
+      Map delta{{"opacity", 1}, {"borderTopWidth", 4}};
+      if (!directionOnly) {
+        delta["borderLeftWidth"] = (widths & left) ? 3 : 6;
+        delta["borderRightWidth"] = (widths & right) ? 7 : 2;
+        delta["borderLeftColor"] = (colors & leftColor) ? red : 11;
+        delta["borderRightColor"] = (colors & rightColor) ? blue : 22;
+      }
+      if (changedRight) {
+        react["borderRightWidth"] = delta["borderRightWidth"] = changedRight;
+        react["borderRightColor"] = delta["borderRightColor"] = 11 * changedRight;
+        base.setBorder(1, changedRight);
+        yoga.setBorder(1, changedRight);
+      }
+      const auto original = delta;
+      const auto route = androidBorderRoute(swap, rtlRoot, rtl, previous, widths, colors);
+      if (!directionOnly) {
+        yoga.setBorder(0, (widths & left) ? 3 : 6);
+        yoga.setBorder(1, (widths & right) ? 7 : base.border(1));
+      }
+      route.writeYogaWidths(yoga, base, 0, 1, patch, widths);
+      const bool reverseYoga = rtlRoot && rtl && swap && widths;
+      assert(yoga.border(reverseYoga ? 1 : 0) == ((widths & left) ? 3 : 6));
+      assert(yoga.border(reverseYoga ? 0 : 1) == ((widths & right) ? 7 : base.border(1)));
+      route.write(delta, patch, widths, colors, [&](const char* key, const char* source) {
+        delta[key] = react.at(source);
+      });
+      previous = route.mirrored;
+      if (!swap || (!widths && !colors && !route.restore)) assert(delta == original);
+      for (const auto& [k, v] : delta) view[k] = v;
+      assert(view.at("opacity") == 1 && view.at("borderTopWidth") == 4);
+      const bool reverse = rtl && swap;
+      auto edge = [&](bool physicalLeft, const char* suffix) {
+        return view.at(std::string(physicalLeft != reverse ? "borderLeft" : "borderRight") + suffix);
+      };
+      if (widths) {
+        assert(edge(true, "Width") == ((widths & left) ? 3 : 6));
+        assert(edge(false, "Width") == ((widths & right) ? 7 : react.at("borderRightWidth")));
+      } else {
+        assert(view.at("borderLeftWidth") == 6 && view.at("borderRightWidth") == 2);
+      }
+      if (colors) {
+        assert(edge(true, "Color") == ((colors & leftColor) ? red : 11));
+        assert(edge(false, "Color") == ((colors & rightColor) ? blue : react.at("borderRightColor")));
+      } else {
+        assert(view.at("borderLeftColor") == 11 && view.at("borderRightColor") == 22);
+      }
+    };
+    deliver(true, 0, 0, true); // Inline only, keep RN's own swap behavior.
+    deliver(false, left, leftColor, false);
+    deliver(true, left, leftColor, true);
+    deliver(true, left, leftColor, true); // Reapply on a projected clone.
+    deliver(true, left, leftColor, true, 5); // React changes only the unstyled side.
+    deliver(true, left, leftColor, true); // Its raw keys are absent again.
+    deliver(false, left, leftColor, true);
+    deliver(true, left, leftColor, true, 2);
+    deliver(true, right, rightColor, false);
+    deliver(true, left | right, leftColor | rightColor, false);
+    deliver(true, left, rightColor, false);
+    deliver(true, 0, 0, false);
+    deliver(true, left, 0, false);
+    deliver(true, 0, rightColor, false);
+    deliver(false, 0, 0, false);
+  }
+
+  // After inline direction:inherit masks the only changed bit, a physical
+  // edge still needs delivery when its parent switches LTR -> RTL -> LTR.
+  for (bool root : {false, true}) {
+    uint8_t last = 0;
+    for (bool rtl : {false, true, true, false, false}) {
+      uint64_t layoutDelta = 0, visualDelta = 0;
+      const auto route = androidBorderRoute(true, root, rtl, last, left, rightColor);
+      route.includeRouteChanges(last, left, rightColor, layoutDelta, visualDelta);
+      const bool transition = rtl != (last != 0);
+      assert(layoutDelta == (transition ? left : 0));
+      assert(visualDelta == (transition ? rightColor : 0));
+      last = route.mirrored;
+    }
+    uint64_t layoutDelta = NUC_RN_LAYOUT_HEIGHT, visualDelta = 0;
+    const auto off = androidBorderRoute(false, root, true, 0, right, leftColor);
+    off.includeRouteChanges(0, right, leftColor, layoutDelta, visualDelta);
+    assert(layoutDelta == NUC_RN_LAYOUT_HEIGHT && visualDelta == 0);
+    const auto partial = androidBorderRoute(true, root, true, AndroidBorderRoute::colors,
+                                            right, leftColor);
+    partial.includeRouteChanges(AndroidBorderRoute::colors, right, leftColor,
+                                layoutDelta, visualDelta);
+    assert(layoutDelta == (NUC_RN_LAYOUT_HEIGHT | right) && visualDelta == 0);
+  }
+
+  // A direction-only delta omits both sides. Null is a setter reset, while
+  // omitting the key would leave the old paint on the native View.
+  using Delta = std::map<std::string, std::optional<double>>;
+  NucRnStylePatch patch{};
+  patch.border_left_width = 3;
+  patch.border_right_color = static_cast<uint32_t>(blue);
+  uint8_t previous = 0;
+  auto update = [&](Delta delta, uint64_t widths, uint64_t colors) {
+    const auto route = androidBorderRoute(true, false, true, previous, widths, colors);
+    route.write(delta, patch, widths, colors, [&](const char* key, const char*) {
+      delta[key] = std::nullopt;
+    });
+    previous = route.mirrored;
+    return delta;
+  };
+  const auto flipped = update({}, left, rightColor);
+  assert(!flipped.at("borderLeftWidth") && flipped.at("borderRightWidth") == 3);
+  assert(flipped.at("borderLeftColor") == blue && !flipped.at("borderRightColor"));
+  const auto dropWidth = update({{"borderLeftWidth", std::nullopt}}, 0, rightColor);
+  assert(!dropWidth.at("borderLeftWidth") && !dropWidth.at("borderRightWidth"));
+  assert(dropWidth.at("borderLeftColor") == blue);
+  const auto dropColor = update({{"borderRightColor", std::nullopt}}, 0, 0);
+  assert(!dropColor.at("borderLeftColor") && !dropColor.at("borderRightColor"));
+  assert(!dropColor.contains("borderLeftWidth") && !dropColor.contains("borderRightWidth"));
+  assert(update({}, 0, 0).empty());
+}
+
 void testAndroidBorderStyleReset() {
   using nucss::rnlite::androidBorderStyleReset;
   enum class Style { Solid, Dotted, Dashed };
@@ -2711,6 +2891,109 @@ void exercisePreallocQueue() {
 
 } // namespace prealloc_test
 
+void testAndroidBorderShorthandBaseline() {
+  using namespace nucss::rnlite;
+  struct Raw : std::map<std::string, std::optional<int>> {
+    bool isObject() const { return true; }
+  };
+  constexpr uint64_t left = NUC_RN_LAYOUT_BORDER_LEFT_WIDTH;
+  constexpr uint64_t right = NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH;
+  constexpr uint64_t lc = NUC_RN_VISUAL_BORDER_LEFT_COLOR;
+  constexpr uint64_t rc = NUC_RN_VISUAL_BORDER_RIGHT_COLOR;
+  const std::string both = "borderWidth,borderColor";
+  const std::string withRight = both + ",borderRightWidth,borderRightColor";
+  Raw delta;
+  auto baseline = [&](bool widths, const std::string& before, const std::string& after) {
+    return androidBorderBaseline(widths ? left | right : lc | rc, widths, before, after,
+                                 [&](const char* key) { return delta.count(key); });
+  };
+  // A CSS width of 4 and red on the left were projected into an RTL pair.
+  // Updating only the aggregate must carry both original (absent) sides,
+  // and take the new aggregates from React rather than the previous clone.
+  delta["borderWidth"] = 10;
+  delta["borderColor"] = 0xffcc00;
+  assert(baseline(true, both, both).retain == (left | right));
+  assert(baseline(false, both, both).retain == (lc | rc));
+  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderWidth"));
+  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
+  assert(AndroidBorderBaseline::keepAll(false, delta, "borderWidth"));
+  assert(AndroidBorderRoute::refreshWidthSetters(true, delta));
+  assert(!AndroidBorderRoute::refreshWidthSetters(false, delta));
+
+  // A fresh longhand (including null) wins over the old baseline.
+  delta["borderRightWidth"] = 2;
+  delta["borderRightColor"] = std::nullopt;
+  assert(baseline(true, both, withRight).retain == left);
+  assert(baseline(false, withRight, both).retain == lc);
+  delta.clear();
+  assert(!AndroidBorderRoute::refreshWidthSetters(true, delta));
+  assert(AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
+  assert(baseline(true, withRight, withRight).retain == (left | right));
+  assert(baseline(false, withRight, withRight).retain == (lc | rc));
+  // Metadata-only removal under a shorthand leaves the cascade mask intact.
+  assert(baseline(true, withRight, both).reset == right);
+  assert(baseline(true, withRight, both).retain == left);
+  assert(baseline(false, withRight, both).reset == rc);
+  assert(baseline(false, withRight, both).retain == lc);
+  const std::string onlyRight = "borderRightWidth,borderRightColor";
+  assert(baseline(true, withRight, onlyRight).reset == (left | right));
+  assert(baseline(false, withRight, onlyRight).reset == (lc | rc));
+  delta["borderWidth"] = std::nullopt;
+  delta["borderColor"] = std::nullopt;
+  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderWidth"));
+  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
+  assert(baseline(true, both, "").retain == (left | right));
+  assert(baseline(false, both, "").retain == (lc | rc));
+
+  struct Style {
+    struct Length {
+      float value{-1};
+      static Length points(float v) { return {v}; }
+      bool isPoints() const { return value >= 0; }
+    };
+    Length edges[3]{};
+    Length border(int i) const { return edges[i]; }
+    void setBorder(int i, Length value) { edges[i] = value; }
+  };
+  NucRnStylePatch patch{};
+  patch.border_left_width = 4;
+  Style base, yoga;
+  base.edges[2] = Style::Length::points(10);
+  yoga = base;
+  yoga.edges[1] = Style::Length::points(4);
+  const auto active = androidBorderRoute(true, true, true, AndroidBorderRoute::widths, left, 0);
+  active.writeYogaWidths(yoga, base, 0, 1, patch, left);
+  assert(!yoga.border(0).isPoints() && yoga.border(1).value == 4);
+  assert(AndroidBorderRoute::paintWidth(yoga.border(0), yoga.border(2)).value == 10);
+  const auto clear = androidBorderRoute(true, true, true, active.mirrored, 0, 0);
+  clear.writeYogaWidths(yoga, base, 0, 1, patch, 0);
+  assert(!yoga.border(0).isPoints() && !yoga.border(1).isPoints());
+  assert(yoga.border(2).value == 10);
+  for (int i : {0, 1}) {
+    assert(AndroidBorderRoute::paintWidth(yoga.border(i), yoga.border(2)).value == 10);
+    assert(!AndroidBorderRoute::paintWidth(yoga.border(i), Style::Length{}).isPoints());
+  }
+  assert(AndroidBorderRoute::paintWidth(Style::Length::points(0), yoga.border(2)).value == 0);
+
+  using Paint = std::map<std::string, std::optional<double>>;
+  Paint setters;
+  auto deliver = [&](const AndroidBorderRoute& route, uint64_t layout) {
+    route.write(setters, patch, layout, 0, [&](const char* key, const char* source) {
+      const int edge = std::string_view(source) == "borderLeftWidth" ? 0 : 1;
+      const auto w = AndroidBorderRoute::paintWidth(base.border(edge), base.border(2));
+      if (w.isPoints()) setters[key] = w.value;
+      else setters[key] = std::nullopt;
+    });
+  };
+  deliver(active, left);
+  assert(setters.at("borderLeftWidth") == 10 && setters.at("borderRightWidth") == 4);
+  deliver(clear, 0);
+  assert(setters.at("borderLeftWidth") == 10 && setters.at("borderRightWidth") == 10);
+  base.edges[2] = {};
+  deliver(clear, 0);
+  assert(!setters.at("borderLeftWidth") && !setters.at("borderRightWidth"));
+}
+
 void testAndroidReactDeltas() {
   using namespace nucss::rnlite;
   constexpr auto color = NUC_RN_VISUAL_BACKGROUND_COLOR;
@@ -2746,6 +3029,24 @@ void testAndroidReactDeltas() {
     const std::string& getString() const { return *this; }
   };
   using Delta = std::map<Key, std::variant<std::nullptr_t, int>>;
+  // The previous commit may contain no CSS borders at all. After Yoga
+  // moves both typed colors to start/end, the original physical keys
+  // must survive a class-only update, removal and reapplication.
+  const std::string both = "borderLeftColor,borderRightColor";
+  auto retained = [&](const std::string& oldKeys, const std::string& nextKeys,
+                      const Delta& delta) {
+    return retainedAndroidBorderColors(left | right, oldKeys, nextKeys,
+        [&](const char* key) { return delta.count(Key(key)); });
+  };
+  assert(retained(both, both, {}) == (left | right));
+  assert(retained(both, both, {{"borderRightColor", 202}}) == left);
+  assert(retained(both, both, {{"borderLeftColor", nullptr}}) == right);
+  assert(retained(both, both, {{"borderColor", 303}}) == (left | right));
+  assert(retained(both, "borderRightColor,borderStartColor", {}) == right);
+  assert(retained("borderColor", both, {}) == 0);
+  assert(retained(both, "", {}) == 0);
+  assert(retained("", both, {}) == 0);
+  assert(retained("borderLeftColor", "borderLeftColor", {{"opacity", 90}}) == left);
   auto carry = [&](const Delta& delta) {
     const Masks current{0, color | alpha, 0};
     auto written = freshInlineMasks(
@@ -3570,6 +3871,10 @@ void testStockViewFactory() {
 } // namespace
 
 int main() {
+  testModalViewportConstraints();
+  std::printf("[PASS] testModalViewportConstraints\n");
+  testAndroidBorderDelivery();
+  std::printf("[PASS] testAndroidBorderDelivery\n");
   testAndroidBorderStyleReset();
   std::printf("[PASS] testAndroidBorderStyleReset\n");
   testFabricBlendModes();
@@ -3600,6 +3905,8 @@ int main() {
   testFlatTagSetMatchesUnorderedSet();
   testWritableStylePatchCopiesScalarsOnly();
   testTargetTableLooksUpByView();
+  testAndroidBorderShorthandBaseline();
+  std::printf("[PASS] testAndroidBorderShorthandBaseline\n");
   testAndroidReactDeltas();
   mount_test::testProjection();
   mount_test::testMotionOnlyPropsAncestry();
@@ -3620,6 +3927,6 @@ int main() {
   testReconcileYogaFlexShorthandPreservesGrowAndShrink();
   testReconcileCssViewStateProgressesNullNodeFromMostRecent();
   testBaselineRefreshMasksForUnstyledYogaBlockChildren();
-  std::printf("ALL CssViewUnitTest PASSED (31/31)\n");
+  std::printf("ALL CssViewUnitTest PASSED\n");
   return 0;
 }
