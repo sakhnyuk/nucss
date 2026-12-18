@@ -7,6 +7,34 @@ import { el, text, type CssScenario } from '../types'
 
 export const sizing: CssScenario[] = [
   {
+    name: 'sizing/calc-size-flex-nested-padding',
+    css: `.column { display: flex; flex-direction: column; width: 300px; height: 400px }
+          .box { display: flex; flex-direction: column; height: calc-size(auto, size + 10px); padding: 5px }
+          .row { display: flex; flex-direction: row; align-items: center; gap: 6px }
+          .col { display: flex; flex-direction: column; flex: 1 }
+          .inner { height: 30px }`,
+    root: el('column', el('box', el('row', el('col', el('inner'))))),
+  },
+  {
+    name: 'sizing/calc-size-grid-ratio',
+    css: `.grid { display: grid; grid-template-columns: repeat(2, 200px); grid-auto-rows: 120px; align-items: start; justify-items: start }
+          .a, .b { width: 100px; aspect-ratio: 2 }
+          .a { height: calc-size(auto, size + 10px) } .b { height: calc-size(auto, size + 30px) }
+          .c, .d { height: 50px; aspect-ratio: 2 }
+          .c { width: calc-size(auto, size + 10px) } .d { width: calc-size(auto, size / 2) }`,
+    root: el('root', el('grid', el('a'), el('b'), el('c'), el('d'))),
+  },
+  {
+    name: 'sizing/calc-size-flex-content-box',
+    css: `.row, .column { display: flex; width: 240px; height: 140px }
+          .column { flex-direction: column }
+          .a, .b, .c, .d { box-sizing: content-box; flex: none; min-width: 0; min-height: 0; padding: 6px 10px; border: 2px solid black }
+          .a { width: calc-size(auto, size) } .b { width: calc-size(auto, size / 2) }
+          .c { height: calc-size(auto, size) } .d { height: calc-size(auto, size / 2) }
+          .k { width: 80px; height: 40px }`,
+    root: el('root', el('row', el('a'), el('b', el('k'))), el('column', el('c'), el('d', el('k')))),
+  },
+  {
     name: 'sizing/width-keywords-block',
     css: `.w { width: 300px } .a { width: max-content } .b { width: min-content } .c { width: fit-content }
           .s { width: stretch; margin: 0 10px; height: 10px }`,
@@ -111,5 +139,100 @@ export const sizing: CssScenario[] = [
     css: `.k { height: 100px } .h300 { height: 300px } .pc { height: calc-size(auto, size / 2); overflow: hidden } .q { height: 50% }`,
     root: el('root', el('', el('pc', el('q', el('k')))), el('h300', el('pc', el('q', el('k'))))),
     notes: 'A box whose height is a calc-size() of auto (50) is no percentage basis for its children: a 50% height behaves as auto (100).',
+  },
+  {
+    name: 'sizing/calc-size-flex-row-stretch',
+    css: `.row { display: flex; height: 120px } .item { width: 70px }
+          .same { height: calc-size(auto, size) } .half { height: calc-size(auto, size / 2) }
+          .short { height: 24px } .tall { height: 160px }`,
+    root: el('root', el('row', el('item'), el('item same'), el('item half'), el('item half', el('short')), el('item half', el('tall')))),
+  },
+  {
+    name: 'sizing/calc-size-flex-column-stretch',
+    css: `.col { display: flex; flex-direction: column; width: 240px; padding: 8px; align-items: stretch }
+          .item { height: 20px; margin: 0 30px 0 10px } .same { width: calc-size(auto, size) }
+          .half { width: calc-size(auto, size / 2) } .small { width: 36px } .wide { width: 280px }`,
+    root: el('root', el('col', el('item'), el('item same'), el('item half', el('small')), el('item half', el('wide')))),
+  },
+  {
+    name: 'sizing/calc-size-flex-cross-alignment',
+    css: `.row { display: flex; height: 100px; align-items: flex-start }
+          .item { width: 60px; height: calc-size(auto, size + 8px) } .k { height: 22px }
+          .stretch { align-self: stretch } .center { align-self: center } .push { margin-top: auto }`,
+    root: el('root', el('row', el('item', el('k')), el('item stretch', el('k')), el('item center', el('k')),
+      el('item stretch push', el('k')))),
+  },
+  {
+    name: 'sizing/calc-size-flex-cross-limits',
+    css: `.row { display: flex; height: 160px } .item { width: 50px; margin: 6px 0 14px; height: calc-size(auto, size / 2) }
+          .floor { min-height: 84px } .cap { max-height: 90px } .tight { max-height: 52px }
+          .pad { padding: 8px 0; border-top: 4px solid } .border { box-sizing: border-box }`,
+    root: el('root', el('row', el('item'), el('item floor'), el('item cap'), el('item tight'), el('item pad'), el('item pad border'))),
+  },
+  {
+    name: 'sizing/calc-size-flex-line-height',
+    css: `.row { display: flex; width: 200px; flex-wrap: wrap; row-gap: 10px }
+          .a, .b, .item { width: 100px } .a { height: 64px } .b { height: 112px }
+          .item { height: calc-size(auto, size / 2) } .k { height: 20px }`,
+    root: el('root', el('row', el('a'), el('item', el('k')), el('b'), el('item', el('k')))),
+    notes: 'Two lines with different cross sizes set by siblings, in a container with no specified height.',
+  },
+  {
+    name: 'sizing/calc-size-flex-column-wrap-text',
+    css: `.col { display: flex; flex-direction: column; width: 240px }
+          .half { width: calc-size(auto, size / 2) } .start { align-self: flex-start }`,
+    root: el('root', el('col', el('half', text('t', 6)), el('half start', text('t', 6)), el('half', text('t', 10)))),
+    notes: 'The used width affects line wrapping and the main size of the column.',
+  },
+  {
+    name: 'sizing/calc-size-flex-cross-percentages',
+    css: `.row { display: flex; height: 160px } .item { width: 80px; margin: 10px 0; height: calc-size(auto, size / 2 + 10%) }
+          .start { align-self: flex-start } .child { height: 50% } .k { height: 20px }`,
+    root: el('root', el('row', el('item', el('child', el('k'))), el('item start', el('child', el('k'))))),
+    notes: 'Distinguish the auto basis, the percentage in the expression and the percentage height of a child.',
+  },
+  {
+    name: 'sizing/calc-size-flex-both-axes-minimum',
+    css: `.row { display: flex; height: 120px } .item { width: calc-size(auto, size / 2); height: calc-size(auto, size / 2) }
+          .zero { min-width: 0 } .k { width: 96px; height: 28px }`,
+    root: el('root', el('row', el('item', el('k')), el('item zero', el('k')))),
+  },
+  {
+    name: 'sizing/calc-size-grid-area',
+    css: `.grid { display: grid; grid-template-columns: 100px 180px; grid-template-rows: 80px 120px; gap: 12px }
+          .item { width: calc-size(auto, size / 2); height: calc-size(auto, size / 2) }
+          .k { width: 36px; height: 24px } .big { width: 210px; height: 150px }`,
+    root: el('root', el('grid', el('item'), el('item', el('k')), el('item', el('big')), el('item'))),
+  },
+  {
+    name: 'sizing/calc-size-grid-span',
+    css: `.grid { display: grid; width: 380px; grid-template-columns: 60px 1fr 2fr; grid-auto-rows: 60px; gap: 10px }
+          .item { grid-column: 2 / 4; grid-row: span 2; margin: 4px 20px 6px 10px;
+                  width: calc-size(auto, size - 12px); height: calc-size(auto, size / 2) }`,
+    root: el('root', el('grid', el('item'))),
+    notes: 'The item spans two fractional columns and two implicit rows, including the intervening gaps.',
+  },
+  {
+    name: 'sizing/calc-size-grid-self-alignment',
+    css: `.grid { display: grid; grid-template-columns: repeat(3, 140px); grid-auto-rows: 100px; align-items: start; justify-items: start }
+          .item { width: calc-size(auto, size + 8px); height: calc-size(auto, size + 6px) }
+          .x { justify-self: stretch } .y { align-self: stretch } .push { margin-left: auto; margin-bottom: auto }
+          .k { width: 40px; height: 20px }`,
+    root: el('root', el('grid', el('item', el('k')), el('item x', el('k')), el('item y', el('k')),
+      el('item x y', el('k')), el('item x y push', el('k')))),
+  },
+  {
+    name: 'sizing/calc-size-grid-limits',
+    css: `.grid { display: grid; grid-template-columns: repeat(3, 150px); grid-auto-rows: 120px }
+          .item { width: calc-size(auto, size / 2); height: calc-size(auto, size / 2); padding: 6px; border: 2px solid }
+          .border { box-sizing: border-box } .limits { max-width: 96px; min-height: 80px }`,
+    root: el('root', el('grid', el('item'), el('item border'), el('item limits'))),
+  },
+  {
+    name: 'sizing/calc-size-grid-percentages',
+    css: `.grid { display: grid; width: 400px; grid-template-columns: 160px 1fr; grid-template-rows: 120px; gap: 20px }
+          .item { margin: 10px 5%; width: calc-size(auto, size / 2 + 10%); height: calc-size(auto, size - 10%) }
+          .child { width: 50%; height: 50% }`,
+    root: el('root', el('grid', el('item', el('child')), el('item', el('child')))),
   },
 ]

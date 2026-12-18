@@ -37,6 +37,7 @@ Each change below is confirmed against Chrome (via Taffy's `gentest` fixtures or
 | leaf-measure-content-box | A leaf's measure function gets the leaf's size as its content box, without padding, border and scrollbar gutter | `conformance/css`: `sizing/padded-text-wraps-in-content-box`; 1 fixture | not reported |
 | calc-indefinite-basis | A `calc()` that does not read its percentage basis resolves when the basis is indefinite | `conformance/css`: `sizing/calc-size-in-auto-height-parent`, `interpolate-size/height-to-auto-in-auto-parent` | not reported |
 | calc-size-content-based | A `calc-size()` of `auto` or a content keyword is not a definite size, as `auto` is not. The tree says which values these are: `LayoutPartialTree::calc_is_content_based` | `conformance/css`: `sizing/calc-size-flex-item-automatic-minimum`, `sizing/calc-size-auto-is-no-percentage-basis` | not reported |
+| calc-size-auto-alignment | Flex and grid evaluate `calc-size(auto, …)` with the item's auto size in its flex line or grid area. Margins and box sizing affect the auto basis. Percentages retain their containing block basis. | `conformance/css`: `sizing/calc-size-flex-*`, `sizing/calc-size-grid-*` | not reported |
 
 Known upstream gaps not yet fixed:
 

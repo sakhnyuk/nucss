@@ -892,6 +892,14 @@ impl Run {
             let Some(basis) = crate::css::size_basis(handle) else {
                 continue;
             };
+            // Flex measures auto in the current line and at the flexed width. A probe using
+            // the previous layout would duplicate that work and could invalidate a warm tree.
+            if basis == css_schema::SizeBasis::Auto && !style.position().is_out_of_flow() {
+                let parent = self.node(n).layout_parent();
+                if !parent.is_null() && self.style(id(parent)).display() == Display::Flex {
+                    continue;
+                }
+            }
             if let Some(size) = self.measure_basis(n, vertical, basis) {
                 changed |= crate::css::set_size(*index, size);
             }
@@ -1072,6 +1080,14 @@ impl LayoutPartialTree for Run {
     /// the box from its content: not a definite size (Taffy patch 0012). Of `stretch` it is one.
     fn calc_is_content_based(&self, val: CalcHandle) -> bool {
         crate::css::size_basis(val).is_some_and(|basis| basis != css_schema::SizeBasis::Stretch)
+    }
+
+    fn calc_is_auto(&self, val: CalcHandle) -> bool {
+        crate::css::size_basis(val) == Some(css_schema::SizeBasis::Auto)
+    }
+
+    fn resolve_calc_with_size(&self, val: CalcHandle, basis: f32, size: f32) -> f32 {
+        crate::css::resolve_calc_with_size(val, basis, size)
     }
 
     fn compute_child_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {

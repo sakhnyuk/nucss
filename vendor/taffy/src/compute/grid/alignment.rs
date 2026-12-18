@@ -18,7 +18,7 @@ use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use crate::compute::common::scrollable_overflow::{
     ScrollableOverflowContainer, compute_scrollable_overflow_contribution,
 };
-use crate::compute::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
+use crate::compute::common::sizing_keyword::{SizingKeywordResolution, resolve_auto_calc, resolve_sizing_keyword};
 use crate::{AbsoluteAxis, BoxSizing, Direction, LayoutGridContainer};
 
 /// Align the grid tracks within the grid according to the align-content (rows) or
@@ -151,7 +151,16 @@ pub(super) fn align_and_position_item(
         if style.box_sizing() == BoxSizing::ContentBox { padding_border_size } else { Size::ZERO };
 
     let size_style = style.size();
-    let preferred = size_style.maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis));
+    // Resolve normal alignment as for auto. The expression can only be evaluated once we know
+    // whether the item stretches to its grid area or takes its size from content.
+    let auto_calcs = if position.is_out_of_flow() {
+        Size { width: None, height: None }
+    } else {
+        size_style.map(|dim| tree.auto_calc(dim))
+    };
+    let preferred = size_style
+        .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
+        .zip_map(auto_calcs, |size, calc| size.filter(|_| calc.is_none()));
     let inherent_size = preferred.maybe_apply_aspect_ratio(aspect_ratio).maybe_add(box_sizing_adjustment);
     let min_size = style
         .min_size()
@@ -251,7 +260,9 @@ pub(super) fn align_and_position_item(
 
     // If node is absolutely positioned and width is not set explicitly, then deduce it
     // from left, right and container_content_box if both are set.
-    let width = inherent_size.width.or_else(|| {
+    // A size transferred by aspect-ratio supplies the auto basis. It is not the result
+    // of the calculation. Keep the transfer available after normal alignment is resolved.
+    let width = inherent_size.width.filter(|_| auto_calcs.width.is_none()).or_else(|| {
         // Apply width derived from both the left and right properties of an absolutely
         // positioned element being set
         if position.is_out_of_flow() {
@@ -284,15 +295,36 @@ pub(super) fn align_and_position_item(
         //  - Alignment style is "stretch"
         //  - The node is not absolutely positioned
         //  - The node does not have auto margins in this axis.
-        if margin.left.is_some()
+        let stretches = margin.left.is_some()
             && margin.right.is_some()
             && alignment_styles.horizontal == AlignSelf::STRETCH
-            && !position.is_out_of_flow()
-        {
-            return Some(grid_area_minus_item_margins_size.width);
+            && !position.is_out_of_flow();
+        if let Some(handle) = auto_calcs.width {
+            let basis = if stretches {
+                grid_area_minus_item_margins_size.width
+            } else if let Some(transferred) = inherent_size.width {
+                transferred
+            } else {
+                tree.measure_child_size(
+                    node,
+                    Size::NONE,
+                    containing_block_size.map(Some),
+                    grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
+                    SizingMode::ContentSize,
+                    AbsoluteAxis::Horizontal,
+                    Line::FALSE,
+                )
+            };
+            return Some(resolve_auto_calc(
+                tree,
+                handle,
+                Some(containing_block_size.width),
+                basis,
+                box_sizing_adjustment.width,
+            ));
         }
 
-        None
+        stretches.then_some(grid_area_minus_item_margins_size.width)
     });
 
     // Reapply aspect ratio after stretch and absolute position width adjustments
@@ -301,7 +333,7 @@ pub(super) fn align_and_position_item(
     // A height measured from the item's contents is not definite, so percentages within the item
     // must not resolve against it.
     let mut height_is_definite = true;
-    let height = height.or_else(|| {
+    let height = height.filter(|_| auto_calcs.height.is_none()).or_else(|| {
         if position.is_out_of_flow() {
             if let (Some(top), Some(bottom)) = (inset_vertical.start, inset_vertical.end) {
                 return Some(f32_max(grid_area_minus_item_margins_size.height - top - bottom, 0.0));
@@ -337,15 +369,37 @@ pub(super) fn align_and_position_item(
         //  - Alignment style is "stretch"
         //  - The node is not absolutely positioned
         //  - The node does not have auto margins in this axis.
-        if margin.top.is_some()
+        let stretches = margin.top.is_some()
             && margin.bottom.is_some()
             && alignment_styles.vertical == AlignSelf::STRETCH
-            && !position.is_out_of_flow()
-        {
-            return Some(grid_area_minus_item_margins_size.height);
+            && !position.is_out_of_flow();
+        if let Some(handle) = auto_calcs.height {
+            height_is_definite = stretches;
+            let basis = if height_is_definite {
+                grid_area_minus_item_margins_size.height
+            } else if let Some(transferred) = height {
+                transferred
+            } else {
+                tree.measure_child_size(
+                    node,
+                    Size { width: width.maybe_clamp(min_size.width, max_size.width), height: None },
+                    containing_block_size.map(Some),
+                    grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
+                    SizingMode::ContentSize,
+                    AbsoluteAxis::Vertical,
+                    Line::FALSE,
+                )
+            };
+            return Some(resolve_auto_calc(
+                tree,
+                handle,
+                Some(containing_block_size.height),
+                basis,
+                box_sizing_adjustment.height,
+            ));
         }
 
-        None
+        stretches.then_some(grid_area_minus_item_margins_size.height)
     });
     // Reapply aspect ratio after stretch and absolute position height adjustments
     let Size { width, height } = Size { width, height }.maybe_apply_aspect_ratio(aspect_ratio);

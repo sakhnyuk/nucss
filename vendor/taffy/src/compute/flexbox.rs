@@ -26,9 +26,9 @@ use super::common::alignment::apply_alignment_fallback;
 use super::common::scrollable_overflow::{
     ScrollableOverflowContainer, compute_scrollable_overflow_contribution, finalize_scrollable_overflow,
 };
-use super::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
+use super::common::sizing_keyword::{SizingKeywordResolution, resolve_auto_calc, resolve_sizing_keyword};
 
-/// Bitflags packed into a `u16` on [`FlexItem`] (14 boolean flags).
+/// Bitflags packed into a `u16` on [`FlexItem`] (15 boolean flags).
 #[derive(Copy, Clone, Default)]
 struct FlexItemFlags(u16);
 
@@ -47,6 +47,7 @@ impl FlexItemFlags {
     const FROZEN: u16 = 1 << 11;
     const IS_CONTENT_BOX: u16 = 1 << 12;
     const LAZY_MIN_MAIN: u16 = 1 << 13;
+    const AUTO_CALC_CROSS: u16 = 1 << 14;
 
     #[inline(always)]
     fn has(self, bit: u16) -> bool {
@@ -252,13 +253,34 @@ impl FlexItem {
         self.overflow.x.is_scroll_container() | self.overflow.y.is_scroll_container()
     }
 
-    /// Whether the used cross size of the item is the cross size of its flex line: it has a cross size of
-    /// `stretch`, or of `auto` with `align-self: stretch`, and neither of its cross-axis margins is `auto`.
+    /// Stretch supplies the cross size or the auto basis of a calculated cross size.
+    /// Automatic cross margins take precedence over self-alignment.
     #[inline(always)]
     fn is_stretched(&self, dir: FlexDirection) -> bool {
         let cross_size = self.size_style.cross(dir);
         !self.flags.has_cross_auto_margin(dir)
-            && (cross_size.is_stretch() || (self.align_self == AlignSelf::STRETCH && cross_size.is_auto()))
+            && (cross_size.is_stretch()
+                || (self.align_self == AlignSelf::STRETCH
+                    && (cross_size.is_auto() || self.flags.has(FlexItemFlags::AUTO_CALC_CROSS))))
+    }
+
+    /// Turn the line size (or the natural cross size during measurement) into the item's
+    /// border-box size. A content-derived parent height cannot resolve a percentage.
+    #[inline]
+    fn resolve_cross_calc(&self, tree: &impl LayoutFlexboxContainer, constants: &AlgoConstants, size: f32) -> f32 {
+        #[cfg(feature = "calc")]
+        if self.flags.has(FlexItemFlags::AUTO_CALC_CROSS) {
+            let dir = constants.dir;
+            let basis = constants.node_inner_size.cross(dir).filter(|_| constants.known_cross_size_is_definite);
+            return resolve_auto_calc(
+                tree,
+                self.size_style.cross(dir).calc_value(),
+                basis,
+                size,
+                self.box_sizing_adjustment().cross(dir),
+            );
+        }
+        size
     }
 
     /// Returns true if the item participates in baseline alignment: it has `align-self: baseline`
@@ -1338,6 +1360,9 @@ fn generate_anonymous_flex_items(
         if tree.is_content_based_calc(raw_size.height) {
             flags.0 |= FlexItemFlags::CONTENT_BASED_H;
         }
+        if flags.content_based_cross(constants.dir) && tree.auto_calc(raw_size.cross(constants.dir)).is_some() {
+            flags.0 |= FlexItemFlags::AUTO_CALC_CROSS;
+        }
         let margin = if child_flags.contains(StyleFlags::SIMPLE_MARGIN) {
             if !child_flags.contains(StyleFlags::NO_AUTO_MARGIN) {
                 if child_flags.contains(StyleFlags::MARGIN_AUTO_L) {
@@ -1687,6 +1712,63 @@ fn resolve_automatic_minimum_main_size(
     clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
 }
 
+/// A column needs its item's used width before measuring wrapped content for the main size.
+/// With wrapping, the line size is not yet known. Use the content contribution here and
+/// resolve stretch again against the actual line in `determine_used_cross_size`.
+fn resolve_flex_auto_calcs(
+    tree: &mut impl LayoutFlexboxContainer,
+    child: &mut FlexItem,
+    constants: &AlgoConstants,
+    available_space: Size<AvailableSpace>,
+) {
+    let dir = constants.dir;
+    let parent = constants.node_inner_size;
+    let adjustment = child.box_sizing_adjustment();
+    let space =
+        available_space.zip_map(child.margin.sum_axes(), |s, margin| s.map_definite_value(|v| (v - margin).max(0.0)));
+    let stretch = if !constants.is_wrap && child.is_stretched(dir) {
+        parent.cross(dir).map(|v| (v - child.margin.cross_axis_sum(dir)).max(0.0))
+    } else {
+        None
+    };
+    if child.flags.has(FlexItemFlags::AUTO_CALC_CROSS) {
+        // A row's natural cross size must be measured at its final flexed width.
+        let basis = stretch.or_else(|| {
+            constants.is_column.then(|| {
+                tree.measure_child_size(
+                    child.node,
+                    Size::NONE,
+                    parent,
+                    space,
+                    SizingMode::ContentSize,
+                    dir.cross_axis(),
+                    Line::FALSE,
+                )
+            })
+        });
+        let value = basis.map(|size| child.resolve_cross_calc(tree, constants, size));
+        child.size.set_cross(dir, value);
+    }
+    if child.flags.content_based_main(dir) && child.size.main(dir).is_some() {
+        let Some(handle) = tree.auto_calc(child.size_style.main(dir)) else { return };
+        let cross = child.size.cross(dir).or(stretch).maybe_clamp(child.min_size.cross(dir), child.max_size.cross(dir));
+        let basis = tree.measure_child_size(
+            child.node,
+            Size::from_cross(dir, cross),
+            parent,
+            space.with_main(dir, AvailableSpace::MaxContent),
+            SizingMode::ContentSize,
+            dir.main_axis(),
+            Line::FALSE,
+        );
+        // The measured border box includes the padding and border. With content-box,
+        // evaluate the expression on content and add the decoration only once.
+        let percentage = parent.main(dir).filter(|_| constants.known_main_size_is_definite);
+        let value = resolve_auto_calc(tree, handle, percentage, basis, adjustment.main(dir));
+        child.size.set_main(dir, Some(value));
+    }
+}
+
 #[inline]
 fn determine_flex_base_size(
     tree: &mut impl LayoutFlexboxContainer,
@@ -1699,6 +1781,9 @@ fn determine_flex_base_size(
     let dir = constants.dir;
 
     for child in flex_items.iter_mut() {
+        if child.flags.has(FlexItemFlags::AUTO_CALC_CROSS) || child.flags.content_based_main(dir) {
+            resolve_flex_auto_calcs(tree, child, constants, available_space);
+        }
         let ChildCrossContext {
             child_parent_size,
             transferred_min_size,
@@ -2930,6 +3015,7 @@ fn determine_hypothetical_cross_size(
             let can_speculate = parent_run_mode == RunMode::PerformLayout
                 && constants.is_row
                 && child_cross.is_none()
+                && !child.flags.has(FlexItemFlags::AUTO_CALC_CROSS)
                 && (!child.is_stretched(constants.dir)
                     || (line_len == 1 && !constants.is_wrap && node_size.height.is_none()))
                 && !child.participates_in_baseline_alignment(constants.dir)
@@ -2960,8 +3046,8 @@ fn determine_hypothetical_cross_size(
             if constants.is_row && out.depended_on_indefinite_height {
                 *dep_indefinite_height = true;
             }
-            out.size
-                .get_abs(constants.dir.cross_axis())
+            child
+                .resolve_cross_calc(tree, constants, out.size.get_abs(constants.dir.cross_axis()))
                 .maybe_max(ratio_minimum_cross)
                 .maybe_clamp(transferred_min_cross, transferred_max_cross)
                 .max(padding_border_sum)
@@ -3209,9 +3295,11 @@ fn determine_used_cross_size(
 
                     // Like any used size, the stretched size is at least the item's padding and border
                     let padding_border_sum = (child.padding + child.border).cross_axis_sum(constants.dir);
-                    (line_cross_size - child.margin.cross_axis_sum(constants.dir))
-                        .max(0.0)
-                        .maybe_clamp(child.min_size.cross(constants.dir), max_cross)
+                    let dir = constants.dir;
+                    let size = (line_cross_size - child.margin.cross_axis_sum(dir)).max(0.0);
+                    child
+                        .resolve_cross_calc(tree, constants, size)
+                        .maybe_clamp(child.min_size.cross(dir), max_cross)
                         .max(padding_border_sum)
                 } else {
                     child.hypothetical_inner_size.cross(constants.dir)

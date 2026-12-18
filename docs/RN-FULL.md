@@ -216,6 +216,7 @@ conditions. On web, Metro resolves the queries before the CSS reaches the browse
 
 ### Layout (Taffy via `css-layout`)
 
+- **Calculated sizes** such as `height: calc-size(auto, size / 2)` use the space a stretched item would occupy in its flex line or grid area, after margins. In a 160-point flex row with no margins, the item is 80 points high. With `align-self: flex-start` and 40 points of content, it is 20 points high.
 - **Display modes:** `display: grid`, `inline-grid`, `flex`, `inline-flex`, `block`, `flow-root`, `contents`, `none` (dynamically switchable on the same `<CssView>` without unmounting).
 - **CSS Grid:** `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column-*`, `grid-row-*`, `repeat()`, `auto-fill`, `auto-fit`, `minmax()`, `fr`, `justify-items`, `justify-self`, `gap` / `row-gap` / `column-gap`, `order`.
 - **Block & Flexbox:** margin collapse, `flex-*`, `justify-content`, `align-items`, `align-self`, `align-content`, `aspect-ratio`, `box-sizing`, `position` (`relative`, `absolute`, `static`), `overflow` (`visible`, `hidden`, `clip`, `scroll`), `z-index`, `direction`, RTL logical properties (`ps-*`, `pe-*`, `ms-*`, `me-*`, `start-*`, `end-*`, `border-inline-*`, `border-start-*`).

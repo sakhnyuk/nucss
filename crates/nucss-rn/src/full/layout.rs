@@ -386,6 +386,14 @@ where
             .is_some_and(|b| b != css_schema::SizeBasis::Stretch)
     }
 
+    fn calc_is_auto(&self, val: CalcHandle) -> bool {
+        self.calcs.expr(val).and_then(|e| e.size_basis()) == Some(css_schema::SizeBasis::Auto)
+    }
+
+    fn resolve_calc_with_size(&self, val: CalcHandle, basis: f32, size: f32) -> f32 {
+        self.calcs.resolve_with_size(val, basis, size)
+    }
+
     fn compute_child_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
         self.compute_node(n, inputs, None)
     }

@@ -53,6 +53,141 @@ fn layout_map(
 }
 
 #[test]
+fn calc_size_auto_applies_to_ratio_and_content_box_bases() {
+    let css = r#"
+        .grid { display: grid; grid-template-columns: 200px; grid-auto-rows: 120px;
+                justify-items: start; align-items: start }
+        .a { width: 100px; aspect-ratio: 2; height: calc-size(auto, size + 10px) }
+        .b { height: 50px; aspect-ratio: 2; width: calc-size(auto, size / 2) }
+        .row, .column { display: flex }
+        .column { flex-direction: column }
+        .c, .d { box-sizing: content-box; flex: none; min-width: 0; min-height: 0;
+                 padding: 6px 10px; border: 2px solid black }
+        .c { width: calc-size(auto, size / 2) }
+        .d { height: calc-size(auto, size / 2) }
+        .content { width: 80px; height: 40px }
+    "#;
+    for (parent, item, expected) in [
+        ("grid", "a", (100.0, 60.0)),
+        ("grid", "b", (50.0, 50.0)),
+        ("row", "c", (64.0, 140.0)),
+        ("column", "d", (240.0, 36.0)),
+    ] {
+        let mut engine = NucRnEngine::new();
+        engine.set_stylesheet(&compile_full(css)).unwrap();
+        let view = ComponentKind::CssView as u32;
+        engine.upsert_node(1, 1, 0, view, parent, &[], &[]);
+        engine.upsert_node(1, 2, 1, view, item, &[], &[]);
+        if parent != "grid" {
+            engine.upsert_node(1, 3, 2, view, "content", &[], &[]);
+        }
+        engine.commit(1, |_| {});
+        let (_, frames) = layout_map(&mut engine, 1, 1, 240.0, 140.0);
+        assert_eq!((frames[&2].width, frames[&2].height), expected, "{item}");
+    }
+}
+
+#[test]
+fn calc_size_auto_flex_row_recomputes_after_alignment_and_content_changes() {
+    let css = r#"
+        .row { display: flex }
+        .item { width: 80px; height: calc-size(auto, size / 2) }
+        .start { align-self: flex-start }
+        .short { height: 40px }
+        .tall { height: 96px }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    let view = ComponentKind::CssView as u32;
+    engine.upsert_node(1, 1, 0, view, "row", &[], &[]);
+    for (class, content, expected) in [
+        ("item", "short", 80.0),
+        ("item start", "short", 20.0),
+        ("item start", "tall", 48.0),
+        ("item", "tall", 80.0),
+    ] {
+        engine.upsert_node(1, 2, 1, view, class, &[], &[]);
+        engine.upsert_node(1, 3, 2, view, content, &[], &[]);
+        engine.commit(1, |_| {});
+        let (_, frames) = layout_map(&mut engine, 1, 1, 240.0, 160.0);
+        assert_eq!(frames[&2].height, expected, "{class} with {content}");
+    }
+}
+
+#[test]
+fn calc_size_auto_flex_column_measure_and_layout_follow_width() {
+    let css = r#"
+        .col { display: flex; flex-direction: column }
+        .item { width: calc-size(auto, size / 2); margin: 0 30px 0 10px }
+        .child { width: 100%; aspect-ratio: 2 }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    let view = ComponentKind::CssView as u32;
+    engine.upsert_node(1, 1, 0, view, "col", &[], &[]);
+    engine.upsert_node(1, 2, 1, view, "item", &[], &[]);
+    engine.upsert_node(1, 3, 2, view, "child", &[], &[]);
+    engine.commit(1, |_| {});
+
+    // The child's ratio makes the stretched basis observable in the measured root height.
+    for width in [240.0, 320.0, 240.0] {
+        let measured = engine
+            .layout_island(
+                1,
+                1,
+                width,
+                f32::NAN,
+                width,
+                f32::NAN,
+                NUC_RN_SPACE_DEFINITE,
+                NUC_RN_SPACE_MAX_CONTENT,
+                2.0,
+                NUC_RN_LAYOUT_FLAG_MEASURE_ONLY,
+                |_, _, _, _, _, _, _| panic!("no foreign leaves"),
+                |_| panic!("measurement must not emit frames"),
+            )
+            .unwrap();
+        let (layout, frames) = layout_map(&mut engine, 1, 1, width, f32::NAN);
+        let item_width = (width - 40.0) / 2.0;
+        let height = item_width / 2.0;
+        assert_eq!(
+            (
+                measured.root_height,
+                layout.root_height,
+                frames[&2].width,
+                frames[&3].height
+            ),
+            (height, height, item_width, height)
+        );
+    }
+}
+
+#[test]
+fn calc_size_auto_grid_span_includes_internal_gaps() {
+    let css = r#"
+        .grid { display: grid; grid-template-columns: 60px 1fr 2fr; grid-auto-rows: 60px; gap: 10px }
+        .item { grid-column: 2 / 4; grid-row: span 2; margin: 4px 20px 6px 10px;
+                width: calc-size(auto, size - 12px); height: calc-size(auto, size / 2) }
+    "#;
+    let mut engine = NucRnEngine::new();
+    engine.set_stylesheet(&compile_full(css)).unwrap();
+    let view = ComponentKind::CssView as u32;
+    engine.upsert_node(1, 1, 0, view, "grid", &[], &[]);
+    engine.upsert_node(1, 2, 1, view, "item", &[], &[]);
+    engine.commit(1, |_| {});
+
+    // The area starts after the fixed column and first gap. Both implicit rows contribute.
+    for width in [380.0, 440.0, 380.0] {
+        let (_, frames) = layout_map(&mut engine, 1, 1, width, f32::NAN);
+        let item = frames[&2];
+        assert_eq!(
+            (item.x, item.y, item.width, item.height),
+            (80.0, 4.0, width - 70.0 - 30.0 - 12.0, 60.0)
+        );
+    }
+}
+
+#[test]
 fn css_grid_tracks_auto_fill_span_explicit_lines_and_gap() {
     let css = r#"
         .grid-fr {

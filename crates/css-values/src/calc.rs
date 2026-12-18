@@ -196,6 +196,16 @@ impl Calcs {
     /// without a percentage has its value all the same, one with a percentage is NaN, and behaves
     /// as a percentage of an indefinite size does.
     pub fn resolve(&self, handle: CalcHandle, basis: f32) -> f32 {
+        self.resolve_inner(handle, basis, None)
+    }
+
+    /// Resolve with the keyword size supplied by the current formatting context. A flex line or
+    /// grid area can change between probes, so this value never replaces the stored measurement.
+    pub fn resolve_with_size(&self, handle: CalcHandle, basis: f32, size: f32) -> f32 {
+        self.resolve_inner(handle, basis, Some(size))
+    }
+
+    fn resolve_inner(&self, handle: CalcHandle, basis: f32, size: Option<f32>) -> f32 {
         let Some(e) = self.expr(handle) else {
             return 0.0;
         };
@@ -211,7 +221,7 @@ impl Calcs {
         let v = if self.sized.is_empty() {
             e.eval(basis)
         } else {
-            e.eval_sized(basis, self.size(handle))
+            e.eval_sized(basis, size.unwrap_or_else(|| self.size(handle)))
         };
         let v = match self.stepped(handle) {
             Some(s) => {
@@ -505,6 +515,7 @@ mod tests {
         let s_a = calcs.add(CalcExpr::Size(css_schema::SizeBasis::Auto));
         let sid_a = calcs.take_pending();
         assert!(calcs.set_size(sid_a[0], 80.0));
+        assert_eq!(calcs.resolve_with_size(s_a, f32::NAN, 42.0), 42.0);
         assert_eq!(calcs.size(s_a), 80.0);
         calcs.release(sid_a.clone());
 
@@ -517,6 +528,7 @@ mod tests {
         assert_eq!(calcs.size(s_a), 0.0);
         assert_eq!(calcs.size(s_b), 120.0);
         assert_eq!(calcs.resolve(s_a, 0.0), 0.0);
+        assert_eq!(calcs.resolve_with_size(s_a, 100.0, 42.0), 0.0);
         assert_eq!(calcs.resolve(s_b, 0.0), 120.0);
         calcs.release(sid_b);
 
