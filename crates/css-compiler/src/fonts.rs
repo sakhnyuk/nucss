@@ -69,6 +69,7 @@ impl FontFaceDecl {
 #[derive(Clone, Debug)]
 pub(crate) struct RawFace<'t> {
     pub unreachable: bool,
+    pub conditional: bool,
     pub file: usize,
     /// Where `@font-face` starts.
     pub at: usize,
@@ -213,20 +214,19 @@ fn format_of(tail: &[T]) -> Result<Option<String>, Problem> {
     Ok(format)
 }
 
-/// The sources of `src` that can be tried when the app runs, in order, and where the first file's
-/// `url()` is: a TrueType or OpenType file of the app, or `local()`. An entry nothing here loads
-/// (another format, a remote URL) is skipped as a browser skips a format it doesn't know; with no
-/// entry left the first such entry's reason is the problem.
-/// With no sheet path (Fabric), validate each source without applying
-/// NitroUI's file, location and format restrictions.
-fn sources(ts: &[T], sheet: Option<&str>) -> Result<(Vec<FontSource>, Option<(usize, usize)>), Problem> {
+struct Sources {
+    list: Vec<FontSource>,
+    place: Option<(usize, usize)>,
+    skipped: Option<Problem>,
+}
+
+/// Retain the first unsupported source for one diagnostic, even if a later source works.
+fn sources(ts: &[T], sheet: &str, fabric: bool) -> Result<Sources, Problem> {
     let mut refused: Option<Problem> = None;
     let mut out: Vec<FontSource> = Vec::new();
     let mut place = None;
-    let mut has_source = false;
     for part in ts.split(|t| t.tok == Tok::Comma) {
         let Some(first) = part.first() else { continue };
-        has_source = true;
         let url = match &first.tok {
             Tok::Func(name, args) if name == "url" => match args.as_slice() {
                 [one] => match one.as_slice() {
@@ -248,7 +248,12 @@ fn sources(ts: &[T], sheet: Option<&str>) -> Result<(Vec<FontSource>, Option<(us
                 if part.len() > 1 {
                     return Err(part[1].problem("`local()` takes nothing after it"));
                 }
-                out.push(FontSource::Local(name));
+                if fabric {
+                    refused.get_or_insert(first.problem("`local()` in a Fabric font source isn't supported yet")
+                        .help("use the linked font's family directly or supply a local TTF or OTF file"));
+                } else {
+                    out.push(FontSource::Local(name));
+                }
                 continue;
             }
             _ => {
@@ -258,7 +263,6 @@ fn sources(ts: &[T], sheet: Option<&str>) -> Result<(Vec<FontSource>, Option<(us
             }
         };
         let format = format_of(&part[1..])?;
-        let Some(sheet) = sheet else { continue };
         // Every URL is CSS; a font here is a file of the app, next to the stylesheet.
         if url.contains("://") || url.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) || url.starts_with('/') {
             refused.get_or_insert(
@@ -310,10 +314,14 @@ fn sources(ts: &[T], sheet: Option<&str>) -> Result<(Vec<FontSource>, Option<(us
             }
         }
     }
-    if out.is_empty() && (sheet.is_some() || !has_source) {
-        return Err(refused.unwrap_or_else(|| Problem::new(0, 1, "`src` needs a `url()` or a `local()`")));
+    if out.is_empty() && refused.is_none() {
+        return Err(Problem::new(0, 1, "`src` needs a `url()` or a `local()`"));
     }
-    Ok((out, place))
+    Ok(Sources {
+        list: out,
+        place,
+        skipped: refused,
+    })
 }
 
 /// Validate the original spelling: a unicode range combines several CSS tokens.
@@ -355,10 +363,30 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
             };
             let result: Result<(), Problem> = match lower.as_str() {
                 "font-family" => family(&ts).map(|n| name = Some(n)),
-                "src" => sources(&ts, (!fabric).then_some(ctx.names[face.file])).map(|(list, place)| {
-                    let (at, len) = place.unwrap_or((0, d.value.len().max(1)));
-                    src = Some((list, d.value_at + at, len));
-                }),
+                "src" => sources(&ts, ctx.names[face.file], fabric).map(
+                    |Sources {
+                         list,
+                         place,
+                         skipped,
+                     }| {
+                        if let Some(p) = skipped {
+                            let reason = if list.is_empty() {
+                                "this `@font-face` has no effect"
+                            } else {
+                                "skipping a font source"
+                            };
+                            ctx.warn(
+                                face.file,
+                                d.value_at + p.offset,
+                                p.len,
+                                format!("{reason}: {}", p.message),
+                                p.help,
+                            );
+                        }
+                        let (at, len) = place.unwrap_or((0, d.value.len().max(1)));
+                        src = Some((list, d.value_at + at, len));
+                    },
+                ),
                 "font-weight" => match ts.as_slice() {
                     [w] => weight(w).map(|w| weights = (w, w)),
                     // A reversed range is the same range (CSS Fonts 4 §4.5).
@@ -398,26 +426,29 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
                         "`font-style` of a face is `normal`, `italic` or `oblique` with its angles",
                     )),
                 },
-                "unicode-range" if fabric => unicode_ranges(&d.value),
                 "font-display" if fabric => match ts.as_slice() {
                     [t] if t.ident().is_some_and(|id| ["auto", "block", "swap", "fallback", "optional"]
                         .iter().any(|key| id.eq_ignore_ascii_case(key))) => Ok(()),
                     _ => Err(Problem::new(0, d.value.len().max(1),
                         "`font-display` takes `auto`, `block`, `swap`, `fallback` or `optional`")),
                 },
-                "size-adjust" if fabric => {
-                    if size_adjust::valid(d.value, &ts) {
-                        Ok(())
-                    } else {
-                        Err(Problem::new(0, d.value.len().max(1),
-                            "`size-adjust` takes a non-negative percentage such as `105%`"))
-                    }
-                }
+                "size-adjust" if fabric && !size_adjust::valid(d.value, &ts) => Err(Problem::new(
+                    0,
+                    d.value.len().max(1),
+                    "`size-adjust` takes a non-negative percentage such as `105%`",
+                )),
                 // How a browser shows text while a font loads: an app's fonts are in the app.
                 "font-display" => Ok(()),
-                name if fabric && UNAPPLIED.contains(&name) => Ok(()),
                 // CSS that changes nothing here: the face is kept and used as it is.
                 name if UNAPPLIED.contains(&name) => {
+                    if fabric
+                        && name == "unicode-range"
+                        && let Err(p) = unicode_ranges(&d.value)
+                    {
+                        ctx.problem(face.file, d.value_at, p);
+                        ok = false;
+                        continue;
+                    }
                     let why = if name == "unicode-range" {
                         "the face covers every character it has glyphs for"
                     } else {
@@ -467,19 +498,7 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
                 }
             };
             if let Err(p) = result {
-                // A `src` that is CSS but no font this package loads: the face is dropped, with a warning, as a
-                // browser drops a face it can't load.
-                if lower == "src" && p.unsupported() {
-                    ctx.warn(
-                        face.file,
-                        d.value_at + p.offset,
-                        p.len,
-                        format!("this `@font-face` has no effect: {}", p.message),
-                        p.help,
-                    );
-                } else {
-                    ctx.problem(face.file, d.value_at, p);
-                }
+                ctx.problem(face.file, d.value_at, p);
                 ok = false;
             }
         }
@@ -501,22 +520,39 @@ pub(crate) fn faces(raw: &[RawFace<'_>], ctx: &mut Ctx<'_>) -> Vec<FontFaceDecl>
         let (Some(family), Some((sources, offset, len)), true) = (name, src, ok) else {
             continue;
         };
-        // Keep descriptor validation above for every target. Neither Fabric
-        // package registers fonts from CSS with the platform.
-        if fabric {
+        if sources.is_empty() {
+            continue;
+        }
+        if fabric && face.conditional {
             ctx.warn(
-                face.file, face.at, "@font-face".len(),
-                "`@font-face` is dropped: Metro does not register CSS fonts".into(),
-                Some("link the font in the native app or load it with Expo, then use `font-family`".into()),
+                face.file,
+                face.at,
+                "@font-face".len(),
+                "a font face under a condition isn't supported yet".into(),
+                Some("move the face out of the condition".into()),
             );
+            continue;
+        }
+        if fabric
+            && (!matches!(weights, (400, 400) | (700, 700))
+                || matches!(style, FaceStyle::Oblique(..))
+                || stretch != (100., 100.)
+                || !features.is_empty()
+                || !variations.is_empty())
+        {
+            ctx.warn(face.file, face.at, "@font-face".len(),
+                "this `@font-face` has no effect: Fabric takes static regular and bold faces (400 and 700), normal or italic".into(),
+                Some("use a static TTF or OTF without width, feature or variation overrides".into()));
             continue;
         }
         // The same face twice is the later one, as a later rule wins in CSS.
         out.retain(|f| {
-            !(f.family == family
-                && f.weight == weights
-                && f.style == style
-                && f.stretch == stretch)
+            let same_family = if fabric {
+                f.family.eq_ignore_ascii_case(&family)
+            } else {
+                f.family == family
+            };
+            !(same_family && f.weight == weights && f.style == style && f.stretch == stretch)
         });
         let (line, column) = ctx.line_col(face.file, offset);
         out.push(FontFaceDecl {

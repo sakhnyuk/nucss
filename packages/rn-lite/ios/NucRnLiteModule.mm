@@ -11,6 +11,7 @@
 #include <react/renderer/uimanager/UIManagerBinding.h>
 
 #include "NucRnRuntime.h"
+#include "NucRnFonts.h"
 #endif
 
 @implementation NucRnLiteModule
@@ -49,6 +50,15 @@ RCT_EXPORT_MODULE(NucRnLite)
       runtime, uiManager, /*installFabricEventListener=*/true, callinvoker);
   [NucRnColorRoles syncIfNeeded];
   /* === /rn-js-api === */
+}
+
+- (NSString *)registerFont:(NSString *)data
+                    family:(NSString *)family
+                  embedded:(NSString *)embedded
+                     alias:(NSString *)alias
+                     style:(double)style
+{
+  return NucRnRegisterFont(data);
 }
 
 - (NSNumber *)install

@@ -33,6 +33,7 @@ DerivedData/
 /packages/rn/ios/Motion/
 /packages/rn/android/src/main/java/com/nucss/*
 !/packages/rn/android/src/main/java/com/nucss/rn/
+/packages/rn-lite/android/src/main/java/com/nucss/rnfonts/
 /packages/rn-lite/cpp/
 /packages/rn/cpp/*
 !/packages/rn/cpp/test/

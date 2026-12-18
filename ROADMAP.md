@@ -12,7 +12,7 @@ These limits affect the choice of package. They do not imply that Lite will adop
 
 | Profile | Current limit | What to use |
 |---|---|---|
-| Both | Metro does not package image and font files from CSS | React Native `Image` and platform or Expo font linking |
+| Both | Metro does not package image files from CSS | React Native `Image` |
 | Both | Native text supports one text shadow | Use a single shadow and check [Android rendering](docs/RN-FULL.md#known-issues-on-android) |
 | Full | `interpolate-size: allow-keywords` is dropped | Transition between explicit lengths |
 | Lite | Yoga and stock views lack CSS Grid, container queries and gradient painting | Use Flexbox or [switch to Full](docs/RN-LITE.md#updating-lite) |
@@ -51,7 +51,7 @@ Also planned: text selection. More in [nested text](docs/TEXT.md).
 
 | Planned | Current behavior |
 |---|---|
-| Remote and `data:` font URLs, `.woff`, `.woff2` | The `src` entry is skipped, without a warning when another entry loads. When none loads: a warning, and the rule is dropped. Ship `.ttf` or `.otf` |
+| Remote and `data:` font URLs, `.woff`, `.woff2` | A warning identifies a skipped source. The rule is dropped if no usable source remains. Ship `.ttf` or `.otf` |
 | `@font-face` under `@media` or `@supports`; `unicode-range`, `size-adjust`, metric overrides | Warn; dropped |
 | iOS, dev server: a new font in the `font` prop of a text with nested texts | The system font until the app is rebuilt |
 | `filter: blur()`, color filter functions, `backdrop-filter` | Warn. `opacity()` and `drop-shadow()` are drawn |

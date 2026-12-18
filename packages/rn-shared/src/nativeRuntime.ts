@@ -136,7 +136,7 @@ export interface NucRnNodeInspection {
 
 export interface NucRnRuntime {
   readonly abiVersion: number
-  registerStyles(bytesOrBase64: Uint8Array | string): boolean
+  registerStyles(bytesOrBase64: Uint8Array | string, aliases?: Record<string, string[]>): boolean
   /**
    * Binds B1 metadata to a specific Fabric `ShadowNode` revision.
    *

@@ -385,7 +385,8 @@ On React Native `0.88+`, `VirtualizedListProps` is generated as a `type` alias, 
 
 Invalid CSS syntax or unknown properties in the app's CSS fail compilation with an error. Unsupported valid CSS produces a warning and the compiler drops the unsupported declaration.
 Full adds Grid, container queries and custom paint. The [limits shared by both profiles](RN-FULL.md#current-boundaries)
-include font files, URL images, advanced text properties and interpolation to `auto`.
+include URL images, advanced text properties and interpolation to `auto`.
+For static TTF and OTF files, see [Local fonts](RN-FULL.md#local-fonts).
 Use `@supports (display: grid)` to guard Full-only rules in a shared stylesheet. Lite skips the same
 condition on `@import`, including on high-density screens.
 

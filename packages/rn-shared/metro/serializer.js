@@ -148,7 +148,7 @@ export function collectOrderedCssFiles(entryPoint, graph, options = {}) {
 }
 
 const PLACEHOLDER_COMMENT_RE = /\/\*\s*__NUCSS_SHEET_PLACEHOLDER__\s*\*\//g
-const REGISTER_ENCODED_CALL_RE = /(registerEncodedStyles\s*\)?\s*\(\s*)(["'])([A-Za-z0-9+/=]*)\2/g
+const REGISTER_ENCODED_CALL_RE = /(registerEncodedStyles\s*\)?\s*\(\s*)(["'])([A-Za-z0-9+/=]*(?::F1:[^"\x27\\\r\n]+)?)\2/g
 
 function replaceSheetPayloadWithCount(code, base64) {
   if (typeof code !== 'string') return { code, replacements: 0 }
@@ -385,7 +385,7 @@ export function createNucssSerializer(config) {
 
     session.onCompiled?.(orderedCssFiles, compiled)
 
-    const patchedGraph = cloneGraphWithSheetModule(graph, sheetKey, compiled.base64, packageName)
+    const patchedGraph = cloneGraphWithSheetModule(graph, sheetKey, compiled.payload ?? compiled.base64, packageName)
     return delegate(entryPoint, preModules, patchedGraph, options)
   }
 }

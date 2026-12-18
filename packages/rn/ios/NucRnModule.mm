@@ -9,6 +9,7 @@
 #include <react/renderer/uimanager/UIManagerBinding.h>
 
 #include "NucRnRuntime.h"
+#include "NucRnFonts.h"
 #endif
 
 @implementation NucRnModule
@@ -45,6 +46,15 @@ RCT_EXPORT_MODULE(NucRn)
   nucss::rnlite::NucRnRuntime::install(
       runtime, uiManager, /*installFabricEventListener=*/true, callinvoker);
   [NucRnFullColorRoles syncIfNeeded];
+}
+
+- (NSString *)registerFont:(NSString *)data
+                    family:(NSString *)family
+                  embedded:(NSString *)embedded
+                     alias:(NSString *)alias
+                     style:(double)style
+{
+  return NucRnRegisterFont(data);
 }
 
 - (NSNumber *)install

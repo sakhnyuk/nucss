@@ -54,7 +54,7 @@ class NucRnRuntime {
   static void uninstall();
 
   // Stylesheet, root attrs, environment (all trigger ShadowTree::commit outside locks).
-  static bool registerStyles(const uint8_t* bytes, size_t len);
+  static bool registerStyles(const uint8_t* bytes, size_t len, FontAliases aliases = {});
   static void setRootAttr(const std::string& key, const std::optional<std::string>& value);
   static void setEnvironment(float width, float height, float scale, float fontScale, bool dark);
   static void setSafeAreaInsets(float top, float right, float bottom, float left);

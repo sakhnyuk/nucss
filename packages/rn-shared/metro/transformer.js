@@ -26,6 +26,7 @@ import {
   formatDiagnostics,
   wasmPath,
 } from './compiler.js'
+import { packFonts } from './fonts.js'
 import { isAuxiliary, isPreflight, mapDiagnostics, summaryMessage } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
@@ -486,6 +487,10 @@ function finalizeCompiledEntries(entries, options, compiled, extraWarnings = [])
   }
   const packageName = options.packageName ?? '@nucss/rn-lite'
   const warnings = [...extraWarnings, ...compiled.warnings]
+  const deps = new Set()
+  const fonts = compiled.ok && compiled.fonts?.length
+    ? packFonts(options.projectRoot, compiled.fonts, deps, warnings)
+    : ''
   const summaryLabel = entries.length === 1 ? entries[0].relName : `${entries.length} stylesheets`
 
   if (!options.silentWarnings) {
@@ -497,11 +502,11 @@ function finalizeCompiledEntries(entries, options, compiled, extraWarnings = [])
   }
 
   const base64 = Buffer.from(compiled.bytes).toString('base64')
-  const hash = hashBytes(compiled.bytes)
-  const code = generateSheetModuleCode(base64, 0, packageName)
+  const payload = base64 + fonts
+  const hash = fonts ? hashBytes(payload) : hashBytes(compiled.bytes)
+  const code = generateSheetModuleCode(payload, 0, packageName)
 
   const entrySet = new Set(entries.map((e) => e.absFile))
-  const deps = new Set()
   for (const f of compiled.files) {
     deps.add(normalizePath(options.projectRoot, f))
   }
@@ -518,6 +523,7 @@ function finalizeCompiledEntries(entries, options, compiled, extraWarnings = [])
     code,
     bytes: compiled.bytes,
     base64,
+    ...(fonts ? { payload } : {}),
     hash,
     rules: compiled.rules,
     warnings,

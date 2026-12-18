@@ -271,6 +271,7 @@ struct SurfaceState {
   std::unordered_map<facebook::react::Tag, MotionEventMaskEntry> motionEventMasks;
   uint64_t engineEpoch{0};
   bool needsEngineCommit{false};
+  bool fontAliasesDirty{false};
   // Entries visited by `onSetNodeMeta` sweeps of the pending metadata maps since the last commit.
   uint64_t pendingMetaSweepIterations{0};
 #ifdef NUC_RN_FULL
@@ -365,6 +366,10 @@ void decodeFlatMapIntoAttrs(
     const std::string& encoded,
     std::vector<NucRnAttr>& outAttrs);
 
+// Regular, bold, italic, bold italic. An empty slot has no declared face.
+using FontFaces = std::array<std::string, 4>;
+using FontAliases = std::unordered_map<std::string, FontFaces>;
+
 class NucRnRegistry {
  public:
   static NucRnRegistry& instance();
@@ -376,7 +381,13 @@ class NucRnRegistry {
   void resetForNewSession();
 
   // Stylesheet, root attrs, environment.
-  bool setStylesheet(const uint8_t* bytes, size_t len, std::string* outError = nullptr);
+  bool setStylesheet(
+      const uint8_t* bytes,
+      size_t len,
+      std::string* outError = nullptr,
+      FontAliases aliases = {});
+  // As with the rest of the style patch, the commit hook holds registryMutex_.
+  std::string fontFamilyLocked(const NucRnStylePatch& patch) const;
   bool setRootAttr(const std::string& key, const std::optional<std::string>& value);
   bool setEnvironment(
       float width,
@@ -583,6 +594,7 @@ class NucRnRegistry {
   std::mutex registryMutex_;
   NucRnEngine* engine_{nullptr};
   std::vector<uint8_t> lastStylesheetBytes_;
+  FontAliases fontAliases_;
   std::unordered_map<std::string, std::string> rootAttrs_;
   NucRnEnvironment env_{};
   bool envInitialized_{false};

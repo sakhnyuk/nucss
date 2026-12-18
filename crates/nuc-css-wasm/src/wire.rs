@@ -332,6 +332,10 @@ pub fn answer(
             json_strings(&mut header, &c.files);
             header.push_str(",\"images\":");
             json_images(&mut header, &c.images);
+            if !c.fonts.is_empty() && profile != TargetProfile::Nitro {
+                header.push_str(",\"fonts\":");
+                json_fonts(&mut header, &c.fonts);
+            }
             header.push_str(",\"warnings\":[");
             for (i, w) in c.warnings.iter().enumerate() {
                 if i > 0 {
@@ -407,6 +411,21 @@ mod tests {
             let (header, sheet) = split_response(&out).unwrap();
             assert!(header.contains("\"failure\":"), "{header}");
             assert!(sheet.is_empty());
+        }
+    }
+
+    #[test]
+    fn fabric_font_files_are_in_the_header_only() {
+        let css = "@font-face { font-family: Brand; src: url(../Brand.ttf) }";
+        for mode in [Mode::CompileRnLite, Mode::CompileRnFull] {
+            let request = write_request(mode, &[("src/style.css", css)]);
+            let out = answer(&request, &mut nowhere, &mut unread, &mut |_| None);
+            let (header, bytes) = split_response(&out).unwrap();
+            assert!(header.contains(r#""fonts":[{"family":"Brand""#), "{header}");
+            assert!(header.contains(r#""src":[{"file":"Brand.ttf"}]"#));
+            let plain = write_request(mode, &[("src/style.css", "")]);
+            let control = answer(&plain, &mut nowhere, &mut unread, &mut |_| None);
+            assert_eq!(bytes, split_response(&control).unwrap().1);
         }
     }
 

@@ -149,6 +149,7 @@ function callCompiler(mode, sources, files, packageName = '@nucss/rn-shared') {
       ok: header.ok,
       rules: header.rules,
       files: header.files,
+      ...(header.fonts ? { fonts: header.fonts } : {}),
       warnings: header.warnings,
       errors: header.errors,
       bytes: response.subarray(4 + headerLength),

@@ -247,9 +247,9 @@ void NucRnRuntime::uninstall() {
   notifyWatchedStates(0);
 }
 
-bool NucRnRuntime::registerStyles(const uint8_t* bytes, size_t len) {
+bool NucRnRuntime::registerStyles(const uint8_t* bytes, size_t len, FontAliases aliases) {
   std::string err;
-  const bool ok = NucRnRegistry::instance().setStylesheet(bytes, len, &err);
+  const bool ok = NucRnRegistry::instance().setStylesheet(bytes, len, &err, std::move(aliases));
   if (ok) {
     notifyWatchedStates(NucRnRegistry::instance().sheetWatchedStates());
     logLine("[nucss-rn] stylesheet registered (" + std::to_string(len) + " bytes)");

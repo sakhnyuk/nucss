@@ -1,6 +1,8 @@
 # Images and fonts
 
-An image or a font file that the CSS names ships with the app: the bundler plugin finds it in the stylesheet. There
+For React Native Full and Lite, see [Local fonts](RN-FULL.md#local-fonts).
+
+In NitroUI the bundler plugin finds image and font files in the stylesheet and ships them with the app. There
 is no asset catalog to edit, no `Info.plist` entry and no call from JavaScript.
 
 ## Images
@@ -59,7 +61,7 @@ its path from the CSS file, or holds a `data:` URL.
 
 | What | Result |
 |---|---|
-| A `src` entry that is `.woff` or `.woff2`, a remote or `data:` URL, or an absolute path | Skipped without a warning when another entry of the `src` loads. When none loads: a warning, and the rule is dropped |
+| A `src` entry that is `.woff` or `.woff2`, a remote or `data:` URL, or an absolute path | A warning identifies a skipped source. Any supported fallback remains available. The rule is dropped if no usable source remains |
 | A face under `@media` or `@supports` | A warning; the rule is dropped |
 | `unicode-range` | A warning; the face is kept and covers every character it has |
 | `size-adjust`, `ascent-override`, `descent-override`, `line-gap-override`, `font-named-instance` | A warning; the descriptor is dropped |
