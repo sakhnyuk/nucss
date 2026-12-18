@@ -23,6 +23,23 @@ fn commit_map(engine: &mut NucRnEngine, surface_id: i32) -> HashMap<i32, NucRnSt
 }
 
 #[test]
+fn generic_fonts_are_distinct_from_named_faces_with_the_same_native_spelling() {
+    let mut engine = NucRnEngine::new();
+    engine
+        .set_stylesheet(&compile_bytes(
+            r#".a {font-family: "System"} .b {font-family: system-ui}
+               .c {font-family: "serif"} .d {font-family: serif}"#,
+        ))
+        .unwrap();
+    for (class, generic) in [("a", 0), ("b", 1), ("a", 0), ("c", 0), ("d", 1)] {
+        engine.upsert_node(1, 1, 0, ComponentKind::Text as u32, class, &[], &[]);
+        let patch = commit_map(&mut engine, 1)[&1];
+        assert_ne!(patch.changed_text_mask & NUC_RN_TEXT_FONT_FAMILY, 0);
+        assert_eq!(patch.font_family_is_generic, generic);
+    }
+}
+
+#[test]
 fn upsert_node_is_strictly_idempotent() {
     let css = r#"
         .card { background-color: #ffffff; padding: 12px; }

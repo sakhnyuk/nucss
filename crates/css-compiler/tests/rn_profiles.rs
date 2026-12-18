@@ -75,13 +75,14 @@ fn rn_keeps_paragraph_props_without_nitro_warnings() {
 }
 
 #[test]
-fn rn_drops_undeliverable_images_and_faces_without_registering_assets() {
+fn rn_drops_undeliverable_images_and_keeps_local_font_files() {
     let css = r#"@font-face { font-family: Test; src: local("Test"), url("./a.ttf") }
         .x { color: red; background-image: url("./a.png"), linear-gradient(red,blue);
              mask-image: image-set(url("b.png") 1x, url("c.png") 2x) }"#;
     for profile in RN {
         let out = compile(profile, css);
-        assert!(out.images.is_empty() && out.sheet.images.is_empty() && out.fonts.is_empty());
+        assert!(out.images.is_empty() && out.sheet.images.is_empty());
+        assert_eq!(out.fonts[0].path(), Some("a.ttf"));
         assert_eq!(out.warnings.len(), 3, "{:?}", out.warnings);
         for w in &out.warnings {
             assert!(w.help.as_ref().is_some_and(|h| !h.contains("upgrade")));
@@ -193,25 +194,36 @@ fn fabric_selection_explains_partial_support_without_discarding_the_value() {
 }
 
 #[test]
-fn fabric_faces_explain_native_registration_after_syntax_validation() {
+fn fabric_faces_keep_static_files_and_validate_descriptors() {
     for profile in RN {
         for src in [
-            "url('https://example.com/a.ttf')", "url('data:font/ttf;base64,AAAA')",
-            "url(a.woff2) format('woff2')", "url(a.ttf)",
-            "local(Brand), url(a.woff2), url(a.ttf)",
+            "url('https://example.com/a.ttf')",
+            "url('data:font/ttf;base64,AAAA')",
+            "url(a.woff2) format('woff2')",
+            "local(Brand)",
+            "url(../outside.ttf)",
         ] {
-            let css = format!("@font-face {{ font-family: Brand; src: {src}; font-display: swap; unicode-range: U+0-7F }}");
+            let css = format!("@font-face {{ font-family: Brand; src: {src} }}");
             let out = compile(profile, &css);
             assert!(out.fonts.is_empty());
             assert_eq!(out.warnings.len(), 1, "{css}: {:?}", out.warnings);
-            let w = &out.warnings[0];
-            assert_eq!((w.line, w.column), (1, 1));
-            assert!(w.message.contains("Metro") && w.help.as_deref().is_some_and(|h| h.contains("Expo")));
+            assert!(out.warnings[0].message.contains("no effect"));
+        }
+        for src in [
+            "url(a.ttf)",
+            "url(a.woff2), url(a.ttf)",
+            "local(Brand), url(a.ttf)",
+        ] {
+            let css = format!("@font-face {{font-family:Brand;src:{src}}}");
+            let out = compile_for(&[("src/app.css", &css)], profile).unwrap();
+            assert_eq!(out.fonts[0].path(), Some("src/a.ttf"));
+            assert_eq!(out.warnings.len(), usize::from(src.contains(',')));
         }
         let conditional = compile(profile,
             "@media (min-width: 320px) { @font-face { font-family: Brand; src:url(a.ttf) } }");
+        assert!(conditional.fonts.is_empty());
         assert_eq!(conditional.warnings.len(), 1);
-        assert!(conditional.warnings[0].message.contains("Metro"));
+        assert!(conditional.warnings[0].message.contains("condition"));
         for body in [
             "src:url(https://example.com/a.ttf)", "font-family: Brand",
             "font-family: Brand; src: url(a.woff2) bogus", "font-family: Brand; src: local()",
@@ -223,8 +235,14 @@ fn fabric_faces_explain_native_registration_after_syntax_validation() {
     }
     let nitro = compile(TargetProfile::Nitro, "@font-face {font-family:Brand;src:url(a.woff2),url(a.ttf);unicode-range:U+0-7F}");
     assert_eq!(nitro.fonts.len(), 1);
-    assert_eq!(nitro.warnings.len(), 1);
-    assert!(nitro.warnings[0].message.contains("unicode-range"));
+    assert_eq!(nitro.warnings.len(), 2);
+    assert!(
+        nitro
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("unicode-range"))
+    );
+    assert!(nitro.warnings.iter().any(|w| w.message.contains("woff2")));
 }
 
 #[test]
@@ -338,8 +356,12 @@ fn fabric_font_descriptors_are_validated_before_the_host_warning() {
             "size-adjust:0%", "size-adjust:112.5%", "size-adjust:calc(100% + 5%)",
         ] {
             let out = compile(profile, &face(d));
-            assert_eq!(out.warnings.len(), 1, "{profile:?} {d}");
-            assert!(out.warnings[0].message.contains("Metro"));
+            assert_eq!(
+                out.warnings.len(),
+                usize::from(!d.starts_with("font-display")),
+                "{profile:?} {d}"
+            );
+            assert_eq!(out.fonts.len(), 1);
         }
     }
     let nitro = compile(TargetProfile::Nitro, &face("font-display:swap;unicode-range:U+4??;size-adjust:110%"));
@@ -400,7 +422,7 @@ fn fabric_size_adjust_validates_percentages_without_evaluating_them() {
         ] {
             let out = compile(profile, &face(value));
             assert_eq!(out.warnings.len(), 1, "{value}");
-            assert!(out.warnings[0].message.contains("Metro"), "{value}");
+            assert!(out.warnings[0].message.contains("size-adjust"), "{value}");
             assert!(matches!(styles(&out).as_slice(), [Style::Color(_)]), "{value}");
         }
         for value in [
@@ -449,7 +471,7 @@ fn fabric_size_adjust_checks_progress_arguments_and_result_type() {
             assert_eq!(result.is_ok(), valid, "{profile:?}: {args}");
             if let Ok(out) = result {
                 assert_eq!(out.warnings.len(), 1);
-                assert!(out.warnings[0].message.contains("Metro"));
+                assert!(out.warnings[0].message.contains("size-adjust"));
                 assert!(matches!(styles(&out).as_slice(), [Style::Color(_)]));
             }
         }

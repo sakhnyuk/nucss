@@ -506,7 +506,7 @@ typedef struct NucRnStylePatch {
   /* --- Text / Inherited --- */
   const char*     font_family;
   uint32_t        font_family_len;
-  uint32_t        _pad_font_family;
+  uint32_t        font_family_is_generic; /* CSS generics bypass the sheet's named faces. */
 
   NucRnTextShadow text_shadow;
 

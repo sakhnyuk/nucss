@@ -302,7 +302,7 @@ describe('@nucss/rn/metro (TargetProfile::RnFull, mode 4)', () => {
     mkdirSync(join(sharedDst, 'metro'), { recursive: true })
     mkdirSync(join(sharedDst, 'src'), { recursive: true })
     cpSync(resolve(sharedRoot, 'package.json'), join(sharedDst, 'package.json'))
-    for (const f of ['index.js', 'compiler.js', 'serializer.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'diagnostics.js', 'webPlatform.js', 'nuc_css.wasm']) {
+    for (const f of ['index.js', 'compiler.js', 'serializer.js', 'transformer.js', 'metroWorker.js', 'tailwindWorker.js', 'diagnostics.js', 'fonts.js', 'webPlatform.js', 'nuc_css.wasm']) {
       cpSync(resolve(sharedRoot, 'metro', f), join(sharedDst, 'metro', f))
     }
     cpSync(resolve(sharedRoot, 'src/privateInterfaceTarget.ts'), join(sharedDst, 'src/privateInterfaceTarget.ts'))

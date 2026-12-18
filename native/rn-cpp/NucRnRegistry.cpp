@@ -539,10 +539,32 @@ void NucRnRegistry::resetForNewSession() {
   NucRnMotion::instance().resetForNewSession(resetSeq);
 }
 
+std::string NucRnRegistry::fontFamilyLocked(const NucRnStylePatch& patch) const {
+  std::string name(patch.font_family, patch.font_family_len);
+  if (!patch.font_family_is_generic && !fontAliases_.empty()) {
+    auto key = name;
+    for (char& ch : key) {
+      if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    }
+    if (auto it = fontAliases_.find(key); it != fontAliases_.end()) {
+      // CSS matches slant first, then weight. Android returns a common alias for
+      // all styles, while iOS uses each face's PostScript name as a cache key.
+      const int slot = (patch.font_style == NUC_RN_FONT_STYLE_ITALIC ? 2 : 0) |
+          (patch.font_weight > 500 ? 1 : 0);
+      for (int distance = 0; distance < 4; ++distance) {
+        const auto& face = it->second[slot ^ distance];
+        if (!face.empty()) return face;
+      }
+    }
+  }
+  return name;
+}
+
 bool NucRnRegistry::setStylesheet(
     const uint8_t* bytes,
     size_t len,
-    std::string* outError) {
+    std::string* outError,
+    FontAliases aliases) {
   if (bytes == nullptr || len == 0) {
     if (outError != nullptr) {
       *outError = "empty stylesheet payload";
@@ -561,11 +583,14 @@ bool NucRnRegistry::setStylesheet(
     return false;
   }
   lastStylesheetBytes_.assign(bytes, bytes + len);
+  const bool aliasesChanged = fontAliases_ != aliases;
+  fontAliases_ = std::move(aliases);
   /* === rn-js-api === */
   rootDirty_ = true;
   /* === /rn-js-api === */
   sheetWatchedStates_.store(nuc_rn_sheet_watched_states(engine_), std::memory_order_release);
   for (auto& [sid, surface] : surfaces_) {
+    surface.fontAliasesDirty |= aliasesChanged;
     surface.engineEpoch++;
     surface.needsEngineCommit = true;
   }
@@ -1370,6 +1395,7 @@ void NucRnRegistry::finalizePendingCommitLocked(
 
   // Clear pendingReapplyTags that this winning commit already handled under the current epoch.
   if (surface.engineEpoch == pending->engineEpoch) {
+    surface.fontAliasesDirty = false;
     if (!surface.pendingReapplyTags.empty()) {
       for (Tag t : pending->emittedPatchTags) {
         surface.pendingReapplyTags.erase(t);

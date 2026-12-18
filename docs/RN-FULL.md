@@ -206,6 +206,44 @@ No extra Web configuration is needed. Package conditional exports (plus a top-le
 
 On Web, `<CssView>` renders `react-native-web`'s `View` (adapting `className` and `data-*` into `$$css` / `dataSet`) when `react-native` is available, or falls back to a plain DOM `'div'` with `className` pass-through in SSR and pure DOM environments without re-attempting `require('react-native')` after a miss. For Tailwind on `react-native-web`, import `@import "@nucss/tailwind/react-native-web.css";` ([`@nucss/tailwind` README](../packages/tailwind/README.md#on-the-web-with-react-native-web)).
 
+## Local fonts
+
+Full and Lite can load static TTF and OTF files from your app's CSS. Resolve each URL relative to
+the stylesheet that declares the face, including a stylesheet loaded through `@import`.
+
+```css
+@font-face {
+  font-family: Brand;
+  src: url("./fonts/Brand-Regular.ttf");
+  font-weight: 400;
+}
+
+@font-face {
+  font-family: Brand;
+  src: url("./fonts/Brand-Bold.ttf");
+  font-weight: 700;
+}
+
+.title {
+  font-family: Brand;
+  font-weight: 700;
+}
+```
+
+Import the stylesheet at startup, before rendering `<Text className="title">`. Metro includes the
+font data in the app bundle. Each file adds to the bundle size and the work done at startup.
+Use static regular and bold faces (400 and 700), upright or italic. The compiler warns about
+unsupported sources such as WOFF2 and keeps a supported fallback in the same `src` list.
+
+If the app already links a font through native resources or the `expo-font` config plugin, use its
+registered name in `font-family` directly. Declaring the same file in CSS also puts it in the JS
+bundle. If you use Expo's `useFonts`, wait for the fonts before rendering the text that needs them.
+Your app controls the splash screen. Use one loader for each font.
+
+On iOS, choose files from the same native family for all weights and styles of a CSS family.
+If another font already has the same PostScript name, the app keeps the registered font. Restart
+the app after changing a file in place under the same PostScript name during development.
+
 ## Supported CSS (`TargetProfile::RnFull`)
 
 Invalid CSS syntax or unknown properties fail compilation with a build error. Valid CSS not supported by the target emits a warning and is dropped cleanly.
@@ -303,7 +341,7 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
   In an ordinary rule with an unsupported URL, an explicit background color can still apply.
 
 - **Text rendering:** `<Text>` uses stock React Native Fabric `ParagraphProps` (standard color, font family/size/weight/style, line height, letter spacing, decoration, single text shadow, `line-clamp`, `text-overflow`); advanced typography properties that require a custom text host (`text-decoration-style: wavy`, multiple `text-shadow` layers, `font-variation-settings`, `hyphens`) are dropped with a warning.
-- **CSS asset bundling:** `url(...)` images and `@font-face` files referenced directly from `.css` are not packaged through Metro's asset pipeline. Use React Native `<Image>` or CSS gradients for backgrounds and standard platform or Expo font linking for custom fonts.
+- **CSS images:** Metro does not package image URLs from CSS. Use React Native `<Image>` or CSS gradients for backgrounds. For font files, see [Local fonts](#local-fonts).
 - **Keyword size interpolation:** `interpolate-size: allow-keywords` (animating `height: 0` to `height: auto`) is unsupported in `@nucss/rn` and is dropped with a warning.
 - **Platform differences:** `clip-path` is drawn on iOS only (see [PLATFORMS.md](PLATFORMS.md)). On Android, `nativeBackgroundAndroid` ripple feedback under `CssPaint` renders in the view's foreground slot above child views.
 - **One runtime per app:** `@nucss/rn`, `@nucss/rn-lite`, and `@nucss/core` are mutually exclusive in a single native application (`@nucss/rn` and `@nucss/core` both ship the `com.nucss.paint` / `com.nucss.motion` Android classes and Swift `CssPaint` sources).

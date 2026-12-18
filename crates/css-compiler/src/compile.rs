@@ -983,8 +983,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
         if let AtKind::FontFace(at) = prelude {
             // Inside `@media` / `@supports`: CSS, a face that holds under a condition; an app's fonts don't change
             // with one here, so the face is dropped with a warning.
-            // Fabric validates the descriptors first and reports the same
-            // native registration requirement inside and outside conditions.
+            // Fabric validates the descriptors even in unreachable branches.
             if !self.profile.is_rn() && !self.media.is_empty() && !self.starting {
                 self.warn(
                     at,
@@ -1028,6 +1027,7 @@ impl<'i> AtRuleParser<'i> for Reader<'i> {
                 );
             }
             self.faces.push(RawFace {
+                conditional: !self.media.is_empty(),
                 unreachable: self.profile.is_rn() && media::unreachable_on_fabric(&self.media, self.platform),
                 file: self.file,
                 at,

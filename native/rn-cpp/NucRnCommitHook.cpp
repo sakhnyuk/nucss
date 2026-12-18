@@ -1073,7 +1073,7 @@ void writeTextProps(
   }
   if ((mask & NUC_RN_TEXT_FONT_FAMILY) != 0 && patch.font_family != nullptr &&
       patch.font_family_len > 0) {
-    obj["fontFamily"] = std::string(patch.font_family, patch.font_family_len);
+    obj["fontFamily"] = NucRnRegistry::instance().fontFamilyLocked(patch);
     outApplied |= NUC_RN_TEXT_FONT_FAMILY;
   }
   if ((mask & NUC_RN_TEXT_FONT_SIZE) != 0) {
@@ -4783,6 +4783,24 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       motionScheduleSeq = NucRnMotion::instance().nextScheduleSeq();
       hasMotionSchedule = true;
       surface.needsEngineCommit = false;
+    }
+
+    // Replacing a font can leave the Rust stylesheet and every CSS family string unchanged.
+    // Keep this pending until the winning Fabric commit sees the new aliases.
+    if (surface.fontAliasesDirty) {
+      for (const auto& [tag, node] : surface.committedNodes) {
+        if (!(node.applied.appliedTextMask & NUC_RN_TEXT_FONT_FAMILY) ||
+            pending->removedTags.contains(tag)) {
+          continue;
+        }
+        diffCtx.reapplyTags.insert(tag);
+#ifdef NUC_RN_FULL
+        const auto* parent = findNodeState(surface, *pending, node.parent);
+        if (parent && parent->componentKind == NUC_RN_KIND_CSS_VIEW) {
+          diffCtx.dirtyForeignLeafCandidates.emplace_back(tag, node.parent);
+        }
+#endif
+      }
     }
 
     // Track `pointer-events: auto` overrides and promote `pointer-events: none` ancestors to

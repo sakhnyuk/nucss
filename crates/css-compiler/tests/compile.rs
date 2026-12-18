@@ -1754,7 +1754,7 @@ fn a_face_s_sources_are_kept_in_order() {
     assert_eq!(of("Web"), None);
     assert_eq!(of("Odd"), None);
     let warned: Vec<usize> = c.warnings.iter().map(|w| w.line).collect();
-    assert_eq!(warned, [4, 5], "{:#?}", c.warnings);
+    assert_eq!(warned, [1, 2, 4, 5], "{:#?}", c.warnings);
     // The place of a face that names a file is its first file's `url()`.
     let brand = &c.fonts[0];
     assert!(css[brand.offset..].starts_with("url(\"fonts/b.ttf\")"), "{}", &css[brand.offset..]);

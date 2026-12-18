@@ -85,6 +85,8 @@ export interface CompiledGlobalCssModule {
   code: string
   bytes: Uint8Array
   base64: string
+  /** Sheet with embedded native font files, when present. */
+  payload?: string
   hash: string
   rules: number
   warnings: Diagnostic[]

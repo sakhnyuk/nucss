@@ -11,6 +11,7 @@ android/prebuilt/x86_64/libnucss_rn.a
 android/src/main/cpp/NucRnAndroidRuntime.cpp
 android/src/main/cpp/NucRnAndroidRuntime.h
 android/src/main/cpp/OnLoad.cpp
+android/src/main/java/com/nucss/rnfonts/NucRnFonts.kt
 android/src/main/java/com/nucss/rnlite/NucChoreographerDriver.kt
 android/src/main/java/com/nucss/rnlite/NucColorRoles.kt
 android/src/main/java/com/nucss/rnlite/NucExtraWindowHelper.kt
@@ -31,6 +32,7 @@ cpp/NucRnEventListener.cpp
 cpp/NucRnEventListener.h
 cpp/NucRnFlatTagMap.h
 cpp/NucRnFlatTagSet.h
+cpp/NucRnFonts.h
 cpp/NucRnJsi.cpp
 cpp/NucRnJsi.h
 cpp/NucRnMetaBatch.h

@@ -65,7 +65,17 @@ export const SYNC_PAIRS: readonly SyncPair[] = [
     name: 'android-paint-rn',
     source: 'native/paint/android/src/main/java/com/nucss',
     target: 'packages/rn/android/src/main/java/com/nucss',
-    preserveDirs: ['rn'],
+    preserveDirs: ['rn', 'rnfonts'],
+  },
+  {
+    name: 'rn-fonts-lite',
+    source: 'native/rn-android/fonts',
+    target: 'packages/rn-lite/android/src/main/java/com/nucss/rnfonts',
+  },
+  {
+    name: 'rn-fonts-full',
+    source: 'native/rn-android/fonts',
+    target: 'packages/rn/android/src/main/java/com/nucss/rnfonts',
   },
   {
     name: 'rn-cpp-lite',

@@ -2267,6 +2267,8 @@ fn extract_text(
                         Family::Generic(g) => generic_font_name(*g).to_owned(),
                     };
                     if !name.is_empty() {
+                        patch.font_family_is_generic =
+                            u32::from(matches!(first, Family::Generic(_)));
                         extras.font_family = Some(name.into_boxed_str());
                         patch.present_text_mask |= NUC_RN_TEXT_FONT_FAMILY;
                     }

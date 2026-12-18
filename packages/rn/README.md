@@ -114,7 +114,7 @@ export function DashboardCard() {
 
 Use `background-color` to animate a color in `@keyframes`. The `background` shorthand also sets
 `background-image`, which can cause the compiler to drop the whole declaration. Use React Native's
-`Image` for image files. Metro does not bundle CSS URLs or `@font-face` for either native profile.
+`Image` for image files. Both native profiles support local TTF and OTF files in `@font-face`.
 
 - **Taffy layout islands:** CSS Grid (`grid-cols-*`, `auto-fill`/`minmax()`, `col-span-*`, `row-span-*`, explicit lines, `gap`, `order`), Block layout with margin collapse, Flexbox, mixed `%` + length `calc()`, `display: contents`, RTL logical properties, and `@container` size/style queries with `cq*` units.
 - **Native `CssPaint`:** `linear-gradient`, `radial-gradient`, `conic-gradient`, multi-layer and `inset` `box-shadow`, `mask-image`, `clip-path` (iOS), `%` and elliptical `border-radius`, `outline` + `outline-offset`, `filter`, `mix-blend-mode`, and `pointer-events`.

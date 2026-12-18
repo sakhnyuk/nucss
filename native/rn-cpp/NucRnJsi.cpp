@@ -214,19 +214,39 @@ class NucRnHostObject final : public jsi::HostObject {
             if (count < 1) {
               return jsi::Value(false);
             }
+            FontAliases aliases;
+            if (count > 1 && args[1].isObject()) {
+              auto table = args[1].asObject(rt);
+              auto names = table.getPropertyNames(rt);
+              const auto n = names.size(rt);
+              for (size_t i = 0; i < n; ++i) {
+                auto key = names.getValueAtIndex(rt, i).getString(rt);
+                auto value = table.getProperty(rt, key);
+                if (!value.isObject() || !value.asObject(rt).isArray(rt)) return jsi::Value(false);
+                auto slots = value.asObject(rt).asArray(rt);
+                FontFaces faces;
+                if (slots.size(rt) != faces.size()) return jsi::Value(false);
+                for (size_t j = 0; j < faces.size(); ++j) {
+                  auto face = slots.getValueAtIndex(rt, j);
+                  if (!face.isString()) return jsi::Value(false);
+                  faces[j] = face.getString(rt).utf8(rt);
+                }
+                aliases.emplace(key.utf8(rt), std::move(faces));
+              }
+            }
             if (args[0].isString()) {
               std::vector<uint8_t> decoded;
               if (!decodeBase64(args[0].asString(rt).utf8(rt), decoded)) {
                 return jsi::Value(false);
               }
               return jsi::Value(
-                  NucRnRuntime::registerStyles(decoded.data(), decoded.size()));
+                  NucRnRuntime::registerStyles(decoded.data(), decoded.size(), std::move(aliases)));
             }
             if (args[0].isObject()) {
               jsi::Object obj = args[0].asObject(rt);
               if (obj.isArrayBuffer(rt)) {
                 jsi::ArrayBuffer ab = obj.getArrayBuffer(rt);
-                return jsi::Value(NucRnRuntime::registerStyles(ab.data(rt), ab.size(rt)));
+                return jsi::Value(NucRnRuntime::registerStyles(ab.data(rt), ab.size(rt), std::move(aliases)));
               }
               if (obj.hasProperty(rt, "buffer")) {
                 jsi::Value bufVal = obj.getProperty(rt, "buffer");
@@ -244,7 +264,7 @@ class NucRnHostObject final : public jsi::HostObject {
                   }
                   if (validBounds && offset <= sz && byteLen <= sz - offset) {
                     return jsi::Value(
-                        NucRnRuntime::registerStyles(ab.data(rt) + offset, byteLen));
+                        NucRnRuntime::registerStyles(ab.data(rt) + offset, byteLen, std::move(aliases)));
                   }
                 }
               }

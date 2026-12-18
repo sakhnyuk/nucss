@@ -1,4 +1,5 @@
 #include "NucRnPropsFastPath.h"
+#include "NucRnRegistry.h"
 #include "NucRnBlendMode.h"
 #include "NucRnCssViewLogic.h"
 
@@ -1307,7 +1308,7 @@ void applyParagraphTextFields(
     }
     if ((writeText & NUC_RN_TEXT_FONT_FAMILY) != 0 && patch.font_family != nullptr &&
         patch.font_family_len > 0) {
-      ta.fontFamily.assign(patch.font_family, patch.font_family_len);
+      ta.fontFamily = NucRnRegistry::instance().fontFamilyLocked(patch);
       outAppliedText |= NUC_RN_TEXT_FONT_FAMILY;
     }
     if ((writeText & NUC_RN_TEXT_FONT_SIZE) != 0) {
@@ -1429,7 +1430,7 @@ void applyBaseTextAttributes(
     }
     if ((writeText & NUC_RN_TEXT_FONT_FAMILY) != 0 && patch.font_family != nullptr &&
         patch.font_family_len > 0) {
-      ta.fontFamily.assign(patch.font_family, patch.font_family_len);
+      ta.fontFamily = NucRnRegistry::instance().fontFamilyLocked(patch);
       outAppliedText |= NUC_RN_TEXT_FONT_FAMILY;
     }
     if ((writeText & NUC_RN_TEXT_FONT_SIZE) != 0) {

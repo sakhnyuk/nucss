@@ -676,7 +676,7 @@ pub struct NucRnStylePatch {
     /* --- Text / Inherited --- */
     pub font_family: *const c_char,
     pub font_family_len: u32,
-    pub _pad_font_family: u32,
+    pub font_family_is_generic: u32,
 
     pub text_shadow: NucRnTextShadow,
 
@@ -795,7 +795,7 @@ impl Default for NucRnStylePatch {
             _visual_pad: 0,
             font_family: ptr::null(),
             font_family_len: 0,
-            _pad_font_family: 0,
+            font_family_is_generic: 0,
             text_shadow: NucRnTextShadow::default(),
             color: 0,
             text_decoration_color: 0,
@@ -1497,7 +1497,7 @@ impl ResolvedStyle {
             if (both_text & NUC_RN_TEXT_FONT_FAMILY) != 0 {
                 let pa = prev.extras.as_deref().and_then(|e| e.font_family.as_deref());
                 let na = self.extras.as_deref().and_then(|e| e.font_family.as_deref());
-                if pa != na {
+                if pa != na || p.font_family_is_generic != n.font_family_is_generic {
                     changed_text |= NUC_RN_TEXT_FONT_FAMILY;
                 }
             }
@@ -1667,6 +1667,7 @@ impl ResolvedStyle {
                 && let Some(ex) = self.extras.as_deref()
             {
                 ex.font_family.hash(&mut h);
+                n.font_family_is_generic.hash(&mut h);
             }
             if m & NUC_RN_TEXT_FONT_SIZE != 0 { n.font_size.to_bits().hash(&mut h); }
             if m & NUC_RN_TEXT_FONT_WEIGHT != 0 { n.font_weight.hash(&mut h); }

@@ -16,6 +16,15 @@ export interface Compiled {
   ok: boolean
   rules: number
   files: string[]
+  fonts?: Array<{
+    family: string
+    style: 'normal' | 'italic'
+    weight: [number, number]
+    src: { file: string }[]
+    file: string
+    line: number
+    column: number
+  }>
   warnings: Diagnostic[]
   errors: Diagnostic[]
   bytes: Uint8Array

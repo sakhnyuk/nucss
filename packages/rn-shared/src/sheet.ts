@@ -70,6 +70,59 @@ function getSheetState(): SheetState {
   return state
 }
 
+declare const require: (id: string) => unknown
+
+interface FontModule {
+  registerFont(data: string, family: string, embedded: string, alias: string, style: number): string
+}
+
+interface Family {
+  family: string
+  alias: string
+  faces: { style: number; candidates: [number, string][] }[]
+}
+
+// Metro sends the font bytes separately from the small URI-encoded manifest. Pass them
+// directly to native without copying them into JS byte arrays on startup.
+function registerFonts(payload: string): Record<string, string[]> {
+  // Resolve only when a CSS module needs fonts. The early bootstrap may run before
+  // React Native has initialized the module registry, especially on a bridgeless reload.
+  const { TurboModuleRegistry } = require('react-native') as typeof import('react-native')
+  const name = getNucssPackageName() === '@nucss/rn' ? 'NucRn' : 'NucRnLite'
+  const mod = TurboModuleRegistry.get<FontModule>(name)
+  if (!mod?.registerFont) {
+    throw new Error(`[${getNucssPackageName()}] Rebuild the native app to use CSS font files (${name} ${mod ? 'has no registerFont' : 'is unavailable'}).`)
+  }
+  const [manifest, ...files] = payload.split(':')
+  const families: Family[] = JSON.parse(decodeURIComponent(manifest!))
+  const aliases: Record<string, string[]> = Object.create(null)
+  for (const { family, alias, faces } of families) {
+    const key = family.replace(/[A-Z]/g, ch => ch.toLowerCase())
+    // React Native caches text metrics by font name. A newly added weight must
+    // change the name requested for that weight, even within the same iOS family.
+    const names = ['', '', '', '']
+    let nativeFamily: string | undefined
+    for (const { style, candidates } of faces) {
+      let loaded = false
+      for (const [index, embedded] of candidates) {
+        const name = mod.registerFont(files[index]!, family, embedded, alias, style)
+        if (!name) continue
+        if (name !== alias && nativeFamily && nativeFamily !== embedded) {
+          console.warn(`[nucss] "${family}" uses multiple native families. Use faces from the same family on iOS.`)
+          continue
+        }
+        nativeFamily = embedded
+        names[style] = name
+        loaded = true
+        break
+      }
+      if (!loaded) console.warn(`[nucss] Could not load a CSS font face for "${family}".`)
+    }
+    if (names.some(Boolean)) aliases[key] = names
+  }
+  return aliases
+}
+
 /**
  * Registers a compiled stylesheet (raw `Uint8Array` or base64 string) with the native runtime.
  */
@@ -94,8 +147,11 @@ export function registerEncodedStyles(base64: string, _order = 0): boolean {
   if (state.lastBase64 === base64) {
     return false
   }
-  const bytes = decodeBase64(base64)
-  const ok = getNativeRuntime().registerStyles(bytes)
+  const marker = base64.indexOf(':F1:')
+  const bytes = decodeBase64(marker < 0 ? base64 : base64.slice(0, marker))
+  const ok = marker < 0
+    ? getNativeRuntime().registerStyles(bytes)
+    : getNativeRuntime().registerStyles(bytes, registerFonts(base64.slice(marker + 4)))
   if (ok) {
     state.lastBase64 = base64
     /* === rn-js-api === */

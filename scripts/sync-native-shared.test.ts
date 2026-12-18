@@ -24,6 +24,7 @@ const baselineFiles: Record<string, string> = {
   'native/paint/android/src/main/java/com/nucss/paint/CssPaint.kt': 'package com.nucss.paint\nobject CssPaint\n',
   'native/paint/android/src/main/java/com/nucss/motion/MotionClock.kt': 'package com.nucss.motion\nobject MotionClock\n',
   'native/paint/android/src/main/java/com/nucss/util/WeakRegistry.kt': 'package com.nucss.util\nclass WeakRegistry\n',
+  'native/rn-android/fonts/NucRnFonts.kt': 'package com.nucss.rnfonts\nobject NucRnFonts\n',
   'native/rn-cpp/NucRnRuntime.h': '#pragma once\nnamespace nucss::rnlite {}\n',
   'packages/core/ios/Paint/Tests/WireValuesTests.swift': '// target-only test\n',
   'packages/rn/cpp/CssViewState.h': '// full-only preserved file\n',
@@ -41,8 +42,8 @@ test('sync copies canonical files, preserves target-only preserveDirs and preser
 
   const synced = runSync({ root, check: false })
   expect(synced.ok).toBe(true)
-  // 5 files to core + 2 files to rn/ios + 3 files to rn/android + 1 file to rn-lite/cpp + 1 file to rn/cpp = 12 copies
-  expect(synced.copied).toBe(12)
+  // 5 files to core + 2 files to rn/ios + 3 files to rn/android + 1 file to rn-lite/cpp + 1 file to rn/cpp + 2 font copies = 14 copies
+  expect(synced.copied).toBe(14)
   expect(synced.removed).toBe(4)
   expect(existsSync(join(root, 'packages/core/ios/Paint/Stale.swift'))).toBe(false)
   expect(existsSync(join(root, 'packages/core/android/src/main/java/com/nucss/old'))).toBe(false)
@@ -56,7 +57,7 @@ test('sync copies canonical files, preserves target-only preserveDirs and preser
 
   const checked = runSync({ root, check: true })
   expect(checked.ok).toBe(true)
-  expect(checked.checkedFiles).toBe(12)
+  expect(checked.checkedFiles).toBe(14)
   expect(checked.errors).toEqual([])
 })
 

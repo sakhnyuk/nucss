@@ -79,6 +79,7 @@ android/src/main/java/com/nucss/rn/NucRnPackage.kt
 android/src/main/java/com/nucss/rn/NucRnPaintHost.kt
 android/src/main/java/com/nucss/rn/NucStateObserver.kt
 android/src/main/java/com/nucss/rn/PreallocOwners.kt
+android/src/main/java/com/nucss/rnfonts/NucRnFonts.kt
 android/src/main/java/com/nucss/util/WeakRegistry.kt
 app.plugin.d.ts
 app.plugin.js
@@ -96,6 +97,7 @@ cpp/NucRnEventListener.cpp
 cpp/NucRnEventListener.h
 cpp/NucRnFlatTagMap.h
 cpp/NucRnFlatTagSet.h
+cpp/NucRnFonts.h
 cpp/NucRnJsi.cpp
 cpp/NucRnJsi.h
 cpp/NucRnMetaBatch.h

@@ -1,6 +1,7 @@
 package com.nucss.rn
 
 import com.facebook.react.bridge.ReactApplicationContext
+import com.nucss.rnfonts.NucRnFonts
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.turbomodule.core.interfaces.BindingsInstallerHolder
 import com.facebook.react.turbomodule.core.interfaces.TurboModuleWithJSIBindings
@@ -30,6 +31,9 @@ class NucRnModule(private val appContext: ReactApplicationContext) :
     stateObserver.start()
     return nativeRuntime.ensureInstalled()
   }
+
+  override fun registerFont(data: String, family: String, embedded: String, alias: String, style: Double): String =
+    NucRnFonts.register(reactApplicationContext, data, family, embedded, alias, style.toInt())
 
   override fun invalidate() {
     preallocPatcher.stop()
