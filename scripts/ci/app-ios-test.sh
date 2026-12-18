@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the bench app for an iOS simulator and runs the NitroUI bench test suites (main + --kit) plus the
+# Builds the bench app for an iOS simulator and runs the NitroUI bench test suites (main, pixels, kit) plus the
 # standalone iOS UIKit and macOS Swift painter unit tests.
 #
 #   scripts/ci/app-ios-test.sh [simulator UDID]     (default: the first available iPhone simulator)
@@ -109,6 +109,7 @@ run_bench_suite() {
 
 # tailwind.harness.tsx needs conformance/bench/build/tailwind-record.json (generated via Chrome in nuc-bench export).
 run_bench_suite "bench main" "$ROOT/target/ci-bench-ios-main.log" "tailwind.harness.tsx" -- --skip-build
+scripts/ci/bench-pixels.sh ios "$SIM" || failed=1
 # `--kit` switches to the `kit` flavor whose entry packages `src/kit-icons.css` SVGs into the app's asset catalog,
 # so it rebuilds (reusing the active compile_cache) rather than passing --skip-build.
 run_bench_suite "bench kit" "$ROOT/target/ci-bench-ios-kit.log" "" --kit

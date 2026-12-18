@@ -132,13 +132,13 @@ The job IDs below match [the CI workflow](../../.github/workflows/ci.yml). Most 
 | `changes` | What the change touches | `changes.sh` | Linux |
 | `rust` | Rust tests | `rust.sh` (workspace Rust + C++20 Fabric unit tests) | Linux |
 | `licenses` | Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`, quarantine & reporter tests) | Linux |
-| `compiler` | Compiler, plugins, types | `compiler.sh` | Linux |
+| `compiler` | Compiler, plugins, types | `compiler.sh`, `chrome-layout.sh` on pull requests | Linux |
 | `chrome` | Chrome, provider harnesses, and nuc-bench | `chrome.sh` (M1, CDP Chrome frames, paint checks, per-node vars, `bench.sh`) | macOS |
 | `pack` | Packages, and an app installed from them | `rust.sh`, `paint-tests-macos.sh`, `pack.sh`, `install.sh` | macOS |
 | `app-ios` | App for an iOS simulator | `app-ios.sh` (`NUC_APP_TESTS=1` on `main` and manual runs) | macOS |
 | `app-android` | App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
-| `app-ios-test` | Bench and painter tests (iOS) | `app-ios-test.sh` (bench main + kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
-| `app-android-test` | Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main + kit, `engine-tests-android.sh`) | Linux |
+| `app-ios-test` | Bench and painter tests (iOS) | `app-ios-test.sh` (bench main, pixels and kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
+| `app-android-test` | Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main, pixels and kit, `engine-tests-android.sh`) | Linux |
 | `rn-consumers` | Fabric npm consumers | `rn-install.sh quick` on 0.88.2 with the pack artifact | Linux |
 | `rn-minimum` | React Native minimum | `rn-compat.sh check` builds Full and Lite Release on 0.86.3 from that artifact | macOS (iOS arm64), Linux (Android x86_64) |
 | `rn-ios` | React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
@@ -149,6 +149,10 @@ Pull requests run three required Linux checks after change detection. Configure 
 For a prose-only change, GitHub counts the skipped Rust and compiler checks as passing. `changes.sh` treats Markdown
 and pictures under `docs/screens/` as prose, except for `docs/CSS-SUPPORT.md`, `THIRD-PARTY-NOTICES.md` and files
 under `vendor/`. If change detection fails, both build checks run.
+
+For code changes, `Compiler, plugins, types` compares all CSS layout scenarios with headless Chrome on Linux.
+A mismatch fails the check and uploads `report.json` as `chrome-layout`. The full matrix runs the same check
+in the macOS Chrome job.
 
 Pushes to `main` and manual CI runs on any branch run the entire table. A newer push supersedes an older run on
 the same pull request or on `main`. Manual runs are independent. Tags do not start CI.
@@ -176,6 +180,10 @@ produces a `PASS`/`FAIL` line, preserving the first log as `*.attempt1.log`). Qu
 `bench/harness/quarantine.json`; every entry must carry a GitHub issue URL and reason (validated by `lint.sh`). Any
 skipped harness file fails the run unless explicitly allowed: CI passes `--allow-skipped tailwind.harness.tsx` for
 `bench main` (which needs Chrome's `tailwind-record.json` export) and surfaces the skip in `$GITHUB_STEP_SUMMARY`.
+
+Between bench main and kit, both app test jobs run the [pixel suite](BENCH.md#compare-native-pixels-with-chrome)
+once on the CSS build. Missing or failed scenes fail the job. The kit suite still runs. On failure, the
+`pixels-ios` or `pixels-android` artifact contains the available PNGs and JSON from this run.
 
 The Packages job ends with `install.sh`: the clean install's steps up to the type check (`--platform none`), with
 bun and with npm, from the tarballs the job has just packed and NitroUI from npm. Each full run checks that

@@ -108,6 +108,16 @@ namespace margelo::nitro::cssbench {
     return std::move(__result.value());
   }
 
+  Promise<swift::String> HybridCssProbeSpecSwift::capture(const ::NitroUIRenderer::HybridViewSpec_cxx& view) {
+    auto __result = withCxxResult<Promise<swift::String>>([&](void* __outResult) {
+      return _swiftPart.capture(view, __outResult);
+    });
+    if (__result.hasError()) [[unlikely]] {
+      std::rethrow_exception(__result.error());
+    }
+    return std::move(__result.value());
+  }
+
   swift::Array<double> HybridCssProbeSpecSwift::measure(const ::NitroUIRenderer::HybridViewSpec_cxx& view, double width, double widthMode, double height, double heightMode) {
     auto __result = receiveSwiftResult<swift::Array<double>>([&](const void* __onResult) {
       return _swiftPart.measure(view, width, widthMode, height, heightMode, __onResult);
@@ -208,6 +218,7 @@ namespace margelo::nitro::cssbench {
       clazz.registerHybridMethod("colorSchemeChanged", &HybridCssProbeSpecSwift::colorSchemeChanged);
       clazz.registerHybridMethod("systemColor", &HybridCssProbeSpecSwift::systemColor);
       clazz.registerHybridMethod("sample", &HybridCssProbeSpecSwift::sample);
+      clazz.registerHybridMethod("capture", &HybridCssProbeSpecSwift::capture);
       clazz.registerHybridMethod("measure", &HybridCssProbeSpecSwift::measure);
       clazz.registerHybridMethod("hit", &HybridCssProbeSpecSwift::hit);
       clazz.registerHybridMethod("press", &HybridCssProbeSpecSwift::press);

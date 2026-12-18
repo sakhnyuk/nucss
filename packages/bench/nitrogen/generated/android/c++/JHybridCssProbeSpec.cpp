@@ -10,6 +10,8 @@
 #include <NitroModules/JSIConverter+JString.hpp>
 #include <NitroModules/JNIConverter+Primitives.hpp>
 #include <NitroModules/JSIConverter+JNIPrimitives.hpp>
+#include <NitroModules/JNIConverter+Promise.hpp>
+#include <NitroModules/JSIConverter+JTypedPromise.hpp>
 #include <NitroModules/JNIConverter+Array.hpp>
 #include <NitroModules/JSIConverter+JPrimitiveArray.hpp>
 #include <NitroUIRenderer/private/JHybridViewSpec.hpp>
@@ -40,6 +42,7 @@ namespace margelo::nitro::cssbench {
       clazz.registerHybridMethod("colorSchemeChanged", &JHybridCssProbeSpec::colorSchemeChanged);
       clazz.registerHybridMethod("systemColor", &JHybridCssProbeSpec::systemColor);
       clazz.registerHybridMethod("sample", &JHybridCssProbeSpec::sample);
+      clazz.registerHybridMethod("capture", &JHybridCssProbeSpec::capture);
       clazz.registerHybridMethod("measure", &JHybridCssProbeSpec::measure);
       clazz.registerHybridMethod("hit", &JHybridCssProbeSpec::hit);
       clazz.registerHybridMethod("press", &JHybridCssProbeSpec::press);
@@ -137,6 +140,11 @@ namespace margelo::nitro::cssbench {
   jdouble JHybridCssProbeSpec::sample(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y) {
     static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jdouble(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */, jdouble /* x */, jdouble /* y */)>("sample");
     auto __result = __method(_javaPart, CxxPart::getClass(), view, x, y);
+    return __result;
+  }
+  jni::local_ref<JTypedPromise<jni::local_ref<jni::JString>>> JHybridCssProbeSpec::capture(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view) {
+    static const auto __method = CxxPart::getClass()->getNonvirtualMethod<jni::local_ref<JTypedPromise<jni::local_ref<jni::JString>>>(jni::alias_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart> /* view */)>("capture");
+    auto __result = __method(_javaPart, CxxPart::getClass(), view);
     return __result;
   }
   jni::local_ref<jni::JArrayDouble> JHybridCssProbeSpec::measure(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble width, jdouble widthMode, jdouble height, jdouble heightMode) {

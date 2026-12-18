@@ -46,6 +46,8 @@ export interface SmokeContext {
   native: SmokeNativeModule;
   /** Renders `node` on the stage (an update when the element types match) and waits for it to be on screen. */
   render(node: ReactNode): Promise<void>;
+  /** Mount at the app root, outside the fixed-width stage, for window layout tests. */
+  renderScreen(node: ReactNode): Promise<void>;
   /** A commit with no work, so the counters of the commits before it reach the metrics ring. */
   flush(): Promise<void>;
   /** A stable `onLayout` handler that records the frame under `key`. */
@@ -88,6 +90,7 @@ interface StageState {
   key: string;
   node: ReactNode;
   rev: number;
+  screen?: boolean;
 }
 
 export function SmokeStage(props: {
@@ -178,6 +181,10 @@ export function SmokeStage(props: {
         await committed((s) => ({ ...s, node, rev: s.rev + 1 }));
         await settle(2);
       },
+      async renderScreen(node) {
+        await committed((s) => ({ ...s, node, screen: true, rev: s.rev + 1 }));
+        await settle(2);
+      },
       async flush() {
         await new Promise<void>((resolve) => {
           waiters.current.push(resolve);
@@ -266,6 +273,8 @@ export function SmokeStage(props: {
       finished = true;
     });
   }, [props]);
+
+  if (stage.screen) return <>{stage.node}</>;
 
   // The stage is two plain blocks, as an app's screen is: it must not make the cases' trees part of
   // a Taffy island. The sentinel text sits outside them, under React Native's own root view.

@@ -16,6 +16,8 @@
 #include <NitroModules/JSIConverter+JString.hpp>
 #include <NitroModules/JNIConverter+Primitives.hpp>
 #include <NitroModules/JSIConverter+JNIPrimitives.hpp>
+#include <NitroModules/JNIConverter+Promise.hpp>
+#include <NitroModules/JSIConverter+JTypedPromise.hpp>
 #include <NitroModules/JNIConverter+Array.hpp>
 #include <NitroModules/JSIConverter+JPrimitiveArray.hpp>
 #include <NitroUIRenderer/private/JHybridViewSpecJavaPart.hpp>
@@ -85,6 +87,7 @@ namespace margelo::nitro::cssbench {
     void colorSchemeChanged();
     jdouble systemColor(const jni::local_ref<jni::JString>& name);
     jdouble sample(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble x, jdouble y);
+    jni::local_ref<JTypedPromise<jni::local_ref<jni::JString>>> capture(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view);
     jni::local_ref<jni::JArrayDouble> measure(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& view, jdouble width, jdouble widthMode, jdouble height, jdouble heightMode);
     jdouble hit(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& root, jdouble x, jdouble y, const jni::local_ref<jni::JArrayClass<margelo::nitro::renderer::JHybridViewSpecJavaPart>>& candidates);
     jboolean press(const jni::local_ref<margelo::nitro::renderer::JHybridViewSpecJavaPart>& root, jdouble x, jdouble y, jboolean down);

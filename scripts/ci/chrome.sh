@@ -7,7 +7,6 @@ need_nitro
 source scripts/ci/chrome-path.sh
 step "providers and tools"
 conformance/build-providers.sh
-cargo build --locked -q -p nuc-css -p nuc-paint-dump
 step "the CSS compiler (for node-values.ts)"
 scripts/build-compiler-wasm.sh
 step "M1 harness (Yoga, Starlight)"
@@ -17,8 +16,7 @@ step "M1 harness (Yoga, Starlight)"
 grep -qE '^yoga vs css: 50 identical.*\(of 54\)' "$ROOT/target/ci-m1.log"
 grep -qE '^starlight vs css: 48 identical.*\(of 54\)' "$ROOT/target/ci-m1.log"
 step "Chrome frame harness"
-(cd conformance/css && bun compare.ts) | tee "$ROOT/target/ci-chrome.log"
-grep -qE '^[0-9]+ scenarios: [0-9]+ identical, 0 differ, 0 do not compile, 0 errors' "$ROOT/target/ci-chrome.log"
+(cd conformance/css && bun compare.ts --check) | tee "$ROOT/target/ci-chrome.log"
 step "Chrome paint harness"
 (cd conformance/css && bun paint-chrome.ts)
 step "Chrome per-node custom properties"

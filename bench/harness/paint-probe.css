@@ -153,6 +153,7 @@
   mask-image: linear-gradient(to right, #000 0 50px, transparent 50px);
 }
 .np-ds-scheme {
+  color-scheme: light;
   width: 80px; height: 60px; background-color: rgb(255, 0, 0);
   filter: drop-shadow(0 14px 0 light-dark(rgb(0, 0, 255), rgb(0, 255, 0)));
   transform: translateY(-6px);

@@ -1238,6 +1238,7 @@ Size CssViewShadowNode::measureContent(
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+    reg.activateLayoutCommitLocked(getSurfaceId());
     NucRnEngine* eng = reg.engineLocked();
     {
       LayoutIslandScope scope;
@@ -1394,6 +1395,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
+    auto* activePending = reg.activateLayoutCommitLocked(getSurfaceId());
     NucRnEngine* eng = reg.engineLocked();
 
     if (inputsUnchanged) {
@@ -1431,17 +1433,6 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
 
       if (rc == 0) {
         auto sIt = reg.surfaces_.find(getSurfaceId());
-        nucss::rnlite::PendingCommitState* activePending = nullptr;
-        if (sIt != reg.surfaces_.end()) {
-          auto& inFlight = sIt->second.inFlightCommits;
-          for (auto it = inFlight.rbegin(); it != inFlight.rend(); ++it) {
-            if (*it && ((*it)->activeInEngine || (*it)->awaitingDidCommit)) {
-              activePending = it->get();
-              break;
-            }
-          }
-        }
-
         // Pull updated post-layout CssPaint / CssMotion wire buffers (e.g. box-dependent gradients,
         // percentage radii, @container transitions).
         // M1: Stage motion acks on the active `PendingCommitState` so speculative commit rollbacks
@@ -1535,12 +1526,11 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
           if (result.needs_commit != 0u) {
             sIt->second.needsEngineCommit = true;
           }
-          // Maj-1 + M-3 (M2): Bounded convergence when a direct foreign leaf triggered re-entrancy
-          // into a nested `<CssView>` island. Build `inputSig` strictly from semantic inputs that
-          // follow-up commits do NOT mutate (root `props` + direct children `(family, props)` —
-          // never `layoutVersion` or `children_.get()`), so the 3-pass cap and epsilon convergence
-          // actually fire across follow-up passes while resetting when real inputs change.
           if (!reentrantForeignTags.empty()) {
+            const auto inputProps = [&](const ShadowNode& node) {
+              return nucss::rnlite::cssViewInputProps(
+                  sIt->second, activePending, node.getTag(), node.getProps().get());
+            };
             const auto& directKids = getChildren();
             std::vector<std::pair<uintptr_t, uintptr_t>> kidSigs;
             kidSigs.reserve(directKids.size());
@@ -1548,13 +1538,13 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
               if (kid) {
                 kidSigs.emplace_back(
                     reinterpret_cast<uintptr_t>(&kid->getFamily()),
-                    reinterpret_cast<uintptr_t>(kid->getProps().get()));
+                    inputProps(*kid));
               } else {
                 kidSigs.emplace_back(0u, 0u);
               }
             }
             const uint64_t inputSig = nucss::rnlite::computeCssViewSemanticInputSig(
-                reinterpret_cast<uintptr_t>(props_.get()),
+                inputProps(*this),
                 kidSigs.empty() ? nullptr : kidSigs.data(),
                 kidSigs.size());
             if (sIt->second.reentrantTracker.onReentrantPass(

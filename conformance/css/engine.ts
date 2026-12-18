@@ -1,8 +1,8 @@
-// The engine side: compiles each scenario's CSS with nuc-css, loads it into libprovider-css.dylib, builds the tree
+// The engine side: compiles each scenario's CSS with nuc-css, loads it into the CSS provider, builds the tree
 // with the provider contract plus nuc_* calls, solves at the viewport and reads every node's frame (NLGetFrame,
 // unrounded: nodes are created with NLCreate(0), which turns pixel snapping off). For the value checks
 // (tailwind.ts) it is also the engine's painter: it keeps the paint records the engine sends for each node.
-import { dlopen, JSCallback, toArrayBuffer, type Pointer } from 'bun:ffi'
+import { dlopen, JSCallback, suffix, toArrayBuffer, type Pointer } from 'bun:ffi'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { loadProvider, NITRO } from '../lib/provider'
@@ -40,7 +40,7 @@ const DISPLAY = { block: 1, flex: 2, grid: 3, none: 4 } as const
 
 export const ROOT = resolve(import.meta.dir, '../..')
 export const NUC_CSS = resolve(ROOT, 'target/debug/nuc-css')
-export const CSS_DYLIB = resolve(ROOT, 'conformance/build/libprovider-css.dylib')
+export const CSS_DYLIB = resolve(ROOT, `conformance/build/libprovider-css.${suffix}`)
 
 export interface EngineResult {
   frames?: Record<string, Frame>

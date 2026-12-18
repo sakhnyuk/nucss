@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { runSmokeSuite, type SmokeFatalSlot } from '../../apps/rn-bench-shared/smokeRunner';
+import { runSmokeSuite, SmokeRecorder, type SmokeFatalSlot } from '../../apps/rn-bench-shared/smokeRunner';
 import type { SmokeCaseResult, SmokeRunOutput, SmokeTarget } from '../../apps/rn-bench-shared/smokeTypes';
 import {
   evaluateSmokeRuns,
@@ -271,6 +271,18 @@ describe('cli', () => {
 });
 
 describe('runner', () => {
+  test('measured Yoga leaves cover both edges at fractional scale without relaxing other frames', () => {
+    const rec = new SmokeRecorder(2.625);
+    // A 44 dp icon spans 115.5 px. Its left edge can start at 0 or 0.75 px within a pixel.
+    for (const px of [116, 117]) expect(rec.yogaMeasuredSize('width', px / 2.625, 44)).toBe(true);
+    for (const px of [115, 116.5, 118]) expect(rec.yogaMeasuredSize('width', px / 2.625, 44)).toBe(false);
+    expect(rec.yogaMeasuredSize('height', 52.57143020629883, 52)).toBe(true);
+    expect(rec.yogaMeasuredSize('width', 72, 44)).toBe(false);
+    expect(rec.px('ordinary frame', 117 / 2.625, 44)).toBe(false);
+    expect(rec.yogaMeasuredSize('whole', 32, 32)).toBe(true);
+    expect(rec.yogaMeasuredSize('whole', 85 / 2.625, 32)).toBe(false);
+  });
+
   const environment = { platform: 'ios', rnVersion: '0.88.2', pixelRatio: 3, window: { width: 402, height: 874 } };
 
   function suite(fatal: SmokeFatalSlot, during: () => void) {
@@ -315,5 +327,37 @@ describe('runner', () => {
     const output = await suite({}, () => {});
     expect('fatal' in output).toBe(false);
     expect(evaluateSmokeRuns([output], parseExpectations(['rn-full:S1'])).ok).toBe(true);
+  });
+});
+
+describe('platform smoke coverage', () => {
+  function selected(target: 'full' | 'lite', platform: string, only = '') {
+    const result = Bun.spawnSync(['bash', '-c', 'source "$1"; ONLY="$4"; rn_selected_cases "$2" "$3"',
+      'bash', join(import.meta.dir, 'rn-common.sh'), target, platform, only]);
+    expect(result.exitCode).toBe(0);
+    return result.stdout.toString().trim().split(',').filter(Boolean);
+  }
+
+  for (const [target, platform, required] of [
+    ['full', 'android', ['S8', 'S9']],
+    ['full', 'ios', ['S8', 'S9']],
+    ['lite', 'android', ['S7f', 'S7g']],
+  ] as const) {
+    test(`${target} on ${platform} requires each new case even if the app drops one`, () => {
+      const ids = selected(target, platform);
+      const profile = `rn-${target}` as const;
+      const expected = parseExpectations([profile + ':' + ids.join(',')]);
+      for (const id of required) {
+        expect(selected(target, platform, id)).toEqual([id]);
+        const cases = ids.filter((other) => other !== id).map(passCase);
+        const report = evaluateSmokeRuns([{ ...run(profile, cases), platform }], expected);
+        expect(report.ok).toBe(false);
+        expect(report.rows.find((r) => r.id === id)?.status).toBe('missing');
+      }
+    });
+  }
+
+  test('iOS Lite does not require Android window capture', () => {
+    expect(selected('lite', 'ios')).toEqual(['S7a', 'S7b', 'S7c', 'S7d']);
   });
 });

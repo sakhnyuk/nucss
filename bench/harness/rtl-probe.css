@@ -124,6 +124,8 @@
 }
 
 .rtl-scroll-wrap {
+  /* Keep the sampled children clear of the status bar's scroll edge effect. */
+  margin-top: 120px;
   width: 200px;
   height: 100px;
   background-color: #ffffff;

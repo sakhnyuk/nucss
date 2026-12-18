@@ -164,10 +164,20 @@ for (const p of PAINTED) {
     // content rests lower and its bounds start above zero, without a finger.
     const s = await mount(p.className, undefined, 'ss-wrap')
     await waitFor(() => expect(s.state().rangeY).toBeGreaterThan(150))
-    const read = () => p.points.map(([x, y]) => s.at(x, y))
-    if (ios) expect(s.refs.first!.getFrameInWindow().y - (s.refs.scroll as Ref)!.getFrameInWindow().y).toBeGreaterThan(20)
+    expect(s.state().y).toBe(0)
+    let points = p.points
+    if (ios) {
+      const box = (s.refs.scroll as Ref)!.getFrameInWindow()
+      const inset = s.refs.first!.getFrameInWindow().y - box.y
+      expect(inset).toBeGreaterThan(20)
+      expect(inset).toBeLessThan(box.height)
+      // UIKit tints the scrolled gradient under the bar. Sample halfway down the exposed part of the box.
+      if (p.className === 'ss-gradient') points = p.points.map(([x]) => [x, (inset + box.height) / 2])
+    }
+    const read = () => points.map(([x, y]) => s.at(x, y))
     expect(read()).toEqual(p.want)
     s.scrollTo(0, 150)
+    expect(s.state().y).toBe(snapOffset(150, s.scale))
     expect(read()).toEqual(p.want)
   })
 }

@@ -24,4 +24,6 @@ Read first: [CONTRIBUTING.md](CONTRIBUTING.md) (build and test), [architecture](
   layout node, and the bundler's plugin hook. Anything beyond them is listed in
   [NitroUI](docs/internals/NITRO-UI.md). NitroUI changes often: check the pin.
 - **Docs state the present:** no dates, no history, no "it was decided".
+- **Run `scripts/test-styles.sh` after changes to the engine, compiler or style handling.** This checks layout
+  against Chrome without a device. For native rendering, also run the [device checks](CONTRIBUTING.md#check-styles-on-a-device).
 - **Work on a branch and open a pull request.** Never push to `main`.

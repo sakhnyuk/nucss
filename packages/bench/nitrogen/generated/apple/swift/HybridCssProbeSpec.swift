@@ -27,6 +27,7 @@ public protocol HybridCssProbeSpec_protocol: HybridCssProbeSpec_base, HybridObje
   func colorSchemeChanged() throws -> Void
   func systemColor(name: String) throws -> Double
   func sample(view: (any HybridViewSpec), x: Double, y: Double) throws -> Double
+  func capture(view: (any HybridViewSpec)) throws -> any Promise<String>
   func measure(view: (any HybridViewSpec), width: Double, widthMode: Double, height: Double, heightMode: Double) throws -> [Double]
   func hit(root: (any HybridViewSpec), x: Double, y: Double, candidates: [(any HybridViewSpec)]) throws -> Double
   func press(root: (any HybridViewSpec), x: Double, y: Double, down: Bool) throws -> Bool

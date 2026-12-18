@@ -13,6 +13,7 @@
 // Forward declaration of `HybridCssProbeSpec_cxx` to properly resolve imports.
 namespace NitroCssBench { class HybridCssProbeSpec_cxx; }
 namespace swift { class String; }
+#include <NitroModules/Promise.hpp>
 #ifndef SWIFT_SWIFT_H
 namespace swift { template <class T> class Array; }
 #endif
@@ -34,6 +35,12 @@ namespace margelo::nitro::cssbench::swift_bridge {
   }
   std__shared_ptr_margelo__nitro__cssbench__HybridCssProbeSpec_ create_std__shared_ptr_margelo__nitro__cssbench__HybridCssProbeSpec_(void* NON_NULL pointer);
   void* NON_NULL get_std__shared_ptr_margelo__nitro__cssbench__HybridCssProbeSpec_(const std::shared_ptr<HybridObject>& value);
+  using Promise_swift__String = Promise<swift::String>;
+  Promise_swift__String create_Promise_swift__String();
+  void reject_Promise_swift__String(const Promise_swift__String& promise, std::exception_ptr error);
+  void listenRejected_Promise_swift__String(const Promise_swift__String& promise, std::function<void(const std::exception_ptr&)> listener);
+  void resolve_Promise_swift__String(const Promise_swift__String& promise, const void* NON_NULL value);
+  void listen_Promise_swift__String(const Promise_swift__String& promise, std::function<void(const void* NON_NULL)> listener);
   using std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::shared_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
   using std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ = std::weak_ptr<margelo::nitro::renderer::HybridViewSpecSwift>;
   inline std__weak_ptr_margelo__nitro__renderer__HybridViewSpec_ weakify_std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_(const std__shared_ptr_margelo__nitro__renderer__HybridViewSpec_& value) {

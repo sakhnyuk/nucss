@@ -23,7 +23,9 @@ Bug reports and requests for CSS help the most:
 
 - **A pull request to `main`.** Work on a branch; `main` takes no direct push.
 - **CI must be green.** Pull requests run Linux checks for licences, lint, Rust, C++, the compiler, plugins and types.
-  Pushes to `main` run the full suite. To test a branch before merging, select it under Actions → CI → Run workflow.
+  For code changes, the compiler check also compares every CSS layout scenario with headless Chrome.
+  Pushes to `main` and manual runs add device tests, including the five NitroUI pixel comparisons on iOS and Android.
+  To test a branch before merging, select it under Actions → CI → Run workflow.
   The same scripts run [locally](#test).
 - **One topic per pull request.**
 - **Merged as one commit** (squash), so the pull request's title says what changed.
@@ -85,6 +87,56 @@ scripts/bench-test.sh ios <simulator UDID>     # the app tests; `android <serial
 ```
 
 ## Test
+
+### Check styles without a device
+
+Run `scripts/test-styles.sh` after changes to the engine, compiler or style handling. On macOS or Linux,
+install Bun, Rust and a C++20 toolchain (Xcode on macOS, Clang and binutils on Linux). Prepare NitroUI
+and the pinned Chrome once, then run the checks from the repository root.
+
+```sh
+scripts/ci/setup.sh nitro chrome
+scripts/test-styles.sh
+scripts/test-styles.sh --full  # macOS only
+```
+
+The default run tests CSS compilation for the React Native profiles, cascade, layout, paint records and
+Fabric C++ logic. It builds the current engine and compares every CSS layout scenario with headless Chrome.
+For a mismatch, look up the scenario and element in `conformance/css/build/report.json` or the
+`chrome-layout` artifact from the pull request.
+The [Chrome harness](conformance/css/README.md) can rerun a single scenario.
+
+`--full` runs the workspace tests, compares the other layout providers, checks paint and custom properties
+against Chrome and runs the Swift and JVM painter tests. It also needs the WebAssembly toolchain and JDK 17.
+Both modes test the Fabric report reader and the pixel comparison code on the host.
+For native updates, modal windows and the pixels the app draws, run the [device checks](#check-styles-on-a-device).
+
+### Check styles on a device
+
+After [React Native](#react-native-fabric) and [NitroUI](#nitroui) setup, use the same pinned Chrome as
+for the host checks. Choose one target. The command installs test apps on it. Boot the simulator first
+or connect an unlocked Android device with its screen on.
+
+```sh
+scripts/test-styles.sh --visual ios <simulator-UDID>
+scripts/test-styles.sh --visual android <adb-serial>
+```
+
+This builds and runs the Full and Lite Fabric smoke tests, prepares the CSS flavor of the NitroUI bench
+and compares five native scenes with Chrome. It stops on the first failing suite. Use the default command
+separately for the host checks. The device comparison is opt-in.
+
+For a Fabric failure, inspect the case ID in `target/rn-ci/ios/` or `target/rn-ci/android/`.
+For a NitroUI failure, open the directory printed after `Pixel artifacts`. Each scene has a Chrome PNG,
+a device PNG, an amplified difference and a JSON report with frame coordinates and pixel errors.
+A missing result fails the run. These scenes cover overlap, gradient direction, repeating stripes,
+rounded clipping and shadow blur. They do not cover every screen of an app.
+
+To repeat just the comparison with the CSS bench already prepared, use
+`scripts/test-pixels.sh ios <simulator-UDID>` or `scripts/test-pixels.sh android <adb-serial>`.
+Append `--skip-build` only if the last build used the CSS flavor and still matches the native sources.
+
+### Individual checks
 
 ```sh
 cargo test --workspace --all-features                          # compiler, engine, wire format

@@ -454,6 +454,9 @@ class NucRnRegistry {
       facebook::react::Tag tag,
       const CommittedNodeState& node,
       bool freshInsert = false);
+#ifdef NUC_RN_FULL
+  PendingCommitState* activateLayoutCommitLocked(facebook::react::SurfaceId surfaceId);
+#endif
   void rollbackCommitEngineOpsLocked(
       facebook::react::SurfaceId surfaceId,
       SurfaceState& surface,

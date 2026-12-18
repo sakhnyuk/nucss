@@ -15,7 +15,7 @@ step "release CI checks"
 scripts/ci/green-main.test.sh
 step "harness quarantine and reporters"
 bun scripts/ci/harness-report.ts --validate bench/harness/quarantine.json
-bun test ./scripts/ci/harness-report.test.ts ./scripts/ci/rn-smoke-report.test.ts ./scripts/ci/rn-compat/verify.test.ts ./scripts/ci/rn-install/verify.test.ts ./scripts/rn-bench-1000-report.test.ts
+bun test ./scripts/ci/harness-report.test.ts ./scripts/ci/rn-smoke-*.test.ts ./conformance/matrix ./scripts/ci/rn-compat/verify.test.ts ./scripts/ci/rn-install/verify.test.ts ./scripts/rn-bench-1000-report.test.ts
 VERSION=1.7.9
 BIN="$NUC_TOOLS/actionlint/actionlint"
 if [[ ! -x "$BIN" || "$("$BIN" -version | head -1)" != "$VERSION" ]]; then

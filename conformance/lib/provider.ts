@@ -6,14 +6,14 @@
 //    NLMarkDirty, NLDestroy.
 // NLNodeRef is a JS number (the address) here; NitroUI's Hermes build boxes it as a native pointer. Both
 // compare by value and the null node is `null` in both cases on this side.
-import { dlopen, JSCallback, toArrayBuffer, type FFIFunction, type Pointer } from 'bun:ffi'
+import { dlopen, JSCallback, suffix, toArrayBuffer, type FFIFunction, type Pointer } from 'bun:ffi'
 import { resolve } from 'node:path'
 import { recordDelivery, recorded } from './record'
 
 export const NITRO = resolve(import.meta.dir, '../../third_party/nitro-ui')
 const GENERATED_NATIVE_TS = resolve(NITRO, 'packages/nitro-ui-layout/Generated/native.ts')
 const FFI_CONFIG = resolve(NITRO, 'packages/nitro-ui-layout/ffi.config.ts')
-const SHIM = resolve(import.meta.dir, '../build/libnlshim.dylib')
+const SHIM = resolve(import.meta.dir, `../build/libnlshim.${suffix}`)
 
 export const enum Mode {
   Undefined = 0,

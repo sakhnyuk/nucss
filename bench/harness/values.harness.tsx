@@ -58,15 +58,20 @@ it('resolves a role as UIKit does, and follows the color scheme', async () => {
   // Android's probe doesn't read nucss's painted backgrounds yet (docs/internals/BENCH.md): material.harness.tsx checks
   // the roles there against the system's own colors.
   if (probe.systemColor('system_primary_light') >= 0) return
-  for (const scheme of ['light', 'dark'] as const) {
-    Appearance.setColorScheme(scheme)
-    await waitFor(() => expect(seen.scheme).toBe(scheme))
-    const p = await painted()
-    expect(getCSSVariable('--nv-fg')).toBe(p.fg)
-    expect(getCSSVariable('--nv-bg')).toBe(p.bg)
-    expect(getCSSVariable('--nv-accent-text')).toBe(p.on)
-    await waitFor(() => expect(seen.fg).toBe(p.fg))
-    expect(getCSSVariable('--nv-ink')).toBe(scheme === 'dark' ? '#ffffffff' : '#000000ff')
+  // Mount our own subscriber before waiting for the first scheme change.
+  await painted()
+  try {
+    for (const scheme of ['light', 'dark'] as const) {
+      Appearance.setColorScheme(scheme)
+      await waitFor(() => expect(seen.scheme).toBe(scheme))
+      const p = await painted()
+      expect(getCSSVariable('--nv-fg')).toBe(p.fg)
+      expect(getCSSVariable('--nv-bg')).toBe(p.bg)
+      expect(getCSSVariable('--nv-accent-text')).toBe(p.on)
+      await waitFor(() => expect(seen.fg).toBe(p.fg))
+      expect(getCSSVariable('--nv-ink')).toBe(scheme === 'dark' ? '#ffffffff' : '#000000ff')
+    }
+  } finally {
+    Appearance.setColorScheme('auto')
   }
-  Appearance.setColorScheme('auto')
 })

@@ -25,11 +25,11 @@ rn_scheme() { case "$1" in full) echo RnFullBench ;; lite) echo RnLiteBench ;; e
 rn_android_package() { case "$1" in full) echo com.rnfullbench ;; lite) echo com.rnlitebench ;; esac; }
 
 # The cases a target's smoke must report on a platform. Kept here, not read from the app, so that a case that stops
-# running fails the job instead of vanishing from it. S7e (:active from a native touch) runs on Android only.
+# running fails the job instead of vanishing from it. S7e–S7g require Android touch or window capture.
 rn_expected_cases() { # target platform
   case "$1:$2" in
-    full:*) echo S1,S2,S3,S4,S5,S6 ;;
-    lite:android) echo S7a,S7b,S7c,S7d,S7e ;;
+    full:*) echo S1,S2,S3,S4,S5,S6,S8,S9 ;;
+    lite:android) echo S7a,S7b,S7c,S7d,S7e,S7f,S7g ;;
     lite:ios) echo S7a,S7b,S7c,S7d ;;
   esac
 }

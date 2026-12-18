@@ -236,6 +236,16 @@ public final class HybridCssProbeSpec_cxx {
     }
   }
 
+  public final func capture(view: HybridViewSpec_cxx, __outResult: UnsafeMutableRawPointer) -> bridge.Result_void {
+    do {
+      let value = try __implementation.capture(view: view.getHybridViewSpec())
+      __outResult.initializeMemory(as: margelo.nitro.cssbench.swift_bridge.Promise_swift__String.self, repeating: value.toCpp(), count: 1)
+      return bridge.Result_void.withValue()
+    } catch {
+      return bridge.Result_void.withError(error.toCpp())
+    }
+  }
+
   public final func measure(view: HybridViewSpec_cxx, width: Double, widthMode: Double, height: Double, heightMode: Double, __onResult: UnsafeRawPointer) -> bridge.Result_void {
     do {
       let value = try __implementation.measure(view: view.getHybridViewSpec(), width: width, widthMode: widthMode, height: height, heightMode: heightMode)

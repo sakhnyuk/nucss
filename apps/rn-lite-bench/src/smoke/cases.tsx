@@ -6,6 +6,7 @@ import { Platform, Pressable, View } from 'react-native';
 import { getCSSVariable, setColorScheme, useCSSVariable, type TransitionEvent } from '@nucss/rn-lite';
 import { waitUntil, type SmokeCase, type SmokeRecorder } from '../../../rn-bench-shared/smokeRunner';
 import type { SmokeMetricsSums } from '../../../rn-bench-shared/smokeTypes';
+import { S7f, S7g } from './borders';
 import type { SmokeContext } from './SmokeStage';
 
 type Case = SmokeCase<SmokeContext>;
@@ -244,4 +245,4 @@ const S7e: Case = {
 };
 
 export const LITE_CASES: readonly Case[] =
-  Platform.OS === 'android' ? [S7a, S7b, S7c, S7d, S7e] : [S7a, S7b, S7c, S7d];
+  Platform.OS === 'android' ? [S7a, S7b, S7c, S7d, S7e, S7f, S7g] : [S7a, S7b, S7c, S7d];

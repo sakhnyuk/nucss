@@ -215,7 +215,7 @@ class NucBench1000Module(reactContext: ReactApplicationContext) :
 
 class NucBench1000Package : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-    listOf(NucBench1000Module(reactContext))
+    listOfNotNull(NucBench1000Module(reactContext), smokePixels(reactContext))
 
   override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> =
     emptyList()

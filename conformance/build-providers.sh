@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds NitroUI's two layout providers as macOS dynamic libraries for the host-side conformance harness,
+# Builds the macOS layout providers (Linux: --css-only) for the host-side conformance harness,
 # plus the small FFI shim (native/nlshim.c) the Bun runner needs for struct returns.
 #
 # Sources, include paths and defines follow each provider's Package.swift (the iOS build), in its Release
@@ -12,20 +12,41 @@
 # CXX_VISIBILITY_PRESET hidden, which would hide the NL* symbols in a dylib.
 #
 # Outputs (all under conformance/build/):
-#   libprovider-yoga.dylib, libprovider-starlight.dylib, libprovider-css.dylib, libnlshim.dylib, objects/<provider>/*.o
+#   Linux: libprovider-css.so, libnlshim.so
+#   macOS: libprovider-yoga.dylib, libprovider-starlight.dylib, libprovider-css.dylib, libnlshim.dylib, objects/<provider>/*.o
 set -euo pipefail
+
+# --css-only builds just the nucss provider and shim used by css/compare.ts.
+css_only=0
+providers=(yoga starlight css)
+if [[ $# == 1 && "$1" == --css-only ]]; then
+  css_only=1
+  providers=(css)
+elif [[ $# != 0 ]]; then
+  echo "usage: $0 [--css-only]" >&2
+  exit 2
+fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 NITRO="$ROOT/third_party/nitro-ui"
 PKGS="$NITRO/packages"
 OUT="$HERE/build"
-JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
+case "$(uname -s)" in
+  Darwin) ext=dylib; JOBS="${JOBS:-$(sysctl -n hw.ncpu)}" ;;
+  Linux)
+    (( css_only )) || { echo "Linux supports --css-only" >&2; exit 2; }
+    ext=so
+    ;;
+  *) echo "Unsupported host: $(uname -s)" >&2; exit 2 ;;
+esac
 CXX="${CXX:-clang++}"
 CC="${CC:-clang}"
 OPT="${OPT:--O2}"
 ARCH="$(uname -m)"
-COMMON=(-arch "$ARCH" -mmacosx-version-min=13.0 "$OPT" -fPIC -I "$PKGS/nitro-ui-layout/include")
+LAYOUT="$PKGS/nitro-ui-layout"
+COMMON=("$OPT" -fPIC -I "$LAYOUT/include")
+if [[ "$ext" == dylib ]]; then COMMON+=(-arch "$ARCH" -mmacosx-version-min=13.0); fi
 
 mkdir -p "$OUT"
 echo "NitroUI commit: $(git -C "$NITRO" rev-parse HEAD)"
@@ -50,6 +71,7 @@ compile() {
   ' _ "$objdir" "$PKGS" "$compiler" "$std" "${COMMON[@]}" "${flags[@]}"
 }
 
+if (( !css_only )); then
 # ---- Yoga -------------------------------------------------------------------------------------------
 YOGA="$PKGS/nitro-ui-layout-yoga"
 YOGA_OBJ="$OUT/objects/yoga"
@@ -78,34 +100,52 @@ compile "$SL_OBJ" c "${SL_FLAGS[@]}" -- "${sl_c[@]}"
 "$CXX" -arch "$ARCH" -mmacosx-version-min=13.0 -dynamiclib -install_name @rpath/libprovider-starlight.dylib \
   -o "$OUT/libprovider-starlight.dylib" "$SL_OBJ"/*.o
 
+fi
+
 # ---- nucss (Rust, on Taffy) -----------------------------------------------------------------
 # The engine's static library for the host, force-loaded so every NL* symbol is exported, plus Handle.cpp,
 # as the app links them (the XCFramework and the NitroLayout product).
 CSS_OBJ="$OUT/objects/css"
 # The archive alone, as scripts/build-engine.sh builds it for the app (so the release profile's `lto` applies).
-(cd "$ROOT" && cargo rustc -q -p nucss-engine --lib --crate-type staticlib --release)
+(cd "$ROOT" && cargo rustc --locked -q -p nucss-engine --lib --crate-type staticlib --release)
 # The harnesses compile their stylesheets with target/debug/nuc-css (bench.ts, css/engine.ts).
-(cd "$ROOT" && cargo build -q -p nuc-css)
-compile "$CSS_OBJ" cxx -DNUCSS_HARNESS=1 -- "$PKGS/nitro-ui-layout/Sources/NitroLayout/Handle.cpp"
-"$CXX" -arch "$ARCH" -mmacosx-version-min=13.0 -dynamiclib -install_name @rpath/libprovider-css.dylib \
-  -o "$OUT/libprovider-css.dylib" "$CSS_OBJ"/*.o -Wl,-force_load,"$ROOT/target/release/libnucss_engine.a"
-
-# ---- FFI shim ---------------------------------------------------------------------------------------
-"$CC" -std=gnu11 "${COMMON[@]}" -dynamiclib -install_name @rpath/libnlshim.dylib \
-  -o "$OUT/libnlshim.dylib" "$HERE/native/nlshim.c"
+(cd "$ROOT" && cargo build --locked -q -p nuc-css -p nuc-paint-dump)
+if [[ "$ext" == so ]]; then
+  # Layout.h hides the handles inside Android's runtime on ELF. The host resolves them with dlsym.
+  # Override only the visibility in a private copy used to compile NitroUI's original Handle.cpp.
+  mkdir -p "$OUT/include/NitroLayout"
+  sed 's/#pragma GCC visibility push(hidden)/#pragma GCC visibility push(default)/' \
+    "$LAYOUT/include/NitroLayout/Layout.h" > "$OUT/include/NitroLayout/Layout.h"
+  "$CXX" -std=c++20 -I "$OUT/include" "${COMMON[@]}" -shared -Wl,-z,defs \
+    -o "$OUT/libprovider-css.so" "$LAYOUT/Sources/NitroLayout/Handle.cpp" \
+    -Wl,--whole-archive "$ROOT/target/release/libnucss_engine.a" -Wl,--no-whole-archive -ldl -lpthread -lm
+  "$CC" -std=gnu11 "${COMMON[@]}" -shared -o "$OUT/libnlshim.so" "$HERE/native/nlshim.c" -ldl
+else
+  compile "$CSS_OBJ" cxx -DNUCSS_HARNESS=1 -- "$PKGS/nitro-ui-layout/Sources/NitroLayout/Handle.cpp"
+  "$CXX" -arch "$ARCH" -mmacosx-version-min=13.0 -dynamiclib -install_name @rpath/libprovider-css.dylib \
+    -o "$OUT/libprovider-css.dylib" "$CSS_OBJ"/*.o -Wl,-force_load,"$ROOT/target/release/libnucss_engine.a"
+  "$CC" -std=gnu11 "${COMMON[@]}" -dynamiclib -install_name @rpath/libnlshim.dylib \
+    -o "$OUT/libnlshim.dylib" "$HERE/native/nlshim.c"
+fi
 
 # ---- Check exported symbols -------------------------------------------------------------------------
+export LC_ALL=C
 required=$(grep -oE '^[A-Za-z_]+[A-Za-z_ ]*\*? ?(NL[A-Za-z]+)\(' "$PKGS/nitro-ui-layout/include/NitroLayout/Layout.h" | grep -oE 'NL[A-Za-z]+\($' | tr -d '(' | sort -u)
-for lib in yoga starlight css; do
-  exported=$(nm -gU "$OUT/libprovider-$lib.dylib" | awk '{print $3}' | sed 's/^_//' | grep -E '^NL' | sort -u)
+for lib in "${providers[@]}"; do
+  if [[ "$ext" == so ]]; then
+    exported=$(nm -D --defined-only "$OUT/libprovider-$lib.so" | awk '/ NL/ {print $3}' | sort -u)
+  else
+    exported=$(nm -gU "$OUT/libprovider-$lib.dylib" | awk '/ _NL/ {print substr($3, 2)}' | sort -u)
+  fi
   missing=$(comm -23 <(echo "$required") <(echo "$exported"))
   count=$(echo "$exported" | grep -c . || true)
   if [[ -n "$missing" ]]; then
-    echo "libprovider-$lib.dylib is missing: $missing" >&2
+    echo "libprovider-$lib.$ext is missing: $missing" >&2
     exit 1
   fi
-  echo "libprovider-$lib.dylib: $count NL* symbols exported, all $(echo "$required" | wc -l | tr -d ' ') Layout.h functions present"
+  echo "libprovider-$lib.$ext: $count NL* symbols exported, all $(echo "$required" | wc -l | tr -d ' ') Layout.h functions present"
 done
+if (( css_only )); then exit 0; fi
 # The native speed benchmark (native/bench.c): the providers' layout alone, no JS.
 "$CC" -arch "$ARCH" -mmacosx-version-min=13.0 -O2 -std=c11 -I "$PKGS/nitro-ui-layout/include" \
   "$HERE/native/bench.c" -o "$OUT/bench-native"

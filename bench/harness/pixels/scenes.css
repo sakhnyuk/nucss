@@ -1,0 +1,18 @@
+/* Leave space above the capture for system bars and camera cutouts. */
+.mx-stage { padding-top: 64px; }
+.mx-scene { position: relative; width: 288px; height: 128px; background-color: #ffffff; }
+.mx-marker { position: absolute; top: 0; left: 0; width: 8px; height: 8px; background-color: var(--stamp, transparent); }
+
+.mx-clip { position: absolute; left: 48px; top: 24px; width: 128px; height: 64px; overflow: hidden; background-color: #00aa66; }
+.mx-overflow { position: absolute; left: 16px; top: 16px; width: 144px; height: 72px; background-color: #3366cc; }
+.mx-front { position: absolute; left: 128px; top: 48px; width: 112px; height: 64px; background-color: #dd4422; }
+
+.mx-wide { position: absolute; left: 16px; top: 32px; width: 256px; height: 64px; background-image: linear-gradient(45deg in srgb, #ff0000, #0000ff); }
+
+/* 150 periods exercise the old GPU color table. Each period spans whole pixels at both 3x and 2.625x. */
+.mx-strip-clip { position: absolute; left: 8px; top: 32px; width: 272px; height: 64px; overflow: hidden; }
+.mx-stripes { position: absolute; left: 0; top: 0; width: 1200px; height: 64px; background-image: repeating-linear-gradient(to right, #ff0000 0 1px, transparent 1px 8px); }
+
+.mx-round { position: absolute; left: 64px; top: 16px; width: 160px; height: 96px; border-radius: 24px; overflow: hidden; }
+.mx-fill { position: absolute; left: 0; top: 0; width: 160px; height: 96px; background-color: #2255bb; }
+.mx-shadow { position: absolute; left: 64px; top: 32px; width: 160px; height: 64px; background-color: #3366cc; box-shadow: 0 8px 12px rgba(0, 0, 0, 0.5); }

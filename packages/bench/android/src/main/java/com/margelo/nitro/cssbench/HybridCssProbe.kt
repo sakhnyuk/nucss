@@ -6,6 +6,7 @@ import android.graphics.ColorSpace
 import android.graphics.HardwareRenderer
 import android.graphics.Matrix
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RenderNode
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -13,12 +14,17 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.os.Trace
 import android.text.Spanned
+import android.util.Base64
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
@@ -29,6 +35,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.facebook.proguard.annotations.DoNotStrip
+import com.margelo.nitro.core.Promise
 import com.margelo.nitro.css.BoxDrawable
 import com.margelo.nitro.css.CssPaint
 import com.margelo.nitro.css.paint.CssLineStyle
@@ -40,8 +47,10 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewState
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.ForkJoinPool
 import kotlin.math.floor
 
 /**
@@ -80,6 +89,92 @@ class HybridCssProbe : HybridCssProbeSpec() {
     val id = context.resources.getIdentifier(name, "color", "android")
     if (id == 0) return -1.0
     return (context.getColor(id).toLong() and 0xffffffffL).toDouble()
+  }
+
+  // Copy the composited window, including siblings and ancestor clips. Never wait on the UI thread.
+  override fun capture(view: HybridViewSpec): Promise<String> {
+    val scene = (view as? NativeView)?.nativeState?.view ?: error("No native scene")
+    check(scene.isAttachedToWindow) { "Detached scene" }
+    val result = Promise<String>()
+    val main = Handler(Looper.getMainLooper())
+    val observer = scene.viewTreeObserver
+    var settled = false
+    lateinit var timeout: Runnable
+    fun finish(outcome: Result<String>) {
+      if (settled) return
+      settled = true
+      main.removeCallbacks(timeout)
+      outcome.fold({ result.resolve(it) }, { result.reject(it) })
+    }
+
+    // Animation callbacks run before drawing. The first surface can still contain the launch
+    // background. Request one draw and copy once its frame reaches the swap chain.
+    var waiting = true
+    var cancel: () -> Unit = {}
+    val copy = Runnable {
+      if (!waiting) return@Runnable
+      waiting = false
+      cancel()
+      try {
+        copyScene(scene, main) { outcome -> main.post { finish(outcome) } }
+      } catch (error: Exception) {
+        finish(Result.failure(error))
+      }
+    }
+    if (Build.VERSION.SDK_INT >= 29 && scene.isHardwareAccelerated) {
+      observer.registerFrameCommitCallback(copy)
+      cancel = { if (observer.isAlive) observer.unregisterFrameCommitCallback(copy) }
+    } else {
+      // API 26–28 and software rendering lack commit callbacks. Wait for an actual draw, then
+      // copy on the next animation frame, outside onDraw where removing the listener is legal.
+      val listener = ViewTreeObserver.OnDrawListener { scene.postOnAnimation(copy) }
+      observer.addOnDrawListener(listener)
+      cancel = {
+        if (observer.isAlive) observer.removeOnDrawListener(listener)
+        scene.removeCallbacks(copy)
+      }
+    }
+    timeout = Runnable {
+      if (waiting) {
+        waiting = false
+        cancel()
+      }
+      finish(Result.failure(IllegalStateException("Timed out waiting for the scene or PixelCopy")))
+    }
+    main.postDelayed(timeout, 5000)
+    scene.invalidate()
+    return result
+  }
+
+  private fun copyScene(scene: View, main: Handler, finish: (Result<String>) -> Unit) {
+    val window = AndroidHost.activity.window
+    check(scene.isAttachedToWindow && scene.rootView === window.decorView) { "Wrong capture window" }
+    val location = IntArray(2)
+    scene.getLocationInWindow(location)
+    val rect = Rect()
+    check(scene.getLocalVisibleRect(rect) && rect == Rect(0, 0, scene.width, scene.height)) { "Clipped scene: $rect" }
+    rect.offset(location[0], location[1])
+    val density = scene.resources.displayMetrics.density.toDouble()
+    val bitmap = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+    try {
+      PixelCopy.request(window, rect, bitmap, { status ->
+        ForkJoinPool.commonPool().execute {
+          val outcome = runCatching {
+            check(status == PixelCopy.SUCCESS) { "PixelCopy failed: $status" }
+            val bytes = ByteArrayOutputStream()
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)) { "PNG encoding failed" }
+            val bounds = JSONArray().put(location[0]).put(location[1]).put(bitmap.width).put(bitmap.height)
+            JSONObject().put("scale", density).put("window", bounds)
+              .put("png", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)).toString()
+          }
+          bitmap.recycle()
+          finish(outcome)
+        }
+      }, main)
+    } catch (error: Exception) {
+      bitmap.recycle()
+      throw error
+    }
   }
 
   override fun sample(view: HybridViewSpec, x: Double, y: Double): Double {
