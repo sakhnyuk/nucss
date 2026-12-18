@@ -210,6 +210,16 @@ pub trait LayoutPartialTree: TraversePartialTree {
         false
     }
 
+    /// Whether this expression reads the size of `auto`, which can stretch under self-alignment.
+    fn calc_is_auto(&self, _val: CalcHandle) -> bool {
+        false
+    }
+
+    /// Resolve a `calc-size(auto, …)` with separate percentage and auto bases, in the item's sizing box.
+    fn resolve_calc_with_size(&self, val: CalcHandle, basis: f32, _size: f32) -> f32 {
+        self.resolve_calc_value(val, basis)
+    }
+
     /// Set the node's unrounded layout
     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout);
 
@@ -501,6 +511,21 @@ pub trait LayoutBlockContainer: LayoutPartialTree {
 /// A private trait which allows us to add extra convenience methods to types which implement
 /// LayoutTree without making those methods public.
 pub(crate) trait LayoutPartialTreeExt: LayoutPartialTree {
+    /// The handle of an auto-based size expression, if any.
+    #[inline]
+    fn auto_calc(&self, size: crate::style::Dimension) -> Option<CalcHandle> {
+        #[cfg(feature = "calc")]
+        {
+            let raw = size.into_raw();
+            if raw.is_plain_calc() && self.calc_is_auto(raw.calc_value()) {
+                return Some(raw.calc_value());
+            }
+        }
+        #[cfg(not(feature = "calc"))]
+        let _ = size;
+        None
+    }
+
     /// Compute the size of the node given the specified constraints
     #[inline(always)]
     #[allow(clippy::too_many_arguments)]

@@ -481,6 +481,10 @@ pub(crate) fn resolve_calc(handle: CalcHandle, basis: f32) -> f32 {
     ENGINE.with(|e| e.borrow().calcs.resolve(handle, basis))
 }
 
+pub(crate) fn resolve_calc_with_size(handle: CalcHandle, basis: f32, size: f32) -> f32 {
+    ENGINE.with(|e| e.borrow().calcs.resolve_with_size(handle, basis, size))
+}
+
 /// The keys of the stylesheet's image table, in table order (`StyleSheet::images`): what a host
 /// matches the images it ships against (the bundler plugin registers each under its key).
 pub(crate) fn image_keys() -> Vec<String> {

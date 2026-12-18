@@ -57,6 +57,91 @@ fn insets(n: *mut Node) -> [f32; 4] {
 }
 
 #[test]
+fn calc_size_auto_flex_row_follows_alignment_and_resize() {
+    load(
+        ".row { display: flex } .start { align-items: flex-start }
+         .item { width: 70px; height: calc-size(auto, size / 2) } .short { height: 24px }",
+    );
+    let row = view("row start");
+    let item = view("item");
+    add(row, &[item]);
+    add(item, &[view("short")]);
+    solve(row, 300.0, 120.0);
+    assert_eq!(frame(item)[3], 12.0);
+    set_class(row, "row");
+    for height in [120.0, 180.0, 180.0, 120.0] {
+        solve(row, 300.0, height);
+        assert_eq!(frame(item)[3], height / 2.0);
+    }
+    set_class(row, "row start");
+    solve(row, 300.0, 120.0);
+    assert_eq!(frame(item)[3], 12.0);
+}
+
+#[test]
+fn calc_size_auto_flex_column_excludes_margins() {
+    load(
+        ".col { display: flex; flex-direction: column; align-items: stretch }
+         .item { height: 20px; margin: 0 30px 0 10px } .same { width: calc-size(auto, size) }
+         .half { width: calc-size(auto, size / 2) } .small { width: 36px }",
+    );
+    let col = view("col");
+    let (control, same, half) = (view("item"), view("item same"), view("item half"));
+    add(col, &[control, same, half]);
+    add(half, &[view("small")]);
+    solve(col, 240.0, 100.0);
+    assert_eq!(frame(control)[2], 200.0);
+    assert_eq!(frame(same)[2], frame(control)[2]);
+    assert_eq!(frame(half)[2], 100.0);
+}
+
+#[test]
+fn calc_size_auto_uses_the_line_for_size_and_the_container_for_percentages() {
+    load(
+        ".row { display: flex; flex-wrap: wrap; align-content: flex-start; row-gap: 10px }
+         .a, .b, .item { width: 100px } .a { height: 64px } .b { height: 112px }
+         .item { height: calc-size(auto, size / 2 + 10%) } .child { height: 50% }",
+    );
+    let row = view("row");
+    let (a, b, first, second) = (view("a"), view("b"), view("item"), view("item"));
+    let child = view("child");
+    add(row, &[a, first, b, second]);
+    add(second, &[child]);
+    solve(row, 200.0, 200.0);
+    assert_eq!(frame(first)[3], 52.0);
+    assert_eq!(frame(second), [100.0, 74.0, 100.0, 76.0]);
+    assert_eq!(frame(child)[3], 38.0);
+    // Both items now share a line and a new percentage basis.
+    solve(row, 400.0, 240.0);
+    assert_eq!(frame(first)[3], 80.0);
+    assert_eq!(frame(second)[3], 80.0);
+    assert_eq!(frame(child)[3], 40.0);
+}
+
+#[test]
+fn calc_size_auto_grid_uses_each_area_on_both_axes() {
+    load(
+        ".grid { display: grid; grid-template-columns: 100px 180px; grid-template-rows: 80px 120px; gap: 12px }
+         .item { width: calc-size(auto, size / 2); height: calc-size(auto, size / 2) }
+         .k { width: 36px; height: 24px }",
+    );
+    let grid = view("grid");
+    let items = [view("item"), view("item"), view("item"), view("item")];
+    add(grid, &items);
+    add(items[1], &[view("k")]);
+    solve(grid, 500.0, 300.0);
+    assert_eq!(
+        items.map(frame),
+        [
+            [0.0, 0.0, 50.0, 40.0],
+            [112.0, 0.0, 90.0, 40.0],
+            [0.0, 92.0, 50.0, 60.0],
+            [112.0, 92.0, 90.0, 60.0],
+        ]
+    );
+}
+
+#[test]
 fn a_grid_from_css() {
     load(
         ".grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; } .cell { height: 40px; }",

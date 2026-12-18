@@ -54,6 +54,21 @@ pub(crate) fn resolve_sizing_keyword(
     }
 }
 
+/// Evaluate the expression in the box selected by box-sizing. The alignment algorithms
+/// work with border boxes, while percentages use the containing block before margins.
+#[inline]
+pub(crate) fn resolve_auto_calc(
+    tree: &impl LayoutPartialTree,
+    handle: CalcHandle,
+    percent_basis: Option<f32>,
+    auto_border_box: f32,
+    adjustment: f32,
+) -> f32 {
+    let auto = (auto_border_box - adjustment).max(0.0);
+    let value = tree.resolve_calc_with_size(handle, percent_basis.unwrap_or(f32::NAN), auto);
+    if value.is_nan() { auto_border_box } else { value + adjustment }
+}
+
 /// The output of [`resolve_absolute_sizing_keywords`]
 pub(crate) struct AbsoluteSizingKeywordsOutput {
     /// Whether the height was resolved by measuring the item's content (`min-content`,

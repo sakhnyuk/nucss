@@ -65,7 +65,6 @@ Also planned: text selection. More in [nested text](docs/TEXT.md).
 |---|---|
 | Math functions (`abs()`, `round()`, `mod()`, `sin()`, `pow()`, …), `if()`, `attr()`, `sibling-index()` | Warn; the declaration is dropped |
 | `min-content`, `max-content`, `fit-content` in `min-*` and `max-*` | Warn. They work in `width`, `height`, `flex-basis` |
-| `calc-size(auto)` on a stretched flex or grid item | Resolves against the content size, not the stretched size |
 | Exit animations | A removed node disappears at once |
 | iOS: a transition in flight in a `List` cell that is reused | The view shows the transition's end value at once. Keyframe animations keep running |
 | Scroll-driven timelines | Warn; the animation does not run |

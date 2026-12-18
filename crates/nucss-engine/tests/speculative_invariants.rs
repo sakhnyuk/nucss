@@ -814,9 +814,11 @@ fn calc_size_auto_does_not_corrupt_child_layout_or_cache() {
         (root, vec![bx, row, col, inner])
     });
 
-    // Under CSS default `box-sizing: content-box`, `calc-size(auto, size + 10px)` adds 10px to the
-    // measured outer auto size (40px -> 50px content height) plus 10px vertical padding = 60px.
-    assert_eq!(frames[0][3], 60.0);
+    // As in sizing/calc-size-flex-nested-padding, the auto content height is 30px.
+    // Add the expression's 10px and the two 5px padding edges once each.
+    assert_eq!(frames[0][3], 50.0);
+    assert_eq!(frames[1][1], 5.0);
+    assert_eq!(frames[1][3], 30.0);
     assert_eq!(frames[3][3], 30.0);
 }
 
