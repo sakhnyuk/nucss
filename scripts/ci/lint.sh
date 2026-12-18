@@ -9,6 +9,8 @@ scripts/ci/clean-tree.sh
 step "the docs' links and pages"
 bun scripts/check-docs.ts
 bun test ./scripts/check-docs.test.ts
+step "benchmark fixture freshness"
+bun conformance/bench/export.ts --check
 step "native shared boundaries"
 bun scripts/sync-native-shared.ts --check-boundaries
 step "release CI checks"
