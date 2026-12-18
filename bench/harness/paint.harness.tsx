@@ -1,7 +1,7 @@
 // The paint app tests: what the engine sends reaches the views (values read back from UIKit / Android views with
 // the probe, in conformance/css/values.ts's form). Chrome's values for the same rules: conformance/css/paint-chrome.ts.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, TextInput, View } from '@nucss/core'
+import { Text, TextInput, View } from '@nucss/nitro-ui'
 import { useEffect, useState } from 'react'
 import { Platform } from 'nitro-ui-core'
 import { CssProbe } from '@nucss/bench'

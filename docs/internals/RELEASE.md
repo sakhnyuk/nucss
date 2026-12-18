@@ -1,20 +1,22 @@
 # Releasing
 
-How the npm packages are built, checked and released. The six package folders are listed in
+How the npm packages are built, checked and released. The five package folders are listed in
 `scripts/release/packages.json`. An app author needs no Rust toolchain: every binary is inside a tarball.
 
 ## What a tarball holds
 
 | Package | Binaries | Sources |
 |---|---|---|
-| layout (`@nucss/layout`) | the engine: `NucssEngine.xcframework` (iOS device arm64; simulator arm64 and x86_64) and Android archives for `arm64-v8a` and `x86_64`, with the header | the provider's `Package.swift`, `CMakeLists.txt` and one C file |
-| main (`@nucss/core`) | `bundler/nuc_css.wasm`, the CSS compiler, which runs at build time | TypeScript, Swift, Kotlin, C++, the generated Nitro bindings |
+| main (`@nucss/nitro-ui`) | `bundler/nuc_css.wasm`, `layout/NucssEngine.xcframework` (iOS device arm64, simulator arm64 and x86_64), Android archives for `arm64-v8a` and `x86_64`, headers | TypeScript, Swift, Kotlin, C++, generated Nitro bindings, both Swift manifests and the provider's CMake and C sources |
 | Tailwind (`@nucss/tailwind`) | none | CSS files and the bundler / Metro plugins |
 | rn-shared (`@nucss/rn-shared`) | `metro/nuc_css.wasm`, the Metro build-time CSS compiler | TypeScript, pure-ESM web / Metro / Expo plugin / Jest JS |
 | rn-lite (`@nucss/rn-lite`) | `NucssRnLite.xcframework` and Android archives for `arm64-v8a` and `x86_64` | TypeScript, pure-ESM web / Metro / Expo plugin JS, C++20 Fabric commit hook, iOS/Android specs |
 | rn (`@nucss/rn`) | `NucssRn.xcframework` and Android archives for `arm64-v8a` and `x86_64` | TypeScript, pure-ESM web / Metro / Expo plugin JS, C++20 Fabric commit hook and `CssViewShadowNode`, iOS/Android `CssPaint`/`CssMotion` and specs |
 
-- Minimum platform versions are iOS 16.0 and Android API 26 (NDK 29) for the NitroUI packages (`@nucss/layout`, `@nucss/core`), iOS 15.1 and Android API 24 (NDK 29) for `@nucss/rn-lite`, and iOS 16.0 and Android API 24 (NDK 29) for `@nucss/rn`.
+- Minimum platform versions are iOS 16.0 and Android API 26 (NDK 29) for `@nucss/nitro-ui`, iOS 15.1 and Android API 24 (NDK 29) for `@nucss/rn-lite`, and iOS 16.0 and Android API 24 (NDK 29) for `@nucss/rn`.
+- The NitroUI module and provider share a tarball and a version. `layout/package.json` stays private, including
+  with `--publishable`. The CLI resolves this exported manifest from the app. The provider has its own native
+  targets and notices. Only the parent belongs in `scripts/release/packages.json`.
 - The engine archives carry no debug information ([Size](SIZE.md)).
 - TypeScript is shipped as sources, as in NitroUI's own packages: NitroUI generates a native module's bindings from
   them when the app is prepared.
@@ -25,12 +27,12 @@ How the npm packages are built, checked and released. The six package folders ar
 
 | Command | What it does |
 |---|---|
-| `scripts/release/pack.sh` | builds every binary from scratch on the commit, then packs the six tarballs into `dist/npm` |
-| `bun test scripts/release/tarballs.test.ts` | checks what each tarball holds |
+| `scripts/release/pack.sh` | builds every binary from scratch on the commit, then packs the five tarballs into `dist/npm` |
+| `bun test ./scripts/release/tarballs.test.ts` | checks what each tarball holds |
 | `bun scripts/release/expected-list.ts` | writes the expected file lists again, after a file was added to a package |
 | `scripts/release/resolve-matrix.sh` | installs the tarballs with npm, bun, pnpm and yarn and checks that NitroUI's CLI code finds the layout engine, the native module and the plugin |
 | `scripts/clean-install.sh --sim <UDID> --avd <AVD name>` | makes a new app by the README's commands from the tarballs and NitroUI from npm, builds and tests it |
-| `bun scripts/release/set-version.ts <version>` | sets one version for the six packages and the showcase app's manifest (`--check` verifies) |
+| `bun scripts/release/set-version.ts <version>` | sets one version for the five packages, the private provider and the showcase dependencies (`--check` verifies) |
 | `bun scripts/licenses/rust-notices.ts` | writes the third-party notices (`--check`: they are current and every licence is allowed) |
 
 - **`pack.sh`** refuses a tree with uncommitted changes (`--allow-dirty` for a trial). Beside the tarballs it writes
@@ -48,7 +50,7 @@ that made it. A `files` entry that starts with `!` leaves a folder out: `!ios/Pa
 
 ## Local release checks
 
-Run `bun scripts/release/set-version.ts 0.3.2` for this release. Also align the Core peer in
+For a new release, run `bun scripts/release/set-version.ts <version>`. Also align the optional NitroUI peer in
 `packages/tailwind/bun.lock`, the example tag in the publish workflow input and the three local entries
 in each Fabric bench's npm lock. Preserve their `file:` paths and optional peers. Check the diff for unrelated
 upgrades. In each of `apps/rn-full-bench` and `apps/rn-lite-bench`, run `npm ci --install-links`.
@@ -69,16 +71,19 @@ out="$evidence/npm"
 scripts/ci/pack.sh --publishable --out "$out"
 test "$(cat "$out/COMMIT")" = "$(git rev-parse HEAD)"
 (cd "$out" && shasum -a 256 -c SHA256SUMS)
+scripts/release/resolve-matrix.sh
 scripts/ci/install.sh "$out"
 scripts/ci/rn-install.sh quick --tarballs "$out" --out "$evidence/quick"
 scripts/ci/rn-install.sh quick --rn 0.86.3 --tarballs "$out" --out "$evidence/minimum"
 ```
 
-Keep the evidence directory and the six archive checksums. `--publishable` controls local manifests only.
-The pack job checks all six archives against the expected files, exact package versions, licences
+Keep the evidence directory and the five archive checksums. `--publishable` controls local manifests only.
+The pack job checks all five archives against the expected files, exact package versions, licences
 and required binaries. Compare `sizes.json` with [Size](SIZE.md). Stop on a commit, version or checksum mismatch.
 
-`install.sh` checks NitroUI setup and types with Bun and npm. The Fabric quick checks install one profile
+The resolution matrix stages the same built files under the package names and a test scope. Check the
+bundled provider, single registration and both plugin paths with each package manager. `install.sh` checks
+NitroUI setup, types, the generated provider paths and iOS and Android JS bundles with Bun and npm. The Fabric quick checks install one profile
 at a time and verify its transitive Shared, first without Tailwind and then with it. They check types,
 autolinking and production Metro bundles for both platforms. The local registry serves the nucss archives.
 The other npm dependencies need registry access.
@@ -97,9 +102,10 @@ correct from the first displayed frame. A capture that misses it leaves the chec
    checkout.
 2. The README's install command, without versions, runs against a registry on localhost that holds only nucss's
    tarballs and proxies everything else to npm. NitroUI comes from npm.
-3. The script adds `layoutEngine` and the bundler plugin to `app.json`, and one `.css` file with a grid, a custom
+3. The script adds `layoutEngine`, the module path and the bundler plugin to `app.json`, and one `.css` file with a grid, a custom
    property and a state.
-4. The app is built for an iOS simulator and for Android, and a test inside it reads frames through NitroUI's
+4. After preparation, the script verifies the iOS and Android provider paths, checks types and builds both JS
+   bundles. On an iOS simulator and Android device, the app test reads frames through NitroUI's
    `getFrame()` and a color through `getCSSVariable`.
 5. Tailwind is added to the same app, as an author adds it, and the test runs again with a Tailwind class.
 
@@ -115,7 +121,7 @@ commands the script ran are in `<work>/COMMANDS.md`.
 | `--variant css`, `tailwind`, `both` (default) | plain CSS, Tailwind, or the first and then the second in one app |
 | `--release` | after the tests, which run in Debug builds, builds the app in Release, installs and launches it, and checks that it is running. What it draws is for a person to look at |
 | `--mistakes` | first leaves `layoutEngine` out and checks that the bundler plugin, the iOS build and the Android build each stop with the sentence that names the fix |
-| `--platform none` | stops after the install, `nitro-ui prepare` and the type check: no native build |
+| `--platform none` | checks preparation, provider paths, types and both JS bundles without a native build |
 | `--nitro npm` (default) | NitroUI from npm |
 | `--nitro pin` | packs NitroUI's packages from `scripts/nitro-pin` with NitroUI's own release script, for a pin that is not a release |
 | `--ours npm` | nucss from npm too, with no registry on localhost: the same proof for a release that is out |
@@ -185,9 +191,9 @@ Between bench main and kit, both app test jobs run the [pixel suite](BENCH.md#co
 once on the CSS build. Missing or failed scenes fail the job. The kit suite still runs. On failure, the
 `pixels-ios` or `pixels-android` artifact contains the available PNGs and JSON from this run.
 
-The Packages job ends with `install.sh`: the clean install's steps up to the type check (`--platform none`), with
+The Packages job ends with `install.sh`: the clean install through JS bundling (`--platform none`), with
 bun and with npm, from the tarballs the job has just packed and NitroUI from npm. Each full run checks that
-an app made by the README's commands installs, prepares and type-checks. The app jobs build the showcase against
+an app made by the README's commands installs, prepares, type-checks and bundles. The app jobs build the showcase against
 the pinned checkout; a native build against NitroUI from npm is the clean install with a platform, run before a
 release.
 
@@ -211,8 +217,8 @@ npm takes no token from this repository. Each published package requires a trust
 workflow's identity (OIDC) is exchanged for a short-lived token, and a staged version is not public until the packages'
 owner approves it on npmjs.com with two-factor authentication.
 
-Before the first release of `@nucss/rn-shared` and `@nucss/rn`, verify the trusted publisher for both
-new names as well as the four existing packages. Local checks cannot establish registry availability
+Verify the trusted publisher for `@nucss/nitro-ui` and the other four published packages.
+The private provider needs no registry entry. Local checks cannot establish registry availability
 or OIDC authorization. Stop if any package lacks a token in the remote dry run, a version is already
 taken, or an archive fails its version or checksum check.
 
@@ -224,12 +230,12 @@ taken, or an archive fails its version or checksum check.
 2. Start `.github/workflows/publish.yml` from `main` with the tag, "dry run" on. Its first job downloads the draft's
    tarballs and checks them against `SHA256SUMS`; its second job, in the environment `npm`, runs
    `scripts/ci/publish.sh` only after matching the tag to the draft’s `COMMIT` and checking CI again. The dry run contacts npm without staging a release. Verify each archive against
-   the release, confirm that each version is available and check that the workflow received all six tokens.
-3. Start it again with "dry run" off: `npm stage publish <tarball>` for `layout`, `core`, `tailwind`, `rn-shared`,
+   the release, confirm that each version is available and check that the workflow received all five tokens.
+3. Start it again with "dry run" off: `npm stage publish <tarball>` for `nitro-ui`, `tailwind`, `rn-shared`,
    `rn-lite`, and `rn`. npm is given each tarball's path and sends its bytes; nothing is packed or built in the
    workflow.
-4. Approve the six staged versions on npmjs.com, in the same order (`layout`, `core`, `tailwind`, `rn-shared`, `rn-lite`,
-   `rn`): `core` depends on `layout`, and `rn-lite` and `rn` depend on `rn-shared`.
+4. Approve the five staged versions on npmjs.com, in the same order (`nitro-ui`, `tailwind`, `rn-shared`, `rn-lite`,
+   `rn`). Both `rn-lite` and `rn` depend on `rn-shared`.
 5. Publish the draft release.
 
 If a step before 4 fails, nothing is public: delete the draft and the tag, fix by a pull request, tag again. A

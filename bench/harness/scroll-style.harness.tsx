@@ -5,7 +5,7 @@
 // the scroll view (`sample`). Expectations are CSS's; where a platform departs, the test states the fact and names
 // the limit, so it fails the day the limit goes.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { ScrollView, View } from '@nucss/core'
+import { ScrollView, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
 import { ScrollView as NitroScrollView, ScrollViewContent as NitroScrollViewContent, View as NitroView } from 'nitro-ui-renderer'

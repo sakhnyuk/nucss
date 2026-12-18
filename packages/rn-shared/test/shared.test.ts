@@ -44,12 +44,12 @@ describe('@nucss/rn-shared package invariants', () => {
     expect(entries.filter((e) => e.endsWith('.podspec'))).toEqual([])
   })
 
-  test('has zero @nucss/core imports and zero forbidden identifiers', () => {
+  test('has zero @nucss/nitro-ui imports and zero forbidden identifiers', () => {
     const files = collectSourceFiles(packageRoot)
     expect(files.length).toBeGreaterThan(15)
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
-      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
       expect(content).not.toMatch(/\bbridge\b/i)
     }
   })

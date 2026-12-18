@@ -1,7 +1,7 @@
 // Standalone CSS compiler loader for `@nucss/rn-shared` (`@nucss/rn-lite/metro` & `@nucss/rn/metro`).
 // Loads `nuc_css.wasm` located beside this module (built by `scripts/build-compiler-wasm.sh`)
 // and compiles stylesheets with `TargetProfile::RnLite` (mode 3) or `TargetProfile::RnFull` (mode 4)
-// with zero dependency on `@nucss/core`.
+// with zero dependency on `@nucss/nitro-ui`.
 // Pure ESM JavaScript so stock Node.js >=22.18 can load it directly from `node_modules/`.
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'

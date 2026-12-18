@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(bad("(min-resolution: 2)"), "expected a resolution");
         assert_eq!(bad("(min-resolution: -1x)"), "a resolution is not negative");
 
-        // An engine without the device pixel ratio (`@nucss/core`): the query is false, with a note at the word.
+        // An engine without the device pixel ratio (`@nucss/nitro-ui`): the query is false, with a note at the word.
         let mut notes = Vec::new();
         let text = "(min-resolution: 2dppx), (orientation: portrait)";
         let q = parse_noting(text, &mut notes, false).unwrap();

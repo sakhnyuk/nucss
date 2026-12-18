@@ -5,8 +5,8 @@
 #   scripts/paint-tests-ios.sh [simulator UDID]     (default: the first available iPhone simulator)
 #
 # Builds a minimal standalone SwiftPM package in target/paint-tests-ios/pkg with symlinks to the canonical
-# NitroUI-free sources in native/paint/ios/{Paint,Motion}, packages/core/ios/Accessibility/AccessibilitySpec.swift,
-# and packages/core/ios/Paint/Tests/*.swift, then runs `xcodebuild test` against the simulator.
+# NitroUI-free sources in native/paint/ios/{Paint,Motion}, packages/nitro-ui/ios/Accessibility/AccessibilitySpec.swift,
+# and packages/nitro-ui/ios/Paint/Tests/*.swift, then runs `xcodebuild test` against the simulator.
 # The test files sit six directories below the repository root (target/paint-tests-ios/pkg/Tests/T/*.swift),
 # matching the relative vector path lookup used by ColorMathTests and WireValuesTests.
 set -euo pipefail
@@ -31,9 +31,9 @@ mkdir -p "$PKG/Sources/NitroCss" "$PKG/Tests/T" "$ROOT/target/paint-tests-ios"
 for f in "$ROOT"/native/paint/ios/Paint/*.swift "$ROOT"/native/paint/ios/Motion/*.swift; do
   ln -s "$f" "$PKG/Sources/NitroCss/$(basename "$f")"
 done
-ln -s "$ROOT/packages/core/ios/Accessibility/AccessibilitySpec.swift" "$PKG/Sources/NitroCss/AccessibilitySpec.swift"
+ln -s "$ROOT/packages/nitro-ui/ios/Accessibility/AccessibilitySpec.swift" "$PKG/Sources/NitroCss/AccessibilitySpec.swift"
 
-for f in "$ROOT"/packages/core/ios/Paint/Tests/*.swift; do
+for f in "$ROOT"/packages/nitro-ui/ios/Paint/Tests/*.swift; do
   ln -s "$f" "$PKG/Tests/T/$(basename "$f")"
 done
 

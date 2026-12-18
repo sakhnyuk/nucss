@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import './layers.css'
 
 export function Layers() {

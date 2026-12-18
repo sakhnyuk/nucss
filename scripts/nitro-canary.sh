@@ -16,16 +16,16 @@
 #             flavor and tests import) set up against the ref's NitroUI (scripts/bench-setup.sh,
 #             scripts/showcase-setup.sh: links, `nitro-ui prepare`)
 #   contract  the layout provider contract (packages/nitro-ui-layout/include) is the pin's, byte for byte
-#   types     packages/core, its bundler plugin, the bench app and the showcase app type-check against the ref's
-#             NitroUI; so does the list of NitroUI's props by name (packages/core/test/props.ts), which a prop NitroUI
+#   types     packages/nitro-ui, its bundler plugin, the bench app and the showcase app type-check against the ref's
+#             NitroUI; so does the list of NitroUI's props by name (packages/nitro-ui/test/props.ts), which a prop NitroUI
 #             added or removed fails
 #   rust      cargo test --workspace (does not depend on NitroUI: a sanity row)
 #   m1        the M1 harness (conformance/compare.ts) against the ref's Yoga and Starlight; with a baseline from the
 #             pin (this checkout's conformance/build/results, made on the pin) every provider's frames must equal it
 #   chrome    the Chrome harness (conformance/css): no scenario may differ or fail
-#   package   the package's own JavaScript tests (packages/core/test) against the ref's renderer: props and
+#   package   the package's own JavaScript tests (packages/nitro-ui/test) against the ref's renderer: props and
 #             attributes through NitroUI's host config, with the native layer stubbed
-#   plugin    the CSS bundler plugin's tests (packages/core/bundler/test) against the ref's bundler and the
+#   plugin    the CSS bundler plugin's tests (packages/nitro-ui/bundler/test) against the ref's bundler and the
 #             Rolldown it pins: full builds through NitroUI's bundle(), hot updates through Rolldown's dev engine
 #             with NitroUI's HMR client; builds the compiler's WebAssembly module first
 #   tailwind  @nucss/tailwind's tests (packages/tailwind/test) against the ref's bundler: Tailwind's
@@ -147,9 +147,9 @@ fi
 quiet
 if ok apps; then
   TSC="$NITRO/node_modules/.bin/tsc"
-  if "$TSC" -p "$COPY/packages/core" --noEmit > "$LOGS/types.log" 2>&1 &&
-     "$TSC" -p "$COPY/packages/core/test" --noEmit >> "$LOGS/types.log" 2>&1 &&
-     "$TSC" -p "$COPY/packages/core/bundler" --noEmit >> "$LOGS/types.log" 2>&1 &&
+  if "$TSC" -p "$COPY/packages/nitro-ui" --noEmit > "$LOGS/types.log" 2>&1 &&
+     "$TSC" -p "$COPY/packages/nitro-ui/test" --noEmit >> "$LOGS/types.log" 2>&1 &&
+     "$TSC" -p "$COPY/packages/nitro-ui/bundler" --noEmit >> "$LOGS/types.log" 2>&1 &&
      (cd "$COPY/bench" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1 &&
      (cd "$COPY/showcase" && "$TSC" -p . --noEmit) >> "$LOGS/types.log" 2>&1; then
     row types pass "package, plugin, bench app and showcase app"
@@ -217,7 +217,7 @@ fi
 # package
 quiet
 if ok checkout; then
-  if (cd "$COPY/packages/core" && bun test ./test/) > "$LOGS/package.log" 2>&1; then
+  if (cd "$COPY/packages/nitro-ui" && bun test ./test/) > "$LOGS/package.log" 2>&1; then
     row package pass "$(grep -E '^ *[0-9]+ pass' "$LOGS/package.log" | tr -s ' ' | sed 's/^ //')"
   else
     row package FAIL "$(grep -E '^ *[0-9]+ (fail|error)' "$LOGS/package.log" | tr -s ' ' | sed 's/^ //' | paste -sd, -), see $LOGS/package.log"
@@ -230,7 +230,7 @@ fi
 quiet
 if ok checkout; then
   if (cd "$COPY" && scripts/build-compiler-wasm.sh && cargo build -q -p nuc-css &&
-      cd packages/core/bundler && bun test test/) > "$LOGS/plugin.log" 2>&1; then
+      cd packages/nitro-ui/bundler && bun test test/) > "$LOGS/plugin.log" 2>&1; then
     row plugin pass "$(grep -E '^ *[0-9]+ pass' "$LOGS/plugin.log" | tr -s ' ' | sed 's/^ //')"
   else
     row plugin FAIL "$(grep -E '^ *[0-9]+ fail' "$LOGS/plugin.log" | tr -s ' ' | sed 's/^ //'), see $LOGS/plugin.log"

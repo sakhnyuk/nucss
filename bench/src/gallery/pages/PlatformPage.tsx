@@ -1,6 +1,6 @@
 // Page "Platform": the platform's color and text style roles, the CSS system colors mapped onto them, and the values
 // JS reads from the root (css/15-platform.css; docs/JS-VALUES.md).
-import { getCSSVariable, Text, useColorScheme, useCSSVariable, View } from '@nucss/core'
+import { getCSSVariable, Text, useColorScheme, useCSSVariable, View } from '@nucss/nitro-ui'
 import { Code, Page, Section } from '../ui'
 
 const ROLES = [

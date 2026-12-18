@@ -1,5 +1,5 @@
 // Platform-neutral host contracts for the Android CSS painter and motion layer.
-// Both NitroUI (`@nucss/core`) and React Native (`@nucss/rn`) compile the same `native/paint/android/` sources
+// Both NitroUI (`@nucss/nitro-ui`) and React Native (`@nucss/rn`) compile the same `native/paint/android/` sources
 // and supply their host adapter through `CssPaintHost.adapter` and `CssImageLoader`.
 
 package com.nucss.paint
@@ -41,7 +41,7 @@ interface CssTextDirectionHost : CssPaintView {
 
 /**
  * Host adapter contract bridging the platform-independent `com.nucss.paint` / `com.nucss.motion` layers
- * to the embedding runtime (NitroUI in `@nucss/core` or React Native Fabric in `@nucss/rn`).
+ * to the embedding runtime (NitroUI in `@nucss/nitro-ui` or React Native Fabric in `@nucss/rn`).
  *
  * UI-thread contract (except [appContext], which may be read safely across threads).
  * Every method has a safe standalone/RN default.

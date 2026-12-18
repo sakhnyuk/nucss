@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Pressable } from '../../kit/pressable'
 
 // Who gets a press: the innermost text with a handler under the finger; the text itself for the rest of its box;

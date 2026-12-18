@@ -589,7 +589,7 @@ describe('@nucss/rn-lite/web pass-through', () => {
     expect(webKeys.length).toBeGreaterThanOrEqual(40)
   })
 
-  test('web/** is pure ESM .js + .d.ts with zero value imports from src/, react-native, react-native-web, or @nucss/core and zero bridge tokens', () => {
+  test('web/** is pure ESM .js + .d.ts with zero value imports from src/, react-native, react-native-web, or @nucss/nitro-ui and zero bridge tokens', () => {
     const webDir = join(packageRoot, 'web')
     const allFiles = readdirSync(webDir).sort()
     expect(allFiles).toEqual([
@@ -607,7 +607,7 @@ describe('@nucss/rn-lite/web pass-through', () => {
     for (const file of allFiles) {
       const content = readFileSync(join(webDir, file), 'utf8')
       expect(content).not.toMatch(/\bbridge\b/i)
-      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]react-native(?:-web)?['"]/m)
     }
@@ -615,7 +615,7 @@ describe('@nucss/rn-lite/web pass-through', () => {
     for (const file of readdirSync(sharedWebDir).sort()) {
       const content = readFileSync(join(sharedWebDir, file), 'utf8')
       expect(content).not.toMatch(/\bbridge\b/i)
-      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]\.\.\/src\//m)
       expect(content).not.toMatch(/^\s*import\s+(?!type\b).*['"]react-native(?:-web)?['"]/m)
     }

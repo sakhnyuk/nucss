@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { cn } from '../../kit/cn'

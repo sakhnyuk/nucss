@@ -8,7 +8,7 @@
 @layer theme, base, components, utilities;
 
 @import "tailwindcss/theme.css" layer(theme);
-@import "@nucss/core/base.css" layer(base);
+@import "@nucss/nitro-ui/base.css" layer(base);
 @import "tailwindcss/utilities.css" layer(utilities);
 @import "./variants.css";
 @import "./roles.css";

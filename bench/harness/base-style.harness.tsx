@@ -3,7 +3,7 @@
 // draws it in a form the probe reads, against Chrome's value of the same CSS where it doesn't (shadows, gradients) —
 // and the inline style beating the view's CSS, the CSS back when the inline value goes.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { View as NitroView, type StyleProps } from 'nitro-ui-renderer'
 import { useLayoutEffect, useState } from 'react'

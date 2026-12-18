@@ -1,4 +1,4 @@
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 
 export function Nested() {
   return (

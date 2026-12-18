@@ -2,8 +2,8 @@
 // links to this package, to nucss and to the Tailwind this package's tests are pinned to.
 import { mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { compile, type Compiled } from '../../core/bundler/compiler'
-import { app, stub, type App } from '../../core/bundler/test/app'
+import { compile, type Compiled } from '../../nitro-ui/bundler/compiler'
+import { app, stub, type App } from '../../nitro-ui/bundler/test/app'
 import { tailwind } from '../bundler'
 
 export const packageRoot = resolve(import.meta.dir, '..')
@@ -13,7 +13,7 @@ export const entries = [plugin, stub]
 
 const links: Record<string, string> = {
   '@nucss/tailwind': packageRoot,
-  '@nucss/core': resolve(packageRoot, '../core'),
+  '@nucss/nitro-ui': resolve(packageRoot, '../nitro-ui'),
   tailwindcss: resolve(packageRoot, 'node_modules/tailwindcss'),
 }
 

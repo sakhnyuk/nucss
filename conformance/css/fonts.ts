@@ -3,7 +3,7 @@
 //
 //   cd conformance/css && bun fonts.ts
 //
-// 1. Font matching. Every case of packages/core/test/vectors/font-match.txt (what the Swift and Kotlin
+// 1. Font matching. Every case of packages/nitro-ui/test/vectors/font-match.txt (what the Swift and Kotlin
 //    matchers are tested against) is given to Chrome: each face of a case is an `@font-face` rule with the case's
 //    descriptors and one of the stand-in fonts NucSlot-0…3 (advance 300, 500, 700, 900 of 1000), each `want` a text
 //    with that weight, style and width. The face Chrome draws with (its advance) must be the one the vectors name.
@@ -16,7 +16,7 @@
 // Exit status 1 when anything differs.
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { compile, stylesheetAssets } from '../../packages/core/bundler/compiler'
+import { compile, stylesheetAssets } from '../../packages/nitro-ui/bundler/compiler'
 import { Browser } from './cdp'
 
 const slots = resolve(import.meta.dir, 'fonts')
@@ -30,7 +30,7 @@ interface Want { line: string; weight: string; style: string; stretch: string; i
 interface Case { name: string; faces: string[][]; wants: Want[] }
 
 function vectors(): Case[] {
-  const text = readFileSync(resolve(import.meta.dir, '../../packages/core/test/vectors/font-match.txt'), 'utf8')
+  const text = readFileSync(resolve(import.meta.dir, '../../packages/nitro-ui/test/vectors/font-match.txt'), 'utf8')
   const cases: Case[] = []
   for (const line of text.split('\n')) {
     const words = line.split(' ').filter((word) => word !== '')

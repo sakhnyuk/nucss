@@ -3,7 +3,7 @@
 // `isUserInteractionEnabled` winning over them. iOS: UIKit's hit test (what touches are delivered by; UIKit has no
 // public way to make a touch). Android: a real press through the window, recognized by NitroUI's tap recognizers.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { TapGestureRecognizer } from 'nitro-ui-renderer'
 import { useState } from 'react'

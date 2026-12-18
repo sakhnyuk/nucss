@@ -138,7 +138,7 @@ failed=0
 if [[ "${NUC_SKIP_JVM_TESTS:-0}" != 1 ]]; then
   if scripts/ci/paint-jvm.sh; then
     if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-      printf '### paint-jvm (JVM) — PASS\n\nAll `packages/core/android/jvm-tests` unit tests passed.\n\n' >> "$GITHUB_STEP_SUMMARY"
+      printf '### paint-jvm (JVM) — PASS\n\nAll `packages/nitro-ui/android/jvm-tests` unit tests passed.\n\n' >> "$GITHUB_STEP_SUMMARY"
     fi
   else
     failed=1

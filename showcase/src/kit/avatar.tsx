@@ -1,6 +1,6 @@
 // shadcn/ui's Avatar: a picture in a circle, or initials when there is none.
 import type { ImageLoader } from 'nitro-ui-renderer/hybrids'
-import { Image, Text, View, type ViewProps } from '@nucss/core'
+import { Image, Text, View, type ViewProps } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 export function Avatar({ className, image, fallback, ...props }: ViewProps & { image?: ImageLoader; fallback: string }) {

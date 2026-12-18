@@ -1,4 +1,4 @@
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 import { Pressable } from '../../kit/pressable'
 
 export function Active() {

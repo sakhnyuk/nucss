@@ -1,4 +1,4 @@
-// @nucss/tailwind's Metro entry: Tailwind CSS 4 preprocessing for `@nucss/rn-lite` without `@nucss/core`.
+// @nucss/tailwind's Metro entry: Tailwind CSS 4 preprocessing for `@nucss/rn-lite` without `@nucss/nitro-ui`.
 // Pure ESM JavaScript so stock Node.js >=22.18 can load it directly from `node_modules/`.
 import { resolve } from 'node:path'
 import { checkVersions, createTailwind } from './core.mjs'
@@ -7,7 +7,7 @@ export { checkVersions }
 
 /**
  * Creates a Tailwind CSS 4 preprocessor for Metro (`@nucss/rn-lite/metro`).
- * Does not import `@nucss/core`.
+ * Does not import `@nucss/nitro-ui`.
  */
 export function createMetroTailwind(appRoot, options) {
   appRoot = resolve(appRoot)

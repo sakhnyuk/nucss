@@ -1,12 +1,12 @@
 // @nucss/tailwind's bundler plugin: Tailwind CSS 4 in a NitroUI app.
 //
-//   app.json:  { "bundler": { "plugins": ["@nucss/tailwind/bundler"] } }   (in place of "@nucss/core/bundler")
+//   app.json:  { "bundler": { "plugins": ["@nucss/tailwind/bundler"] } }   (in place of "@nucss/nitro-ui/bundler")
 //
 // It is nucss's plugin with Tailwind's own compiler in front of it: every `.css` file the app imports goes
 // through Tailwind first, which expands `@import "tailwindcss"`, `@theme`, `@apply` and the rest and writes the CSS
 // of the classes it finds in the app's sources; nucss then compiles that CSS as it compiles any other. The
 // plugin never edits what Tailwind wrote. How it works and what Tailwind's CSS does on a phone: docs/TAILWIND.md.
-import { cssPlugin, type BuildContext, type Preprocess } from '@nucss/core/bundler'
+import { cssPlugin, type BuildContext, type Preprocess } from '@nucss/nitro-ui/bundler'
 import { checkVersions, createTailwind } from './core.ts'
 
 /**

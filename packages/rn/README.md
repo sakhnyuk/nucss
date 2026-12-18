@@ -16,7 +16,7 @@ The native libraries are prebuilt. You need neither Rust nor NitroUI.
 
 ## Installation
 
-Install one native runtime per app. Remove `@nucss/rn-lite` or `@nucss/core` before switching.
+Install one native runtime per app. Remove `@nucss/rn-lite` or `@nucss/nitro-ui` before switching.
 npm installs the matching `@nucss/rn-shared` automatically, including the CSS compiler that runs in Metro.
 See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#updating-lite).
 

@@ -8,9 +8,9 @@
 // and packed with `bun pm pack` into <out>/<name>-<version>.tgz. Beside them: SHA256SUMS and sizes.json. A `files`
 // entry that starts with `!` names a folder or file inside the others that is left out (tests kept beside sources).
 //
-// --publishable drops `private` from a packed manifest that has it (the six published ones don't: the flag stays
+// --publishable drops `private` from a packed manifest that has it (the five published ones don't: the flag stays
 // for a package marked private on a branch). --name-map takes {"old name": "new name"}, for example
-//   {"@nucss/core": "@nuc-probe/core", "@nucss/layout": "@nuc-probe/layout", "@nucss/tailwind": "@nuc-probe/tailwind"}
+//   {"@nucss/nitro-ui": "@nuc-probe/nitro-ui", "@nucss/tailwind": "@nuc-probe/tailwind"}
 // and renames the packages in the packed manifests only (names, dependencies, peers): for trying another set of
 // names without touching the sources. The sources still import their own names, so such tarballs install and are found
 // by NitroUI, but do not bundle. --only packs the named roles of scripts/release/packages.json (for example

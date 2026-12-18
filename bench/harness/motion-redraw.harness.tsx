@@ -1,7 +1,7 @@
 // Layout transitions and what the painter draws again (docs/internals/MOTION.md, "Layout per frame"): a box that only
 // moves while a layout value is in flight keeps its size, so its layers are not drawn again.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Platform } from 'nitro-ui-core'
 import { CssProbe } from '@nucss/bench'

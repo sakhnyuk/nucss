@@ -1,6 +1,6 @@
 // End-to-end native accessibility tests on iOS (UIAccessibility) and Android (AccessibilityNodeInfo / ViewCompat).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Image, ScrollView, Text, TextInput, View } from '@nucss/core'
+import { Image, ScrollView, Text, TextInput, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { List, ListDataSource, type ListRenderers, type TextInputRef } from 'nitro-ui-renderer'
 import { useState } from 'react'

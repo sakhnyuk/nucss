@@ -1,5 +1,5 @@
 // Scripted frame-timing scenarios for Android (scripts/android-frames.sh), launched with `--es NucFrames <scenario>`.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useEffect, useState } from 'react'
 import './frames.css'
 

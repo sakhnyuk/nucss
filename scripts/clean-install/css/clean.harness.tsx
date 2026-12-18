@@ -2,6 +2,7 @@
 // the platform's views hold through NitroUI's own API (`getFrame`), and a color as the engine computed it
 // (`getCSSVariable`): no package of ours beyond the published ones is installed.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
+import { expected, points } from './frames'
 import { getCSSVariable, View } from '__MAIN__'
 import './src/app.css'
 
@@ -21,13 +22,12 @@ it('a grid from a .css file lays the views out, and a custom property applies', 
   // .board: 300 wide, padding 8, columns 100px and 1fr with a 10px gap: the second column is 284 - 100 - 10 = 174.
   const frame = (view: Framed | null) => {
     const { x, y, width, height } = view!.getFrame()
-    return [x, y, width, height].map((value) => Math.round(value * 100) / 100)
+    return points([x, y, width, height])
   }
-  await waitFor(() => expect(frame(cells[1])).toEqual([118, 8, 174, 40]))
-  expect(frame(cells[0])).toEqual([8, 8, 100, 40])
+  await waitFor(() => expect(frame(cells[1])).toEqual(expected(118, 8, 174, 40)))
+  expect(frame(cells[0])).toEqual(expected(8, 8, 100, 40))
   // The third cell is in the second row; .tall comes later in the file than .cell and wins.
-  expect(frame(cells[2])).toEqual([8, 58, 100, 80])
-  expect(frame(board)[2]).toBe(300)
-  expect(frame(board)[3]).toBe(8 + 40 + 10 + 80 + 8)
+  expect(frame(cells[2])).toEqual(expected(8, 58, 100, 80))
+  expect(frame(board)).toEqual(expected(0, 0, 300, 8 + 40 + 10 + 80 + 8))
   expect(getCSSVariable('--brand')).toBe('#0a84ffff')
 })

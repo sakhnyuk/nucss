@@ -164,7 +164,7 @@ test('the pixel server belongs to a private test root and cleanup preserves conc
     mkdirSync(bench)
     mkdirSync(join(bench, '.nitro'))
     mkdirSync(join(bench, 'node_modules'))
-    const original = JSON.stringify({ layoutEngine: '@nucss/layout', entry: 'src/index.tsx' })
+    const original = JSON.stringify({ layoutEngine: '@nucss/nitro-ui/layout', entry: 'src/index.tsx' })
     writeFileSync(config, original)
     configure(bench, dir, ['run', 'ios', 'simulator', 'pin'])
     const isolated = JSON.parse(readFileSync(join(root, 'app.json'), 'utf8'))

@@ -4,9 +4,9 @@
 // after it. `tailwind.css` is the Tailwind page's: the plugin the app lists, `@nucss/tailwind/bundler`, runs
 // Tailwind's compiler on it (and passes the plain files on as they are).
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState, type ComponentType } from 'react'
-import '@nucss/core/base.css'
+import '@nucss/nitro-ui/base.css'
 import './css/00-gallery.css'
 import './css/01-overview.css'
 import './css/02-grid.css'

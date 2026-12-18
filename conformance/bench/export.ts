@@ -109,7 +109,7 @@ const hashCss = (sc: CssScenario) => {
 const exampleCss = () => {
   // The gallery's stylesheet in import order (bench/src/gallery/CssDemoScreen.tsx), without tailwind.css, which needs
   // Tailwind's own compiler in front of ours (the bundler plugin does that in the app).
-  const files = [resolve(ROOT, 'packages/core/base.css')].concat(
+  const files = [resolve(ROOT, 'packages/nitro-ui/base.css')].concat(
     readdirSync(resolve(ROOT, 'bench/src/gallery/css'))
       .filter((f) => f.endsWith('.css'))
       .sort()

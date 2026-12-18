@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Separator } from '../../kit/separator'
 
 export function Separators() {

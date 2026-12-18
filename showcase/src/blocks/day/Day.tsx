@@ -4,7 +4,7 @@
 // `@container`. Tints come from `color-mix()`: an event's fill, its edge and its text from one hue, past events pulled
 // toward gray. A focus block is hatched. Generated data (data.ts).
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { SourceRow } from '../app'

@@ -4,7 +4,7 @@
 // recent sessions. A conic gradient's angle can't come from data inline (FINDINGS #5), so today's arcs are written
 // in the CSS; positions from data (caps, bars, zones) are `layout` values. Generated data.
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { SourceRow } from '../app'
 import { BlockIcon, type BlockIconName } from '../icons'
 import { cap } from './gauge'

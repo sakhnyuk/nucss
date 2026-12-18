@@ -26,7 +26,7 @@ const baselineFiles: Record<string, string> = {
   'native/paint/android/src/main/java/com/nucss/util/WeakRegistry.kt': 'package com.nucss.util\nclass WeakRegistry\n',
   'native/rn-android/fonts/NucRnFonts.kt': 'package com.nucss.rnfonts\nobject NucRnFonts\n',
   'native/rn-cpp/NucRnRuntime.h': '#pragma once\nnamespace nucss::rnlite {}\n',
-  'packages/core/ios/Paint/Tests/WireValuesTests.swift': '// target-only test\n',
+  'packages/nitro-ui/ios/Paint/Tests/WireValuesTests.swift': '// target-only test\n',
   'packages/rn/cpp/CssViewState.h': '// full-only preserved file\n',
   'packages/rn/android/src/main/java/com/nucss/rn/CssViewManager.kt': 'package com.nucss.rn\nclass CssViewManager\n',
 }
@@ -34,22 +34,22 @@ const baselineFiles: Record<string, string> = {
 test('sync copies canonical files, preserves target-only preserveDirs and preserveFiles, and passes --check', () => {
   const root = makeWorkspace({
     ...baselineFiles,
-    'packages/core/ios/Paint/Stale.swift': '// stale file\n',
-    'packages/core/android/src/main/java/com/nucss/old/Obsolete.kt': 'package com.nucss.old\n',
+    'packages/nitro-ui/ios/Paint/Stale.swift': '// stale file\n',
+    'packages/nitro-ui/android/src/main/java/com/nucss/old/Obsolete.kt': 'package com.nucss.old\n',
     'packages/rn/android/src/main/java/com/nucss/old/Stale.kt': 'package com.nucss.old\n',
     'packages/rn/cpp/Stale.cpp': '// stale cpp file\n',
   })
 
   const synced = runSync({ root, check: false })
   expect(synced.ok).toBe(true)
-  // 5 files to core + 2 files to rn/ios + 3 files to rn/android + 1 file to rn-lite/cpp + 1 file to rn/cpp + 2 font copies = 14 copies
+  // 5 files to nitro-ui + 2 files to rn/ios + 3 files to rn/android + 1 file to rn-lite/cpp + 1 file to rn/cpp + 2 font copies = 14 copies
   expect(synced.copied).toBe(14)
   expect(synced.removed).toBe(4)
-  expect(existsSync(join(root, 'packages/core/ios/Paint/Stale.swift'))).toBe(false)
-  expect(existsSync(join(root, 'packages/core/android/src/main/java/com/nucss/old'))).toBe(false)
+  expect(existsSync(join(root, 'packages/nitro-ui/ios/Paint/Stale.swift'))).toBe(false)
+  expect(existsSync(join(root, 'packages/nitro-ui/android/src/main/java/com/nucss/old'))).toBe(false)
   expect(existsSync(join(root, 'packages/rn/android/src/main/java/com/nucss/old'))).toBe(false)
   expect(existsSync(join(root, 'packages/rn/cpp/Stale.cpp'))).toBe(false)
-  expect(readFileSync(join(root, 'packages/core/ios/Paint/Tests/WireValuesTests.swift'), 'utf8')).toBe('// target-only test\n')
+  expect(readFileSync(join(root, 'packages/nitro-ui/ios/Paint/Tests/WireValuesTests.swift'), 'utf8')).toBe('// target-only test\n')
   expect(readFileSync(join(root, 'packages/rn/cpp/CssViewState.h'), 'utf8')).toBe('// full-only preserved file\n')
   expect(readFileSync(join(root, 'packages/rn/android/src/main/java/com/nucss/rn/CssViewManager.kt'), 'utf8')).toBe(
     'package com.nucss.rn\nclass CssViewManager\n',
@@ -65,9 +65,9 @@ test('--check detects byte drift, missing target file, and extra target file', (
   const root = makeWorkspace(baselineFiles)
   expect(runSync({ root, check: false }).ok).toBe(true)
 
-  writeFileSync(join(root, 'packages/core/ios/Paint/CssPaint.swift'), 'internal import UIKit\nenum CssPaint { /* drifted */ }\n')
-  rmSync(join(root, 'packages/core/ios/Motion/MotionCurves.swift'))
-  writeFileSync(join(root, 'packages/core/android/src/main/java/com/nucss/paint/Extra.kt'), 'package com.nucss.paint\n')
+  writeFileSync(join(root, 'packages/nitro-ui/ios/Paint/CssPaint.swift'), 'internal import UIKit\nenum CssPaint { /* drifted */ }\n')
+  rmSync(join(root, 'packages/nitro-ui/ios/Motion/MotionCurves.swift'))
+  writeFileSync(join(root, 'packages/nitro-ui/android/src/main/java/com/nucss/paint/Extra.kt'), 'package com.nucss.paint\n')
 
   const checked = runSync({ root, check: true })
   expect(checked.ok).toBe(false)
@@ -200,14 +200,14 @@ test('CLI rejects unknown flags without writing and prints canonical edit guidan
   expect(checkBounds.exitCode).toBe(0)
   expect(checkBounds.stdout.toString()).toContain('boundaries ok')
   // Must not have written target files during --check-boundaries.
-  expect(existsSync(join(root, 'packages/core/ios/Paint/CssPaint.swift'))).toBe(false)
+  expect(existsSync(join(root, 'packages/nitro-ui/ios/Paint/CssPaint.swift'))).toBe(false)
   const badFlag = Bun.spawnSync(['bun', join(import.meta.dir, 'sync-native-shared.ts'), '--chek', '--root', root], {
     stderr: 'pipe',
   })
   expect(badFlag.exitCode).toBe(1)
   expect(badFlag.stderr.toString()).toContain('unknown argument: --chek')
   // Must not have written target files when rejecting an unknown flag.
-  expect(existsSync(join(root, 'packages/core/ios/Paint/CssPaint.swift'))).toBe(false)
+  expect(existsSync(join(root, 'packages/nitro-ui/ios/Paint/CssPaint.swift'))).toBe(false)
 
   const checkDrift = Bun.spawnSync(['bun', join(import.meta.dir, 'sync-native-shared.ts'), '--check', '--root', root], {
     stderr: 'pipe',

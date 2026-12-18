@@ -4,8 +4,8 @@ What nucss uses from [NitroUI](https://github.com/margelo/nitro-ui), which Nitro
 move to a newer one, and what NitroUI lacks today with the workaround for each gap. Read it before changing code that
 calls NitroUI and before moving the pin.
 
-Each entry names one file to open first. In nucss, paths that start with `src/` or `ios/` are under `packages/core`,
-and a bare `.kt` file is under `packages/core/android/src/main/java/com/margelo/nitro/css/`.
+Each entry names one file to open first. In nucss, paths that start with `src/` or `ios/` are under `packages/nitro-ui`,
+and a bare `.kt` file is under `packages/nitro-ui/android/src/main/java/com/margelo/nitro/css/`.
 
 ## Contact points
 
@@ -13,10 +13,10 @@ nucss touches NitroUI in four places:
 
 | Place | In NitroUI | In nucss |
 |---|---|---|
-| Layout provider contract | `packages/nitro-ui-layout/include/NitroLayout/Layout.h`, about 45 C functions | `crates/nucss-engine/src/ffi.rs` implements them; `packages/layout` is the provider an app names in `layoutEngine` |
+| Layout provider contract | `packages/nitro-ui-layout/include/NitroLayout/Layout.h`, about 45 C functions | `crates/nucss-engine/src/ffi.rs` implements them; `packages/nitro-ui/layout` is the provider an app names in `layoutEngine` |
 | `registerView` with nucss's own props | `packages/nitro-ui-renderer/src/ViewRegistry.ts` | `src/components.ts` |
 | A view's native view and layout node | `specs/View.nitro.ts`: `layoutNodePtr` is the node's address; the native view is `View.view` (iOS) or `ViewState` (Android) | `ios/PaintBridge.swift`, `PaintBridge.kt` |
-| Bundler plugin hook | `packages/bundler/src/plugins.ts`: `app.json` `bundler.plugins`; the factory receives `{ root, platform, mode }` | `packages/core/bundler/index.ts` ([CSS loading](../CSS-LOADING.md)) |
+| Bundler plugin hook | `packages/bundler/src/plugins.ts`: `app.json` `bundler.plugins`; the factory receives `{ root, platform, mode }` | `packages/nitro-ui/bundler/index.ts` ([CSS loading](../CSS-LOADING.md)) |
 
 Native views such as a self-sizing `TextInput` call `invalidateLayout()` when content changes outside React.
 NitroUI marks the node dirty and schedules `NLLayoutIfNeeded`. The provider finds the current root and, if dirty,
@@ -38,8 +38,8 @@ Two of these have no compile-time check:
 - **The asset pipeline**, which packages the [images and fonts](#images-and-fonts) a `.css` file names.
 - **NitroUI's views at run time.** nucss adds gesture recognizers for `:active` and `:hover`, associated objects and a
   probe view in the window; on Android it wraps the `Window.Callback` and the background drawable.
-- **Generated code.** `packages/core/nitrogen/` matches the `nitro-core` / `nitrogen` version in NitroUI's catalog.
-  When that version changes, generate it again: `bun run specs` in `packages/core`.
+- **Generated code.** `packages/nitro-ui/nitrogen/` matches the `nitro-core` / `nitrogen` version in NitroUI's catalog.
+  When that version changes, generate it again: `bun run specs` in `packages/nitro-ui`.
 - **The app template.** `bench/` and `showcase/` are made from `create-nitro-ui`'s template. For work in this
   repository, NitroUI's packages and React reach them as links into the pinned checkout (`scripts/bench-setup.sh`,
   `scripts/showcase-setup.sh`): nucss's packages are links too, and a linked package resolves `react` and
@@ -51,19 +51,19 @@ Two of these have no compile-time check:
 | If NitroUI | Then | Test that shows it |
 |---|---|---|
 | changes `Layout.h` | the engine exports the wrong functions | the canary's `contract` row |
-| stops looking a setter up by name (`propSetters?.[key]` in `updatePropsOnView`) | every `data-*` / `aria-*` attribute is dropped | `packages/core/test/attributes.test.ts` |
-| stops calling `afterUpdate` after an update in which a setter ran | a `Text` with nested texts keeps its old font or color after a prop change | `packages/core/test/attributes.test.ts` |
+| stops looking a setter up by name (`propSetters?.[key]` in `updatePropsOnView`) | every `data-*` / `aria-*` attribute is dropped | `packages/nitro-ui/test/attributes.test.ts` |
+| stops calling `afterUpdate` after an update in which a setter ran | a `Text` with nested texts keeps its old font or color after a prop change | `packages/nitro-ui/test/attributes.test.ts` |
 | moves a behavior from the view protocol's extensions into its container class | nucss's `View` loses that behavior | `bench/harness/base.harness.tsx`, the gallery screenshots |
 | reads touches on Android another way than `observeTouch` / `onTouchEvent` | hit modes let a view's own gestures through | `bench/harness/base.harness.tsx` |
 | calls a `View` method on a child other than `appendChild` / `insertBefore` / `removeChild` | the placeholder view of a nested text takes the call | none |
-| adds a prop to `View`, `Text`, `ScrollView` or `Image` | nucss's component accepts it by type (the types are derived) and nothing applies it | `packages/core/test/props.ts` (a type check), `props.test.ts` |
+| adds a prop to `View`, `Text`, `ScrollView` or `Image` | nucss's component accepts it by type (the types are derived) and nothing applies it | `packages/nitro-ui/test/props.ts` (a type check), `props.test.ts` |
 | changes a rule in its label | a `Text` with nested texts and one without drift apart | `bench/harness/text-runs.harness.tsx` |
 | makes the label's height differ between "exactly W wide" and "at most W wide" | texts get the wrong height | `bench/harness/measure.harness.tsx` |
 | changes how the asset plugin handles an import from a virtual module, or stops keeping an SVG as vectors | CSS images are missing, or an icon blurs when scaled up | `bench/harness/paint.harness.tsx` |
 | moves or renames the font asset on a platform | a face falls back to the next family | `bench/harness/fonts.harness.tsx`, Release and Debug |
 
 Why the setter lookup matters: the setters object's prototype answers for the attribute names it does not list
-(`withAttributes` in `src/attributes.ts`). Why an added prop matters: `packages/core/test/props.ts` lists NitroUI's
+(`withAttributes` in `src/attributes.ts`). Why an added prop matters: `packages/nitro-ui/test/props.ts` lists NitroUI's
 props by name with what nucss does with each, and [Components](../COMPONENTS.md) says the same to an app's author;
 a new prop gets a setter or a "left out" row with its reason, never neither. Why the label's height matters: the layout answers "content size at most W
 wide" from the measurement at exactly W wide ([Taffy performance](TAFFY-PERF.md)).
@@ -134,13 +134,16 @@ read it.
 
 | Package | Depends on | Range | Why |
 |---|---|---|---|
-| `@nucss/core` | `nitro-ui-renderer` (peer) | `~0.6.1` | `registerView`, the hybrid views |
-| `@nucss/core` | `nitro-core` (peer) | the exact nightly in NitroUI's catalog | the generated bindings match one `nitrogen`; NitroUI's CLI refuses a module that resolves another `nitro-core` |
-| `@nucss/core` | `nitro-ui-bundler` (optional peer) | `~0.6.1` | `bundler.plugins` |
-| `@nucss/core` | `@nucss/layout` | the same version, exact | the engine binary and the code that calls it are one build |
-| `@nucss/layout` | `nitro-ui-layout` (peer) | `~0.6.1` | the provider contract |
-| `@nucss/tailwind` | `@nucss/core` (peer) | the same version, exact | NitroUI finds native modules among the app's own dependencies |
+| `@nucss/nitro-ui` | `nitro-ui-renderer` (peer) | `~0.6.1` | `registerView`, the hybrid views |
+| `@nucss/nitro-ui` | `nitro-core` (peer) | the exact nightly in NitroUI's catalog | the generated bindings match one `nitrogen`; NitroUI's CLI refuses a module that resolves another `nitro-core` |
+| `@nucss/nitro-ui` | `nitro-ui-bundler` (optional peer) | `~0.6.1` | `bundler.plugins` |
+| `@nucss/nitro-ui` | `nitro-ui-layout` (peer) | `~0.6.1` | the provider contract |
+| `@nucss/tailwind` | `@nucss/nitro-ui` (optional peer) | the same version, exact | Only the NitroUI bundler plugin imports it |
 | `@nucss/tailwind` | `tailwindcss` (optional peer) | `^4.0.0` | `@tailwindcss/node` (`^4.3.5`) provides matching Tailwind CSS; tested with `4.3.5` ([Tailwind](../TAILWIND.md)) |
+
+The CLI resolves `layoutEngine` by appending `/package.json`. The package exports
+`./layout/package.json` for this lookup. The private manifest points the CLI at the directory with
+the provider's Swift and CMake definitions. Only the parent registers a native module.
 
 The range says what nucss is built against; the pin says what it is tested against. While the pin is a `main` commit
 between two releases, the ranges are those of the earlier release: NitroUI's packages keep its version number.
@@ -180,15 +183,15 @@ CI builds against the pin only. A build against a newer NitroUI commit is the ca
 
 5. Write the full sha into `scripts/nitro-pin`. Update the ranges if NitroUI's minor version or `nitro-core` changed,
    and generate `nitrogen/` again if `nitro-core` changed.
-6. Type checks: `third_party/nitro-ui/node_modules/.bin/tsc -p packages/core --noEmit`, then the same with `-p bench`
+6. Type checks: `third_party/nitro-ui/node_modules/.bin/tsc -p packages/nitro-ui --noEmit`, then the same with `-p bench`
    and `-p showcase` after their setup scripts.
 7. Harnesses:
    - `cargo test --workspace`
    - `conformance/build-providers.sh`, then `cd conformance && bun compare.ts`: the Yoga and Starlight counts must
      not change
    - `cargo build -p nuc-css -p nuc-paint-dump`, then `cd conformance/css && bun compare.ts`
-   - `gradle test` in `packages/core/android/jvm-tests`
-   - `scripts/build-compiler-wasm.sh`, then `cd packages/core && bun test`: the package's own tests, which run
+   - `gradle test` in `packages/nitro-ui/android/jvm-tests`
+   - `scripts/build-compiler-wasm.sh`, then `cd packages/nitro-ui && bun test`: the package's own tests, which run
      NitroUI's host config, and the bundler plugin's
    - `cd packages/tailwind && bun test test/`
 8. iOS: `scripts/build-engine.sh`, then `scripts/bench-test.sh ios <simulator>`. Take the gallery with
@@ -224,7 +227,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
-| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)); a prop NitroUI adds fails `packages/core/test/props.ts` | exporting them, or a way to add setters to a NitroUI host |
+| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)); a prop NitroUI adds fails `packages/nitro-ui/test/props.ts` | exporting them, or a way to add setters to a NitroUI host |
 | 8 | Only NitroUI's own `Text` gets text children (`shouldSetTextContent`) | both | nucss's `Text` passes them as a `text` prop | — |
 | 9 | `TextInput`'s host component and its setters are internal, and it has no focus events | both | the class is attached in a layout effect, its built-in `height: 44` dropped, focus watched natively (`src/TextInput.ts`) | an exported host with focus events (draft pull request #924 adds `onFocus` / `onBlur`) |
 | 10 | The image loader never reports the picture's natural size | both | none: an image has no intrinsic size; `object-fit: scale-down` is drawn as `contain` | the loader reporting the size |
@@ -266,12 +269,12 @@ What would remove two of them: for gap 41, a `placeholderStyle` prop (color, fon
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
 | 24 | The Release bundler compiles a fixed list of packages to native code (`packages/bundler/src/staticFramework.ts`) | both | none: nucss's JavaScript runs as Hermes bytecode, about 3 % of a mount | a way to name packages |
-| 25 | A package reaches the app's build only through `node_modules`, `app.json` and the CLI's file conventions | both | nucss follows them (`packages/core/Package.swift`, `android/nitro-ui.cmake`). The same two files stop a build whose layout provider is not nucss's, by what the CLI linked: the Swift package depends on the CLI's wrapper `layout-provider` (`ios/LayoutEngine.swift` tests for nucss's module in it), and the CMake file tests for nucss's provider target | — |
+| 25 | A package reaches the app's build only through `node_modules`, `app.json` and the CLI's file conventions | both | nucss follows them (`packages/nitro-ui/Package.swift`, `android/nitro-ui.cmake`). The same two files stop a build whose layout provider is not nucss's, by what the CLI linked: the Swift package depends on the CLI's wrapper `layout-provider` (`ios/LayoutEngine.swift` tests for nucss's module in it), and the CMake file tests for nucss's provider target | — |
 | 43 | `nitro-ui test` cannot launch the app on Android 9: it uses a `resolve-activity` option API 28 lacks, though the minimum SDK is 26 | Android | an `adb` wrapper that drops `--query-flags 0` | a lookup that works on API 26–28 |
 
 ### Bundler plugins
 
-All are worked around in `packages/core/bundler/index.ts`; [CSS loading](../CSS-LOADING.md) explains each. They hold
+All are worked around in `packages/nitro-ui/bundler/index.ts`; [CSS loading](../CSS-LOADING.md) explains each. They hold
 for the pin's bundler with Rolldown 1.3.4.
 
 | # | Gap | Workaround in nucss |

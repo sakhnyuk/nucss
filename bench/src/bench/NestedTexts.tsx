@@ -2,7 +2,7 @@
 // subtitle with a bold part and a link written as nested `Text`s, so every subtitle is a label with two runs. Run
 // alone (`--only nested`): what a paragraph with nested texts costs beside the same card without them
 // (`--only classes`).
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import type { ListProps, Variant } from './BenchScreen'
 import './nested.css'
 

@@ -58,7 +58,7 @@ changes nothing CSS does not declare.
 
 | Piece | Where |
 |---|---|
-| Bundler plugin | `packages/core/bundler` ([CSS loading](../CSS-LOADING.md)) |
+| Bundler plugin | `packages/nitro-ui/bundler` ([CSS loading](../CSS-LOADING.md)) |
 | Compiler: stylesheet text to the compiled sheet, with errors and warnings | `crates/css-compiler`; as WebAssembly `crates/nuc-css-wasm`; as a CLI `crates/nuc-css` |
 | The compiled sheet's types and the codes the painters switch on | `crates/css-schema` |
 | Rule index, selectors, media conditions | `crates/css-match` |
@@ -69,9 +69,9 @@ changes nothing CSS does not declare.
 | The engine: NitroUI's provider contract, the node tree, the cascade, layout | `crates/nucss-engine` |
 | Shared container queries, containment and pixel rounding | [`crates/css-layout`](../../crates/css-layout/) (Full and NitroUI) |
 | Layout algorithms | `vendor/taffy`, a [fork](../../vendor/taffy/FORK.md) of Taffy |
-| Components and the JS runtime | `packages/core/src` |
-| Shared painters and motion players | [`native/paint`](../../native/paint/), [synced into Core and Full](../../CONTRIBUTING.md#shared-native-sources) |
-| The provider package NitroUI loads | `packages/layout` |
+| Components and the JS runtime | `packages/nitro-ui/src` |
+| Shared painters and motion players | [`native/paint`](../../native/paint/), [synced into NitroUI and Full](../../CONTRIBUTING.md#shared-native-sources) |
+| The bundled provider NitroUI loads | `packages/nitro-ui/layout` |
 | Fabric runtime and shared C++ | [`crates/nucss-rn`](../../crates/nucss-rn/), [`native/rn-cpp`](../../native/rn-cpp/) |
 | Fabric packages | [Full](../../packages/rn/), [Lite](../../packages/rn-lite/), [Shared](../../packages/rn-shared/) (Metro, Expo, web and Jest) |
 | Tailwind integration | [`packages/tailwind`](../../packages/tailwind/) (Metro and NitroUI bundler) |

@@ -3,7 +3,7 @@
 // mounted and its height goes from 0 to `auto` and back as a transition: `interpolate-size: allow-keywords` (CSS
 // Values 5) lets `height: auto` interpolate. shadcn animates the same height with keyframes reading
 // `--radix-accordion-content-height`, a variable Radix measures in JS; here CSS measures it.
-import { Text, View, type ViewProps } from '@nucss/core'
+import { Text, View, type ViewProps } from '@nucss/nitro-ui'
 import { createContext, useContext, type ReactNode } from 'react'
 import { cn } from './cn'
 import { Icon } from './icon'

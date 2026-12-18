@@ -5,7 +5,7 @@
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { useState } from 'react'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { ScrollView, View } from '@nucss/core'
+import { ScrollView, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { differences, fromBrowser, fromNative, nativelyRead, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'

@@ -1,5 +1,5 @@
 // shadcn/ui's Badge.
-import { Text, View, type ViewProps } from '@nucss/core'
+import { Text, View, type ViewProps } from '@nucss/nitro-ui'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from './cn'
 

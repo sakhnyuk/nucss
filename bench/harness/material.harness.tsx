@@ -1,10 +1,10 @@
-// Android: the color roles are Material 3's (packages/core/android/.../paint/MaterialRoles.kt). Each role JS
+// Android: the color roles are Material 3's (packages/nitro-ui/android/.../paint/MaterialRoles.kt). Each role JS
 // reads equals the system's own Material role color (`android.R.color.system_*`, API 34+), light and dark; and how
 // close the API 31–33 path (a tone of the dynamic palettes, CIELAB between steps) comes to them is measured and
 // written to nuc-bench-material.json. iOS has no such resources: the test says so and stops.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Appearance } from 'nitro-ui-renderer'
-import { getCSSVariable, useColorScheme } from '@nucss/core'
+import { getCSSVariable, useColorScheme } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import './material-probe.css'
 

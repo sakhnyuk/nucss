@@ -30,11 +30,11 @@ Central requests to Google's mirror of it instead (`--remove` takes it out); CI'
 source scripts/android-env.sh
 export PATH="$NUC_TOOLS/venv/bin:$PATH"     # cmake and ninja for NitroUI's own `bun install`
 emulator -avd nuc-android -no-snapshot-save -no-boot-anim   # shows up as emulator-5554
-scripts/build-engine-android.sh             # the engine, into packages/layout/android/arm64-v8a (or ABIS="arm64-v8a x86_64")
+scripts/build-engine-android.sh             # the engine, into packages/nitro-ui/layout/android/arm64-v8a (or ABIS="arm64-v8a x86_64")
 scripts/bench-setup.sh --platform android   # the bench app (BENCH.md)
 scripts/bench-test.sh android emulator-5554 # its tests
 scripts/engine-tests-android.sh emulator-5554 # native Rust bionic/thread tests (auto-detects device ABI; pass --abi arm64-v8a|x86_64 to override)
-scripts/ci/paint-jvm.sh                     # pure-JVM Kotlin painter/motion unit tests (packages/core/android/jvm-tests)
+scripts/ci/paint-jvm.sh                     # pure-JVM Kotlin painter/motion unit tests (packages/nitro-ui/android/jvm-tests)
 ```
 
 A Debug build by hand loads its JS from a dev server:
@@ -51,9 +51,8 @@ adb -s emulator-5554 reverse tcp:8091 tcp:8091
 A Release build carries its JS: add `--release` and install `apk/release/app-release.apk`. It uses R8 and the
 app's debug key.
 
-- **Symlinks in a worktree.** The app reaches `@nucss/core` and `@nucss/layout` through `node_modules/<name>`
-  symlinks that its setup script makes. They must point at this checkout's `packages/…`. NitroUI's CMake takes the
-  layout provider from that directory, so a link to another checkout silently builds the other checkout's code.
+- **Symlinks in a worktree.** The setup script links `node_modules/@nucss/nitro-ui` to this checkout's
+  `packages/nitro-ui`. NitroUI's CMake takes the layout provider from its `layout/` directory, so a link to another checkout silently builds the other checkout's code.
 - **Build times.** The first Debug build compiles Hermes and NitroUI from source: about 4 minutes and 3.8 GB in
   `.nitro/android`. A Release build takes about 2 minutes the first time and 11–16 s after a Kotlin change. The
   engine for Android builds in about 25 s from scratch.
@@ -62,7 +61,7 @@ app's debug key.
 
 | Part | How |
 |---|---|
-| Layout provider | NitroUI's runtime adds the `layoutEngine` package as a CMake subdirectory and links its target `NitroLayoutProvider`. `packages/layout/CMakeLists.txt` makes it from the prebuilt engine archive of the build's ABI. |
+| Layout provider | NitroUI's runtime adds the `layoutEngine` package as a CMake subdirectory and links its target `NitroLayoutProvider`. `packages/nitro-ui/layout/CMakeLists.txt` makes it from the prebuilt engine archive of the build's ABI. |
 | Native module | NitroUI compiles the package's C++ into a static library and its Kotlin with the runtime's. |
 | JNI functions | `android/nitro-ui.cmake`, NitroUI's hook, puts `android/jni/NucJni.cpp` into the runtime library itself. |
 | Nodes and views | The painter and the animator are registered by node (`nuc_set_node_painter`, `nuc_set_node_animator`). `NodeViews` finds a node's view through NitroUI's `ViewState`: nucss's views are added when created; NitroUI's own views are found by walking the activity's window and every other window one of nucss's views is in (a sheet is a dialog with its own window). A view in no window is not found (a list's cell laid out ahead of a scroll): the engine holds its paint, and when one of nucss's views comes into a window the painter asks for the held paint (`nuc_deliver_held`) instead of waiting for a solve that may not come. |
@@ -77,7 +76,7 @@ Two reasons behind the table:
 ## The painter
 
 The Kotlin painter lives canonically under `native/paint/android/src/main/java/com/nucss/paint/` (synced into
-`packages/core/android/src/main/java/com/nucss/paint/`) and follows the iOS one (`native/paint/ios/Paint`) part by
+`packages/nitro-ui/android/src/main/java/com/nucss/paint/`) and follows the iOS one (`native/paint/ios/Paint`) part by
 part, with the same three rules:
 
 - A view that no CSS styles is never touched.
@@ -142,7 +141,7 @@ Details that are easy to get wrong:
   `background-clip: text` and others.
 
 The parts without `android.*` (the wire reader, color math, box geometry, under `native/paint/android/src/main/java/com/nucss/paint/`) are tested on the
-JVM (`packages/core/android/jvm-tests`). The wire reader and the color math are checked against vectors that Rust
+JVM (`packages/nitro-ui/android/jvm-tests`). The wire reader and the color math are checked against vectors that Rust
 tests write (`crates/css-paint/tests/vectors`, `crates/css-compiler/tests/vectors`). The Swift tests read the same
 files.
 

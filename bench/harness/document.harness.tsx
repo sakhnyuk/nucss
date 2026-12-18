@@ -1,7 +1,7 @@
 // The document root (docs/JS-VALUES.md): `documentElement`'s classes and attributes reach
 // every tree's rules, repaint, and render useCSSVariable again, in the real app.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { documentElement, useCSSVariable, View } from '@nucss/core'
+import { documentElement, useCSSVariable, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { fromNative, nativeFrame, snappedFrame, type NativeView } from '../../conformance/css/values'
 import './document-probe.css'

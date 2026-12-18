@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Chips } from '../../shell/doc'
 

@@ -2,7 +2,7 @@
 // Swept over column widths a device pixel apart, so that some width makes a nearly full line (the case where a
 // measurement at one width and drawing at another disagree by a sub-pixel).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
 import './text-fit-probe.css'

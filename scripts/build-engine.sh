@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds crates/nucss-engine for iOS and packs it as
-# packages/layout/NucssEngine.xcframework (a build product, not committed).
+# packages/nitro-ui/layout/NucssEngine.xcframework (a build product, not committed).
 #
 # Slices: aarch64-apple-ios (device) and aarch64-apple-ios-sim (simulator on Apple silicon); with
 # NUC_IOS_SIM_X86_64=1 the simulator slice is universal (arm64 and x86_64). Without it, build the app for a concrete
@@ -15,7 +15,7 @@ FEATURES=()
 [[ -n "${NUC_ENGINE_FEATURES:-}" ]] && FEATURES=(--features "$NUC_ENGINE_FEATURES")
 CRATE=nucss-engine
 LIB=libnucss_engine.a
-OUT=packages/layout/NucssEngine.xcframework
+OUT=packages/nitro-ui/layout/NucssEngine.xcframework
 HEADERS=crates/$CRATE/include
 
 source scripts/rust-paths.sh

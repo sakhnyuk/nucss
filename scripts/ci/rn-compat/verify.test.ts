@@ -18,7 +18,7 @@ afterEach(() => {
   for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-test('the complete pack is tied to its commit, six roles, bytes and internal package identities', () => {
+test('the complete pack is tied to its commit, five roles, bytes and internal package identities', () => {
   const dir = temp()
   mkdirSync(join(dir, 'package'))
   const sizes: Record<string, any> = {}
@@ -41,7 +41,7 @@ test('the complete pack is tied to its commit, six roles, bytes and internal pac
     writeFileSync(join(dir, 'SHA256SUMS'), sums.join('\n') + '\n')
   }
   sign()
-  expect(Object.keys(archives(dir, 'abc'))).toHaveLength(6)
+  expect(Object.keys(archives(dir, 'abc')).sort()).toEqual(['@nucss/nitro-ui', '@nucss/rn', '@nucss/rn-lite', '@nucss/rn-shared', '@nucss/tailwind'])
   expect(() => archives(dir, 'def')).toThrow(/commit/)
   writeFileSync(join(dir, 'SHA256SUMS'), '')
   expect(() => archives(dir, 'abc')).toThrow(/SHA256SUMS/)
@@ -84,9 +84,9 @@ test('the installed profile, its transitive Shared and RN tools must match the r
   }
   expect(check()['react-native']).toBe(rn)
   expect(() => installed(app, rn, 'lite', selected)).toThrow(/profile/)
-  lock['node_modules/@nucss/core'] = {}
+  lock['node_modules/@nucss/nitro-ui'] = {}
   expect(check).toThrow(/duplicate/)
-  delete lock['node_modules/@nucss/core']
+  delete lock['node_modules/@nucss/nitro-ui']
   const shared = lock['node_modules/@nucss/rn-shared']
   shared.integrity = 'other'
   expect(check).toThrow(/integrity/)

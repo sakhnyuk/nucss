@@ -1,5 +1,5 @@
 // shadcn/ui's Card and its parts.
-import { Text, View, type TextProps, type ViewProps } from '@nucss/core'
+import { Text, View, type TextProps, type ViewProps } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 export function Card({ className, ...props }: ViewProps) {

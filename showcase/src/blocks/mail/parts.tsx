@@ -1,7 +1,7 @@
 // What the mail screens share: the screen with its bottom toolbar, avatars, label chips and a conversation's row.
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
 import { SharedElement } from 'nitro-ui-navigation'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 import { cn } from '../../kit/cn'
 import { Pressable } from '../../kit/pressable'

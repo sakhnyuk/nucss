@@ -6,7 +6,7 @@
 // What is read is the value on screen at a moment, not pixels: iOS the presentation layer's opacity, Android the
 // view's alpha (the UI thread sets it each frame).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'

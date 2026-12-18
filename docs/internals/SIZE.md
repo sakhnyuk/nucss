@@ -14,7 +14,7 @@ change in a React Native app's binary size.
 |---|---|
 | `scripts/app-size.sh <out> ios android wasm` | The bench app built in Release once per layout provider, sizes in `<out>/sizes.txt`. |
 | `scripts/size-breakdown.py <link map>` | Every live symbol of the iOS binary by owner: Rust by crate, nucss's Swift and C++, NitroUI, Hermes. |
-| `scripts/release/pack.sh` | The six npm packages packed, sizes in `dist/npm/sizes.json`. |
+| `scripts/release/pack.sh` | The five npm packages packed, sizes in `dist/npm/sizes.json`. |
 
 - `ios` is an unsigned device build (arm64) and a copy of its binary stripped as an archive strips it. **The
   stripped binary is the number users get**, before the App Store's encryption. A plain `xcodebuild build` does not
@@ -85,7 +85,8 @@ needed at run time are each small ([Known savings not taken](#known-savings-not-
 
 ## The npm tarballs
 
-Local 0.3.0 packages, measured with Bun 1.4.4 and the NitroUI 0.6.1 pin. Packed is the size of
+The table covers local 0.3.0 packages measured with Bun 1.4.4 and the NitroUI 0.6.1 pin. For the combined
+`@nucss/nitro-ui` archive, use its entry in `sizes.json`. Packed is the size of
 each compressed tarball. Unpacked is the sum of its file sizes, excluding dependencies and filesystem
 overhead. Values are rounded to 0.01 MB (1 MB = 1,000,000 bytes). The native archives include iOS
 device arm64, simulator arm64 and x86_64, and Android arm64-v8a and x86_64.
@@ -104,7 +105,7 @@ Including the required Shared package, the download is about **10.80 MB for Full
 The RN profiles share one build-time compiler in Shared. It adds no WebAssembly to the native app.
 
 `scripts/release/tarballs.test.ts` checks file lists, architectures, debug information, test files and
-build-machine paths. It limits each of Layout, Full and Lite to under 15 MB packed.
+build-machine paths. It limits each of NitroUI, Full and Lite to under 15 MB packed.
 
 The engine archives ship without debug information (`NUC_ENGINE_DEBUG_INFO=1` keeps it). Most of an unstripped
 archive is the DWARF of Rust's standard library: an iOS slice is 21.5 MB with it and 5.1 MB without, and the layout

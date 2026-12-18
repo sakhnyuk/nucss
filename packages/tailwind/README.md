@@ -1,6 +1,6 @@
 # @nucss/tailwind
 
-Tailwind CSS 4 for NitroUI (`@nucss/core`) and React Native Fabric (`@nucss/rn` or `@nucss/rn-lite`) apps. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
+Tailwind CSS 4 for NitroUI (`@nucss/nitro-ui`) and React Native Fabric (`@nucss/rn` or `@nucss/rn-lite`) apps. Tailwind's own compiler finds the classes in your TSX and writes their CSS, and
 [nucss](https://github.com/sakhnyuk/nucss) runs that CSS as written.
 
 ```tsx
@@ -24,7 +24,7 @@ npm install --save-exact @nucss/tailwind@0.3.2 tailwindcss@4
 Keep the profile's `withNucss` wrapper from `@nucss/rn/metro` or `@nucss/rn-lite/metro`.
 Add `@import "@nucss/tailwind";` to the top of `global.css`, import `'./global.css'` from the app
 and restart Metro. In an Expo prebuild, pass `{ "tailwind": true }` to the profile's config plugin
-to check the installation. Metro uses the bundled copy of `base.css` when Core is absent.
+to check the installation. Metro uses the bundled copy of `base.css` when `@nucss/nitro-ui` is absent.
 React Native apps need no NitroUI packages.
 
 When calling `createMetroTailwind` or `checkVersions` from `@nucss/tailwind/metro` directly,
@@ -33,27 +33,28 @@ For example, `createMetroTailwind('.')` scans the current project.
 
 ### NitroUI
 
-1. Install it beside `@nucss/core` and `@nucss/layout`:
+1. Install it at the same version as `@nucss/nitro-ui`:
 
    ```sh
-   bun add @nucss/core @nucss/layout @nucss/tailwind
-   # npm: npm install @nucss/core @nucss/layout @nucss/tailwind
+   bun add @nucss/nitro-ui @nucss/tailwind
+   # npm: npm install @nucss/nitro-ui @nucss/tailwind
    ```
 
    Installing `tailwindcss` (`^4.0.0`) in the app is optional (useful for editor CSS completion); `@nucss/tailwind`
    brings `@tailwindcss/node` and `@tailwindcss/oxide` (`^4.3.5`) and resolves Tailwind's CSS files from
    `@tailwindcss/node`'s own context so compiler and CSS versions stay in sync.
 
-2. In `app.json`, list its plugin in place of `@nucss/core/bundler`, and restart the dev server:
+2. In `app.json`, list its plugin in place of `@nucss/nitro-ui/bundler`, keeping other modules and plugins:
 
    ```json
    {
-     "layoutEngine": "@nucss/layout",
+     "modules": ["Modules/*", "node_modules/@nucss/nitro-ui"],
+     "layoutEngine": "@nucss/nitro-ui/layout",
      "bundler": { "plugins": ["@nucss/tailwind/bundler"] }
    }
    ```
 
-3. Write one stylesheet and import it once, before the app's first render:
+3. Run `bun run nitro-ui prepare`, rebuild the app and restart the dev server. Write one stylesheet and import it once, before the app's first render:
 
    ```css
    /* src/app.css */
@@ -62,7 +63,7 @@ For example, `createMetroTailwind('.')` scans the current project.
 
    ```tsx
    import './app.css'
-   import { Text, View } from '@nucss/core'
+   import { Text, View } from '@nucss/nitro-ui'
    ```
 
 With the dev server running, a class added in a TSX file is on screen when the file is saved, without a reload.
@@ -74,7 +75,7 @@ With the dev server running, a class added in a TSX file is on screen when the f
 | Layer | Tailwind's `@import "tailwindcss"` | `@import "@nucss/tailwind"` |
 |---|---|---|
 | `theme` | `tailwindcss/theme.css` | the same |
-| `base` | `tailwindcss/preflight.css`, a reset of a browser's default styles | `@nucss/core/base.css`: `box-sizing: border-box` |
+| `base` | `tailwindcss/preflight.css`, a reset of a browser's default styles | `@nucss/nitro-ui/base.css`: `box-sizing: border-box` |
 | `utilities` | `tailwindcss/utilities.css` | the same |
 | | | `variants.css`: the `ios:`, `android:`, `native:` and `web:` variants |
 | | | `roles.css`: the platform's color and text style roles as theme entries |
@@ -103,7 +104,7 @@ background, the font and color of text. A rule outside any `@layer` beats every 
 specificity, so in a browser those resets beat the utilities in `@layer utilities`: `p-4` or `bg-white` does
 nothing on a `View`. This import keeps the theme in `@layer theme`, gates Tailwind's preflight in `@layer base`
 behind `(platform: web)` (which the Fabric Metro wrapper unwraps for the browser) while applying
-`@nucss/core/base.css` (`box-sizing: border-box`) on iOS and Android like `@nucss/tailwind`, and leaves the
+`@nucss/nitro-ui/base.css` (`box-sizing: border-box`) on iOS and Android like `@nucss/tailwind`, and leaves the
 utilities unlayered so they follow the cascade by specificity and order and win where their stylesheet comes after
 react-native-web's, as it does in Expo's dev server. It brings the platform variants and the role classes
 (`text-label`, `bg-background`) too. `source()` on it scopes the scan as on `@import "@nucss/tailwind"`.
@@ -164,7 +165,7 @@ dev server restarts.
 | `active:` | while the view is pressed |
 | `focus:` `focus-visible:` `focus-within:` | a focused `TextInput`, or one inside |
 | `disabled:` `enabled:` `read-only:` | a `View` or `TextInput` with `disabled`, a `TextInput` that is `readOnly` |
-| `checked:` `invalid:` | in both Fabric profiles, match checked and invalid control states; in `@nucss/core` (NitroUI), compile and select nothing with a warning (use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:`) |
+| `checked:` `invalid:` | in both Fabric profiles, match checked and invalid control states; in `@nucss/nitro-ui` (NitroUI), compile and select nothing with a warning (use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:`) |
 | `group-*:` `peer-*:` `has-[…]:` `not-*:` `in-*:` | as selectors, as written |
 | `first:` `last:` `odd:` `even:` `only:` `empty:` `nth-*:` `*:` `**:` | as selectors |
 | `portrait:` `landscape:` `motion-safe:` `motion-reduce:` | the window's shape; the system's Reduce Motion |
@@ -185,7 +186,7 @@ missing: [Tailwind CSS on nucss](https://github.com/sakhnyuk/nucss/blob/main/doc
   supported is a warning in the dev server's terminal and has no effect. The build succeeds.
 - A class from a scanned file whose CSS is not CSS, such as a mistyped arbitrary value (`w-[12ppx]`) or Tailwind 3
   syntax in a note (`bg-[--x]`): with `@nucss/rn-lite`, a warning that names the class and where it was found, and
-  the class is left out of the stylesheet; with `@nucss/core`, a build error that names the class.
+  the class is left out of the stylesheet; with `@nucss/nitro-ui`, a build error that names the class.
 - CSS the app writes that is not CSS (in the stylesheet, an `@utility`, the theme, an `@apply`) is a build error.
 
 With `@nucss/rn-lite`, which lays out with Yoga, `block`, `inline-block`, `inline-flex`, `inline` and `flow-root` are

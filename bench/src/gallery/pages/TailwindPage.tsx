@@ -1,7 +1,7 @@
 // Page 9: Tailwind. Every className on this page is a Tailwind 4 utility, colors and fonts included; their CSS is
 // Tailwind's own output for this file, made by @nucss/tailwind when the app is built and whenever this file
 // is saved (../tailwind.css). Add a class here with the dev server running and it is on screen.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Button, Buttons, Code, Label } from '../ui'
 

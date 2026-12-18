@@ -1,6 +1,6 @@
 // shadcn/ui's Checkbox and RadioGroup. The box draws its state from its attribute (`data-state="checked"`); the
 // check mark is rendered only while checked, as Radix's Indicator does.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { createContext, useContext, type ReactNode } from 'react'
 import { cn } from './cn'
 import { Icon } from './icon'

@@ -1,4 +1,4 @@
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '../../kit/accordion'
 
 export function AccordionDemo() {

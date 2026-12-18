@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Writes THIRD-PARTY-NOTICES.md for the packages that carry compiled Rust: the layout package (the NitroUI engine
+// Writes THIRD-PARTY-NOTICES.md for the packages that carry compiled Rust: the layout provider (the NitroUI engine
 // archives), the main package (the bundler CSS compiler as WebAssembly), the shared React Native package (the Metro
 // CSS compiler as WebAssembly), and the React Native Fabric runtime packages (`@nucss/rn-lite` and `@nucss/rn`).
 //
@@ -93,7 +93,7 @@ ${MIT_TEXT('MIT License\n\nCopyright (c) 2026 Margelo')}
 
 const binaries: Binary[] = [
   {
-    output: join(roles.layout!, 'THIRD-PARTY-NOTICES.md'),
+    output: join(roles.main!, 'layout', 'THIRD-PARTY-NOTICES.md'),
     title: 'Third-party notices: the layout engine',
     intro: 'The prebuilt engine in this package (`NucssEngine.xcframework`, `android/*/libnucss_engine.a`) is linked into the app. It is compiled from this project\'s own Rust code (MIT, see LICENSE) and from the code listed here.',
     crate: 'nucss-engine',

@@ -4,7 +4,7 @@
 // doesn't read painted backgrounds as values. iOS: UIKit resolves dynamic colors itself; the test says so and stops.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Appearance } from 'nitro-ui-renderer'
-import { useColorScheme, View } from '@nucss/core'
+import { useColorScheme, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import './scheme-probe.css'
 

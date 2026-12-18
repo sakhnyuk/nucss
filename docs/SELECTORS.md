@@ -65,7 +65,7 @@ and `ScrollView` take no `disabled`.
   `editable={false}`) keeps focus and selection, rejects edits and shows no keyboard, as the web's `readonly`.
 - **`:focus-visible`** is `:focus`. Chrome matches it on a text field focused by a tap, and a text field is the only
   focusable element.
-- **`:checked` and `:invalid`** select nothing and give a warning in NitroUI (`@nucss/core`); write the state as an
+- **`:checked` and `:invalid`** select nothing and give a warning in NitroUI (`@nucss/nitro-ui`); write the state as an
   attribute (`[aria-checked="true"]`, `[data-state="checked"]`). In `@nucss/rn-lite`, `:checked` and `:invalid` match
   React Native control states directly ([RN-LITE](RN-LITE.md#inheritance-selectors-and-interactive-states)).
 - **`:indeterminate`, `:valid`, `:required`** and the other validation states select nothing and give a warning. Write
@@ -99,7 +99,7 @@ With the cards' own stylesheet it takes 5.75 µs (`cards-css/1000`).
 ## How it is tested
 
 - Attribute selectors and form states are compared with Chrome 158 (`conformance/css/scenarios/selectors.ts`).
-- `packages/core/test/attributes.test.ts` renders through NitroUI's own host config, so it fails if NitroUI changes
+- `packages/nitro-ui/test/attributes.test.ts` renders through NitroUI's own host config, so it fails if NitroUI changes
   how props reach a view ([what nucss uses from NitroUI](internals/NITRO-UI.md)).
 - `crates/nucss-engine/tests/restyle_counts.rs` counts the restyled nodes for each form of rule.
 - `crates/nucss-engine/tests/invalidation.rs` compares the incremental restyle with a tree built afresh, on random

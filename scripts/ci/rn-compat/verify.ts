@@ -46,7 +46,7 @@ export function archives(dir: string, commit: string, checkout = root): Archives
     result[name] = { file, version, integrity: integrity(bytes) }
   }
   assert.deepEqual(files.sort(), Object.values(result).map(a => basename(a.file)).sort(), 'unexpected tarballs')
-  assert.deepEqual(sums.sort(), expected.sort(), 'SHA256SUMS does not match the six tarballs')
+  assert.deepEqual(sums.sort(), expected.sort(), 'SHA256SUMS does not match the five tarballs')
   return result
 }
 

@@ -13,15 +13,15 @@
 #                     pin that is not a release
 #   --ours tarballs   our packages from tarballs, served by a registry on localhost (the default)
 #   --ours npm        our packages from npm itself, with no registry of ours: the proof of a release that is out
-#   --variant         css: plain CSS (`@nucss/core/bundler`). tailwind: with @nucss/tailwind. both (default): the
+#   --variant         css: plain CSS (`@nucss/nitro-ui/bundler`). tailwind: with @nucss/tailwind. both (default): the
 #                     first, then Tailwind added to the same app, as an author adds it; the app's test runs in each
-#   --platform        what is built and tested (default both); `none` stops after install, prepare and the type check
+#   --platform        what is built and tested (default both); `none` stops after install, prepare, type check and JS bundles
 #   --release         after the tests (Debug builds), also builds the app in Release, installs and launches it, and
 #                     checks that it is still running a few seconds later. What it draws is for a person to look at:
 #                     NitroUI's test runner builds Debug only
 #   --mistakes        before the app is set up right, makes a newcomer's mistakes and checks that each ends in a
 #                     sentence that names the fix: no `layoutEngine` (the bundler plugin, the iOS build, the Android
-#                     build), and the layout package at another version
+#                     build)
 #   --avd             an Android virtual device the script boots without a window for the Android part and shuts
 #                     down at the end (instead of --android, a device or emulator that is already running). The
 #                     simulator of --sim is shut down at the end too if the script's test booted it
@@ -115,7 +115,8 @@ trap 'exit 130' INT TERM
 # The packages' names, and the versions the README's commands lead to: ours, NitroUI's release (the three `~` ranges
 # name one, scripts/release/set-version.ts --check), Tailwind's.
 manifest() { bun -e "const r = await Bun.file('scripts/release/packages.json').json(); const m = await Bun.file(r.$1 + '/package.json').json(); console.log(m.$2)"; }
-LAYOUT="$(manifest layout name)" MAIN="$(manifest main name)" TAILWIND="$(manifest tailwind name)"
+MAIN="$(manifest main name)" TAILWIND="$(manifest tailwind name)"
+LAYOUT="$MAIN/layout"
 TAILWIND_VERSION="$(manifest tailwind peerDependencies.tailwindcss)"
 NITRO_RELEASE="$(manifest main 'peerDependencies["nitro-ui-renderer"]' | sed 's/^~//')"
 
@@ -132,10 +133,10 @@ if [[ "$FROM" == tarballs ]]; then
   VERSION="$(bun -e "console.log((await Bun.file('$OURS/sizes.json').json()).main.version)")"
   [[ "$VERSION" == "$(manifest main version)" ]] || die "the tarballs in $OURS are $VERSION, this commit's packages are $(manifest main version)"
   tarballs+=("$OURS"/*.tgz)
-  echo "clean-install: $MAIN, $LAYOUT, $TAILWIND at $VERSION from tarballs ($(cat "$OURS/COMMIT" 2>/dev/null || echo 'commit unknown')); Tailwind $TAILWIND_VERSION"
+  echo "clean-install: $MAIN, $TAILWIND at $VERSION from tarballs ($(cat "$OURS/COMMIT" 2>/dev/null || echo 'commit unknown')); Tailwind $TAILWIND_VERSION"
 else
   VERSION="$(npm view "$MAIN" version --registry https://registry.npmjs.org/)"
-  echo "clean-install: $MAIN, $LAYOUT, $TAILWIND from npm, where the release is $VERSION; Tailwind $TAILWIND_VERSION"
+  echo "clean-install: $MAIN, $TAILWIND from npm, where the release is $VERSION; Tailwind $TAILWIND_VERSION"
 fi
 
 NITRO_VERSION="$NITRO_RELEASE"
@@ -157,6 +158,7 @@ fi
 if [[ ${#tarballs[@]} -gt 0 ]]; then
   step "a registry on localhost"
   source scripts/clean-install/registry.sh
+  if [[ "$FROM" == tarballs ]]; then NUC_LOCAL_SCOPE_ONLY=1; fi
   registry_start "$WORK/registry" "${tarballs[@]}" || die "the local registry failed (see $WORK/registry)"
   echo "clean-install: ${#tarballs[@]} packages in $REGISTRY, each served with the bytes of its tarball"
 fi
@@ -208,8 +210,12 @@ fails() { # a command of the author that must fail, and say <sentence> while it 
   shift 2
   quiet
   if (cd "$APP" && author "$@") > "$LOG/$name.log" 2>&1; then die "\`$*\` passed; it had to stop with: $sentence"; fi
-  grep -qF "$sentence" "$LOG/$name.log" || { grep -iE 'error|nucss' "$LOG/$name.log" | cut -c1-300 | head -20; die "\`$*\` failed without saying: $sentence (see $LOG/$name.log)"; }
-  echo "clean-install: \`$*\` stops with: $(grep -oF "$sentence" "$LOG/$name.log" | head -1)"
+  # CMake wraps messages and Gradle can prefix each line. Match the whole sentence across wraps.
+  if ! sed 's|^[[:space:]]*C/C++:||' "$LOG/$name.log" | tr -s '[:space:]' ' ' | grep -F -- "$sentence" >/dev/null; then
+    grep -iE 'error|nucss' "$LOG/$name.log" | cut -c1-300 | sed -n '1,20p' >&2 || true
+    die "\`$*\` failed without saying: $sentence (see $LOG/$name.log)"
+  fi
+  echo "clean-install: \`$*\` stops with: $sentence"
 }
 step "a new app (create-nitro-ui@$NITRO_VERSION)"
 say "# The clean install, as run $(date -u +%Y-%m-%dT%H:%MZ) with $PM"
@@ -233,7 +239,7 @@ else
   TYPECHECK=(npm run typecheck)
 fi
 # One install: it brings NitroUI's packages too, and the app's own `postinstall` runs `nitro-ui prepare`.
-run add "${ADD[@]}" "$MAIN" "$LAYOUT"
+run add "${ADD[@]}" "$MAIN"
 say '```'
 installed() { bun -e "console.log((await Bun.file('$APP/node_modules/$1/package.json').json()).version)" 2>/dev/null || echo missing; }
 for name in "$MAIN" "$LAYOUT"; do
@@ -249,16 +255,19 @@ grep -q "resolved framework sources and" "$LOG/add.log" || echo "clean-install: 
 configure() { # writes app.json: the layout engine (or none) and the bundler plugins
   (cd "$APP" && author bun -e "
 const config = await Bun.file('app.json').json()
-const [engine, ...plugins] = process.argv.slice(1)
+const [main, engine, ...plugins] = process.argv.slice(1)
 if (engine === '') delete config.layoutEngine; else config.layoutEngine = engine
-if (plugins.length === 0) delete config.bundler; else config.bundler = { plugins }
+config.modules = [...new Set([...(config.modules ?? ['Modules/*']), 'node_modules/' + main])]
+const cssPlugins = [main + '/bundler', '@nucss/tailwind/bundler']
+const others = (config.bundler?.plugins ?? []).filter(p => !cssPlugins.includes(Array.isArray(p) ? p[0] : p))
+config.bundler = { ...config.bundler, plugins: [...others, ...plugins] }
 await Bun.write('app.json', JSON.stringify(config, undefined, 2) + '\n')
-" "$@")
+" "$MAIN" "$@")
 }
 
 # --- a newcomer's mistakes ------------------------------------------------------------------------------------------
 if [[ $MISTAKES == 1 ]]; then
-  step "mistakes: the packages are installed and app.json is not edited"
+  step "mistakes: the layout engine is missing from app.json"
   # The plugin alone: the bundle stops before any native build.
   configure "" "$MAIN/bundler"
   fails mistake-bundle 'app.json has no "layoutEngine"' "${NITRO_CLI[@]}" bundle --output "$WORK/mistake.js" --platform ios
@@ -267,10 +276,10 @@ if [[ $MISTAKES == 1 ]]; then
   # NitroUI's default layout engine.
   if [[ $IOS == 1 ]]; then
     [[ -n "$SIM" ]] || die "--sim <simulator UDID> is needed for iOS"
-    fails mistake-ios '@nucss/core needs its own layout engine, and the app is built with another' "${NITRO_CLI[@]}" ios --build-only --device "$SIM"
+    fails mistake-ios '@nucss/nitro-ui needs its own layout engine, and the app is built with another' "${NITRO_CLI[@]}" ios --build-only --device "$SIM"
   fi
   if [[ $DROID == 1 ]]; then
-    fails mistake-android '@nucss/core needs its own layout engine, and the app is built with another' "${NITRO_CLI[@]}" android --build-only --abi arm64-v8a
+    fails mistake-android '@nucss/nitro-ui needs its own layout engine, and the app is built with another' "${NITRO_CLI[@]}" android --build-only --abi arm64-v8a
   fi
 fi
 
@@ -325,10 +334,13 @@ for variant in "${VARIANTS[@]}"; do
   say "\`app.json\` gets the layout engine and the bundler plugin:"
   say ""
   say '```json'
+  say "\"modules\": [\"Modules/*\", \"node_modules/$MAIN\"],"
   say "\"layoutEngine\": \"$LAYOUT\","
   say "\"bundler\": { \"plugins\": [\"$plugin\"] }"
   say '```'
   configure "$LAYOUT" "$plugin"
+  # All fixture edges are whole points on iOS. Android may have a fractional display scale.
+  sed 's/__DPI__/160/' "$ROOT/scripts/clean-install/frames.ts" > "$APP/frames.ts"
   for file in src/App.tsx src/app.css clean.harness.tsx; do
     sed -e "s#__MAIN__#$MAIN#g" -e "s#__TAILWIND__#$TAILWIND#g" "$ROOT/scripts/clean-install/$variant/$file" > "$APP/$file"
   done
@@ -337,11 +349,40 @@ for variant in "${VARIANTS[@]}"; do
   step "$variant: nitro-ui prepare"
   run "prepare-$variant" "${NITRO_CLI[@]}" prepare
   grep -q "resolved framework sources and" "$LOG/prepare-$variant.log" || die "nitro-ui prepare did not finish: $(tail -3 "$LOG/prepare-$variant.log")"
-  # The provider NitroUI linked is ours, from the app's own node_modules.
-  provider="$(cd "$APP/.nitro/native/layout-provider" 2>/dev/null && ls -la | grep -c "$APP/node_modules" || true)"
-  [[ "${provider:-0}" -gt 0 ]] || die "NitroUI's layout provider is not the installed $LAYOUT"
-  step "$variant: type check"
+  # Compare canonical paths: an isolated install can link inside node_modules.
+  (cd "$APP" && author node - "$MAIN" <<'NODE'
+const assert = require('node:assert/strict')
+const { existsSync, readFileSync, realpathSync } = require('node:fs')
+const { join, sep } = require('node:path')
+const main = process.argv[2]
+for (const old of ['@nucss/core', '@nucss/layout']) {
+  assert(!existsSync(join('node_modules', old)), 'unexpected old dependency ' + old)
+}
+const pkg = realpathSync(join('node_modules', main))
+assert(pkg.startsWith(realpathSync('node_modules') + sep), 'package resolves outside the app')
+const provider = join(pkg, 'layout')
+assert.equal(require.resolve(main + '/layout/package.json'), join(provider, 'package.json'))
+assert.equal(require.resolve(main + '/base.css'), join(pkg, 'base.css'))
+assert.equal(realpathSync('.nitro/native/layout-provider/Sources'), join(provider, 'Sources'))
+const swift = readFileSync('.nitro/app/Package.swift', 'utf8')
+for (const product of ['NitroCss', 'NitroLayoutProvider']) {
+  assert.equal(swift.split(`.product(name: "${product}"`).length - 1, 1, `expected exactly one ${product} product`)
+}
+const config = readFileSync('.nitro/android/config.cmake', 'utf8')
+assert(config.split('\n').includes(`set(NITRO_UI_LAYOUT_PROVIDER "${provider}")`), 'wrong Android layout provider')
+const modules = readFileSync('.nitro/android/modules.cmake', 'utf8')
+assert.equal(modules.split('add_library(NitroCss STATIC)').length - 1, 1, 'expected exactly one NitroCss registration')
+NODE
+  )
+  step "$variant: type check and JS bundles"
   run "typecheck-$variant" "${TYPECHECK[@]}"
+  for platform in ios android; do
+    bundle="$WORK/$variant-$platform.js"
+    assets=(--asset-catalog "$WORK/$variant.xcassets")
+    if [[ "$platform" == android ]]; then assets=(--android-assets-dir "$WORK/$variant-android-assets"); fi
+    run "bundle-$variant-$platform" "${NITRO_CLI[@]}" bundle --platform "$platform" --output "$bundle" "${assets[@]}"
+    [[ -s "$bundle" ]] || die "$variant: empty $platform bundle"
+  done
   if [[ $IOS == 1 ]]; then
     step "$variant, iOS: build for the simulator (Debug) and run the app's test"
     run "test-ios-$variant" "${NITRO_CLI[@]}" test --platform ios --device "$SIM"
@@ -350,6 +391,9 @@ for variant in "${VARIANTS[@]}"; do
   if [[ $DROID == 1 ]]; then
     android_device
     step "$variant, Android: build (Debug) and run the app's test"
+    dpi="$("$ANDROID_SDK/platform-tools/adb" -s "$ANDROID" shell wm density | tr -d '\r' | awk '/^(Physical|Override) density:/ {value=$NF} END {print value}')"
+    [[ "$dpi" =~ ^[1-9][0-9]*$ ]] || die "cannot read the display density of $ANDROID"
+    sed "s/__DPI__/$dpi/" "$ROOT/scripts/clean-install/frames.ts" > "$APP/frames.ts"
     run "test-android-$variant" "${NITRO_CLI[@]}" test --platform android --device "$ANDROID"
     grep -E "Tests +[0-9]+ passed" "$LOG/test-android-$variant.log" || { tail -30 "$LOG/test-android-$variant.log"; status=1; }
   fi

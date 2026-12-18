@@ -8,8 +8,8 @@ import {
   registerStyles,
   useCSSVariable,
   View,
-} from '@nucss/core'
-import type { CssView } from '@nucss/core'
+} from '@nucss/nitro-ui'
+import type { CssView } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { memo, useRef, useState } from 'react'
 import { fromNative, nativeFrame, type NativeView } from '../../conformance/css/values'

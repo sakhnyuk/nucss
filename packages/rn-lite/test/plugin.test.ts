@@ -220,7 +220,7 @@ describe('@nucss/rn-lite Expo Config Plugin', () => {
       readFileSync(resolve(packageRoot, 'app.plugin.js'), 'utf8') +
       readFileSync(resolve(packageRoot, 'plugin/withNucssRnLite.js'), 'utf8')
     expect(pluginSrc).not.toMatch(/\bbridge\b/i)
-    expect(pluginSrc).not.toMatch(/['"]@nucss\/core/)
+    expect(pluginSrc).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
   })
 })
 

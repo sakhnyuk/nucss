@@ -1,6 +1,6 @@
 // shadcn/ui's Tabs: a segmented list of triggers, the active one marked `data-state="active"`, and the content of
 // the active tab (only it is rendered, as Radix's TabsContent does without forceMount).
-import { Text, View, type ViewProps } from '@nucss/core'
+import { Text, View, type ViewProps } from '@nucss/nitro-ui'
 import { createContext, useContext, type ReactNode } from 'react'
 import { cn } from './cn'
 import { Pressable } from './pressable'

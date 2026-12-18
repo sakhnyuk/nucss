@@ -69,7 +69,7 @@ if has ios; then
     MAP="$(find "$APP/$DD/Build/Intermediates.noindex" -name 'NitroUI-LinkMap-normal-arm64.txt' | head -1)"
     [[ -n "$MAP" ]] && cp "$MAP" "$OUT/ios-$p.linkmap.txt"
     xcrun strip -o "$OUT/ios-$p.stripped" "$BIN" 2>/dev/null
-    [[ "$p" == css ]] && line "ios $p engine archive $(archive packages/layout/NucssEngine.xcframework/ios-arm64/libnucss_engine.a)"
+    [[ "$p" == css ]] && line "ios $p engine archive $(archive packages/nitro-ui/layout/NucssEngine.xcframework/ios-arm64/libnucss_engine.a)"
     line "ios $p binary $(bytes "$BIN")"
     segments "$BIN" | tee -a "$REPORT"
     line "ios $p binary stripped $(bytes "$OUT/ios-$p.stripped")"
@@ -110,7 +110,7 @@ if has android; then
       || { tail -30 "$LOG"; exit 1; }
     APK="$APP/android/app/build/outputs/apk/release/app-release.apk"
     cp "$APK" "$OUT/android-$p.apk"
-    [[ "$p" == css ]] && line "android $p engine archive $(archive packages/layout/android/arm64-v8a/libnucss_engine.a)"
+    [[ "$p" == css ]] && line "android $p engine archive $(archive packages/nitro-ui/layout/android/arm64-v8a/libnucss_engine.a)"
     line "android $p apk $(bytes "$APK")"
     # The runtime library with the engine in it: its sha256 and how many Rust symbols it exports (lto hides them).
     unzip -p "$APK" lib/arm64-v8a/libNitroUIRuntime.so > "$OUT/android-$p.runtime.so"
@@ -122,7 +122,7 @@ if has android; then
 fi
 
 if has wasm; then
-  W=packages/core/bundler/nuc_css.wasm
+  W=packages/nitro-ui/bundler/nuc_css.wasm
   line "wasm nuc_css.wasm $(bytes "$W") (gzip -9 $(gzip -9c "$W" | wc -c | tr -d ' '))"
 fi
 line "done $(date '+%H:%M:%S')"

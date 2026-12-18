@@ -1,6 +1,6 @@
 // Page 11: a real screen from classes only (css/11-screen.css): scroll views with className, images sized and fitted
 // by CSS, text that wraps and clamps. No style prop, no text props.
-import { Image, ScrollView, Text, View } from '@nucss/core'
+import { Image, ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import landscape from '../../assets/images/landscape.jpg'
 import portrait from '../../assets/images/portrait.jpeg'

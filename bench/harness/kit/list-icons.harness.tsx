@@ -4,11 +4,11 @@
 // scroll before they are in the window, where the painter once didn't look, and such a cell's icon stayed blank. Read
 // back as pixels of the icon views.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Image, View } from '@nucss/core'
+import { Image, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { List, ListDataSource, type ListRenderers } from 'nitro-ui-renderer'
 import type { NativeView } from '../../../conformance/css/values'
-import { imageLoader } from '../../../packages/core/src/images'
+import { imageLoader } from '../../../packages/nitro-ui/src/images'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 

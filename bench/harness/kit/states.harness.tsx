@@ -1,7 +1,7 @@
 // The kit's states as CSS draws them from attributes (`data-state`, `aria-*`) and `disabled` (docs/SELECTORS.md):
 // read back from the platform's views, colors compared with Chrome's values of shadcn's neutral tokens.
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
-import { CssEngine, View } from '@nucss/core'
+import { CssEngine, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
 import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'

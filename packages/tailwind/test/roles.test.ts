@@ -2,7 +2,7 @@
 // nucss compiles them with no mistake and no warning.
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import { generated, sheetOf, tailwindApp } from './fixture'
 
 let made: App | undefined

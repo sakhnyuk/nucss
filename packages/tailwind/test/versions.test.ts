@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import { checkVersions, createMetroTailwind } from '../metro'
 import { packageRoot, sheetOf, tailwindApp } from './fixture'
 
@@ -21,7 +21,7 @@ test('works with zero tailwindcss installed in appRoot for both @nucss/tailwind 
       'src/tw.css': '@import "tailwindcss";\n',
       'src/Card.tsx': `export const Card = () => <View className="flex p-4 pt-safe bg-white" />\n`,
     },
-    ['@nucss/core', 'tailwindcss'],
+    ['@nucss/nitro-ui', 'tailwindcss'],
   )
 
   const warnings: string[] = []
@@ -67,7 +67,7 @@ test('4.x minor/patch skew in appRoot warns once (deduplicated) and resolves CSS
       'node_modules/tailwindcss/theme.css': '/* SENTINEL_APP_THEME_CSS */\n',
       'node_modules/tailwindcss/utilities.css': '/* SENTINEL_APP_UTILITIES_CSS */\n',
     },
-    ['@nucss/core', 'tailwindcss'],
+    ['@nucss/nitro-ui', 'tailwindcss'],
   )
 
   const warnings: string[] = []
@@ -103,7 +103,7 @@ test('rejects major v3 and major v5 tailwindcss in appRoot with an explicit erro
         }),
         'node_modules/tailwindcss/index.js': 'module.exports = {}\n',
       },
-      ['@nucss/core', 'tailwindcss'],
+      ['@nucss/nitro-ui', 'tailwindcss'],
     )
     expect(() => checkVersions(made!.root)).toThrow(new RegExp(`Tailwind CSS 4\\.x is required.*${version.replace(/\./g, '\\.')}`))
   }

@@ -10,7 +10,7 @@ import { dirname } from 'node:path'
 import { compile } from '@tailwindcss/node'
 import { Scanner } from '@tailwindcss/oxide'
 import { bundle } from 'nitro-ui-bundler'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import { entries, generated, tailwindApp } from './fixture'
 
 let made: App | undefined

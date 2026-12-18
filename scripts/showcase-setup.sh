@@ -4,8 +4,7 @@
 #   scripts/showcase-setup.sh [--no-prepare]                                        linked to this checkout
 #   scripts/showcase-setup.sh --packages <our tarballs> [<NitroUI tarballs>] [--no-prepare]   as an author installs
 #
-# showcase/package.json lists what a reader installs: NitroUI's packages, nucss's (the layout package too: NitroUI's
-# CLI looks for the layout engine among the app's own packages), Tailwind and the kit's own. A reader runs
+# showcase/package.json lists what a reader installs: NitroUI's packages, nucss, Tailwind and the kit's own. A reader runs
 # `bun install` in showcase/ and gets them from npm. This script is for work on the packages themselves:
 #
 # - Without --packages: everything else npm has is installed from npm, then NitroUI's packages and React (NitroUI's
@@ -60,7 +59,7 @@ else
   bun scripts/sync-native-shared.ts
   # What npm has: package.json without the packages linked below (restored after; bun.lock is not written).
   LINKED=(nitro-ui-core nitro-ui-renderer nitro-ui-navigation nitro-ui-cli nitro-ui-harness react @types/react
-    @nucss/core @nucss/layout @nucss/tailwind tailwindcss)
+    @nucss/nitro-ui @nucss/tailwind tailwindcss)
   cp "$APP/package.json" "$APP/.package.json.setup"
   trap 'mv "$APP/.package.json.setup" "$APP/package.json"' EXIT
   bun -e '
@@ -81,7 +80,7 @@ else
   ln -s "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$M/react"
   ln -s "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$M/@types/react"
   # Our packages: <folder in packages/>:<npm name>.
-  for pair in core:@nucss/core layout:@nucss/layout tailwind:@nucss/tailwind; do
+  for pair in nitro-ui:@nucss/nitro-ui tailwind:@nucss/tailwind; do
     folder="${pair%%:*}" name="${pair#*:}"
     rm -rf "${M:?}/$name"
     mkdir -p "$(dirname "$M/$name")"

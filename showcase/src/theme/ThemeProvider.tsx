@@ -4,7 +4,7 @@
 // (`documentElement.classList`): `.dark` while the app is dark, the class shadcn's tokens and Tailwind's `dark:` read
 // (src/theme.css), `.theme-blue`, `.radius-lg`. So every tree of the app and `useCSSVariable` see them.
 import { Appearance } from 'nitro-ui-renderer'
-import { documentElement, useColorScheme } from '@nucss/core'
+import { documentElement, useColorScheme } from '@nucss/nitro-ui'
 import { createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 
 export type SchemeSetting = 'system' | 'light' | 'dark'

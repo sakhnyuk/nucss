@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Input, Textarea } from '../../kit/input'
 import { Label } from '../../kit/label'
 

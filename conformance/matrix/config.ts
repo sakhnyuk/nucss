@@ -6,7 +6,7 @@ import { port } from '../../bench/harness/pixels/scenes'
 // root and reuse the normal bench build products without ever writing bench/app.json.
 export function configure(bench: string, dir: string, args: string[]) {
   const config = JSON.parse(readFileSync(join(bench, 'app.json'), 'utf8'))
-  if (config.layoutEngine !== '@nucss/layout' || config.entry !== 'src/index.tsx') throw Error('Expected bench css flavor')
+  if (config.layoutEngine !== '@nucss/nitro-ui/layout' || config.entry !== 'src/index.tsx') throw Error('Expected bench css flavor')
   const root = join(dir, '.app')
   mkdirSync(root)
   for (const name of ['node_modules', '.nitro']) symlinkSync(join(bench, name), join(root, name), 'dir')

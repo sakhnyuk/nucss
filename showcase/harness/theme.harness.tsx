@@ -2,7 +2,7 @@
 // scheme puts `dark` on the document root, where the engine restyles every tree from, and renders again only what
 // reads the theme in JS: a page under the provider is not rendered again.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { documentElement, View } from '@nucss/core'
+import { documentElement, View } from '@nucss/nitro-ui'
 import '../src/app.css'
 import { ThemeProvider, useTheme, type SchemeSetting } from '../src/theme/ThemeProvider'
 

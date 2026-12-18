@@ -1,6 +1,6 @@
 // The parts of a documentation page: a lead, a support row, sections, examples with their
 // code, chip rows, API tables. One column, as a phone has room for.
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 import { cn } from '../kit/cn'
 import { Pressable } from '../kit/pressable'

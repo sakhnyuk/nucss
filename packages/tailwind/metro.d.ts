@@ -20,7 +20,7 @@ export declare function checkVersions(appRoot: string, options?: CheckVersionsOp
 
 /**
  * Creates a Tailwind CSS 4 preprocessor for Metro (`@nucss/rn-lite/metro`).
- * Does not import `@nucss/core`.
+ * Does not import `@nucss/nitro-ui`.
  */
 export declare function createMetroTailwind(
   appRoot: string,

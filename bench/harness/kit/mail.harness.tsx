@@ -2,7 +2,7 @@
 // conversation has a dot and a semibold sender and subject, a read one neither; the preview is two lines at most
 // (`line-clamp-2`), whatever the length of the message.
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { fromNative, nativeFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'

@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Button, buttonVariants } from '../kit/button'
 import buttonSource from '../kit/button.tsx?source'

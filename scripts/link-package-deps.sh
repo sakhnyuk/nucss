@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Links what packages/core needs to typecheck and to run nitrogen (it is outside NitroUI's bun workspace):
+# Links what packages/nitro-ui needs to typecheck and to run nitrogen (it is outside NitroUI's bun workspace):
 # nitro-core, nitrogen, nitro-ui-renderer, react and its types, from the NitroUI clone; and, for the bundler plugin's
-# types and tests (packages/core/bundler), NitroUI's bundler with the Rolldown it pins, and Bun's types. The
+# types and tests (packages/nitro-ui/bundler), NitroUI's bundler with the Rolldown it pins, and Bun's types. The
 # same for packages/tailwind, with the Tailwind its tests are pinned to.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 T="$PWD/third_party/nitro-ui"
-P=packages/core/node_modules
+P=packages/nitro-ui/node_modules
 mkdir -p "$P/@types"
 ln -sfn "$T/node_modules/nitro-core" "$P/nitro-core"
 ln -sfn "$T/node_modules/nitrogen" "$P/nitrogen"
@@ -14,7 +14,7 @@ ln -sfn "$T/packages/nitro-ui-renderer" "$P/nitro-ui-renderer"
 ln -sfn "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$P/react"
 ln -sfn "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$P/@types/react"
 # The plugin runs in Bun, not in the app: its types stay out of the app code's type check (src), in a folder of its own.
-B=packages/core/bundler/node_modules
+B=packages/nitro-ui/bundler/node_modules
 mkdir -p "$B/@types"
 ln -sfn "$T/packages/bundler" "$B/nitro-ui-bundler"
 ln -sfn "$(cd "$T/packages/bundler/node_modules/rolldown" && pwd -P)" "$B/rolldown"
@@ -26,9 +26,9 @@ ln -sfn "$(cd "$T/packages/bundler/node_modules/@types/node" && pwd -P)" "$B/@ty
 # with its Rolldown and types, as above.
 W=packages/tailwind
 (cd "$W" && bun install --frozen-lockfile --silent)
-rm -rf "$W/node_modules/@nucss/core"
+rm -rf "$W/node_modules/@nucss/nitro-ui"
 mkdir -p "$W/node_modules/@nucss"
-ln -sfn ../../../core "$W/node_modules/@nucss/core"
+ln -sfn ../../../nitro-ui "$W/node_modules/@nucss/nitro-ui"
 mkdir -p "$W/node_modules/@types"
 ln -sfn "$T/packages/bundler" "$W/node_modules/nitro-ui-bundler"
 ln -sfn "$(cd "$T/packages/bundler/node_modules/rolldown" && pwd -P)" "$W/node_modules/rolldown"

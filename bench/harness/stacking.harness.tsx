@@ -2,7 +2,7 @@
 // views (the probe's `hit`: UIKit's `hitTest`, Android's touch dispatch) — the overlaps of the Chrome scenarios
 // (conformance/css/scenarios/stacking.ts), and a view React adds to a parent whose children are out of tree order.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { TapGestureRecognizer } from 'nitro-ui-renderer'
 import { useState } from 'react'

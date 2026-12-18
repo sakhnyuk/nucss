@@ -3,10 +3,10 @@
 //   cd conformance/css && bun system-colors.ts
 //
 // Each value is asked of Chrome as `CSS.supports('color', value)` and compiled by nucss's compiler (the
-// WebAssembly build the bundler uses, packages/core/bundler/nuc_css.wasm) as `.x { color: value }`, which
+// WebAssembly build the bundler uses, packages/nitro-ui/bundler/nuc_css.wasm) as `.x { color: value }`, which
 // takes it when it compiles with no warning. The colors themselves are not compared: a system color is the
 // platform's (docs/JS-VALUES.md), Chrome's are a browser's. Exit status 1 when the two sides take different sets.
-import { compile } from '../../packages/core/bundler/compiler'
+import { compile } from '../../packages/nitro-ui/bundler/compiler'
 import { Browser } from './cdp'
 
 const SYSTEM = [

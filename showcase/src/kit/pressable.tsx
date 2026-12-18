@@ -6,7 +6,7 @@
 // is: `:disabled` / `:enabled` match it (Tailwind's `disabled:`), and while disabled it takes no presses (nucss
 // detaches its recognizers; docs/SELECTORS.md). `data-disabled` is set too, as Radix's parts set it (`data-[disabled]:`).
 import { GestureRecognizerState, LongPressGestureRecognizer, TapGestureRecognizer } from 'nitro-ui-renderer'
-import { View, type ViewProps } from '@nucss/core'
+import { View, type ViewProps } from '@nucss/nitro-ui'
 import { useMemo, useRef, type Ref } from 'react'
 import type { ViewRef } from 'nitro-ui-renderer'
 

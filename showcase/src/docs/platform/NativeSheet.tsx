@@ -1,5 +1,5 @@
 import { useNavigation } from 'nitro-ui-navigation'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Button } from '../../kit/button'
 import { Screen } from '../../shell/Screen'
 

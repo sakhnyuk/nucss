@@ -245,7 +245,7 @@ from `@nucss/bench`) and compares them in the form of `conformance/css/values.ts
 - Do not add a gallery page for a test: a new page changes the wire guard's golden and the `cards-example`
   fixture.
 
-`packages/core/bundler/test/build.test.ts` needs the app set up too: it bundles the gallery's stylesheets from
+`packages/nitro-ui/bundler/test/build.test.ts` needs the app set up too: it bundles the gallery's stylesheets from
 `bench/`.
 
 ## Layer 2: the real app on iOS

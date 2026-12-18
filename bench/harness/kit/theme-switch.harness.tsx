@@ -2,7 +2,7 @@
 // inheritance (a ghost / outline Button's label, a Label) follows it, as one with its own text-* class does.
 // Read back from the platform's views, against Chrome's values of shadcn's neutral tokens.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, useCSSVariable, View } from '@nucss/core'
+import { Text, useCSSVariable, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { useEffect, useState } from 'react'
 import { differences, fromBrowser, fromNative, nativelyRead, type NativeView } from '../../../conformance/css/values'

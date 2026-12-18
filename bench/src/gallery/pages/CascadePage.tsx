@@ -1,6 +1,6 @@
 // Page 5: the cascade (css/05-cascade.css). Each bar's width is the winning declaration; the thin line under it is drawn
 // at the expected width with the layout prop, so a correct cascade makes the bar end exactly where the line ends.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Code, Label, Page, Section, Tap } from '../ui'
 

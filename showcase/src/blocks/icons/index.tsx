@@ -1,6 +1,6 @@
 // The blocks' one-color icons (icons.css), drawn as the kit's Icon is: a box painted `bg-current` through the icon's SVG
 // as a mask, so an icon has the color of its text. Its size and color are classes (`size-5`, `text-muted-foreground`).
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { cn } from '../../kit/cn'
 
 export type BlockIconName =

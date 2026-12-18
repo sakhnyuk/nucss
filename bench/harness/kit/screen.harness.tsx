@@ -3,7 +3,7 @@
 // as the page (a flex item's automatic minimum height is its content, CSS's rule) and the page scrolled ~190 pt.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'

@@ -5,14 +5,14 @@
   },
   "flavors": {
     "css": {
-      "layoutEngine": "@nucss/layout",
+      "layoutEngine": "@nucss/nitro-ui/layout",
       "bundler": {
         "plugins": [
           "@nucss/tailwind/bundler"
         ]
       },
       "modules": [
-        "node_modules/@nucss/core",
+        "node_modules/@nucss/nitro-ui",
         "node_modules/@nucss/bench",
         "node_modules/nitro-ui-glass"
       ],
@@ -38,7 +38,7 @@
       }
     },
     "kit": {
-      "layoutEngine": "@nucss/layout",
+      "layoutEngine": "@nucss/nitro-ui/layout",
       "bundler": {
         "plugins": [
           "@nucss/tailwind/bundler",
@@ -46,7 +46,7 @@
         ]
       },
       "modules": [
-        "node_modules/@nucss/core",
+        "node_modules/@nucss/nitro-ui",
         "node_modules/@nucss/bench"
       ],
       "entry": "src/dashboard.tsx"

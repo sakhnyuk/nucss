@@ -1,7 +1,7 @@
 //! Test vectors a host's animator is checked against: the motion records as bytes with what they decode to, the
 //! curves on a grid of inputs, and where a keyframe animation is at a grid of times.
 //!
-//! A host that plays motion itself (Android: `packages/core/android`, the `motion` package) has its own
+//! A host that plays motion itself (Android: `packages/nitro-ui/android`, the `motion` package) has its own
 //! reader of the records and its own port of the curves and of the timing model. Its tests read the committed files
 //! in `tests/vectors/`. These tests check them against what the code produces. Only the contents of `easing.txt`
 //! depend on the platform math library and are checked separately. `MOTION_VECTORS_WRITE=1` rewrites all files.

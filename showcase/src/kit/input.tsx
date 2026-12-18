@@ -1,7 +1,7 @@
 // shadcn/ui's Input and Textarea on NitroUI's text field. The border, radius and shadow are the field's own box;
 // `focus-visible:` rings are box shadows, as on the web; `placeholder:` styles the placeholder (`::placeholder`);
 // `disabled` and `readOnly` as on the web (`disabled:opacity-50`).
-import { TextInput, type TextInputProps } from '@nucss/core'
+import { TextInput, type TextInputProps } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 const field =

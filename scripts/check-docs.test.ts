@@ -56,9 +56,8 @@ test('a placeholder is listed, and fails a release', () => {
 /** The manifests check-docs reads the declared versions from. */
 function packages(version: string): Record<string, string> {
   return {
-    'scripts/release/packages.json': '{ "layout": "packages/layout", "main": "packages/core", "tailwind": "packages/tailwind" }\n',
-    'packages/layout/package.json': `{ "name": "@nucss/layout", "version": "${version}" }\n`,
-    'packages/core/package.json': `{ "name": "@nucss/core", "version": "${version}", "peerDependencies": { "nitro-ui-renderer": "~0.4.0" } }\n`,
+    'scripts/release/packages.json': '{ "main": "packages/nitro-ui", "tailwind": "packages/tailwind" }\n',
+    'packages/nitro-ui/package.json': `{ "name": "@nucss/nitro-ui", "version": "${version}", "peerDependencies": { "nitro-ui-renderer": "~0.4.0" } }\n`,
     'packages/tailwind/package.json': `{ "name": "@nucss/tailwind", "version": "${version}", "peerDependencies": { "tailwindcss": "4.3.5" } }\n`,
   }
 }
@@ -66,17 +65,17 @@ function packages(version: string): Record<string, string> {
 test('a version beside a package name is the declared one, or none', () => {
   const good = check({
     ...packages('0.1.0'),
-    'README.md': '```sh\nbunx create-nitro-ui@0.4.0 MyApp\nbun add @nucss/core @nucss/layout@0.1.0 tailwindcss@4.3.5 clsx@2.1.1\n```\n',
+    'README.md': '```sh\nbunx create-nitro-ui@0.4.0 MyApp\nbun add @nucss/nitro-ui@0.1.0 tailwindcss@4.3.5 clsx@2.1.1\n```\n',
   })
   expect(good).toEqual({ code: 0, out: 'check-docs: ok\n' })
   const { code, out } = check({
     ...packages('0.1.0'),
-    'README.md': '```sh\nbunx create-nitro-ui@0.3.0 MyApp\nbun add @nucss/core@0.0.9 tailwindcss@4.3.4\n```\n',
+    'README.md': '```sh\nbunx create-nitro-ui@0.3.0 MyApp\nbun add @nucss/nitro-ui@0.0.9 tailwindcss@4.3.4\n```\n',
     '.github/workflows/publish.yml': '# the tag (v0.0.9)\n- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n',
   })
   expect(code).toBe(1)
   expect(out).toContain('README.md:2: create-nitro-ui@0.3.0, and the packages declare 0.4.0')
-  expect(out).toContain('README.md:3: @nucss/core@0.0.9, and the packages declare 0.1.0')
+  expect(out).toContain('README.md:3: @nucss/nitro-ui@0.0.9, and the packages declare 0.1.0')
   expect(out).toContain('README.md:3: tailwindcss@4.3.4, and the packages declare 4.3.5')
   expect(out).toContain('.github/workflows/publish.yml:1: the tag v0.0.9, and the packages are 0.1.0')
   expect(out).toContain('check-docs: 4 problem(s)')
@@ -84,7 +83,7 @@ test('a version beside a package name is the declared one, or none', () => {
 
 test('a page of a release does not speak of a pre-release; a color\'s alpha is not one', () => {
   const pages = {
-    'README.md': 'Alpha. What works.\nNot part of the alpha.\n`bun add @nucss/core@beta`\nIt was 1.0.0-rc.1 once.\n',
+    'README.md': 'Alpha. What works.\nNot part of the alpha.\n`bun add @nucss/nitro-ui@beta`\nIt was 1.0.0-rc.1 once.\n',
     'docs/A.md': '`opacity()` multiplies the alpha; an alpha of 1; the peer nitro-core 1.0.0-alpha.nightly.137.gd4793c40b8b8.\n',
   }
   const { code, out } = check({ ...packages('0.1.0'), ...pages })

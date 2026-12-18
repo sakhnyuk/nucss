@@ -1,4 +1,4 @@
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 
 const cards = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
 

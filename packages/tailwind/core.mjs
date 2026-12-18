@@ -1,7 +1,7 @@
 // Shared Tailwind CSS 4 compiler and source scanner for @nucss/tailwind.
 //
 // Used by both `@nucss/tailwind/bundler` (NitroUI) and `@nucss/tailwind/metro` (@nucss/rn-lite).
-// Keeps zero dependency on `@nucss/core` and uses pure ESM JavaScript so stock Node.js >=22.18
+// Keeps zero dependency on `@nucss/nitro-ui` and uses pure ESM JavaScript so stock Node.js >=22.18
 // can load it directly from `node_modules/` via `require()` or `import()` without a build step.
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -444,11 +444,11 @@ export class Root {
       // rebased onto the importing file, as Tailwind's own Vite and PostCSS plugins have it (their default). Without
       // it `url("../assets/x.svg")` in `src/kit/icons.css` named `assets/x.svg` beside the app folder.
       shouldRewriteUrls: true,
-      // Resolve `@nucss/core/base.css` (falling back to our identical `base.css` when `@nucss/core`
+      // Resolve `@nucss/nitro-ui/base.css` (falling back to our identical `base.css` when `@nucss/nitro-ui`
       // is absent) and resolve `tailwindcss` / `tailwindcss/*` from `@tailwindcss/node`'s own context
       // so the CSS entrypoints always match the compiler version regardless of the app's lockfile.
       customCssResolver: async (id) => {
-        if (id === '@nucss/core/base.css') {
+        if (id === '@nucss/nitro-ui/base.css') {
           try {
             return realpathSync(createRequire(join(this.#appRoot, 'noop.js')).resolve(id))
           } catch {

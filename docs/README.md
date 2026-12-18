@@ -2,7 +2,7 @@
 
 ## Writing an app
 
-- [Getting started](GETTING-STARTED.md)
+- [Getting started with NitroUI](GETTING-STARTED.md) · [Migrate a NitroUI app](MIGRATING-NITRO-UI.md)
 - [React Native Fabric — full CSS (@nucss/rn)](RN-FULL.md): Taffy layout, native `CssPaint`, and Tailwind CSS 4 on stock React Native
 - [React Native Fabric (@nucss/rn-lite)](RN-LITE.md): real CSS and Tailwind CSS 4 on stock React Native (Yoga)
 - [From React Native](FROM-REACT-NATIVE.md): where the defaults and behavior differ

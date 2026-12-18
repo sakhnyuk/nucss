@@ -7,7 +7,7 @@
 //
 // Exit status 1 when any value differs from Chrome.
 import { dlopen, ptr, toArrayBuffer, type Pointer } from 'bun:ffi'
-import { compile } from '../../packages/core/bundler/compiler'
+import { compile } from '../../packages/nitro-ui/bundler/compiler'
 import { Browser } from './cdp'
 import { CSS_DYLIB } from './engine'
 

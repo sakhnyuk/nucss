@@ -1,6 +1,6 @@
 // A tab's first screen: its pages by group, each a row that opens it.
 import { useNavigation } from 'nitro-ui-navigation'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { cn } from '../kit/cn'
 import { Pressable } from '../kit/pressable'
 import type { PageEntry } from './registry'

@@ -3,7 +3,7 @@
 // down, Back) keeps what was typed in Drafts, and an emptied draft is dropped.
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, TextInput, View } from '@nucss/core'
+import { ScrollView, Text, TextInput, View } from '@nucss/nitro-ui'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '../../kit/cn'
 import { Pressable } from '../../kit/pressable'

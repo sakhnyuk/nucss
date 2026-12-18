@@ -5,9 +5,9 @@ target/
 build/
 DerivedData/
 .DS_Store
-/packages/layout/NucssEngine.xcframework/
-/packages/layout/android/
-/packages/core/bundler/nuc_css.wasm
+/packages/nitro-ui/layout/NucssEngine.xcframework/
+/packages/nitro-ui/layout/android/
+/packages/nitro-ui/bundler/nuc_css.wasm
 /packages/rn-shared/metro/nuc_css.wasm
 /packages/rn-shared/types/
 /packages/rn-lite/metro/nuc_css.wasm
@@ -25,10 +25,10 @@ DerivedData/
 /packages/rn/android/build/
 # Synced native shared copies (canonical sources live in native/paint/ and native/rn-cpp/;
 # populated by `bun scripts/sync-native-shared.ts`).
-/packages/core/ios/Paint/*
-!/packages/core/ios/Paint/Tests/
-/packages/core/ios/Motion/
-/packages/core/android/src/main/java/com/nucss/
+/packages/nitro-ui/ios/Paint/*
+!/packages/nitro-ui/ios/Paint/Tests/
+/packages/nitro-ui/ios/Motion/
+/packages/nitro-ui/android/src/main/java/com/nucss/
 /packages/rn/ios/Paint/
 /packages/rn/ios/Motion/
 /packages/rn/android/src/main/java/com/nucss/*

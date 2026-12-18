@@ -8,7 +8,7 @@ its own, what CSS does to NitroUI's components, and, prop by prop, where a nucss
 
 | You are writing | Import |
 |---|---|
-| A box, a text, an image, a scroll view or a text field that CSS styles | `View`, `Text`, `Image`, `ScrollView`, `TextInput` from `@nucss/core` |
+| A box, a text, an image, a scroll view or a text field that CSS styles | `View`, `Text`, `Image`, `ScrollView`, `TextInput` from `@nucss/nitro-ui` |
 | A long list with recycled rows, pull to refresh | NitroUI's `List`, with nucss's components as its rows |
 | Screens, tabs, split views, headers | `nitro-ui-navigation`, with nucss's components as the screens' content |
 | Glass, a masked view, keyboard and safe area hooks | NitroUI's, as they are |
@@ -143,7 +143,7 @@ another `Text` is a run with no view on screen. `lineCount` is NitroUI's develop
 Release build.
 
 ```tsx
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 import type { Label, View as NativeView } from 'nitro-ui-renderer/hybrids'
 
 const title = useRef<NativeView>(null)
@@ -248,7 +248,7 @@ Platform-specific mapping details are listed in [iOS and Android](PLATFORMS.md).
 
 ## How it is tested
 
-- `packages/core/test/props.ts` lists every prop of NitroUI's components by name with what nucss does with it. A
+- `packages/nitro-ui/test/props.ts` lists every prop of NitroUI's components by name with what nucss does with it. A
   prop NitroUI adds or removes fails the type check there, and `props.test.ts` checks each row against the setters
   nucss registers.
 - The app's tests read the props back from the native views on both platforms

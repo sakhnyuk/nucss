@@ -5,7 +5,7 @@
 // known difference; one where UIKit differs and the engine didn't fails the test. A value UIKit holds in a form
 // fromNative doesn't take apart (a dashed border's pieces) is counted as uncompared.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { registerStyles, ScrollView, Text, View } from '@nucss/core'
+import { registerStyles, ScrollView, Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { differences, fromNative, nativelyRead, type NativeView, type Values } from '../../conformance/css/values'
 import { batches } from './gen/tailwind.gen'

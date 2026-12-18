@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Switch } from '../../kit/switch'
 import { Label } from '../../kit/label'
 

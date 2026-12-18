@@ -1,7 +1,7 @@
 // JS values API (`useCSSVariable`, `getCSSVariable`, `subscribeCSSValues`, `useColorScheme`)
 // for `@nucss/rn-lite`.
 //
-// Full parity with `docs/JS-VALUES.md` and `@nucss/core`:
+// Full parity with `docs/JS-VALUES.md` and `@nucss/nitro-ui`:
 // - Color -> `'#rrggbbaa'` in sRGB
 // - `<number>` / `<length>` -> `number` (lengths in pt/dp)
 // - Anything else -> computed CSS text (`string`)

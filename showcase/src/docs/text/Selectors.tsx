@@ -1,4 +1,4 @@
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 
 // Tailwind's arbitrary variants are selectors: a nested text is an element named `Text`.
 export function Selectors() {
