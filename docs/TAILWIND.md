@@ -5,7 +5,9 @@ variants are in the [package's README](../packages/tailwind/README.md).
 
 For React Native, follow the [Fabric setup](../packages/tailwind/README.md#react-native-fabric).
 [Full](RN-FULL.md) supports Grid and container queries. [Lite](RN-LITE.md) uses Yoga.
-The Chrome comparison below measures the NitroUI engine.
+For [NitroUI](../packages/tailwind/README.md#nitroui), install `@nucss/tailwind` at the same version as
+`@nucss/nitro-ui`. Use `@nucss/tailwind/bundler` as the CSS plugin. Fabric uses `@nucss/tailwind/metro`
+through its profile and needs no NitroUI packages. The diagram and Chrome comparison below use NitroUI.
 
 ## How it works
 
@@ -20,7 +22,7 @@ app.css  @import "@nucss/tailwind";        TSX  className="flex gap-4 dark:bg-zi
  @tailwindcss/node compile()  ◀── candidates ── @tailwindcss/oxide Scanner
    │ CSS as Tailwind wrote it, and every file it was made from
    ▼
- @nucss/core/bundler: nucss's compiler → the app's one stylesheet → the engine
+ @nucss/nitro-ui/bundler: nucss's compiler → the app's one stylesheet → the engine
 ```
 
 - **The package** is nucss's bundler plugin with Tailwind as its `preprocess` hook
@@ -131,7 +133,7 @@ as uncompared, because Chrome has no such color.
 | `mask-*` composed of several gradients | Not drawn: the engine sends no mask |
 | `overflow-x-auto` alone | The other axis stays `visible`; CSS makes it `auto` |
 | Negative conic gradients | Paint differs from Chrome |
-| `checked:`, `invalid:` | In both Fabric profiles, match checked and invalid control states (`:checked`, `:invalid`, including `not-checked:`, `peer-checked:`, `group-checked:`, `has-checked:`). In NitroUI (`@nucss/core`), select nothing with a warning; use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
+| `checked:`, `invalid:` | In both Fabric profiles, match checked and invalid control states (`:checked`, `:invalid`, including `not-checked:`, `peer-checked:`, `group-checked:`, `has-checked:`). In NitroUI (`@nucss/nitro-ui`), select nothing with a warning; use `aria-checked:`, `aria-invalid:`, `data-[state=checked]:` |
 | `indeterminate:` | Selects nothing, with a warning. Use `aria-checked="mixed"` or `data-[state=indeterminate]:` |
 | `disabled:`, `enabled:`, `read-only:`, `read-write:` | Follow a `View` given `disabled` and a `TextInput` ([selectors](SELECTORS.md#form-states)) |
 | `aria-*:`, `inert:` | Match the props, forward supported `aria-*` attributes and `role` to VoiceOver and TalkBack, and `inert` hides the subtree from screen readers while blocking touches and focus ([accessibility](COMPONENTS.md#accessibility)) |

@@ -2,7 +2,7 @@
 // it, in a column 336 points wide (a phone's page). What they draw is compared with Chrome by eye and in the bench
 // app's paint tests (bench/harness/paint.harness.tsx).
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import type { View as NitroView } from 'nitro-ui-renderer'
 import type { ComponentType } from 'react'
 import '../src/app.css'

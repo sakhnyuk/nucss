@@ -1,5 +1,5 @@
 // shadcn/ui's Toggle and ToggleGroup: on / off as `data-state="on"`, drawn by CSS (`data-[state=on]:bg-accent`).
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { createContext, useContext, type ReactNode } from 'react'
 import { cn } from './cn'

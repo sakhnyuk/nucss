@@ -15,7 +15,7 @@
 // `:root { color-scheme: light dark }`: nucss follows the app's appearance without it (a native default), and
 // Chrome's `light-dark()` would stay light. Exit status 1 when a value differs.
 import { dlopen, ptr, toArrayBuffer, CString, type Pointer } from 'bun:ffi'
-import { compile } from '../../packages/core/bundler/compiler'
+import { compile } from '../../packages/nitro-ui/bundler/compiler'
 import { Browser } from './cdp'
 import { CSS_DYLIB } from './engine'
 

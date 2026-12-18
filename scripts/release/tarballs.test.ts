@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path'
 
 const root = resolve(import.meta.dir, '../..')
 const folder = resolve(root, process.env.NUC_TARBALLS ?? 'dist/npm')
-const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind' | 'rn-shared' | 'rn-lite' | 'rn', string>
+const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'main' | 'tailwind' | 'rn-shared' | 'rn-lite' | 'rn', string>
 const sizesPath = join(folder, 'sizes.json')
 if (existsSync(sizesPath) === false) throw new Error(`No tarballs in ${folder}: run scripts/release/pack.sh first.`)
 const sizes = JSON.parse(readFileSync(sizesPath, 'utf8')) as Record<string, { name: string; version: string; archive: string; packed: number }>
@@ -23,6 +23,7 @@ const sizes = JSON.parse(readFileSync(sizesPath, 'utf8')) as Record<string, { na
 interface Manifest {
   name: string
   version: string
+  exports?: Record<string, unknown>
   private?: boolean
   publishConfig?: { access?: string }
   dependencies?: Record<string, string>
@@ -235,7 +236,7 @@ test('no file holds a local address or an e-mail address that is not listed', ()
 })
 
 test('the manifests: one version, exact dependencies between the packages, nothing local', () => {
-  const { layout, main, tailwind, rn } = unpacked
+  const { main, tailwind, rn } = unpacked
   const rnShared = unpacked['rn-shared']
   const rnLite = unpacked['rn-lite']
   for (const role of Object.keys(roles) as (keyof typeof roles)[]) {
@@ -243,12 +244,29 @@ test('the manifests: one version, exact dependencies between the packages, nothi
     expect(unpacked[role].manifest.publishConfig?.access, role).toBe('public')
   }
   const version = main.manifest.version
-  expect(layout.manifest.version).toBe(version)
+  const provider = JSON.parse(readFileSync(join(main.directory, 'layout/package.json'), 'utf8')) as Manifest
+  expect(provider.name).toBe('nucss-layout-provider')
+  expect(provider.private).toBe(true)
+  expect(provider.version).toBe(version)
+  expect(main.manifest.name).toBe('@nucss/nitro-ui')
+  expect(main.manifest.exports).toMatchObject({
+    '.': './src/index.ts',
+    './css': { types: './css.d.ts' },
+    './bundler': './bundler/index.ts',
+    './base.css': './base.css',
+    './package.json': './package.json',
+    './layout/package.json': './layout/package.json',
+  })
+  expect(main.manifest.peerDependencies?.['nitro-ui-layout']).toBeDefined()
+  expect(main.manifest.peerDependencies?.['nitro-ui-layout']).toBe(main.manifest.peerDependencies?.['nitro-ui-renderer'])
+  expect(tailwind.manifest.peerDependenciesMeta?.[main.manifest.name]?.optional).toBe(true)
+  expect(readdirSync(folder).filter((file) => file.endsWith('.tgz')).sort()).toEqual(Object.values(sizes).map((pkg) => pkg.archive).sort())
+  expect(Object.keys(sizes).sort()).toEqual(Object.keys(roles).sort())
   expect(tailwind.manifest.version).toBe(version)
   expect(rnShared.manifest.version).toBe(version)
   expect(rnLite.manifest.version).toBe(version)
   expect(rn.manifest.version).toBe(version)
-  expect(main.manifest.dependencies).toEqual({ [layout.manifest.name]: version })
+  expect(main.manifest.dependencies).toBeUndefined()
   expect(tailwind.manifest.peerDependencies?.[main.manifest.name]).toBe(version)
   expect(rnShared.manifest.dependencies).toBeUndefined()
   expect(rnShared.manifest.peerDependencies?.react).toBe('*')
@@ -266,7 +284,7 @@ test('the manifests: one version, exact dependencies between the packages, nothi
     for (const version of ['0.86.3', '0.87.0', '0.88.2']) expect(Bun.semver.satisfies(version, range)).toBe(true)
     for (const version of ['0.85.0', '0.86.2', '0.89.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
     for (const dep of Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies })) {
-      expect([layout.manifest.name, main.manifest.name, 'nitro-core']).not.toContain(dep)
+      expect([main.manifest.name, 'nitro-core']).not.toContain(dep)
       expect(dep.startsWith('nitro-ui-')).toBe(false)
     }
   }
@@ -276,7 +294,10 @@ test('the manifests: one version, exact dependencies between the packages, nothi
   const tailwindDep = tailwind.manifest.dependencies?.['@tailwindcss/node']
   expect(tailwindDep).toMatch(/^\^4\.\d+\.\d+$/)
   expect(tailwind.manifest.dependencies).toEqual({ '@tailwindcss/node': tailwindDep!, '@tailwindcss/oxide': tailwindDep! })
-  for (const { manifest } of [layout, main, tailwind, rnShared, rnLite, rn]) {
+  for (const { manifest } of [{ manifest: provider }, main, tailwind, rnShared, rnLite, rn]) {
+    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
+      expect(['@nucss/core', '@nucss/layout', provider.name]).not.toContain(dep)
+    }
     expect(manifest.devDependencies, manifest.name).toBeUndefined()
     expect(manifest.scripts, manifest.name).toBeUndefined()
     for (const range of Object.values({ ...manifest.dependencies, ...manifest.peerDependencies })) {
@@ -291,25 +312,29 @@ test('the licences are in every package and are the repository\'s', () => {
     expect(readFileSync(join(unpacked[role].directory, 'LICENSE'), 'utf8'), role).toBe(license)
     expect(readFileSync(join(root, roles[role], 'LICENSE'), 'utf8'), `${roles[role]}/LICENSE`).toBe(license)
   }
-  for (const role of ['layout', 'main', 'rn-shared', 'rn-lite', 'rn'] as const) {
+  expect(readFileSync(join(unpacked.main.directory, 'layout/LICENSE'), 'utf8')).toBe(license)
+  for (const file of ['LICENSE', 'THIRD-PARTY-NOTICES.md']) {
+    expect(readFileSync(join(unpacked.main.directory, 'layout', file), 'utf8')).toBe(readFileSync(join(root, roles.main, 'layout', file), 'utf8'))
+  }
+  for (const role of ['main', 'rn-shared', 'rn-lite', 'rn'] as const) {
     const packed = readFileSync(join(unpacked[role].directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
     expect(packed, role).toBe(readFileSync(join(root, roles[role], 'THIRD-PARTY-NOTICES.md'), 'utf8'))
   }
   const rnSharedNotices = readFileSync(join(unpacked['rn-shared'].directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
   expect(rnSharedNotices).toMatch(/nuc-css-wasm/i)
-  expect(rnSharedNotices).not.toMatch(/NitroUI|margelo|@nucss\/core/i)
+  expect(rnSharedNotices).not.toMatch(/NitroUI|margelo|@nucss\/(?:core|layout|nitro-ui)/i)
   const rnLiteNotices = readFileSync(join(unpacked['rn-lite'].directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
   expect(rnLiteNotices).not.toMatch(/\btaffy\b/i)
   expect(rnLiteNotices).not.toMatch(/\bMPL-2\.0\b/i)
-  expect(rnLiteNotices).not.toMatch(/NitroUI|margelo|@nucss\/core/i)
+  expect(rnLiteNotices).not.toMatch(/NitroUI|margelo|@nucss\/(?:core|layout|nitro-ui)/i)
   const rnNotices = readFileSync(join(unpacked.rn.directory, 'THIRD-PARTY-NOTICES.md'), 'utf8')
   expect(rnNotices).toMatch(/\btaffy\b/i)
   expect(rnNotices).not.toMatch(/\bMPL-2\.0\b/i)
-  expect(rnNotices).not.toMatch(/NitroUI|margelo|@nucss\/core/i)
+  expect(rnNotices).not.toMatch(/NitroUI|margelo|@nucss\/(?:core|layout|nitro-ui)/i)
 })
 
 test('the engine: every slice, its architecture, its header, no debug information', () => {
-  const { directory } = unpacked.layout
+  const directory = join(unpacked.main.directory, 'layout')
   const header = readFileSync(join(root, 'crates/nucss-engine/include/nucss_engine.h'), 'utf8')
   const framework = join(directory, 'NucssEngine.xcframework')
   const plist = readFileSync(join(framework, 'Info.plist'), 'utf8')
@@ -454,7 +479,7 @@ test('the CSS compiler is the plugin\'s version', async () => {
 })
 
 test('the native tarballs stay under 15 MB', () => {
-  expect(sizes.layout!.packed).toBeLessThan(15_000_000)
+  expect(sizes.main!.packed).toBeLessThan(15_000_000)
   expect(sizes['rn-lite']!.packed).toBeLessThan(15_000_000)
   expect(sizes.rn!.packed).toBeLessThan(15_000_000)
 })

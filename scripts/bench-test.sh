@@ -35,7 +35,7 @@ SUITE=bench/harness
 [[ $KIT == 1 ]] && SUITE=bench/harness/kit
 source scripts/tools-dir.sh
 [[ "$PLATFORM" == android ]] && source scripts/android-env.sh >/dev/null
-[[ "$(bun -e 'console.log(require("./bench/app.json").layoutEngine ?? "")' 2>/dev/null)" == @nucss/layout ]] \
+[[ "$(bun -e 'console.log(require("./bench/app.json").layoutEngine ?? "")' 2>/dev/null)" == @nucss/nitro-ui/layout ]] \
   || { echo "bench-test: bench/ is not set up as the css flavor; run scripts/bench-setup.sh" >&2; exit 2; }
 if [[ $KIT == 1 ]]; then
   [[ -d showcase/node_modules/tw-animate-css ]] || { echo "bench-test: --kit needs scripts/showcase-setup.sh" >&2; exit 2; }

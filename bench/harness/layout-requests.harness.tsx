@@ -4,7 +4,7 @@
 // arriving does). iOS has no layout requests: `pendingLayout` is always empty there.
 // The last tests are the same trees with NitroUI's own components: both containers must answer pending requests.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { Text as NitroText, View as NitroView } from 'nitro-ui-renderer'
 import { useLayoutEffect, useState } from 'react'

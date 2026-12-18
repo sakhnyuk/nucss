@@ -1,5 +1,5 @@
 // shadcn/ui's Separator: a hairline, across or down.
-import { View, type ViewProps } from '@nucss/core'
+import { View, type ViewProps } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 export function Separator({ className, orientation = 'horizontal', ...props }: ViewProps & { orientation?: 'horizontal' | 'vertical' }) {

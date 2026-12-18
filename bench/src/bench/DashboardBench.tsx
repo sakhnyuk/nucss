@@ -7,7 +7,7 @@
 // keeps the case (there is one), `NucBenchDelay <ms>` waits before the run (a profiler attaches meanwhile),
 // `NucBenchRuns <n>` sets RUNS (default 7).
 import { CssProbe } from '@nucss/bench'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Dashboard } from '../../../showcase/src/blocks/Dashboard'
 

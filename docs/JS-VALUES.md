@@ -12,7 +12,7 @@ Every nucss component (`View`, `Text` including nested `Text`, `ScrollView`, `Im
 properties (`--*`) directly in its `style` prop:
 
 ```tsx
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 
 <View className="ring" style={{ '--p': progress, '--accent': '#ff8800' }} />
 ```
@@ -33,7 +33,7 @@ import { View } from '@nucss/core'
 ## `useCSSVariable` and `<CSSScope>`
 
 ```tsx
-import { CSSScope, View, useCSSVariable, getCSSVariable, useColorScheme } from '@nucss/core'
+import { CSSScope, View, useCSSVariable, getCSSVariable, useColorScheme } from '@nucss/nitro-ui'
 
 const tint = useCSSVariable('--brand')         // '#5b8defff' (nearest <CSSScope>, else :root)
 const gap = useCSSVariable('--gap')            // 16 (1rem, in points)
@@ -192,7 +192,7 @@ automatically for that theme without extra JavaScript configuration.
 ## `documentElement`
 
 ```tsx
-import { documentElement } from '@nucss/core'
+import { documentElement } from '@nucss/nitro-ui'
 
 documentElement.classList.toggle('dark', dark)         // `.dark .card`, Tailwind's `dark:` variant
 documentElement.classList.add('theme-blue')            // `:root.theme-blue { --brand: … }`
@@ -323,7 +323,7 @@ The 23 deprecated system colors are the colors the specification maps them to: `
 
 - The engine's tests cover every kind of value, inline custom properties, per-node reads and watchers, and off-thread
   node destruction (`crates/nucss-engine/tests/values.rs`, `threads.rs`, `invalidation.rs`).
-- The JS layer is tested over NitroUI's host config (`packages/core/test/inline-vars.test.ts`).
+- The JS layer is tested over NitroUI's host config (`packages/nitro-ui/test/inline-vars.test.ts`).
 - 31 root custom properties at 2 window sizes and 2 schemes (`conformance/css/root-values.ts`) and per-node inline,
   inherited, typed `@property`, and locally themed custom properties (`conformance/css/node-values.ts`) equal Chrome's
   values. The compiler takes exactly the system color names Chrome takes (`conformance/css/system-colors.ts`).

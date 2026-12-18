@@ -1,6 +1,6 @@
 // Page 12: CSS transitions (css/13-motion.css). The page only switches classes; what animates, for how long and along
 // which curve is CSS's.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Button, Buttons, Code, Label, Page, Section } from '../ui'
 

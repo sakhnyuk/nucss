@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 
 export function Opacity() {
   return (

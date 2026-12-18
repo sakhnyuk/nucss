@@ -5,7 +5,7 @@
 // is CC0 (LICENSE.md). Generated people and messages (data.ts).
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
 import { List, ListDataSource, useKeyboardInset, useSafeAreaInsets, type ListItem } from 'nitro-ui-renderer'
-import { ScrollView, Text, TextInput, View } from '@nucss/core'
+import { ScrollView, Text, TextInput, View } from '@nucss/nitro-ui'
 import { useMemo, useRef, useState } from 'react'
 import { Icon } from '../../kit/icon'
 import { Pressable } from '../../kit/pressable'

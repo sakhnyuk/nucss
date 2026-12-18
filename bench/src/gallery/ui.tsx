@@ -2,7 +2,7 @@
 //
 // Every color, radius and font here comes from CSS (css/00-gallery.css): no `style` prop, no text color or font props.
 import { TapGestureRecognizer } from 'nitro-ui-renderer'
-import { Text, View, type ViewProps } from '@nucss/core'
+import { Text, View, type ViewProps } from '@nucss/nitro-ui'
 import { useMemo, type ReactNode } from 'react'
 
 /** The gallery's palette: each has a `fill-<tone>` class in css/00-gallery.css. */

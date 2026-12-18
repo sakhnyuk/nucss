@@ -3,7 +3,7 @@
 // them; useColorScheme follows NitroUI's Appearance.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Appearance } from 'nitro-ui-renderer'
-import { getCSSVariable, useColorScheme, useCSSVariable, View } from '@nucss/core'
+import { getCSSVariable, useColorScheme, useCSSVariable, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import './values-probe.css'
 

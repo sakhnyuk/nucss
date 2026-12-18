@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# An app made by the README's commands installs from the tarballs, prepares and type-checks, with bun and with npm:
-# the clean install (scripts/clean-install.sh) up to the type check, without a native build. NitroUI comes from npm.
+# An app made by the README's commands installs from the tarballs, prepares, type-checks and bundles JS, with bun and with npm:
+# the clean install (scripts/clean-install.sh) through both JS bundles, without a native build. NitroUI comes from npm.
 #   scripts/ci/install.sh [folder with the tarballs]     (default dist/npm, where scripts/ci/pack.sh leaves them)
 source "$(dirname "$0")/common.sh"
 TARBALLS="${1:-dist/npm}"

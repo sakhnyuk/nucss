@@ -8,9 +8,9 @@
 //! ```
 //!
 //! `@import "other.css"` takes a file in before its importer's rules: a path against the importing file's, or,
-//! when there is no such file, a file of a package (`@import "@nucss/core/base.css"`: the nearest
-//! `node_modules/@nucss/core/base.css` going up from the importing file). The bundler plugin
-//! (`packages/core/bundler`) resolves a package through its `exports` instead.
+//! when there is no such file, a file of a package (`@import "@nucss/nitro-ui/base.css"`: the nearest
+//! `node_modules/@nucss/nitro-ui/base.css` going up from the importing file). The bundler plugin
+//! (`packages/nitro-ui/bundler`) resolves a package through its `exports` instead.
 //!
 //! Every mistake of every file is reported at once, rustc-style; the exit code is 1 if any.
 //! What compiles but selects or does nothing in nucss (`::before`, a property the engine

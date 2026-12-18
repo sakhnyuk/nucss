@@ -1,6 +1,6 @@
 // Page 10: painting from CSS (css/10-paint.css). Nothing on this page uses the `style` prop or Text's own color and
 // font props: every color, border, shadow, font and transform comes from a className.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 import { Tap } from '../ui'
 

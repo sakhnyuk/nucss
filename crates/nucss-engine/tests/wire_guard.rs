@@ -2,7 +2,7 @@
 //!
 //! The Swift and Kotlin painters decode the engine's value buffer by number, and the engine loads the compiled
 //! stylesheet as postcard bytes: a type removed from inside an enum of the sheet, or a renumbered code, changes them
-//! silently. This test compiles the gallery's whole stylesheet (`packages/core/base.css` and every
+//! silently. This test compiles the gallery's whole stylesheet (`packages/nitro-ui/base.css` and every
 //! `bench/src/gallery/css/*.css`, in file name order, as the gallery screen imports them) and the CSS of every
 //! scenario of the Chrome harness (`tests/wire/chrome-scenarios.css.txt`, a fixed corpus), and lists for each: the
 //! length and FNV-1a hash of the postcard bytes, and every warning and error the compiler gives. It then lists the
@@ -92,7 +92,7 @@ fn report() -> (String, Vec<u8>) {
     let mut out = String::new();
 
     // The gallery's stylesheet: base.css, then bench/src/gallery/css in file name order.
-    let mut files = vec!["packages/core/base.css".to_string()];
+    let mut files = vec!["packages/nitro-ui/base.css".to_string()];
     let mut css: Vec<String> = std::fs::read_dir(root.join("bench/src/gallery/css"))
         .expect("bench/src/gallery/css")
         .map(|e| e.unwrap().file_name().into_string().unwrap())

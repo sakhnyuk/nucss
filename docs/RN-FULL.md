@@ -1,10 +1,10 @@
 # React Native Fabric — full CSS (`@nucss/rn`)
 
-`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
+`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on NitroUI or `@nucss/nitro-ui`.
 
-## `@nucss/rn` vs `@nucss/rn-lite` vs `@nucss/core`
+## `@nucss/rn` vs `@nucss/rn-lite` vs `@nucss/nitro-ui`
 
-| Dimension | `@nucss/rn` (`full`) | `@nucss/rn-lite` (`lite`) | `@nucss/core` (NitroUI) |
+| Dimension | `@nucss/rn` (`full`) | `@nucss/rn-lite` (`lite`) | `@nucss/nitro-ui` (NitroUI) |
 |---|---|---|---|
 | Host runtime | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | NitroUI (`~0.6.1`) |
 | Layout engine | Rust Taffy (`css-layout` + `nucss-rn --features full`) on `<CssView>` islands, Yoga on foreign views | Stock React Native Yoga | Rust Taffy via NitroUI `Layout.h` |
@@ -13,7 +13,7 @@
 | Native `CssMotion` (`transition`, `@keyframes`, `@starting-style`, `-nuc-spring()`) | Yes | Yes | Yes |
 | Minimum platforms | iOS `16.0+`, Android API `24+` | iOS `15.1+`, Android API `24+` | iOS `16.0+`, Android API `26+` |
 | Web / SSR pass-through | Automatic (`@nucss/rn/web`) | Automatic (`@nucss/rn-lite/web`) | NitroUI only |
-| Shared JS / Metro / compiler package | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/core` (`bundler/nuc_css.wasm`) |
+| Shared JS / Metro / compiler package | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/rn-shared` (`metro/nuc_css.wasm`) | `@nucss/nitro-ui` (`bundler/nuc_css.wasm`) |
 
 Choose `@nucss/rn` when a React Native Fabric app needs CSS Grid, Block layout, mixed `calc()`, `@container` queries, gradients, inset shadows, masks, or `clip-path` on iOS. Choose [`@nucss/rn-lite`](RN-LITE.md) when stock Yoga layout and React Native's built-in `ViewProps` are enough and a smaller native footprint or iOS `15.1` deployment target is required.
 
@@ -345,7 +345,7 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
 - **CSS images:** Metro does not package image URLs from CSS. Use React Native `<Image>` or CSS gradients for backgrounds. For font files, see [Local fonts](#local-fonts).
 - **Keyword size interpolation:** `interpolate-size: allow-keywords` (animating `height: 0` to `height: auto`) is unsupported in `@nucss/rn` and is dropped with a warning.
 - **Platform differences:** `clip-path` is drawn on iOS only (see [PLATFORMS.md](PLATFORMS.md)). On Android, `nativeBackgroundAndroid` ripple feedback under `CssPaint` renders in the view's foreground slot above child views.
-- **One runtime per app:** `@nucss/rn`, `@nucss/rn-lite`, and `@nucss/core` are mutually exclusive in a single native application (`@nucss/rn` and `@nucss/core` both ship the `com.nucss.paint` / `com.nucss.motion` Android classes and Swift `CssPaint` sources).
+- **One runtime per app:** `@nucss/rn`, `@nucss/rn-lite`, and `@nucss/nitro-ui` are mutually exclusive in a single native application (`@nucss/rn` and `@nucss/nitro-ui` both ship the `com.nucss.paint` / `com.nucss.motion` Android classes and Swift `CssPaint` sources).
 
 ### Known issues on Android
 

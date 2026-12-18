@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every binary from scratch, the six tarballs, and the test of what they hold.
+# Every binary from scratch, the five tarballs, and the test of what they hold.
 #   scripts/ci/pack.sh [scripts/release/pack.sh's options]
 source "$(dirname "$0")/common.sh"
 step "pack"
@@ -11,4 +11,4 @@ while [[ $# -gt 0 ]]; do
   [[ "$1" == --out ]] && OUT="$2"
   shift
 done
-NUC_TARBALLS="$OUT" bun test scripts/release/tarballs.test.ts
+NUC_TARBALLS="$OUT" bun test ./scripts/release/tarballs.test.ts

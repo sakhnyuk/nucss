@@ -1,10 +1,10 @@
-// @nucss/tailwind/metro: Tailwind CSS 4 preprocessing without @nucss/core.
+// @nucss/tailwind/metro: Tailwind CSS 4 preprocessing without @nucss/nitro-ui.
 import { afterEach, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import { checkVersions, createMetroTailwind } from '../metro'
 import { packageRoot, tailwindApp } from './fixture'
 
@@ -16,13 +16,13 @@ afterEach(() => {
 
 const entry = '@import "@nucss/tailwind";\n'
 
-test('works without @nucss/core installed, falling back to @nucss/tailwind/base.css', async () => {
+test('works without @nucss/nitro-ui installed, falling back to @nucss/tailwind/base.css', async () => {
   made = tailwindApp(
     {
       'global.css': entry,
       'src/Card.tsx': `export const Card = () => <View className="flex gap-4 p-4 ios:pt-2 android:pt-1 dark:bg-zinc-900 rtl:ps-3" />\n`,
     },
-    ['@nucss/core'],
+    ['@nucss/nitro-ui'],
   )
 
   const preprocess = createMetroTailwind(made.root)
@@ -52,7 +52,7 @@ test('tracks incremental class additions and removals', async () => {
       'global.css': entry,
       'src/App.tsx': `export const App = () => <View className="flex p-2" />\n`,
     },
-    ['@nucss/core'],
+    ['@nucss/nitro-ui'],
   )
 
   const preprocess = createMetroTailwind(made.root)
@@ -69,7 +69,7 @@ test('tracks incremental class additions and removals', async () => {
 
 test('checkVersions allows missing app tailwindcss, warns on 4.x skew, rejects non-v4 major, and allows opting out', () => {
   // Without tailwindcss in the app: valid (CSS resolves from @tailwindcss/node).
-  made = tailwindApp({}, ['@nucss/core', 'tailwindcss'])
+  made = tailwindApp({}, ['@nucss/nitro-ui', 'tailwindcss'])
   const warnings: string[] = []
   expect(() => checkVersions(made!.root, { warn: (m) => warnings.push(m) })).not.toThrow()
   expect(warnings).toEqual([])
@@ -82,20 +82,20 @@ test('checkVersions allows missing app tailwindcss, warns on 4.x skew, rejects n
       'node_modules/tailwindcss/package.json': '{ "name": "tailwindcss", "version": "3.4.17", "main": "index.js" }',
       'node_modules/tailwindcss/index.js': 'module.exports = {}\n',
     },
-    ['@nucss/core', 'tailwindcss'],
+    ['@nucss/nitro-ui', 'tailwindcss'],
   )
   expect(() => checkVersions(made!.root)).toThrow(/Tailwind CSS 4\.x is required.*3\.4\.17/)
   expect(() => createMetroTailwind(made!.root)).toThrow(/Tailwind CSS 4\.x is required.*3\.4\.17/)
   expect(() => createMetroTailwind(made!.root, { checkVersions: false })).not.toThrow()
 })
 
-test('core.mjs, core.ts, and metro.js have zero imports of @nucss/core', () => {
+test('core.mjs, core.ts, and metro.js have zero imports of @nucss/nitro-ui', () => {
   const coreMjsSrc = readFileSync(resolve(packageRoot, 'core.mjs'), 'utf8')
   const coreTsSrc = readFileSync(resolve(packageRoot, 'core.ts'), 'utf8')
   const metroSrc = readFileSync(resolve(packageRoot, 'metro.js'), 'utf8')
-  expect(coreMjsSrc).not.toMatch(/from\s+['"]@nucss\/core/)
-  expect(coreTsSrc).not.toMatch(/from\s+['"]@nucss\/core/)
-  expect(metroSrc).not.toMatch(/from\s+['"]@nucss\/core/)
+  expect(coreMjsSrc).not.toMatch(/from\s+['"]@nucss\/(?:core|layout|nitro-ui)/)
+  expect(coreTsSrc).not.toMatch(/from\s+['"]@nucss\/(?:core|layout|nitro-ui)/)
+  expect(metroSrc).not.toMatch(/from\s+['"]@nucss\/(?:core|layout|nitro-ui)/)
 })
 
 test('stock Node.js loads @nucss/tailwind/metro via require() and import() from physical node_modules/', () => {
@@ -143,7 +143,7 @@ test('failed compile invalidates cached compiler so repeated bad input still fai
       'global.css': entry,
       'src/App.tsx': `export const App = () => <View className="flex p-2" />\n`,
     },
-    ['@nucss/core'],
+    ['@nucss/nitro-ui'],
   )
 
   const preprocess = createMetroTailwind(made.root)
@@ -169,7 +169,7 @@ test('automatic scan ignores ios/Pods and android/build even without .gitignore'
       'ios/Pods/React/React': 'NSLog(@"[tid:%@]", thread); [foo:bar]',
       'android/build/tmp/Cache': '[bad:prop]',
     },
-    ['@nucss/core'],
+    ['@nucss/nitro-ui'],
   )
 
   const preprocess = createMetroTailwind(made.root)
@@ -196,7 +196,7 @@ test('relative Metro roots behave like absolute roots', () => {
     const expected = await createMetroTailwind(process.cwd(), { warn })(input)
     assert.match(expected.css, /[.]p-4 [{]/)
     assert.ok(expected.dependencies.includes(resolve('src/App.tsx')))
-    assert.ok(expected.dependencies.includes(require.resolve('@nucss/core/base.css')))
+    assert.ok(expected.dependencies.includes(require.resolve('@nucss/nitro-ui/base.css')))
     const app = process.cwd()
     for (const root of ['.', app, './' + require('node:path').basename(app)]) {
       if (root.startsWith('./')) process.chdir('..')
@@ -247,7 +247,7 @@ test('native scans isolate platform files, dependencies and incremental candidat
     'card.ios.ts': 'cn("p-5")',
     'card.android.js': 'cn("p-6")',
     'kit.web.examples/App.tsx': 'cn("p-7")',
-  }, ['@nucss/core'])
+  }, ['@nucss/nitro-ui'])
   const input = { file: made.path('global.css'), css: entry }
   const ios = createMetroTailwind(made.root, { platform: 'ios', diagnostics: true })
   const android = createMetroTailwind(made.root, { platform: 'android', diagnostics: true })
@@ -286,7 +286,7 @@ test('diagnostics choose class strings before prose and rank before limiting loc
     'x.tsx': '// fixed\n<View className="fixed" />',
     'y.ts': 'cn(\n  active && "fixed"\n)',
     'z.ts': 'cva("p-4", { variants: { size: { lg: "fixed" } } })',
-  }, ['@nucss/core'])
+  }, ['@nucss/nitro-ui'])
   const run = createMetroTailwind(made.root, { diagnostics: true })
   const input = { file: made.path('global.css'), css: entry }
   const first = await run(input)

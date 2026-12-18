@@ -1,6 +1,6 @@
 // The CSS variant of the on-device layout benchmark (bench/BenchScreen.tsx): the same list with nucss's
 // classes (css/12-bench.css). Its "all cards padding" is one class on the list that changes a custom property.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import type { ListProps, Variant } from '../bench/BenchScreen'
 
 function CssList({ n, wide, bump, allPad }: ListProps) {

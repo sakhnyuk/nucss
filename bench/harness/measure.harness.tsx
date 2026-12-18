@@ -4,7 +4,7 @@
 // label's own measure function (the probe, through `nuc_node_measure`) both ways: if NitroUI changes its label so
 // that they differ, it fails, on iOS and on Android.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import './bench-probe.css'
 

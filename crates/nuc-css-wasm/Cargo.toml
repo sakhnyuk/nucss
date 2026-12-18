@@ -1,6 +1,6 @@
 [package]
 name = "nuc-css-wasm"
-description = "nucss's CSS compiler as a WebAssembly module, for the bundler plugin (packages/core/bundler)"
+description = "nucss's CSS compiler as a WebAssembly module, for the bundler plugin (packages/nitro-ui/bundler)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

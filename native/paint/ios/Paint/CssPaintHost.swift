@@ -1,5 +1,5 @@
 // Platform-neutral host contracts for the iOS CSS painter and motion layer.
-// Both NitroUI (`@nucss/core`) and React Native (`@nucss/rn`) compile the same `native/paint/ios/` sources and
+// Both NitroUI (`@nucss/nitro-ui`) and React Native (`@nucss/rn`) compile the same `native/paint/ios/` sources and
 // supply their own bridge callbacks via `CssPaint.Host` and `CssImageLoader`.
 
 internal import UIKit

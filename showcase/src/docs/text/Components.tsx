@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 
 // A nested text may come from any component, as in React Native.
 function Strong({ children }: { children: ReactNode }) {

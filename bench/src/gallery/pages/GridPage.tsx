@@ -1,5 +1,5 @@
 // Page 2: CSS grid (css/02-grid.css).
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Button, Buttons, Code, Label, Page, Section } from '../ui'
 

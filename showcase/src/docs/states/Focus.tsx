@@ -1,4 +1,4 @@
-import { TextInput, View } from '@nucss/core'
+import { TextInput, View } from '@nucss/nitro-ui'
 
 export function Focus() {
   return (

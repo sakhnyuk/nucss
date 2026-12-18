@@ -5,7 +5,7 @@
    background, the font and color of text. A rule outside any `@layer` beats every rule in one, whatever its
    specificity, so here the utilities are unlayered and follow the cascade by specificity and order, as those resets
    do. The theme stays in `@layer theme`. Tailwind's preflight is gated behind `(platform: web)` in `@layer base`
-   (unwrapped for the browser by `@nucss/rn-lite`'s Metro plugin), while iOS and Android apply `@nucss/core/base.css`
+   (unwrapped for the browser by `@nucss/rn-lite`'s Metro plugin), while iOS and Android apply `@nucss/nitro-ui/base.css`
    (`box-sizing: border-box`) like `@nucss/tailwind`.
 
    `source()` on this import scopes the scan, as on `@import "tailwindcss"`. */
@@ -13,7 +13,7 @@
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/preflight.css" layer(base) (platform: web);
-@import "@nucss/core/base.css" layer(base);
+@import "@nucss/nitro-ui/base.css" layer(base);
 @import "tailwindcss/utilities.css";
 @import "./variants.css";
 @import "./roles.css";

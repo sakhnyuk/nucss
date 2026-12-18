@@ -49,6 +49,10 @@ for (const name of Object.keys(file.flavors)) {
     test(`${name} (${platform}): an app.json NitroUI's CLI accepts, with an entry that exists`, () => {
       const parsed = appConfigSchema.parse(config(name, platform))
       expect(existsSync(resolve(app, parsed.entry))).toBe(true)
+      if (name === 'css' || name === 'kit') {
+        expect(parsed.layoutEngine).toBe('@nucss/nitro-ui/layout')
+        expect(parsed.modules.filter((path) => path.startsWith('node_modules/@nucss/nitro-ui'))).toEqual(['node_modules/@nucss/nitro-ui'])
+      }
     })
   }
 }
@@ -56,7 +60,7 @@ for (const name of Object.keys(file.flavors)) {
 for (const name of ['yoga', 'starlight']) {
   test(`${name}: nothing of nucss in the build`, () => {
     const c = config(name, 'ios')
-    expect(c.layoutEngine).not.toBe('@nucss/layout')
+    expect(c.layoutEngine).not.toBe('@nucss/nitro-ui/layout')
     expect((c.modules as string[]).filter((m) => /@nucss\/(?!bench)/.test(m))).toEqual([])
     expect(c.bundler).toBeUndefined()
     const packages = [...packagesOf(resolve(app, c.entry as string))]
@@ -66,6 +70,6 @@ for (const name of ['yoga', 'starlight']) {
 
 test('css: the gallery and both bench variants, through nucss', () => {
   const packages = packagesOf(resolve(app, config('css', 'ios').entry as string))
-  expect(packages.has('@nucss/core')).toBe(true)
+  expect(packages.has('@nucss/nitro-ui')).toBe(true)
   expect(packages.has('@nucss/bench')).toBe(true)
 })

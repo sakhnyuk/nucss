@@ -2,7 +2,7 @@
 // one native label, the run's CSS on its range of the label's string, the label measured with it.
 import { Component, useState, type ReactNode } from 'react'
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
 import './text-runs-probe.css'

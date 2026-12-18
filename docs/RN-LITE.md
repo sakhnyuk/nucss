@@ -1,6 +1,6 @@
 # React Native Fabric (`@nucss/rn-lite`)
 
-`@nucss/rn-lite` brings real CSS and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on `@nucss/core`, `@nucss/layout`, or NitroUI.
+`@nucss/rn-lite` brings real CSS and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on NitroUI or `@nucss/nitro-ui`.
 
 [Install and configure](#setup) · [Compatibility](#compatibility) · [Updating Lite or switching to Full](#updating-lite)
 
@@ -84,7 +84,7 @@ Remove Lite with `npm uninstall @nucss/rn-lite` before [installing Full](RN-FULL
 Keep Tailwind at the same version as Full. Replace the package name in JS imports, Metro, JSX and CSS types,
 the Expo plugin and Jest mappings. Raise the iOS target to at least 16.0. Repeat the native setup and rebuild.
 Full substitutes React Native's JSX `View` even without a class. Review [inline gaps](RN-FULL.md#inline-gaps-in-full) and
-[scrollable children](RN-FULL.md#sizing-a-scrollview) when switching. An app can link only one of Lite, Full and NitroUI's Core.
+[scrollable children](RN-FULL.md#sizing-a-scrollview) when switching. An app can link only one of Lite, Full and `@nucss/nitro-ui`.
 
 ## Setup
 

@@ -9,11 +9,11 @@ step "the compiler's WebAssembly module"
 scripts/build-compiler-wasm.sh
 cargo build --locked -q -p nuc-css
 step "nucss: tests"
-(cd packages/core && bun test ./test/)
+(cd packages/nitro-ui && bun test ./test/)
 step "the bench app's npm dependencies (the bundler test that bundles its gallery reads them)"
 scripts/bench-setup.sh --no-prepare
-step "@nucss/core bundler: tests"
-(cd packages/core/bundler && bun test test/)
+step "@nucss/nitro-ui bundler: tests"
+(cd packages/nitro-ui/bundler && bun test test/)
 step "@nucss/tailwind: tests"
 (cd packages/tailwind && bun test test/)
 step "@nucss/rn-shared: tests"
@@ -24,10 +24,10 @@ step "@nucss/rn: tests"
 (cd packages/rn && bun test test/)
 step "type checks"
 TSC="$ROOT/third_party/nitro-ui/node_modules/.bin/tsc"
-"$TSC" -p packages/core --noEmit
-# NitroUI's props, by name, against nucss's components (packages/core/test/props.ts).
-"$TSC" -p packages/core/test --noEmit
-"$TSC" -p packages/core/bundler --noEmit
+"$TSC" -p packages/nitro-ui --noEmit
+# NitroUI's props, by name, against nucss's components (packages/nitro-ui/test/props.ts).
+"$TSC" -p packages/nitro-ui/test --noEmit
+"$TSC" -p packages/nitro-ui/bundler --noEmit
 "$TSC" -p packages/tailwind --noEmit
 # Generate `@nucss/rn-shared`, `@nucss/rn-lite`, and `@nucss/rn` declarations (`types/`, git-ignored)
 # before checking them so `web/*.d.ts` imports into `../types/src/*.d.ts` resolve on a clean checkout.

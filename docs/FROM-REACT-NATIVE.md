@@ -1,7 +1,7 @@
 # From React Native
 
 Where nucss differs from what a React Native developer expects, and the CSS rule behind each difference. nucss's
-components (`View`, `Text`, `ScrollView`, `Image`, `TextInput` from `@nucss/core`) are CSS boxes, with a `className`
+components (`View`, `Text`, `ScrollView`, `Image`, `TextInput` from `@nucss/nitro-ui`) are CSS boxes, with a `className`
 or without, and Chrome is the reference. NitroUI's own components keep NitroUI's `layout` semantics.
 
 ## What you meet first
@@ -27,7 +27,7 @@ style: it beats every rule except an `!important` one, field by field.
 | `flex-shrink` | `0` | `1` | CSS Flexbox 1 |
 | `min-width`, `min-height` of a flex item | `0` | `auto`: an item does not shrink below its content | CSS Flexbox 1 §4.5 |
 | `align-content` | `flex-start` | `normal`: lines stretch | CSS Box Alignment 3 |
-| `box-sizing` | `border-box` | `content-box`: `width` excludes padding and border. Import `@nucss/core/base.css` for `border-box` | CSS Box Sizing 3 |
+| `box-sizing` | `border-box` | `content-box`: `width` excludes padding and border. Import `@nucss/nitro-ui/base.css` for `border-box` | CSS Box Sizing 3 |
 | `position` | `relative`: insets move the view | `static`: insets do nothing until `position: relative` | CSS Position 3 |
 | `position: absolute` is placed in | its parent | its nearest positioned ancestor | CSS Position 3 |
 | Vertical margins of siblings | add up | collapse: the larger wins | CSS 2 §8.3.1 |

@@ -1,4 +1,4 @@
-import { Text, useCSSVariable, useColorScheme, View } from '@nucss/core'
+import { Text, useCSSVariable, useColorScheme, View } from '@nucss/nitro-ui'
 
 const data = [40, 72, 55, 90, 64]
 

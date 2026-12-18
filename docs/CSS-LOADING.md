@@ -9,14 +9,14 @@ and errors, limits) and then how the plugin works.
 List the plugin in `app.json` and import the files from JavaScript:
 
 ```json
-{ "bundler": { "plugins": ["@nucss/core/bundler"] } }
+{ "bundler": { "plugins": ["@nucss/nitro-ui/bundler"] } }
 ```
 
 ```tsx
 import './app.css'
 ```
 
-The full setup is in the [package's README](../packages/core/README.md).
+The full setup is in the [package's README](../packages/nitro-ui/README.md).
 
 ## One stylesheet
 
@@ -74,7 +74,7 @@ The `nuc-css` CLI compiles `.css` files to a module, and the app calls `register
 first render:
 
 ```sh
-nuc-css node_modules/@nucss/core/base.css src/app.css --ts src/styles.gen.ts
+nuc-css node_modules/@nucss/nitro-ui/base.css src/app.css --ts src/styles.gen.ts
 ```
 
 The CLI ships no images and no fonts, and it resolves a package's `@import` by looking for `node_modules/<url>`
@@ -82,10 +82,10 @@ without reading `exports`. With the plugin an app never calls `registerStyles`.
 
 ## For packages that generate CSS
 
-`cssPlugin(context, { preprocess })`, exported from `@nucss/core/bundler`, is the same plugin with one hook:
+`cssPlugin(context, { preprocess })`, exported from `@nucss/nitro-ui/bundler`, is the same plugin with one hook:
 
 ```ts
-import { cssPlugin } from '@nucss/core/bundler'
+import { cssPlugin } from '@nucss/nitro-ui/bundler'
 
 export default (context) => cssPlugin(context, {
   // Called for every .css file the app imports; again in development when the file or a dependency changes.
@@ -96,7 +96,7 @@ export default (context) => cssPlugin(context, {
 })
 ```
 
-- The app lists that package in `bundler.plugins` instead of `@nucss/core/bundler`.
+- The app lists that package in `bundler.plugins` instead of `@nucss/nitro-ui/bundler`.
 - `preprocess` sees the files the app imports from JavaScript, not the files those `@import`.
 - An error thrown from `preprocess` is a build error at the file.
 - A warning or an error in generated CSS names the rule it is in and is placed at the file's start, because a line of
@@ -115,7 +115,7 @@ export default (context) => cssPlugin(context, {
 | Two connected platforms | Two builds in the dev server: each prints a warning once |
 | A save that puts a mistake into the CSS while the dev engine is busy with a round | Not reported by the dev engine, and the plugin can't report it: a mistake is thrown from the file's module, which only the dev engine loads. The app keeps its stylesheet; the next edit reports the mistake |
 | A new source file that no module imports, under Tailwind | Scanned at the next round, not when it is created |
-| An update of `@nucss/core` | Restart the dev server. Until then it compiles with the old compiler and reports CSS that only the new one accepts as an error |
+| An update of `@nucss/nitro-ui` | Restart the dev server. Until then it compiles with the old compiler and reports CSS that only the new one accepts as an error |
 
 ## How the plugin works
 
@@ -128,9 +128,9 @@ c.css   ─┘ each: 2 lines   │ the compiled stylesheet      │
 
 | Piece | Where | What it does |
 |---|---|---|
-| Bundler plugin | `packages/core/bundler/index.ts` | A Rolldown plugin: loads `.css` modules, generates the sheet module, compiles |
+| Bundler plugin | `packages/nitro-ui/bundler/index.ts` | A Rolldown plugin: loads `.css` modules, generates the sheet module, compiles |
 | Compiler | `crates/css-compiler`, built as `bundler/nuc_css.wasm` | `.css` text to the binary stylesheet. The same code as the `nuc-css` CLI |
-| Runtime | `packages/core/src/sheet.ts` | Decodes the stylesheet and calls `registerStyles` |
+| Runtime | `packages/nitro-ui/src/sheet.ts` | Decodes the stylesheet and calls `registerStyles` |
 
 NitroUI calls the plugin's factory once per build, and once per platform in the dev server. The plugin runs in Bun
 and is never part of the app.
@@ -181,7 +181,7 @@ written while it is busy with a round.
 With no round and no mistake the plugin has no timer and looks at nothing. A production build never gets here.
 
 The plugin relies on behavior of Rolldown's experimental dev engine at NitroUI's pinned version.
-`packages/core/bundler/test` runs against NitroUI's own Rolldown, so a NitroUI update that changes the behavior fails
+`packages/nitro-ui/bundler/test` runs against NitroUI's own Rolldown, so a NitroUI update that changes the behavior fails
 there first. The Rolldown behaviors the plugin works around are listed in
 [what nucss uses from NitroUI](internals/NITRO-UI.md).
 
@@ -192,7 +192,7 @@ there first. The Rolldown behaviors the plugin works around are listed in
   a trap: the loader reports it and makes a new instance.
 - **The same bytes as native.** The module calls the two functions the CLI calls. Tests compare its output with a
   golden report of the engine's tests and with the native CLI on the same files.
-- **Build.** `scripts/build-compiler-wasm.sh` writes identical copies to `packages/core/bundler/nuc_css.wasm`
+- **Build.** `scripts/build-compiler-wasm.sh` writes identical copies to `packages/nitro-ui/bundler/nuc_css.wasm`
   and `packages/rn-shared/metro/nuc_css.wasm`. The nucss 0.3.2 release build with Rust 1.100.0 produced
   1,565,948 bytes per copy (505,673 bytes with `gzip -9n`). Each integration ships its compiler in npm.
   The module runs on the build host and stays out of the app.
@@ -208,7 +208,7 @@ The CLI and WebAssembly module receive the same relative paths and produce ident
 ```sh
 scripts/build-compiler-wasm.sh
 cargo build --release -p nuc-css
-(cd packages/core/bundler && bun bench/compile.ts)
+(cd packages/nitro-ui/bundler && bun bench/compile.ts)
 ```
 
 Times are milliseconds, median (min–max). First calls use seven fresh processes. Later calls and CLI

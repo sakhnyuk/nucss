@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the CSS compiler as a WebAssembly module (crates/nuc-css-wasm, target wasm32-unknown-unknown) and puts it
-# at packages/core/bundler/nuc_css.wasm, where the bundler plugin loads it. A build product, not committed;
+# at packages/nitro-ui/bundler/nuc_css.wasm, where the bundler plugin loads it. A build product, not committed;
 # it ships in the npm package, so an app author needs no Rust.
 #
 # The wasm32 target is never added to the shared Rust toolchain: the build uses the project's own rustup home in
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 source scripts/tools-dir.sh
 CHANNEL=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 TARGET=wasm32-unknown-unknown
-OUT=packages/core/bundler/nuc_css.wasm
+OUT=packages/nitro-ui/bundler/nuc_css.wasm
 # A CI runner's rustup is its own to change (scripts/ci/setup.sh adds the target there): it is used as it is, unless
 # the project's rustup home exists.
 if [ "${CI:-}" != true ] || [ -x "$NUC_TOOLS/cargo/bin/rustup" ]; then

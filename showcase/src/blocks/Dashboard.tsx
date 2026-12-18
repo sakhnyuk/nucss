@@ -1,7 +1,7 @@
 // A dashboard made of the kit: stat cards, a bar chart drawn with CSS (each bar a flex item, its height inline),
 // recent sales, and a list of transactions. Static data, no navigation: the screen the bench measures as the kit's
 // realistic load (showcase/README.md).
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Avatar } from '../kit/avatar'
 import { Badge } from '../kit/badge'
 import { Button } from '../kit/button'

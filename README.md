@@ -1,22 +1,28 @@
-# nucss
+# NuCSS
 
-nucss runs CSS in React Native Fabric and [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and Android.
+NuCSS (Native Universal CSS) runs CSS in React Native Fabric and [NitroUI](https://github.com/margelo/nitro-ui) apps on iOS and Android.
 Import a stylesheet and put `className` on views. A native engine handles selectors, the cascade and custom properties.
 
-**React Native** requires Fabric and `>=0.86.3 <0.89.0`. Choose one package per app.
+Choose one integration per app.
 
-| Package | Choose it for | Minimum iOS |
-|---|---|---|
-| [`@nucss/rn`](docs/RN-FULL.md#setup) | Grid, block layout, container queries, gradients and masks | 16.0 |
-| [`@nucss/rn-lite`](docs/RN-LITE.md#setup) | Yoga layout and stock React Native views | 15.1 |
+| App | Install and set up | Layout and rendering | iOS | Android |
+|---|---|---|---|---|
+| React Native Full | [`@nucss/rn`](docs/RN-FULL.md#setup) | Grid, block layout, container queries, gradients and masks | 16.0+ | API 24+ |
+| React Native Lite | [`@nucss/rn-lite`](docs/RN-LITE.md#setup) | Yoga and stock React Native views | 15.1+ | API 24+ |
+| NitroUI | [`@nucss/nitro-ui`](#install) | CSS components and a bundled native layout engine | 16.0+ | API 26+ |
 
-Both require Android API 24+ and ship `arm64-v8a` and `x86_64`. npm installs Shared automatically.
-Expo needs a native build. See [updating Lite or switching to Full](docs/RN-LITE.md#updating-lite).
+**Tailwind CSS 4** is optional with all three. Add [`@nucss/tailwind`](packages/tailwind/README.md) at the
+same version as your integration. React Native uses Metro. NitroUI uses the bundler plugin.
 
-**NitroUI** uses [`@nucss/core` and `@nucss/layout`](#install). The examples and measurements below use NitroUI.
+All three ship Android libraries for `arm64-v8a` and `x86_64`. Full and Lite require React Native Fabric
+`>=0.86.3 <0.89.0`. Both install Shared automatically and work without NitroUI. Expo needs a native build. See [updating Lite or switching to Full](docs/RN-LITE.md#updating-lite).
+
+Already using `@nucss/core` and `@nucss/layout`? [Migrate your NitroUI app](docs/MIGRATING-NITRO-UI.md).
 
 The packages are `0.x`: APIs and behavior may change between minor versions. What works: [CSS support](docs/CSS-SUPPORT.md).
 What does not yet: the [roadmap](ROADMAP.md).
+
+**NitroUI examples.** The screens, components and performance measurements below use NitroUI.
 
 <p>
   <img src="docs/screens/showcase-weather.png" width="30%" alt="A weather screen, light: a blue sky of gradients with a sun and a cloud over the temperature, a row of hours and the ten-day forecast's temperature bars">
@@ -84,9 +90,9 @@ In React Native, each of these is `Pressable` or component state, an index, or p
 In React Native, this is `Animated` or an animation library, and animating to the content's height usually means
 measuring it first. [Motion](docs/MOTION.md); [iOS and Android differences](docs/PLATFORMS.md).
 
-## In React Native → here
+## React Native and NitroUI styles
 
-| In React Native | Here |
+| Stock React Native | NuCSS in NitroUI |
 |---|---|
 | Text styles are set on each `Text`: only a nested `Text` inherits them | Inheritance and the cascade: set them on a parent, or write `.card .title`; specificity, `@layer`, `!important` |
 | Flexbox; screen size read with `useWindowDimensions` | Block, flexbox and grid layout, with `@container`, `@media`, RTL (`dir`, `direction`, logical properties, `:dir()`) |
@@ -103,13 +109,13 @@ The defaults are CSS's: a box is `display: block`, and a flex container is a `ro
 
 Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS: arbitrary values (`w-[42%]`),
 `group-*`, `has-[…]`, `data-[…]`, `aria-[…]`, `rtl:`, `dark:`, plus `ios:` and `android:`. The
-[parity table](docs/TAILWIND-PARITY.md) compares every class of Tailwind 4.3.5 with Chrome.
+[parity table](docs/TAILWIND-PARITY.md) compares Tailwind 4.3.5 classes on the NitroUI engine with Chrome.
 [Setup and variants](packages/tailwind/README.md).
 
 ## How it is built
 
 - **A native engine computes the styles.**
-  On a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.21 s with CSS classes and 1.20 s
+  In the NitroUI benchmark on a Galaxy A23 5G (Android 14), mounting 1000 cards in a release build takes 1.21 s with CSS classes and 1.20 s
   with NitroUI's `layout` prop, both on nucss's engine: classes cost about 1 % more on mount and are 14–20 % faster
   on relayout and padding updates.
   On an iPad Pro 11-inch (M2, iPadOS 27.2.1), under the same conditions, mounting takes 198 ms against 200 ms:
@@ -121,6 +127,8 @@ Tailwind's own compiler writes the CSS of your classes, and nucss runs it as CSS
 See the [architecture](docs/internals/ARCHITECTURE.md).
 
 ## A whole component
+
+This NitroUI component uses Grid, `:has()` and a press state.
 
 ```css
 /* app.css */
@@ -142,7 +150,7 @@ See the [architecture](docs/internals/ARCHITECTURE.md).
 ```
 
 ```tsx
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import './app.css'
 
 export function Cards() {
@@ -207,14 +215,18 @@ A new app:
 ```sh
 bunx create-nitro-ui@0.6.1 MyApp --no-install
 cd MyApp
-bun add @nucss/core @nucss/layout
+bun add @nucss/nitro-ui
 ```
 
-In `app.json`, select the layout engine and add the bundler plugin:
+Merge these entries into `app.json`. Preserve the app name, other modules, settings and plugins.
+The `/layout` path selects the provider bundled with `@nucss/nitro-ui`.
 
 ```json
-"layoutEngine": "@nucss/layout",
-"bundler": { "plugins": ["@nucss/core/bundler"] }
+{
+  "layoutEngine": "@nucss/nitro-ui/layout",
+  "modules": ["Modules/*", "node_modules/@nucss/nitro-ui"],
+  "bundler": { "plugins": ["@nucss/nitro-ui/bundler"] }
+}
 ```
 
 Write a stylesheet, `src/app.css`:
@@ -227,7 +239,7 @@ Write a stylesheet, `src/app.css`:
 Use it in `src/App.tsx`:
 
 ```tsx
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import './app.css'
 
 export function App() {
@@ -246,17 +258,20 @@ bun run start               # then press i for an iOS simulator, a for Android
 
 Save `src/app.css` with another color: the running app changes without a reload.
 
-An app that is already on NitroUI `~0.6.1` starts at `bun add`.
+If you already use NitroUI `~0.6.1`, start at `bun add`. If you have the separate NuCSS packages,
+follow the [migration guide](docs/MIGRATING-NITRO-UI.md) first.
 
-With Tailwind CSS 4, add its package and list `"@nucss/tailwind/bundler"` as the plugin in place of
-`"@nucss/core/bundler"` ([setup](packages/tailwind/README.md)):
+For Tailwind CSS 4, add `@import "@nucss/tailwind";` at the top of `src/app.css` and list `"@nucss/tailwind/bundler"` as the plugin in place of
+`"@nucss/nitro-ui/bundler"` ([setup](packages/tailwind/README.md)):
 
 ```sh
-bun add @nucss/tailwind tailwindcss
+bun add @nucss/tailwind tailwindcss@4
 ```
 
-- npm as the package manager: `npm install @nucss/core @nucss/layout`, then `npx nitro-ui prepare` and
-  `npm run start`. With Tailwind: `npm install @nucss/tailwind tailwindcss` (any Tailwind v4 `^4.0.0`, or omit
+Restart the dev server after changing the plugin.
+
+- npm as the package manager: `npm install @nucss/nitro-ui`, then `npx nitro-ui prepare` and
+  `npm run start`. With Tailwind: `npm install @nucss/tailwind tailwindcss@4` (any Tailwind v4 `^4.0.0`, or omit
   `tailwindcss` and use the version `@nucss/tailwind` resolves). NitroUI's own
   tools run in Bun under either.
 - `i` builds for a booted iPhone simulator, or boots one; `a` builds for the first device `adb devices` lists. To

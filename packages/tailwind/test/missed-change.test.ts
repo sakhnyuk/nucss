@@ -1,9 +1,9 @@
 // A source Tailwind scans, or a CSS file it imports, written without the dev engine saying so (it does not report a
 // file written while it is busy with a round). The plugin's hooks are called as the dev engine calls them
-// (core's test/hooks.ts), so what is reported and what is not is exact.
+// (the NitroUI bundler's test/hooks.ts), so what is reported and what is not is exact.
 import { afterEach, expect, test } from 'bun:test'
-import type { App } from '../../core/bundler/test/app'
-import { drive, SHEET, type Driven } from '../../core/bundler/test/hooks'
+import type { App } from '../../nitro-ui/bundler/test/app'
+import { drive, SHEET, type Driven } from '../../nitro-ui/bundler/test/hooks'
 import nucssTailwind, { tailwind } from '../bundler'
 import { sheetOf, tailwindApp } from './fixture'
 

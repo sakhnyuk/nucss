@@ -1,5 +1,5 @@
 //! `nuc-css` as a WebAssembly module: the compiler an app author's build runs, with no Rust toolchain on their
-//! machine. The bundler plugin (`packages/core/bundler`) loads it; `scripts/build-compiler-wasm.sh` builds
+//! machine. The bundler plugin (`packages/nitro-ui/bundler`) loads it; `scripts/build-compiler-wasm.sh` builds
 //! it for `wasm32-unknown-unknown`.
 //!
 //! The module's boundary ([`abi`], wasm32 only) is four exports and two imports over byte buffers; what the

@@ -3,7 +3,7 @@
 // from a "Source" row the app puts on its first screen. An app is registered in index.ts as `...blockApp(app)`.
 import { useNavigation, type StackNavigationOptions } from 'nitro-ui-navigation'
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState, type ComponentType } from 'react'
 import { Icon } from '../kit/icon'
 import { Pressable } from '../kit/pressable'

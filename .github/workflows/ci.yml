@@ -257,7 +257,7 @@ jobs:
             .tools/gradle-home/wrapper/dists
             !.tools/gradle-home/caches/modules-2/modules-2.lock
             !.tools/gradle-home/caches/modules-2/gc.properties
-          key: gradle-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'showcase/android/**/*.gradle.kts', 'showcase/android/gradle.properties', 'showcase/android/gradle/wrapper/gradle-wrapper.properties', 'packages/core/android/jvm-tests/*.gradle.kts') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('scripts/nitro-pin', 'showcase/android/**/*.gradle.kts', 'showcase/android/gradle.properties', 'showcase/android/gradle/wrapper/gradle-wrapper.properties', 'packages/nitro-ui/android/jvm-tests/*.gradle.kts') }}
           restore-keys: gradle-${{ runner.os }}-
       # ccache under CMake (NUC_COMPILE_CACHE, scripts/ci/common.sh), one per NitroUI pin: as the iOS job's cache.
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5

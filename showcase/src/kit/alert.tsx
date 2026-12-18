@@ -1,7 +1,7 @@
 // shadcn/ui's Alert: a grid whose first column appears when the alert has an icon (`has-[>.kit-icon]:`, :has() as
 // written; shadcn's own selector is `has-[>svg]`, and the kit's icon is a view with the class `kit-icon`). The icon
 // takes the alert's text color (`currentColor`), the destructive one's too.
-import { Text, View, type TextProps, type ViewProps } from '@nucss/core'
+import { Text, View, type TextProps, type ViewProps } from '@nucss/nitro-ui'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from './cn'
 

@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Badge } from '../../kit/badge'
 
 export function Badges() {

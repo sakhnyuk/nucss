@@ -4,7 +4,7 @@
 // one gradient spanning the week's range, so a color is the same temperature on every row. Positions that come from
 // data (the sun on its arc, the bars) are inline `layout` values; everything drawn is CSS.
 import { List, ListDataSource, useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { SourceRow } from '../app'

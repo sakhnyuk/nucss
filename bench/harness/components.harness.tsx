@@ -2,7 +2,7 @@
 // NitroUI's native view, read back beside the CSS that styles the same view; and NitroUI's own components inside
 // nucss's views.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Image, Text, TextInput, View } from '@nucss/core'
+import { Image, Text, TextInput, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
 import { MaskedView, Text as NitroText, View as NitroView, type TextInputRef } from 'nitro-ui-renderer'

@@ -36,20 +36,20 @@ export interface BoundaryRule {
 
 export const SYNC_PAIRS: readonly SyncPair[] = [
   {
-    name: 'ios-paint-core',
+    name: 'ios-paint-nitro-ui',
     source: 'native/paint/ios/Paint',
-    target: 'packages/core/ios/Paint',
+    target: 'packages/nitro-ui/ios/Paint',
     preserveDirs: ['Tests'],
   },
   {
-    name: 'ios-motion-core',
+    name: 'ios-motion-nitro-ui',
     source: 'native/paint/ios/Motion',
-    target: 'packages/core/ios/Motion',
+    target: 'packages/nitro-ui/ios/Motion',
   },
   {
-    name: 'android-paint-core',
+    name: 'android-paint-nitro-ui',
     source: 'native/paint/android/src/main/java/com/nucss',
-    target: 'packages/core/android/src/main/java/com/nucss',
+    target: 'packages/nitro-ui/android/src/main/java/com/nucss',
   },
   {
     name: 'ios-paint-rn',

@@ -1,4 +1,4 @@
-/* Fallback base stylesheet for apps using @nucss/tailwind without @nucss/core:
+/* Fallback base stylesheet for apps using @nucss/tailwind without @nucss/nitro-ui:
    matches React Native and Yoga's border-box model. */
 *, ::before, ::after {
   box-sizing: border-box;

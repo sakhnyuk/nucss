@@ -1,9 +1,9 @@
 // Page 8: :active and :hover (css/08-states.css), then attributes and form states. The first sections have no
 // JavaScript state: press and hold, CSS does the rest. The last ones hold an attribute or a prop in React state.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Code, Label, Page, Section, Tap } from '../ui'
-import { TextInput } from '@nucss/core'
+import { TextInput } from '@nucss/nitro-ui'
 
 export function StatesPage() {
   return (

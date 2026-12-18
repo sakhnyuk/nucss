@@ -6,7 +6,7 @@ import { dlopen, JSCallback, suffix, toArrayBuffer, type Pointer } from 'bun:ffi
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { loadProvider, NITRO } from '../lib/provider'
-import { layoutMask } from '../../packages/core/src/layoutMask'
+import { layoutMask } from '../../packages/nitro-ui/src/layoutMask'
 import { recorded, recordLabel, recordMeasure } from '../lib/record'
 import { engineHits } from './hits'
 import { measureWords } from './measure'

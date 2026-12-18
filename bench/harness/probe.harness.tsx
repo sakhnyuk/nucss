@@ -2,7 +2,7 @@
 // compared in conformance/css/values.ts's form with what Chrome's getComputedStyle gives for the same CSS
 // (bench/harness/bench-probe.css; Chrome's strings written out below).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { Platform } from 'nitro-ui-core'
 import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../conformance/css/values'

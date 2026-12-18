@@ -1,6 +1,6 @@
 // The bench app's entry for the flavor `kit` (bench/flavors.json): the showcase's Dashboard block measured
 // (src/bench/DashboardBench.tsx; scripts/showcase-bench.sh), with the showcase's stylesheet and theme.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { registerApp } from 'nitro-ui-renderer'
 import { ThemeProvider } from '../../showcase/src/theme/ThemeProvider'
 import { DashboardBench } from './bench/DashboardBench'

@@ -93,12 +93,12 @@ afterAll(async () => {
 })
 
 describe('@nucss/rn/metro (TargetProfile::RnFull, mode 4)', () => {
-  test('package has zero @nucss/core imports and zero forbidden identifiers', () => {
+  test('package has zero @nucss/nitro-ui imports and zero forbidden identifiers', () => {
     const files = collectSourceFiles(packageRoot)
     expect(files.length).toBeGreaterThan(10)
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
-      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
       expect(content).not.toMatch(/\bbridge\b/i)
     }
   })

@@ -1,5 +1,5 @@
 // Page 6: custom properties and theming (css/06-theme.css).
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useColorScheme } from 'nitro-ui-renderer'
 import { useState } from 'react'
 import { Button, Buttons, Code, Label, Page, Section } from '../ui'

@@ -1,6 +1,6 @@
 // A settings screen made of the kit: grouped rows as the platforms draw them (rounded groups on iOS, flat ones on
 // Android, through `ios:` / `android:`), switches, rows that open more, and a destructive action.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 import { Avatar } from '../kit/avatar'
 import { Button } from '../kit/button'

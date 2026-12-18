@@ -6,7 +6,7 @@
 // an underline in a color of its own is a line of a thickness the painter gives, and a thickness of 0 draws nothing.
 import type { ReactNode } from 'react'
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
 import './text-decoration-probe.css'

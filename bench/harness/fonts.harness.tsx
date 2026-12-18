@@ -3,7 +3,7 @@
 // nucss's components. Each text is read right after its first render: it has its face's width on its first
 // layout (the faces are registered when the `.css` module runs, before any render), with no fallback font first.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
 import probeFile from './fonts/probe.json'

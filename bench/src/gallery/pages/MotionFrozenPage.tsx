@@ -2,7 +2,7 @@
 // animation at 0, 25, 50, 75 and 99.9 % of its time, paused there by CSS; the first row shows the ends of an
 // animation's time, where its fill decides. The page is for comparing platforms box by box (scripts/motion-frozen.py
 // reads a screenshot of it); it has no text below its intro.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Page } from '../ui'
 
 /** One row per animation, in the order scripts/motion-frozen.py names them. */

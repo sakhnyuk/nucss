@@ -3,7 +3,7 @@
 // content, which would make the screen as tall as its page and leave the scroll view nothing to scroll (Yoga has no
 // such minimum, so React Native code doesn't write it).
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, View } from '@nucss/core'
+import { ScrollView, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 
 export function Screen({ children }: { children: ReactNode }) {

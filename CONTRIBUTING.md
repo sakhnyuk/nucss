@@ -78,6 +78,10 @@ scripts/build-engine-android.sh     # the engine for Android
 scripts/build-compiler-wasm.sh      # the CSS compiler the bundler plugin runs
 ```
 
+The module lives in `packages/nitro-ui` and its bundled layout provider in `packages/nitro-ui/layout`.
+Keep their Swift manifests separate. Run `bun scripts/release/expected-list.ts` after changing the package
+contents and review the generated diff. See [release checks](docs/internals/RELEASE.md).
+
 NitroUI apps: `bench/` for the tests and benchmarks, [`showcase/`](showcase/README.md) for app authors.
 
 ```sh
@@ -140,7 +144,7 @@ Append `--skip-build` only if the last build used the CSS flavor and still match
 
 ```sh
 cargo test --workspace --all-features                          # compiler, engine, wire format
-(cd packages/core && bun test)                                 # the package's JavaScript
+(cd packages/nitro-ui && bun test)                                 # the package's JavaScript
 conformance/build-providers.sh                                 # then:
 (cd conformance && bun compare.ts)                             # layout against Yoga and Starlight
 (cd conformance/css && bun compare.ts)                         # frames against Chrome
@@ -159,9 +163,9 @@ NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPOR
 
 ## Shared native sources
 
-Native sources shared across `@nucss/core`, `@nucss/rn-lite`, and `@nucss/rn` live in two canonical directories:
+Native sources shared across `@nucss/nitro-ui`, `@nucss/rn-lite`, and `@nucss/rn` live in two canonical directories:
 
-- `native/paint/` — NitroUI-free iOS (`Swift`) and Android (`Kotlin`, `com.nucss.paint` / `com.nucss.motion`) painters and motion players, synced into `packages/core` and `packages/rn`.
+- `native/paint/` — NitroUI-free iOS (`Swift`) and Android (`Kotlin`, `com.nucss.paint` / `com.nucss.motion`) painters and motion players, synced into `packages/nitro-ui` and `packages/rn`.
 - `native/rn-cpp/` — shared C++20 React Native Fabric layer, synced into `packages/rn-lite/cpp` and `packages/rn/cpp`.
 
 Edit the canonical files under `native/` and synchronize the package copies:

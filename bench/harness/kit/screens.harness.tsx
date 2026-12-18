@@ -5,7 +5,7 @@
 // that are windows onto one gradient are read as frames and sizes. Expected numbers are CSS's arithmetic for the
 // classes written; the derivation is beside each.
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
 import { nativeFrame, snappedFrame, type NativeView } from '../../../conformance/css/values'

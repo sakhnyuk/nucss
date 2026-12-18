@@ -5,7 +5,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { compile } from '@tailwindcss/node'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import { generated, tailwindApp } from './fixture'
 
 let made: App | undefined

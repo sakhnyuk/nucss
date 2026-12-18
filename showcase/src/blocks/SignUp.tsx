@@ -1,7 +1,7 @@
 // A form made of the kit: fields with labels, a choice, consent, and validation shown the web's way — an invalid
 // field says so with `aria-invalid`, and CSS paints it (`aria-invalid:border-destructive`), which applies once views
 // have attributes; the error text under the field is React's.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Button } from '../kit/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../kit/card'

@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Alert, AlertDescription, AlertTitle } from '../../kit/alert'
 import { Icon } from '../../kit/icon'
 

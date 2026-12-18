@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds crates/nucss-engine for Android and puts it where the layout provider's CMakeLists.txt finds it:
-# packages/layout/android/<abi>/libnucss_engine.a, headers in .../android/include (build
+# packages/nitro-ui/layout/android/<abi>/libnucss_engine.a, headers in .../android/include (build
 # products, not committed). App authors need no Rust toolchain: they get these archives prebuilt.
 #
 # Uses the project-local toolchain (scripts/android-env.sh), never the shared one, and its own target directory
@@ -21,7 +21,7 @@ if [[ -n "${NUC_ENGINE_FEATURES:-}" ]]; then
 fi
 CRATE=nucss-engine
 LIB=libnucss_engine.a
-OUT=packages/layout/android
+OUT=packages/nitro-ui/layout/android
 ABIS="${ABIS:-arm64-v8a}"
 export CARGO_TARGET_DIR="$PWD/target/android${NUC_ENGINE_FEATURES:+-${NUC_ENGINE_FEATURES//[^a-z]/-}}"
 # The NDK's tools for this host: darwin-x86_64 on a Mac (also on Apple silicon), linux-x86_64 on Linux.

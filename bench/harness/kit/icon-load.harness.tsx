@@ -3,10 +3,10 @@
 // The plus's loader is swapped for one that answers 400 ms late, so the mask asks first. Read back as pixels of the
 // view (iOS: before the fix the waiting view was never recorded and the icon stayed empty; Android: the same check).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { ImageLoader } from 'nitro-ui-renderer/hybrids'
-import { imageLoader, registerImage } from '../../../packages/core/src/images'
+import { imageLoader, registerImage } from '../../../packages/nitro-ui/src/images'
 import '../../src/kit.css'
 import '../../src/kit-icons.css'
 

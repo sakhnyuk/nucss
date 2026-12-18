@@ -1,6 +1,6 @@
 // shadcn/ui's Progress. The indicator's width is the value, as an inline layout value (`layout` is the inline style);
 // shadcn moves it with an inline `transform`.
-import { View, type ViewProps } from '@nucss/core'
+import { View, type ViewProps } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 export function Progress({ className, value = 0, ...props }: ViewProps & { value?: number }) {

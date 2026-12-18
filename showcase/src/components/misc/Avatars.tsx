@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Avatar } from '../../kit/avatar'
 
 export function Avatars() {

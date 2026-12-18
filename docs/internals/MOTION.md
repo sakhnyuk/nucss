@@ -12,7 +12,7 @@ The engine decides, the host plays.
 |---|---|
 | `crates/css-motion` | Platform-independent: `transition-*` and `animation-*` paired as CSS pairs them, easing functions, the spring in closed form, the timing model, the motion records. |
 | The engine, `crates/nucss-engine/src/motion.rs` | Ties motion to the layout nodes: the host's animator, the clock, a node's motion state. |
-| The iOS host, `packages/core/ios/Motion` | Describes each animation to Core Animation, which plays it in the render server. |
+| The iOS host, `packages/nitro-ui/ios/Motion` | Describes each animation to Core Animation, which plays it in the render server. |
 | The Android host, `…/css/motion` | Samples every running animation itself at each frame, on the UI thread. |
 
 The engine never computes what is on screen in the middle of a compositor animation. It keeps the time, which is
@@ -477,7 +477,7 @@ CPU. During a layout transition the main thread does run, by design.
 ## Android
 
 Android plays the same records from the same engine decisions, through the same C ABI (`nuc_set_node_animator`,
-registered in `packages/core/android/jni/NucJni.cpp`). What differs is who shows a frame.
+registered in `packages/nitro-ui/android/jni/NucJni.cpp`). What differs is who shows a frame.
 
 ### Who plays
 

@@ -1,7 +1,7 @@
 // A one-color icon (Lucide's, src/assets/kit) in the color of its text, as an inline SVG with `currentColor` is on
 // the web: a box painted `bg-current` through the icon's SVG as a mask (`.icon-<name>` in icons.css names the file).
 // Its size and color are classes (`size-5`, `text-muted-foreground`); without a color class it takes its parent's.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { cn } from './cn'
 
 export type IconName =

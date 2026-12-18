@@ -4,7 +4,7 @@
 // press opens one: the card after it moves down (`[data-open] + .wl-card`, a margin transition), and holding a card
 // tilts it in 3D (`:active`, `perspective()`). Generated data: no bank, no card network.
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { SourceRow } from '../app'

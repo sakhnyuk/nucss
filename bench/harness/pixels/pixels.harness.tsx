@@ -1,5 +1,5 @@
 import { CssProbe } from '@nucss/bench'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Platform } from 'nitro-ui-core'
 import { it, render } from 'nitro-ui-harness'
 import { type NativeView } from '../../../conformance/css/values'

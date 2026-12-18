@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { RadioGroup, RadioGroupItem } from '../../kit/checkbox'
 import { Label } from '../../kit/label'
 

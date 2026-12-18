@@ -201,7 +201,7 @@ fn the_document_root_equals_a_real_root() {
         .skip(1)
         .map(|s| s.split_once('\n').map_or("", |(_, t)| t).to_owned())
         .collect();
-    let mut gallery = std::fs::read_to_string(root_dir.join("packages/core/base.css")).unwrap();
+    let mut gallery = std::fs::read_to_string(root_dir.join("packages/nitro-ui/base.css")).unwrap();
     let mut files: Vec<_> = std::fs::read_dir(root_dir.join("bench/src/gallery/css")).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     for f in files.iter().filter(|f| f.extension().is_some_and(|x| x == "css")) {

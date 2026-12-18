@@ -2,7 +2,7 @@
 // scroll view that CSS sizes, pads and paints. The probe sets the platform scroll view's offset (`scrollTo`); the
 // event is NitroUI's, read as it comes.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { ScrollView, View, type ScrollEvent } from '@nucss/core'
+import { ScrollView, View, type ScrollEvent } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import type { ScrollView as NativeScrollView } from 'nitro-ui-renderer/hybrids'
 import type { ReactNode } from 'react'

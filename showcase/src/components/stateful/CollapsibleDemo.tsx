@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../kit/accordion'
 import { Icon } from '../../kit/icon'
 

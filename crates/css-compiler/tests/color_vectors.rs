@@ -2,8 +2,8 @@
 //! computed by this crate's [`css_compiler::color`], so a host's own implementation proves itself against the same
 //! numbers. Numbers have six decimals; a host compares within 1e-4.
 //!
-//! The Swift and Kotlin painters' tests read the file (`packages/core/ios/Paint/Tests/ColorMathTests.swift`,
-//! `packages/core/android/jvm-tests/.../ColorMathTests.kt`), so the color math of the core and of the hosts
+//! The Swift and Kotlin painters' tests read the file (`packages/nitro-ui/ios/Paint/Tests/ColorMathTests.swift`,
+//! `packages/nitro-ui/android/jvm-tests/.../ColorMathTests.kt`), so the color math of the core and of the hosts
 //! can't drift apart unnoticed. The file in `tests/vectors/` is committed; this test fails when it differs from what
 //! the code produces. `COLOR_VECTORS_WRITE=1` rewrites it.
 

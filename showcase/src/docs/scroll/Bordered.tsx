@@ -1,4 +1,4 @@
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { rows } from './rows'
 
 export function Bordered() {

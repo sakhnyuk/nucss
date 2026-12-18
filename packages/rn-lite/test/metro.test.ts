@@ -141,12 +141,12 @@ afterAll(async () => {
 })
 
 describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS reload', () => {
-  test('package has zero @nucss/core imports and zero forbidden bridge identifiers', () => {
+  test('package has zero @nucss/nitro-ui imports and zero forbidden bridge identifiers', () => {
     const files = collectSourceFiles(packageRoot)
     expect(files.length).toBeGreaterThan(10)
     for (const file of files) {
       const content = readFileSync(file, 'utf8')
-      expect(content).not.toMatch(/['"]@nucss\/core/)
+      expect(content).not.toMatch(/['"]@nucss\/(?:core|layout|nitro-ui)/)
       expect(content).not.toMatch(/\bbridge\b/i)
     }
   })
@@ -240,7 +240,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
     ).toThrow(/Expected CSS input/)
   })
 
-  test('compileGlobalCss runs @nucss/tailwind/metro synchronously via worker_threads without @nucss/core', () => {
+  test('compileGlobalCss runs @nucss/tailwind/metro synchronously via worker_threads without @nucss/nitro-ui', () => {
     const projectRoot = makeTempProject(
       {
         'global.css': '@import "@nucss/tailwind";\n',

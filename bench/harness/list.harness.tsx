@@ -4,7 +4,7 @@
 // cell, a class on the document root — and the list scrolls sideways on both platforms. The list is NitroUI's own
 // component: it takes NitroUI's `layout` and `style` props, no `className`.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { documentElement, Text, View } from '@nucss/core'
+import { documentElement, Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { List, ListDataSource, type ListRenderers, type ScrollEvent } from 'nitro-ui-renderer'
 import { useState } from 'react'

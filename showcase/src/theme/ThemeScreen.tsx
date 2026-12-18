@@ -1,5 +1,5 @@
 // The Theme tab: the app's color scheme, color theme and radius, and the tokens they set.
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Chips, Lead, Section } from '../shell/doc'
 import { Screen } from '../shell/Screen'
 import { colorThemes, radii, useTheme } from './ThemeProvider'

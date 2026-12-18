@@ -1,4 +1,6 @@
 // The clean-install proof's screen (scripts/clean-install.sh): what an author writes after installing the packages.
+/// <reference types="__MAIN__/css" />
+import '__MAIN__/base.css'
 import { Text, View } from '__MAIN__'
 import './app.css'
 

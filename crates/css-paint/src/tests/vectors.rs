@@ -2,8 +2,8 @@
 //! of [`encode`]), which the Swift and Kotlin painters' readers must read whole, and records their readers must
 //! stop at.
 //!
-//! The painters' tests read the file (`packages/core/ios/Paint/Tests/WireValuesTests.swift`,
-//! `packages/core/android/jvm-tests/.../WireValuesTests.kt`), so the engine's writer and the hosts' readers
+//! The painters' tests read the file (`packages/nitro-ui/ios/Paint/Tests/WireValuesTests.swift`,
+//! `packages/nitro-ui/android/jvm-tests/.../WireValuesTests.kt`), so the engine's writer and the hosts' readers
 //! can't drift apart unnoticed. The file is committed; this test fails when it differs from what the code produces.
 //! `STYLE_VECTORS_WRITE=1` rewrites it.
 //!

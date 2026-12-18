@@ -1,7 +1,7 @@
 // A conversation: its subject and labels, the earlier messages collapsed to a line each (a tap opens one), the latest
 // open, and a toolbar to archive, delete, star or reply. Opening it marks it read.
 import { useNavigation, useRoute, SharedElement } from 'nitro-ui-navigation'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useEffect, useState } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { appRoute } from '../app'

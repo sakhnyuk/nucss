@@ -59,7 +59,7 @@ rm -rf "$M/react" "$M/@types/react"
 ln -s "$(cd "$T/apps/example/node_modules/react" && pwd -P)" "$M/react"
 ln -s "$(cd "$T/apps/example/node_modules/@types/react" && pwd -P)" "$M/@types/react"
 # Our packages: <folder in packages/>:<npm name>.
-for pair in core:@nucss/core layout:@nucss/layout tailwind:@nucss/tailwind bench:@nucss/bench; do
+for pair in nitro-ui:@nucss/nitro-ui tailwind:@nucss/tailwind bench:@nucss/bench; do
   folder="${pair%%:*}" name="${pair#*:}"
   rm -rf "${M:?}/$name"
   mkdir -p "$(dirname "$M/$name")"

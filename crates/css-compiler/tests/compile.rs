@@ -1202,7 +1202,7 @@ fn calc_in_grid_tracks() {
 /// as on the web and applies through `*`.
 #[test]
 fn the_package_base_css_has_no_warnings() {
-    let css = include_str!("../../../packages/core/base.css");
+    let css = include_str!("../../../packages/nitro-ui/base.css");
     assert_eq!(warnings(css), Vec::<String>::new());
 }
 

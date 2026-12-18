@@ -1,6 +1,6 @@
 {
   "name": "NucShowcase",
-  "layoutEngine": "@nucss/layout",
+  "layoutEngine": "@nucss/nitro-ui/layout",
   "bundler": {
     "plugins": [
       "@nucss/tailwind/bundler",
@@ -9,6 +9,6 @@
   },
   "modules": [
     "Modules/*",
-    "node_modules/@nucss/core"
+    "node_modules/@nucss/nitro-ui"
   ]
 }

@@ -1,7 +1,7 @@
 // Attributes and form states in the real app (docs/SELECTORS.md): data-* / aria-* props, `disabled` on a View and a
 // TextInput, `readOnly` / `editable={false}`, set and changed through React, read back from the native views' frames.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { TextInput, View } from '@nucss/core'
+import { TextInput, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { useState } from 'react'
 import { nativeFrame, snappedFrame, type NativeView } from '../../conformance/css/values'

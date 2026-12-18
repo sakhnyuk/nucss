@@ -3,7 +3,7 @@
 import { LaunchArgs } from 'app-launchargs'
 import { Platform } from 'nitro-ui-core'
 import { createBottomTabNavigator, createStackNavigator, NavigationContainer, type StackNavigationOptions } from 'nitro-ui-navigation'
-import { useCSSVariable, View } from '@nucss/core'
+import { useCSSVariable, View } from '@nucss/nitro-ui'
 import type { ComponentType } from 'react'
 import './app.css'
 import blocksIcon from './assets/icons/blocks.svg'

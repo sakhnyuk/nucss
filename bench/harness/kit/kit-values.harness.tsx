@@ -2,7 +2,7 @@
 // Layout values are CSS's arithmetic for the classes written (the Chrome harness checks the engine against Chrome
 // for the same features); colors are compared with what Chrome's getComputedStyle gives for Tailwind 4.3.5's palette.
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import type { ReactNode } from 'react'
 import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'

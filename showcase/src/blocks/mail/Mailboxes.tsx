@@ -1,6 +1,6 @@
 // The Mail app's first screen: the mailboxes with their counts, the labels, and the app's source.
 import { useNavigation } from 'nitro-ui-navigation'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import type { ReactNode } from 'react'
 import { Icon } from '../../kit/icon'
 import { cn } from '../../kit/cn'

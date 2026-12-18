@@ -3,7 +3,7 @@
 // back from the platform's views are the bench app's tests (bench/harness/kit).
 import { describe, expect, it, render, waitFor } from 'nitro-ui-harness'
 import { createStackNavigator, NavigationContainer } from 'nitro-ui-navigation'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import type { View as NitroView } from 'nitro-ui-renderer'
 import { useEffect } from 'react'
 import '../src/app.css'

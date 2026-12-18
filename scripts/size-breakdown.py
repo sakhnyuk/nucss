@@ -8,7 +8,7 @@ Every live (not dead-stripped) symbol is counted in its section and given an own
     mangling; the crate whose code is instantiated, so `core::ptr::drop_in_place::<css_match::X>` is `core`), and,
     when the symbol has no crate (literals, anonymous data), by the crate of its object file. Rust's own crates
     (std, core, alloc, compiler_builtins, the std's dependencies) are grouped as `rust std`.
-  - Everything else by its object file or library: nucss's Swift / C++ (packages/core, packages/layout), NitroUI,
+  - Everything else by its object file or library: nucss's Swift / C++ (packages/nitro-ui, packages/nitro-ui/layout), NitroUI,
     Hermes, the app, the system's stubs.
 The owners of a section sum to the bytes the map gives its symbols; the script prints that sum beside the section's
 own size from the map's section table (the difference is alignment padding and strings the linker merged) and fails

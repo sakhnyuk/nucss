@@ -3,7 +3,7 @@
 // touch target (Apple's HIG) for the default and large sizes. A press is quick (`active:duration-75`) and the release
 // slower (150 ms). A string child becomes a Text, which takes the button's text styles by inheritance, as CSS gives
 // them; an icon takes its color.
-import { Text } from '@nucss/core'
+import { Text } from '@nucss/nitro-ui'
 import { cva, type VariantProps } from 'class-variance-authority'
 import type { ReactNode } from 'react'
 import { cn } from './cn'

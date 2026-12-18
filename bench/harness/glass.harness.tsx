@@ -4,7 +4,7 @@
 // pseudo-classes and combinators reach it, and the web's rule applies — a box a rule matches is styled. Its own
 // layout follows its `layout` prop (NitroUI's semantics), inside and around our CSS boxes.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { LiquidGlassView } from 'nitro-ui-glass'
 import { Appearance } from 'nitro-ui-renderer'

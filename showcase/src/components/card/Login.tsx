@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Button } from '../../kit/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../../kit/card'
 import { Input } from '../../kit/input'

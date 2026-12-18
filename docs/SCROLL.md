@@ -6,7 +6,7 @@ content. This page says what CSS decides, what NitroUI's props decide, and what 
 ## `ScrollView`
 
 ```tsx
-import { ScrollView, View } from '@nucss/core'
+import { ScrollView, View } from '@nucss/nitro-ui'
 
 <ScrollView className="feed">
   <View className="post" />
@@ -63,7 +63,7 @@ NitroUI's own props of its scroll view pass through unchanged ([components](COMP
 | `ref` | NitroUI's native scroll view |
 
 ```tsx
-import { ScrollView, type ScrollEvent } from '@nucss/core'
+import { ScrollView, type ScrollEvent } from '@nucss/nitro-ui'
 
 <ScrollView className="feed" onScroll={(event: ScrollEvent) => setScrolled(event.contentOffset.y > 0)}>
   {posts}
@@ -92,7 +92,7 @@ recycles its cells and scrolls along either axis; nucss's components work as its
 
 ```tsx
 import { List, ListDataSource } from 'nitro-ui-renderer'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 
 const source = new ListDataSource<{ card: { title: string } }>()
 source.replaceData(cards.map((c) => ({ key: c.id, type: 'card', data: c })))

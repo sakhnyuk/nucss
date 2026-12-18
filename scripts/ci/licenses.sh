@@ -9,6 +9,7 @@ step "Rust crates in the shipped binaries"
 bun scripts/licenses/rust-notices.ts --check
 step "package versions"
 bun scripts/release/set-version.ts --check
+bun test ./scripts/release/set-version.test.ts
 step "the packages' file lists"
 bun scripts/release/expected-list.ts --check
 if [[ -d packages/tailwind/node_modules/@tailwindcss/node ]]; then

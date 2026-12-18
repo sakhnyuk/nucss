@@ -4,7 +4,7 @@
 //! The stylesheet stays valid CSS, so these are warnings, not errors: the declaration or the
 //! rule is kept, and has no effect. Each entry is a fact about this repository's engine
 //! (`crates/nucss-engine`, `crates/css-paint`) and its iOS painter
-//! (`packages/core/ios/Paint`: `CssPaint.swift` `ViewPaint.apply`, `TextStyle.swift`
+//! (`packages/nitro-ui/ios/Paint`: `CssPaint.swift` `ViewPaint.apply`, `TextStyle.swift`
 //! `TextSpec.notDrawn`, `Effects.swift` `setFilter`, `Backgrounds.swift`). When one of them
 //! learns to apply a property, its entry here goes.
 

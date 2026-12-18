@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { App } from '../../core/bundler/test/app'
+import type { App } from '../../nitro-ui/bundler/test/app'
 import nucssTailwind, { tailwind } from '../bundler'
 import { createTailwind } from '../core.mjs'
 import { packageRoot, sheetOf, tailwindApp } from './fixture'
@@ -39,7 +39,7 @@ test('the classes found in the app\'s sources are in the CSS, others are not, an
   expect(names).toContain(resolve(packageRoot, 'index.css'))
   expect(names).toContain(resolve(packageRoot, 'variants.css'))
   expect(names).toContain(realpathSync(resolve(packageRoot, 'node_modules/tailwindcss/theme.css')))
-  expect(names).toContain(realpathSync(resolve(packageRoot, '../core/base.css')))
+  expect(names).toContain(realpathSync(resolve(packageRoot, '../nitro-ui/base.css')))
   expect(names).not.toContain(made.path('src/app.css'))
   expect(names.some((name) => name.includes('/node_modules/.cache/'))).toBe(false)
 

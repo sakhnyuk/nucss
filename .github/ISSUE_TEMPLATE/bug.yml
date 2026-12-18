@@ -48,6 +48,6 @@ body:
     id: versions
     attributes:
       label: Package versions
-      description: "@nucss/core, @nucss/layout, @nucss/tailwind if used, and NitroUI."
+      description: "Your NuCSS package, @nucss/tailwind if used, and React Native or NitroUI."
     validations:
       required: true

@@ -2,7 +2,7 @@
 // color, size and weight shows NitroUI's string as it is, not a copy made for every label; a line height or a
 // text transform makes nucss's own text, and losing them gives NitroUI's text back.
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import type { NativeView } from '../../conformance/css/values'
 import './bench-probe.css'

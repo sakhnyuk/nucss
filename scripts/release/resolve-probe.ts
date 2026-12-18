@@ -3,30 +3,34 @@
 // it finds in an installed app — the layout engine, the native modules, the bundler plugin — and whether the
 // Tailwind plugin accepts the Tailwind versions the install brought.
 //
-//   bun scripts/release/resolve-probe.ts <app folder> <layout package> <main package> <tailwind package> <check the plugin: yes|no>
+//   bun scripts/release/resolve-probe.ts <app folder> <main package> <tailwind package> <check the plugin: yes|no>
 import { realpathSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
-const [app, layout, main, tailwind, plugin] = process.argv.slice(2) as [string, string, string, string, string]
+const [app, main, tailwind, plugin] = process.argv.slice(2) as [string, string, string, string]
 const cli = resolve(import.meta.dir, '../../third_party/nitro-ui/packages/nitro-ui-cli/src')
 const { packageDirectory } = await import(join(cli, 'packageDirectory.ts')) as { packageDirectory(name: string, from: string): string }
 const { discoverModules } = await import(join(cli, 'nativeModules.ts')) as { discoverModules(root: string, patterns: string[]): Promise<{ name: string; directory: string }[]> }
 const root = realpathSync(app)
+const config = await Bun.file(join(root, 'app.json')).json() as { layoutEngine: string; modules: string[] }
 const result: Record<string, string> = {}
 const where = (path: string) => relative(root, path).replaceAll(/[^/]+@[^/]+(?=\/node_modules)/g, '<version>')
 
 // app.json `layoutEngine`: nitro-ui-cli's prepare.ts resolves the provider from the app's folder.
 try {
-  result.layoutEngine = `found at ${where(packageDirectory(layout, root))}`
+  result.layoutEngine = `found at ${where(packageDirectory(config.layoutEngine, root))}`
 } catch {
   result.layoutEngine = 'not found from the app'
 }
-// The native module: found among the app's own dependencies (nitro.json with "environment": "bare"), with no
-// app.json `modules` entry.
+// Explicit configuration and automatic discovery must identify the same module exactly once.
 try {
-  const modules = await discoverModules(root, ['Modules/*'])
-  const ours = modules.find((item) => realpathSync(item.directory) === realpathSync(join(root, 'node_modules', main)))
-  result.module = ours === undefined ? 'not found' : `found as ${ours.name}`
+  const directory = realpathSync(join(root, 'node_modules', main))
+  for (const patterns of [['Modules/*'], config.modules]) {
+    const modules = await discoverModules(root, patterns)
+    const ours = modules.filter((item) => realpathSync(item.directory) === directory)
+    if (ours.length !== 1 || ours[0]!.name !== 'NitroCss') throw new Error('expected exactly one NitroCss module')
+    result.module = `found as ${ours[0]!.name}`
+  }
 } catch (error) {
   result.module = `error: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`
 }

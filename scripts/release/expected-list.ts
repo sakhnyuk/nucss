@@ -20,17 +20,17 @@ const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'
 // What the build scripts put into a package's folder (git-ignored): scripts/build-engine.sh with the universal
 // simulator slice, scripts/build-engine-android.sh for both ABIs, scripts/build-compiler-wasm.sh.
 const products: Record<string, string[]> = {
-  layout: [
-    'NucssEngine.xcframework/Info.plist',
-    'NucssEngine.xcframework/ios-arm64/Headers/nucss_engine.h',
-    'NucssEngine.xcframework/ios-arm64/libnucss_engine.a',
-    'NucssEngine.xcframework/ios-arm64_x86_64-simulator/Headers/nucss_engine.h',
-    'NucssEngine.xcframework/ios-arm64_x86_64-simulator/libnucss_engine.a',
-    'android/arm64-v8a/libnucss_engine.a',
-    'android/include/nucss_engine.h',
-    'android/x86_64/libnucss_engine.a',
+  main: [
+    'bundler/nuc_css.wasm',
+    'layout/NucssEngine.xcframework/Info.plist',
+    'layout/NucssEngine.xcframework/ios-arm64/Headers/nucss_engine.h',
+    'layout/NucssEngine.xcframework/ios-arm64/libnucss_engine.a',
+    'layout/NucssEngine.xcframework/ios-arm64_x86_64-simulator/Headers/nucss_engine.h',
+    'layout/NucssEngine.xcframework/ios-arm64_x86_64-simulator/libnucss_engine.a',
+    'layout/android/arm64-v8a/libnucss_engine.a',
+    'layout/android/include/nucss_engine.h',
+    'layout/android/x86_64/libnucss_engine.a',
   ],
-  main: ['bundler/nuc_css.wasm'],
   tailwind: [],
   'rn-shared': ['metro/nuc_css.wasm'],
   'rn-lite': [

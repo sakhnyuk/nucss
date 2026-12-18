@@ -1,6 +1,6 @@
 // A mailbox: a search field, its conversations latest first, and a toolbar with the mailbox's state and Compose.
 import { useNavigation, useRoute } from 'nitro-ui-navigation'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Icon } from '../../kit/icon'
 import { Input } from '../../kit/input'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Does NitroUI find our packages in an app, whatever installed them? Installs the tarballs with npm, bun (hoisted and
-# isolated), pnpm and yarn, under today's names and under scoped test names (the three NitroUI packages in a scope), and asks
+# isolated), pnpm and yarn, under today's names and under scoped test names (NitroUI and Tailwind in a scope), and asks
 # NitroUI's own CLI code at the pin (scripts/release/resolve-probe.ts) for the layout engine, the native module and
 # the bundler plugins.
 #
@@ -46,15 +46,15 @@ for tool in pnpm yarn; do
 done
 BIN="$TOOLS/js-tools/node_modules/.bin"
 
-# The two sets of names: the packages' own (@nucss/core, @nucss/layout, @nucss/tailwind), and the same under another
+# The two sets of names: the packages' own (@nucss/nitro-ui, @nucss/tailwind), and the same under another
 # scope (@nuc-probe/*): nothing may depend on the scope's name.
 name_of() { bun -e "const r = await Bun.file('scripts/release/packages.json').json(); console.log((await Bun.file(r[process.argv[1]] + '/package.json').json())[process.argv[2]] ?? (await Bun.file(r[process.argv[1]] + '/package.json').json()).peerDependencies?.[process.argv[2].split('.')[1]])" "$1" "$2"; }
-LAYOUT="$(name_of layout name)" MAIN="$(name_of main name)" TAILWIND="$(name_of tailwind name)" RN_SHARED="$(name_of rn-shared name)" RN_LITE="$(name_of rn-lite name)" RN="$(name_of rn name)" VERSION="$(name_of main version)"
+MAIN="$(name_of main name)" TAILWIND="$(name_of tailwind name)" RN_SHARED="$(name_of rn-shared name)" RN_LITE="$(name_of rn-lite name)" RN="$(name_of rn name)" VERSION="$(name_of main version)"
 TAILWIND_VERSION="$(name_of tailwind peerDependencies.tailwindcss)"
-printf '{"%s": "@nuc-probe/layout", "%s": "@nuc-probe/core", "%s": "@nuc-probe/tailwind", "%s": "@nuc-probe/rn-shared", "%s": "@nuc-probe/rn-lite", "%s": "@nuc-probe/rn"}\n' "$LAYOUT" "$MAIN" "$TAILWIND" "$RN_SHARED" "$RN_LITE" "$RN" > "$WORK/scoped.json"
+printf '{"%s": "@nuc-probe/nitro-ui", "%s": "@nuc-probe/tailwind", "%s": "@nuc-probe/rn-shared", "%s": "@nuc-probe/rn-lite", "%s": "@nuc-probe/rn"}\n' "$MAIN" "$TAILWIND" "$RN_SHARED" "$RN_LITE" "$RN" > "$WORK/scoped.json"
 bun scripts/release/stage.ts --publishable --out "$WORK/plain" > "$WORK/pack.log"
 bun scripts/release/stage.ts --publishable --out "$WORK/scoped" --name-map "$WORK/scoped.json" >> "$WORK/pack.log"
-registry_start "$WORK/registry" "$WORK"/plain/*.tgz "$WORK"/scoped/*.tgz || { echo "resolve-matrix: the local registry failed" >&2; exit 1; }
+NUC_LOCAL_SCOPE_ONLY=1 registry_start "$WORK/registry" "$WORK"/plain/*.tgz "$WORK"/scoped/*.tgz || { echo "resolve-matrix: the local registry failed" >&2; exit 1; }
 
 install() { # manager, app folder
   case "$1" in
@@ -69,16 +69,17 @@ RESULT="$WORK/resolve.json"
 echo "{" > "$RESULT"
 first=1
 for set in plain scoped; do
-  if [[ $set == plain ]]; then layout="$LAYOUT" main="$MAIN" tailwind="$TAILWIND" plugin=yes
-  else layout=@nuc-probe/layout main=@nuc-probe/core tailwind=@nuc-probe/tailwind plugin=no; fi
+  if [[ $set == plain ]]; then main="$MAIN" tailwind="$TAILWIND" plugin=yes
+  else main=@nuc-probe/nitro-ui tailwind=@nuc-probe/tailwind plugin=no; fi
   for manager in npm bun bun-isolated pnpm yarn; do
     app="$WORK/app-$set-$manager"
     mkdir -p "$app"
     printf '{\n  "name": "probe",\n  "private": true,\n  "dependencies": {\n    "%s": "%s",\n    "%s": "%s",\n    "tailwindcss": "%s"\n  }\n}\n' \
       "$main" "$VERSION" "$tailwind" "$VERSION" "$TAILWIND_VERSION" > "$app/package.json"
+    printf '{"name":"Probe","layoutEngine":"%s/layout","modules":["Modules/*","node_modules/%s"]}\n' "$main" "$main" > "$app/app.json"
     printf 'registry=%s/\n' "$REGISTRY" > "$app/.npmrc"
     if install "$manager" "$app" > "$app/install.log" 2>&1; then
-      row="$(bun scripts/release/resolve-probe.ts "$app" "$layout" "$main" "$tailwind" "$plugin")"
+      row="$(bun scripts/release/resolve-probe.ts "$app" "$main" "$tailwind" "$plugin")"
     else
       row="{\"install\": \"failed: $(tail -1 "$app/install.log" | tr -d '"\\' | cut -c1-160)\"}"
     fi

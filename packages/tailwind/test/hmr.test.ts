@@ -1,8 +1,8 @@
 // The plugin under the dev server: a class added in a source file reaches the running app as a new stylesheet.
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import type { App } from '../../core/bundler/test/app'
-import { DevServer, WAIT } from '../../core/bundler/test/devServer'
+import type { App } from '../../nitro-ui/bundler/test/app'
+import { DevServer, WAIT } from '../../nitro-ui/bundler/test/devServer'
 import { tailwind } from '../bundler'
 import { entries, sheetOf, tailwindApp } from './fixture'
 

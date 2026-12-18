@@ -2,7 +2,7 @@
 // the value follows the finger's movement over the track's width. The range's width and the thumb's place are inline
 // layout values, as Radix sets them in its inline style.
 import { PanGestureRecognizer, GestureRecognizerState } from 'nitro-ui-renderer'
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { useMemo, useRef } from 'react'
 import { cn } from './cn'
 import { useControllable } from './state'

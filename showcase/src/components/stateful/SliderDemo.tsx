@@ -1,4 +1,4 @@
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { Slider } from '../../kit/slider'
 
 export function SliderDemo() {

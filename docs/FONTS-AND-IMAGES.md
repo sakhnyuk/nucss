@@ -74,10 +74,10 @@ its path from the CSS file, or holds a `data:` URL.
 ## How it is tested
 
 - The matcher runs 65 requests on iOS, on Android and in Chrome 158, with the same answers
-  (`packages/core/test/vectors/font-match.txt`, `conformance/css/fonts.ts`).
+  (`packages/nitro-ui/test/vectors/font-match.txt`, `conformance/css/fonts.ts`).
 - A probe stylesheet of 28 texts is rendered in Chrome and in the bench app on iOS 27, Android 16 and Android 9. Each
   text has its face's width right after its first render (`bench/harness/fonts.harness.tsx`).
-- The plugin's builds and hot updates, and Tailwind's families, have their own tests (`packages/core/bundler/test`,
+- The plugin's builds and hot updates, and Tailwind's families, have their own tests (`packages/nitro-ui/bundler/test`,
   `packages/tailwind/test/fonts.test.ts`).
 
 How the plugin ships the files: [how CSS reaches the app](CSS-LOADING.md).

@@ -8,7 +8,7 @@
 // - RTL horizontal `<ScrollView>` initial right-edge offset, scrolling left, and toggling back to LTR
 import { useState } from 'react'
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { documentElement, ScrollView, Text, View, type Dir } from '@nucss/core'
+import { documentElement, ScrollView, Text, View, type Dir } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
 import './rtl-probe.css'

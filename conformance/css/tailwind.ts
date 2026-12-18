@@ -14,7 +14,7 @@
 //
 // Prints a summary and writes build/tailwind-report.json, build/tailwind-report.md and
 // build/tailwind-expected.json (Chrome's side alone: every fixture with its frames and values). Needs
-// target/debug/nuc-paint-dump, ../build/libprovider-css.dylib, packages/core/bundler/nuc_css.wasm and the
+// target/debug/nuc-paint-dump, ../build/libprovider-css.dylib, packages/nitro-ui/bundler/nuc_css.wasm and the
 // Tailwind of packages/tailwind (see README.md).
 //
 // A class is one of:
@@ -28,7 +28,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { compile, type Diagnostic } from '../../packages/core/bundler/compiler'
+import { compile, type Diagnostic } from '../../packages/nitro-ui/bundler/compiler'
 import { beginRecording, endRecording, type Recording } from '../lib/record'
 import { Browser, type Page } from './cdp'
 import { openEngine, ROOT, type EngineSession } from './engine'

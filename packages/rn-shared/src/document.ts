@@ -1,5 +1,5 @@
 // Document root API (`documentElement`) for `@nucss/rn-lite`.
-// Parity with `@nucss/core`'s `documentElement` (`docs/JS-VALUES.md`), with pre-bootstrap queuing
+// Parity with `@nucss/nitro-ui`'s `documentElement` (`docs/JS-VALUES.md`), with pre-bootstrap queuing
 // so mutations made before `global.__nucRn` is installed are replayed automatically at bootstrap.
 import {
   getNucssPackageName,

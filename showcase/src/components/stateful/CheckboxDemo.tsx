@@ -1,4 +1,4 @@
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { Checkbox } from '../../kit/checkbox'
 import { Label } from '../../kit/label'
 

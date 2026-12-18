@@ -2,7 +2,7 @@
 // (src/app.css), and the platform's views hold what Chrome computes for them (read back by @nucss/bench's
 // probe, compared in conformance/css/values.ts's form). Chrome's values written out below (Tailwind 4.3.5).
 import { expect, it, render, waitFor } from 'nitro-ui-harness'
-import { Text, View } from '@nucss/core'
+import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { differences, fromBrowser, fromNative, nativeFrame, nativelyRead, snappedFrame, type NativeView } from '../../../conformance/css/values'
 import '../../src/kit.css'

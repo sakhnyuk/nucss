@@ -4,7 +4,7 @@
 // gradients, the fields are a grid of named areas, the bands are a photo (CC0, LICENSE.md) and two skies made of
 // gradients. Generated data: no airline, the places are real.
 import { useSafeAreaInsets } from 'nitro-ui-renderer'
-import { ScrollView, Text, View } from '@nucss/core'
+import { ScrollView, Text, View } from '@nucss/nitro-ui'
 import { useState } from 'react'
 import { Pressable } from '../../kit/pressable'
 import { SourceRow } from '../app'

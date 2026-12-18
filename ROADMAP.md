@@ -81,7 +81,6 @@ Not planned: `float`, table layout, multi-column layout, `writing-mode`, anchor 
 
 | Planned | Current behavior |
 |---|---|
-| The layout provider inside `@nucss/core` | The app installs `@nucss/layout` beside `@nucss/core` |
 | An `armeabi-v7a` engine | `arm64-v8a` and `x86_64` |
 | `armeabi-v7a` in `@nucss/rn-lite` | `arm64-v8a` and `x86_64`; the config plugin sets `reactNativeArchitectures` to them |
 | Local Android setup on Linux and Windows | The installer targets Apple silicon. [CI](docs/internals/RELEASE.md) builds and tests Android on Linux |

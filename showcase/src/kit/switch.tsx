@@ -1,7 +1,7 @@
 // shadcn/ui's Switch: the state is an attribute (`data-state="checked"`), and CSS draws both states from it
 // (`data-[state=checked]:bg-primary`, the thumb's `translate-x`), with a transition. Sized for a finger: a 28 pt tall
 // track inside a 44 pt tall pressable area.
-import { View } from '@nucss/core'
+import { View } from '@nucss/nitro-ui'
 import { cn } from './cn'
 import { Pressable } from './pressable'
 import { useControllable } from './state'

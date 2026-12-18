@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // One version for the published packages (scripts/release/packages.json) and the exact dependencies between them.
 //
-//   bun scripts/release/set-version.ts <version>     write it (the six manifests and showcase/package.json)
+//   bun scripts/release/set-version.ts <version>     write it (the published and nested manifests and showcase/package.json)
 //   bun scripts/release/set-version.ts --check       fail unless the manifests agree, with each other and with every
 //       other place that writes one of these versions (the showcase app's manifest, the packed version of the pin)
 //   bun scripts/release/set-version.ts --check --release-tag
@@ -14,7 +14,7 @@
 //       declare"); also showcase/package.json's NitroUI entries and the version scripts/clean-install/nitro-pack.sh
 //       packs the pin under
 //
-// The main package depends on the layout package and the Tailwind package has the main one as a peer, both at the
+// The bundled provider and Tailwind's optional peer track the NitroUI package at the
 // exact version: the engine binary and the code that calls it are one build. The Rust crates keep `0.0.0`: no
 // binary shows a crate's version.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -32,10 +32,11 @@ const { values, positionals } = parseArgs({
     'nitro-core': { type: 'string' },
   },
 })
-const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'layout' | 'main' | 'tailwind' | 'rn-shared' | 'rn-lite' | 'rn', string>
+const roles = JSON.parse(readFileSync(join(root, 'scripts/release/packages.json'), 'utf8')) as Record<'main' | 'tailwind' | 'rn-shared' | 'rn-lite' | 'rn', string>
 
 interface Manifest {
   name: string
+  private?: boolean
   version: string
   dependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
@@ -43,7 +44,7 @@ interface Manifest {
 }
 
 const paths = {
-  layout: join(root, roles.layout, 'package.json'),
+  layout: join(root, roles.main, 'layout/package.json'),
   main: join(root, roles.main, 'package.json'),
   tailwind: join(root, roles.tailwind, 'package.json'),
   rnShared: join(root, roles['rn-shared'], 'package.json'),
@@ -65,7 +66,14 @@ if (values.check) {
   for (const manifest of [layout, tailwind, rnShared, rnLite, rn]) {
     if (manifest.version !== version) problems.push(`${manifest.name} is ${manifest.version}, ${main.name} is ${version}`)
   }
-  const rnForbidden = [layout.name, main.name, 'nitro-core']
+  if (layout.name !== 'nucss-layout-provider') problems.push('Unexpected layout provider name')
+  if (layout.private !== true) problems.push('The bundled layout provider must remain private')
+  for (const manifest of [main, tailwind, rnShared, rnLite, rn]) {
+    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
+      if (['@nucss/core', '@nucss/layout', layout.name].includes(dep)) problems.push(`${manifest.name} depends on ${dep}`)
+    }
+  }
+  const rnForbidden = [main.name, 'nitro-core']
   for (const manifest of [rnShared, rnLite, rn]) {
     for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
       if (rnForbidden.includes(dep) || dep.startsWith('nitro-ui-')) {
@@ -76,7 +84,7 @@ if (values.check) {
   if (Object.keys(rnShared.dependencies ?? {}).length !== 0) {
     problems.push(`${rnShared.name} must have no runtime dependencies, found ${Object.keys(rnShared.dependencies ?? {}).join(', ')}`)
   }
-  if (main.dependencies?.[layout.name] !== version) problems.push(`${main.name} must depend on ${layout.name} at exactly ${version}, found ${main.dependencies?.[layout.name]}`)
+  if (tailwind.peerDependenciesMeta?.[main.name]?.optional !== true) problems.push(`${tailwind.name} must keep ${main.name} optional`)
   if (tailwind.peerDependencies?.[main.name] !== version) problems.push(`${tailwind.name} must have the peer ${main.name} at exactly ${version}, found ${tailwind.peerDependencies?.[main.name]}`)
   for (const manifest of [rnLite, rn]) {
     if (manifest.dependencies?.[rnShared.name] !== version) {
@@ -106,7 +114,7 @@ if (values.check) {
   const ranges: [string, string | undefined][] = [
     [`${main.name}: nitro-ui-renderer`, main.peerDependencies?.['nitro-ui-renderer']],
     [`${main.name}: nitro-ui-bundler`, main.peerDependencies?.['nitro-ui-bundler']],
-    [`${layout.name}: nitro-ui-layout`, layout.peerDependencies?.['nitro-ui-layout']],
+    [`${main.name}: nitro-ui-layout`, main.peerDependencies?.['nitro-ui-layout']],
   ]
   const nitro = /^~(\d+\.\d+\.\d+)$/.exec(ranges[0]![1] ?? '')?.[1]
   for (const [where, range] of ranges) {
@@ -118,7 +126,7 @@ if (values.check) {
     const showcase = JSON.parse(readFileSync(join(root, 'showcase/package.json'), 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
     for (const [name, found] of Object.entries({ ...showcase.dependencies, ...showcase.devDependencies })) {
       if (name.startsWith('nitro-ui-') && found !== nitro) problems.push(`showcase/package.json: ${name} is ${found}, the packages are built against NitroUI ${nitro}`)
-      if ([layout.name, main.name, tailwind.name].includes(name) && found !== version) problems.push(`showcase/package.json: ${name} is ${found}, the packages are ${version}`)
+      if ([main.name, tailwind.name].includes(name) && found !== version) problems.push(`showcase/package.json: ${name} is ${found}, the packages are ${version}`)
       if (name === 'tailwindcss' && /^\^?4\.\d+\.\d+$/.test(found) === false) problems.push(`showcase/package.json: tailwindcss is ${found}, ${tailwind.name} expects Tailwind ${tailwindPeer}`)
     }
     const packed = /NUC_NITRO_VERSION:-([^}]+)\}/.exec(readFileSync(join(root, 'scripts/clean-install/nitro-pack.sh'), 'utf8'))?.[1]
@@ -141,7 +149,7 @@ if (values.check) {
   }
   for (const problem of problems) console.error(`FAIL ${problem}`)
   if (problems.length !== 0) process.exit(1)
-  console.log(`ok   ${layout.name}, ${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name} at ${version}; Tailwind ${tailwindPeer} (deps ${tailwindNodeRange}); NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
+  console.log(`ok   ${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name} at ${version}; Tailwind ${tailwindPeer} (deps ${tailwindNodeRange}); NitroUI ${nitro}${values['release-tag'] ? ', the pin is its tag' : ''}`)
   process.exit(0)
 }
 
@@ -149,7 +157,6 @@ const [version] = positionals
 if (version !== undefined) {
   if (/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(version) === false) throw new Error(`"${version}" is not a version`)
   for (const manifest of [layout, main, tailwind, rnShared, rnLite, rn]) manifest.version = version
-  main.dependencies = { ...main.dependencies, [layout.name]: version }
   tailwind.peerDependencies = { ...tailwind.peerDependencies, [main.name]: version }
   rnLite.dependencies = { ...rnLite.dependencies, [rnShared.name]: version }
   rnLite.peerDependencies = { ...rnLite.peerDependencies, [tailwind.name]: version }
@@ -158,8 +165,7 @@ if (version !== undefined) {
 }
 if (values.nitro !== undefined) {
   const range = `~${values.nitro}`
-  main.peerDependencies = { ...main.peerDependencies, 'nitro-ui-renderer': range, 'nitro-ui-bundler': range }
-  layout.peerDependencies = { ...layout.peerDependencies, 'nitro-ui-layout': range }
+  main.peerDependencies = { ...main.peerDependencies, 'nitro-ui-renderer': range, 'nitro-ui-bundler': range, 'nitro-ui-layout': range }
 }
 if (values['nitro-core'] !== undefined) main.peerDependencies = { ...main.peerDependencies, 'nitro-core': values['nitro-core'] }
 if (version === undefined && values.nitro === undefined && values['nitro-core'] === undefined) throw new Error('Usage: set-version.ts <version> | --check | --nitro <version> [--nitro-core <version>]')
@@ -168,7 +174,7 @@ const showcasePath = join(root, 'showcase/package.json')
 const showcase = JSON.parse(readFileSync(showcasePath, 'utf8')) as { dependencies: Record<string, string>; devDependencies: Record<string, string> }
 for (const section of [showcase.dependencies, showcase.devDependencies]) {
   for (const name of Object.keys(section)) {
-    if (version !== undefined && [layout.name, main.name, tailwind.name].includes(name)) section[name] = version
+    if (version !== undefined && [main.name, tailwind.name].includes(name)) section[name] = version
     if (values.nitro !== undefined && name.startsWith('nitro-ui-')) section[name] = values.nitro
   }
 }
@@ -184,4 +190,4 @@ writeFileSync(paths.tailwind, `${JSON.stringify(tailwind, undefined, 2)}\n`)
 writeFileSync(paths.rnShared, `${JSON.stringify(rnShared, undefined, 2)}\n`)
 writeFileSync(paths.rnLite, `${JSON.stringify(rnLite, undefined, 2)}\n`)
 writeFileSync(paths.rn, `${JSON.stringify(rn, undefined, 2)}\n`)
-console.log(`${layout.name}, ${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name}: ${main.version}`)
+console.log(`${main.name}, ${tailwind.name}, ${rnShared.name}, ${rnLite.name}, ${rn.name}: ${main.version}`)

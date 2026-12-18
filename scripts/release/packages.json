@@ -1,6 +1,5 @@
 {
-  "layout": "packages/layout",
-  "main": "packages/core",
+  "main": "packages/nitro-ui",
   "tailwind": "packages/tailwind",
   "rn-shared": "packages/rn-shared",
   "rn-lite": "packages/rn-lite",
