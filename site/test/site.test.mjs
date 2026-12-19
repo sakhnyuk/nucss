@@ -39,8 +39,8 @@ async function fixture(t, width) {
 test('every page fits small screens and links to existing pages and headings', async (t) => {
   const page = await fixture(t, 320)
   const routes = readdirSync(dist, { recursive: true })
-    .filter((f) => f.endsWith('index.html'))
-    .map((f) => '/' + f.slice(0, -10))
+    .filter((f) => f.endsWith('.html'))
+    .map((f) => '/' + f.replace(/index\.html$/, ''))
   const pages = new Map()
   const failures = []
   for (const route of routes) {
