@@ -39,9 +39,15 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
 
 Build from the same revision as the packages. The header and install commands use package manifests.
 CI checks the site on documentation changes as well as code changes and runs a Wrangler dry run.
-Publishing is a separate step.
+For a push to `main`, CI saves the tested `dist/` as the `documentation-site` artifact for seven days.
+After the entire CI run succeeds, [Publish documentation](../.github/workflows/site.yml) deploys that
+artifact if the commit is still at the tip of `main`. Pull requests and manual CI runs never publish.
 
-## Publish to Cloudflare
+Set the repository Actions secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for the account
+that owns the `nucss` Worker. Use a dedicated token with Workers Scripts edit access for that account.
+To retry a failed deployment, rerun Publish documentation while the artifact is available.
+
+## Publish manually to Cloudflare
 
 The `nucss` Worker serves only the static files in `dist/`. From this directory in a full checkout
 of the tested revision, install dependencies with `npm ci`. Sign in once with Wrangler, then check

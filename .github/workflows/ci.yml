@@ -108,6 +108,14 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm exec -- wrangler deploy --dry-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.repository == 'sakhnyuk/nucss' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: documentation-site
+          path: site/dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   compiler:
     name: Compiler, plugins, types
