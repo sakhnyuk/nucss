@@ -45,7 +45,9 @@ artifact if the commit is still at the tip of `main`. Pull requests and manual C
 
 Set the repository Actions secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for the account
 that owns the `nucss` Worker. Use a dedicated token with Workers Scripts edit access for that account.
-To retry a failed deployment, rerun Publish documentation while the artifact is available.
+If either secret is missing, the workflow skips publishing and writes a warning in the job summary.
+After adding the secrets or fixing a failed deployment, rerun Publish documentation while the
+artifact is available and the commit is still current.
 
 ## Publish manually to Cloudflare
 
