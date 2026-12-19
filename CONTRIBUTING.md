@@ -157,7 +157,7 @@ CI runs the same scripts from `scripts/ci/` ([releasing](docs/internals/RELEASE.
 Two generated pages are checked in. Regenerate them when what they describe changes:
 
 ```sh
-NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPORT.md
+NUC_BLESS=1 cargo test -p css-compiler --all-features support  # docs/CSS-SUPPORT.md and site/src/support.json
 (cd conformance/css && bun tailwind.ts --out ../../docs/TAILWIND-PARITY.md)
 ```
 

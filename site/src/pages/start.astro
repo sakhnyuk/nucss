@@ -1,0 +1,202 @@
+---
+import Layout from '../components/Layout.astro'
+import Code from '../components/Code.astro'
+import { packages, profileKeys as keys } from '../catalog'
+import rn from '../../../packages/rn/package.json'
+import lite from '../../../packages/rn-lite/package.json'
+import nitro from '../../../packages/nitro-ui/package.json'
+import setup from '../../../docs/GETTING-STARTED.md?raw'
+const manifests = { full: rn, lite, nitro }
+
+const descriptions = {
+  full: 'Grid, container queries, gradients and masks on React Native views.',
+  lite: 'Yoga layout and stock views. Keep selectors, variables and motion.',
+  nitro: 'CSS components, layout provider and bundler plugin in one package.',
+}
+const config = setup.split('```json')[1].split('```')[0].trim()
+const guide = { full: 'rn-full', lite: 'rn-lite', nitro: 'getting-started' }
+---
+
+<Layout
+  title="Get started"
+  sections={[
+    ['react-native', 'React Native'],
+    ['nitro', 'NitroUI'],
+    ['install', 'Install'],
+    ['configure', 'Configuration'],
+    ['first', 'First stylesheet'],
+  ]}
+>
+  <h1>
+    Choose a <em>package.</em>
+  </h1>
+  <p class="summary">
+    Install one native runtime per app. All three include a CSS compiler and work with Tailwind CSS 4.
+  </p>
+  {keys.map((key) => (
+    <>
+      {key === 'full' && (
+        <div class="bar" id="react-native">
+          <h3>React Native</h3>
+          <span class="sub">Fabric · {rn.peerDependencies['react-native']}</span>
+        </div>
+      )}
+      {key === 'nitro' && (
+        <div class="bar" id="nitro">
+          <h3>NitroUI</h3>
+          <span class="sub">SDK {nitro.peerDependencies['nitro-ui-renderer']}</span>
+        </div>
+      )}
+      <button class="pkg" data-select={key}>
+        <span class="dot"></span>
+        <span>
+          <strong>{packages[key].replace('React Native ', '')}</strong> &nbsp;{' '}
+          <code>{manifests[key].name}</code>
+          <span class="muted">{descriptions[key]}</span>
+        </span>
+      </button>
+    </>
+  ))}
+  <div class="steps" id="install">
+    <span class="num">01</span>
+    <h3>
+      Install{' '}
+      {keys.map((key) => (
+        <span data-for={key}>{packages[key]}</span>
+      ))}
+    </h3>
+  </div>
+  {keys.map((k) => (
+    <div data-for={k}>
+      <p class="sub">
+        iOS {k === 'lite' ? '15.1' : '16.0'}+ · Android API {k === 'nitro' ? 26 : 24}+
+      </p>
+      {k === 'nitro' && (
+        <p>
+          Start in an existing NitroUI project or{' '}
+          <a class="link" href="/guides/getting-started/#new-app">
+            create a new app
+          </a>
+          .
+        </p>
+      )}
+      <Code name="Terminal" code={`npm install --save-exact ${manifests[k].name}@${manifests[k].version}`} />
+    </div>
+  ))}
+  <div class="steps" id="configure">
+    <span class="num">02</span>
+    <h3>Configure your app</h3>
+  </div>
+  <div data-for="nitro">
+    <p>Merge these entries into your app configuration. Keep existing modules and plugins.</p>
+    <Code name="app.json" code={config} />
+  </div>
+  <div data-for="rn">
+    <div class="seg">
+      <button aria-pressed="true" class="chosen" data-host="bare">
+        Bare React Native
+      </button>
+      <button data-host="expo" aria-pressed="false">
+        Expo
+      </button>
+    </div>
+    {(['full', 'lite'] as const).map((k) => (
+      <div data-for={k}>
+        {['bare', 'expo'].map((host) => (
+          <div data-build={host} hidden={host === 'expo'}>
+            <p>
+              {host === 'expo' ? (
+                <>
+                  Add <code>{manifests[k].name}</code> to <code>expo.plugins</code> in app.json. Use a
+                  development build. Expo Go lacks the native module.
+                </>
+              ) : (
+                <>Keep your Babel preset. Wrap the default Metro config to compile imported CSS.</>
+              )}
+            </p>
+            <Code
+              name="metro.config.js"
+              code={`const { getDefaultConfig } =
+  require('${host === 'expo' ? 'expo/metro-config' : '@react-native/metro-config'}')
+const { withNucss } =
+  require('${manifests[k].name}/metro')
+
+module.exports = withNucss(
+  getDefaultConfig(__dirname)
+)`}
+            />
+          </div>
+        ))}
+        <p>Merge these JSX settings into your TypeScript config, keeping existing types.</p>
+        <Code
+          name="tsconfig.json"
+          code={JSON.stringify(
+            {
+              compilerOptions: {
+                jsx: 'react-jsx',
+                jsxImportSource: manifests[k].name,
+                types: ['react-native', manifests[k].name + '/css'],
+              },
+            },
+            null,
+            2,
+          )}
+        />
+      </div>
+    ))}
+  </div>
+  <div class="steps" id="first">
+    <span class="num">03</span>
+    <h3>Style your first view</h3>
+  </div>
+  {['rn', 'nitro'].map((host) => (
+    <div data-for={host}>
+      <Code
+        name={host === 'rn' ? 'App.tsx' : 'src/App.tsx'}
+        code={`import { View } from '${host === 'rn' ? 'react-native' : '@nucss/nitro-ui'}'
+import './styles.css'
+
+export ${host === 'rn' ? 'default ' : ''}function App() {
+  return <View className="tile" />
+}`}
+      />
+    </div>
+  ))}
+  <p>Save this stylesheet next to the component.</p>
+  <Code
+    name="styles.css"
+    code={'.tile {\n  width: 80px; height: 32px;\n  background-color: #ff552b;\n  border-radius: 6px;\n}'}
+  />
+  <div data-for="rn">
+    <p data-build="bare">
+      Set <code>reactNativeArchitectures</code> to <code>arm64-v8a,x86_64</code> on Android. On iOS check your
+      deployment target and run <code>pod install</code> in the ios directory. Restart Metro and rebuild.
+    </p>
+    <p data-build="expo" hidden>
+      Run <code>npx expo prebuild</code>, then rebuild your development client and restart Metro.
+    </p>
+  </div>
+  <p data-for="nitro">
+    Run <code>bun run nitro-ui prepare</code>, start the dev server, then rebuild the app.
+  </p>
+  <div class="between">
+    <span>Expected result</span>
+    <span style="width:80px;height:32px;background:#ff552b;border-radius:6px"></span>
+  </div>
+  {keys.map((k) => (
+    <a data-for={k} class="link" href={'/guides/' + guide[k] + '/'}>
+      Read the {packages[k]} guide →
+    </a>
+  ))}
+</Layout>
+<script>
+  for (const control of document.querySelectorAll<HTMLButtonElement>('[data-host]'))
+    control.onclick = () => {
+      for (const b of document.querySelectorAll('[data-host]')) {
+        b.classList.toggle('chosen', b === control)
+        b.setAttribute('aria-pressed', String(b === control))
+      }
+      for (const el of document.querySelectorAll<HTMLElement>('[data-build]'))
+        el.hidden = el.dataset.build !== control.dataset.host
+    }
+</script>

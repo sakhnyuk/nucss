@@ -1,0 +1,17 @@
+---
+interface Props {
+  name: string
+  code: string
+}
+const { name, code } = Astro.props
+---
+
+<div class="block">
+  <div class="codehead">
+    {name}
+    <button data-copy aria-live="polite">
+      Copy
+    </button>
+  </div>
+  <pre><code>{code}</code></pre>
+</div>

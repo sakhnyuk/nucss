@@ -1,0 +1,33 @@
+<div class="sample">
+  <div class="codehead">
+    gate.css{' '}
+    <button class="switch on" aria-pressed="true">
+      Gate change <i></i>
+    </button>
+  </div>
+  <div class="gate">
+    Gate D7 <small class="previous">Was D12</small>
+    <span class="stub">
+      <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+        <path
+          transform="rotate(40 16 16)"
+          d="M14.6 5Q16 -1 17.4 5L18 13L29 20V22L18 18L17 25L21 28V30L16 28L11 30V28L15 25L14 18L3 22V20L14 13Z"
+        />
+      </svg>
+    </span>
+  </div>
+  <pre><i>.gate:has(.previous)</i>{' {\n  color: var(--accent);\n}'}</pre>
+</div>
+<script>
+  for (const demo of document.querySelectorAll('.sample')) {
+    const gate = demo.querySelector('.gate')!
+    const prev = demo.querySelector('.previous')!
+    const toggle = demo.querySelector('button')!
+    toggle.onclick = () => {
+      const on = toggle.classList.toggle('on')
+      toggle.setAttribute('aria-pressed', String(on))
+      if (on) gate.insertBefore(prev, gate.querySelector('.stub'))
+      else prev.remove()
+    }
+  }
+</script>

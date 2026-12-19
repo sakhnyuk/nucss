@@ -1,0 +1,39 @@
+---
+import Layout from '../components/Layout.astro'
+import Pass from '../components/Pass.astro'
+const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
+---
+
+<Layout
+  title="Showcase"
+  sections={[
+    ['pass', 'Boarding pass'],
+    ['sources', 'Source files'],
+  ]}
+>
+  <h1 id="pass">
+    Boarding <em>pass.</em>
+  </h1>
+  <p class="summary">
+    One flight, two apps. Select a CSS feature to inspect both iOS screenshots. Tap a ticket to open the full
+    image.
+  </p>
+  <Pass initial="grid" />
+  <h3 id="sources">Source files</h3>
+  {[
+    ['React Native Full', 'apps/rn-showcase/src/screens'],
+    ['NitroUI', 'showcase/src'],
+  ].map(([label, path]) => (
+    <div class="sources">
+      <strong>{label}</strong>
+      <a href={root + path + '/blocks/boarding-pass/BoardingPass.tsx'}>Component ↗</a>
+      <a href={root + path + '/blocks/boarding-pass/boarding-pass.css'}>CSS ↗</a>
+    </div>
+  ))}
+  <p>
+    Lite uses Yoga. For a smaller example that works in all three packages, try{' '}
+    <a class="link" href="/reference/has/">
+      a gate change →
+    </a>
+  </p>
+</Layout>

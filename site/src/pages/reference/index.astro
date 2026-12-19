@@ -1,0 +1,29 @@
+---
+import Layout from '../../components/Layout.astro'
+import Icon from '../../components/Icon.astro'
+import { topics } from '../../catalog'
+---
+
+<Layout title="CSS Reference">
+  <h1>
+    CSS <em>Reference</em>
+  </h1>
+  <p class="summary">Select a rule to compare React Native Full, Lite and NitroUI.</p>
+  {[...new Set(topics.map((t) => t.group))].map((group) => (
+    <section>
+      <h3>{group}</h3>
+      {topics
+        .filter((t) => t.group === group)
+        .map((t) => (
+          <a class="indexrow" href={'/reference/' + t.slug + '/'}>
+            <code>{t.name}</code>
+            <Icon name="arrow" />
+          </a>
+        ))}
+    </section>
+  ))}
+  <h3>Compiler results</h3>
+  <a class="link" href="/guides/css-support/">
+    Browse all CSS names for NitroUI →
+  </a>
+</Layout>

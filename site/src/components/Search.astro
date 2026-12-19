@@ -1,0 +1,135 @@
+---
+import Icon from './Icon.astro'
+---
+
+<dialog id="search" aria-label="Search docs">
+  <div class="searchpanel">
+    <div class="query">
+      <Icon name="search" />
+      <input
+        autofocus
+        type="search"
+        placeholder="Search CSS and guides"
+        aria-label="Search CSS and guides"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button class="icon" data-close aria-label="Close search">
+        <Icon name="x" />
+      </button>
+    </div>
+    <div class="label" role="status"></div>
+    <div class="hits"></div>
+  </div>
+</dialog>
+<script>
+  import { packages, mainNav, reference, type Profile } from '../catalog'
+  import support from '../support.json'
+  const modal = document.querySelector<HTMLDialogElement>('#search')!
+  const input = modal.querySelector('input')!
+  const hits = modal.querySelector<HTMLElement>('.hits')!
+  const status = modal.querySelector<HTMLElement>('[role=status]')!
+  let active = 0
+  let revision = 0
+  interface Index {
+    search(
+      term: string,
+    ): Promise<{ results: Array<{ data(): Promise<{ url: string; meta: { title: string } }> }> }>
+  }
+  let engine: Promise<Index>
+  function highlight(index: number) {
+    const links = hits.querySelectorAll('a')
+    if (!links.length) return
+    active = (index + links.length) % links.length
+    links.forEach((a, i) => a.classList.toggle('focus', active === i))
+    links[active].scrollIntoView({ block: 'nearest' })
+  }
+  async function search() {
+    const current = ++revision
+    const term = input.value.trim().toLowerCase()
+    const words = term
+      .replace(/[`'":()]/g, ' ')
+      .trim()
+      .split(/\s+/)
+    const pages = [
+      ...reference,
+      ...mainNav.map((item) => ({ ...item, keywords: '', section: 'Documentation' })),
+    ]
+    const ranked = pages
+      .filter((item) =>
+        words.every((w) => [item.title, item.keywords, item.section].join(' ').toLowerCase().includes(w)),
+      )
+      .sort(
+        (a, b) => Number(b.title.toLowerCase().includes(term)) - Number(a.title.toLowerCase().includes(term)),
+      )
+    function render(append = false) {
+      if (!append) {
+        hits.replaceChildren()
+        active = 0
+      }
+      const key = document.documentElement.dataset.profile as Profile
+      for (const { title, href, section } of ranked.slice(hits.childElementCount, 10)) {
+        const a = document.createElement('a')
+        a.className = 'hit'
+        a.href = href
+        const text = document.createElement('span')
+        const name = document.createElement('strong')
+        name.textContent = title
+        const detail = document.createElement('small')
+        const verdict = support[title as keyof typeof support]?.[key]
+        detail.textContent = verdict ? `${section} · ${packages[key]} · ${verdict.status}` : section
+        text.append(name, detail)
+        a.append(text)
+        hits.append(a)
+      }
+      status.textContent = !term ? 'Suggested' : ranked.length ? 'Results' : 'No matches'
+      if (!append) hits.querySelector('a')?.classList.add('focus')
+    }
+    render()
+    if (!term || import.meta.env.DEV) return
+    try {
+      const path = '/pagefind/pagefind.js'
+      engine ??= import(/* @vite-ignore */ path)
+      const { results } = await (await engine).search(term)
+      const found = await Promise.all(results.slice(0, 10).map((r) => r.data()))
+      if (current !== revision) return
+      for (const item of found) {
+        if (!ranked.some((r) => r.href === item.url))
+          ranked.push({
+            title: item.meta.title.replace(/ · NuCSS$/, ''),
+            href: item.url,
+            section: 'Documentation',
+            keywords: '',
+          })
+      }
+      render(true)
+    } catch {
+      if (current === revision) status.textContent = 'Full-text index unavailable · Quick links'
+    }
+  }
+  function openSearch() {
+    modal.showModal()
+    input.focus()
+    input.select()
+    search()
+  }
+  document.querySelector('.find')!.addEventListener('click', openSearch)
+  input.addEventListener('input', search)
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      openSearch()
+    }
+    if (modal.open && e.key === 'Escape') {
+      e.preventDefault()
+      modal.close()
+      return
+    }
+    if (!modal.open || e.target !== input) return
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      highlight(active + (e.key === 'ArrowDown' ? 1 : -1))
+    }
+    if (e.key === 'Enter') hits.querySelectorAll('a')[active]?.click()
+  })
+</script>
