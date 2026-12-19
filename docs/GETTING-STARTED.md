@@ -1,15 +1,29 @@
-# Getting started
+# Getting started with NitroUI
 
-Adding nucss to a NitroUI app. For a new app from nothing, see [Install in the README](../README.md#install).
+Use `@nucss/nitro-ui` with NitroUI `~0.6.1` on iOS 16.0+ or Android API 26+.
+For React Native Fabric, follow the [Full](RN-FULL.md#setup) or [Lite](RN-LITE.md#setup) guide.
 
 ## Install
 
-nucss is built for NitroUI `~0.6.1`; apps run on iOS 16.0 and Android API 26 and up. No Rust toolchain.
+You need [NitroUI's build tools](https://github.com/margelo/nitro-ui/blob/main/packages/create-nitro-ui/README.md).
+Install Bun even if you manage packages with npm. For iOS, install Xcode. For Android, install a JDK
+and the Android SDK and put `adb` on your `PATH`. The package ships a prebuilt engine and compiler.
 
-If the app already uses separate NuCSS packages, follow the [migration guide](MIGRATING-NITRO-UI.md).
+### New app
+
+```sh
+bunx create-nitro-ui@0.6.1 MyApp --no-install
+cd MyApp
+```
+
+### Existing app
+
+Start in your app directory. If the app already uses separate NuCSS packages, follow the [migration guide](MIGRATING-NITRO-UI.md).
 For a NitroUI SDK upgrade, update the SDK packages together. Replace `createListDataSource<T>()` with
 `new ListDataSource<T>()` from `nitro-ui-renderer` and remove `scaleZ` from NitroUI style props. CSS
 `transform: scaleZ(...)` still works.
+
+### Add NuCSS
 
 ```sh
 bun add @nucss/nitro-ui
@@ -28,29 +42,53 @@ keeping the existing modules and other plugins. The `/layout` path selects the b
 }
 ```
 
-Run `bun run nitro-ui prepare` (npm users run `npx nitro-ui prepare`) and build the app again. After any change to `app.json`, restart the dev server. A
-build that stops names the reason: [troubleshooting](TROUBLESHOOTING.md#the-app-does-not-build).
+For [Tailwind CSS 4](../packages/tailwind/README.md#nitroui), install `@nucss/tailwind` at the same
+version as `@nucss/nitro-ui`. Replace the CSS plugin with `@nucss/tailwind/bundler` and put
+`@import "@nucss/tailwind";` first in your stylesheet.
 
 ## Write CSS
 
-Import `.css` files and use nucss's components, which take `className`:
+Create `src/app.css`.
+
+```css
+.screen { padding: calc(env(safe-area-inset-top) + 24px) 24px; }
+.title { color: #5b5bd6; font-size: 28px; font-weight: 600; }
+```
+
+In a new app, replace `src/App.tsx` with the following component. In an existing app,
+import the stylesheet and use the same components in a screen.
 
 ```tsx
-import { Image, ScrollView, Text, TextInput, View } from '@nucss/nitro-ui'
-import '@nucss/nitro-ui/base.css'
+import { Text, View } from '@nucss/nitro-ui'
 import './app.css'
 
-export function Card() {
+export function App() {
   return (
-    <View className="card">
-      <Text className="title">Hello</Text>
+    <View className="screen">
+      <Text className="title">Hello, CSS</Text>
     </View>
   )
 }
 ```
 
-- `base.css` is optional. It makes every box `border-box`, as in React Native and Tailwind's preflight. Without it
-  a box is CSS's `content-box`.
+## Run the app
+
+```sh
+bun run nitro-ui prepare
+bun run start
+```
+
+With npm, run `npx nitro-ui prepare` and `npm run start`. Press `i` for iOS or `a` for Android.
+Look for “Hello, CSS” and change the color in `src/app.css`. The text updates when you save.
+
+After editing `app.json`, run `prepare` again, restart the dev server and rebuild.
+See [build errors](TROUBLESHOOTING.md#the-app-does-not-build) and
+[choosing a device](TROUBLESHOOTING.md#the-app-opens-on-another-device).
+
+## Stylesheet defaults
+
+- Import `@nucss/nitro-ui/base.css` before `./app.css` for `border-box` sizing on every box.
+  Without it, boxes use CSS's `content-box`.
 - Type selectors are the component names: `View`, `Text`, `ScrollView`, `Image`, `TextInput`.
 - Every `.css` file the app imports is compiled into one stylesheet, in the order the imports run.
 - With the dev server running, saving a `.css` file changes the app without a reload; component state and scroll
