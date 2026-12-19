@@ -1,10 +1,13 @@
 ---
 import '../styles/cascade.css'
 import '../styles/site.css'
-import { mainNav, reference, packages } from '../catalog'
+import { mainNav, packages } from '../catalog'
 import { version } from '../../../packages/rn/package.json'
 import Icon from './Icon.astro'
 import Search from './Search.astro'
+import Tree from './Tree.astro'
+import Picker from './Picker.astro'
+import { groupFor } from '../navigation'
 interface Props {
   title: string
   description?: string
@@ -18,10 +21,11 @@ const {
   sections = [],
 } = Astro.props
 const path = Astro.url.pathname
+const group = groupFor(path)
 ---
 
 <!doctype html>
-<html lang="en" id="site">
+<html lang="en" id="site" data-audience={group?.audience}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -32,16 +36,30 @@ const path = Astro.url.pathname
       const root = document.documentElement
       const validPackage = (value) => ['full', 'lite', 'nitro'].includes(value)
       const param = new URLSearchParams(location.search).get('package')
-      let theme, preferred
+      let theme, preferred, lastRN
       try {
         theme = localStorage.getItem('nucss-theme')
         preferred = localStorage.getItem('nucss-package')
+        lastRN = localStorage.getItem('nucss-rn')
       } catch {}
       root.classList.toggle(
         'dark',
         theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches,
       )
-      root.dataset.profile = validPackage(param) ? param : validPackage(preferred) ? preferred : 'full'
+      const chosen = validPackage(param) ? param : validPackage(preferred) ? preferred : 'full'
+      root.dataset.lastRn =
+        chosen === 'lite' || (chosen === 'nitro' && (lastRN ?? preferred) === 'lite') ? 'lite' : 'full'
+      root.dataset.profile =
+        root.dataset.audience === 'nitro'
+          ? 'nitro'
+          : location.pathname === '/guides/rn-lite/'
+            ? 'lite'
+            : location.pathname === '/guides/rn-full/'
+              ? 'full'
+              : root.dataset.audience === 'rn'
+                ? root.dataset.lastRn
+                : chosen
+      if (root.dataset.profile !== 'nitro') root.dataset.lastRn = root.dataset.profile
     </script>
   </head>
   <body>
@@ -81,45 +99,59 @@ const path = Astro.url.pathname
             <Icon name="x" />
           </button>
         </div>
-        {mainNav.map(({ title, href }) => (
-          <a class="indexrow" href={href}>
-            {title}
-            <Icon name="arrow" />
-          </a>
-        ))}
-        <div class="label">Your package</div>
-        <div class="seg">
-          {Object.keys(packages).map((k, i) => (
-            <button data-select={k}>{['RN Full', 'RN Lite', 'NitroUI'][i]}</button>
-          ))}
+        {home && <Picker />}
+        <Tree />
+      </div>
+    </dialog>
+    <dialog id="profile-picker" aria-label="Choose your package">
+      <div class="menu">
+        <div class="between">
+          <strong>Choose your package</strong>
+          <button class="icon" aria-label="Close" data-close>
+            <Icon name="x" />
+          </button>
         </div>
-        {sections.length > 0 && (
+        <Picker />
+      </div>
+    </dialog>
+    {sections.length > 0 && (
+      <dialog id="outline" aria-label="On this page">
+        <div class="menu">
+          <div class="between">
+            <strong>On this page</strong>
+            <button class="icon" aria-label="Close" data-close>
+              <Icon name="x" />
+            </button>
+          </div>
           <nav class="local">
-            <div class="label">On this page</div>
             {sections.map(([id, label]) => (
               <a href={'#' + id}>{label}</a>
             ))}
           </nav>
+        </div>
+      </dialog>
+    )}
+    {!home && (
+      <div class="context">
+        <button data-open="profile-picker" aria-haspopup="dialog">
+          {Object.entries(packages).map(([key, label]) => (
+            <span data-for={key}>{label}</span>
+          ))}
+          <Icon name="right" size={14} />
+        </button>
+        {sections.length > 0 && (
+          <button data-open="outline" aria-haspopup="dialog">
+            On this page <Icon name="right" size={14} />
+          </button>
         )}
       </div>
-    </dialog>
+    )}
     <Search />
     <div class:list={{ sheet: !home }}>
       {!home && (
         <aside class="toc">
-          <div class="label">Documentation</div>
-          {mainNav.map(({ title, href }) => (
-            <a class:list={{ selected: path === href }} href={href}>
-              {title}
-            </a>
-          ))}
-          <div class="label space">CSS Reference</div>
-          {reference.map(({ title, href }) => (
-            <a href={href} class:list={{ selected: path === href }}>
-              {title}
-            </a>
-          ))}
-          <a href="/guides/css-support/">All compiler results</a>
+          <Picker />
+          <Tree />
         </aside>
       )}
       <main id="content" data-pagefind-body class:list={{ article: !home }}>
@@ -128,9 +160,27 @@ const path = Astro.url.pathname
             <a href="/">Home</a>
             <Icon name="right" size={14} />
             {mainNav.map(({ title, href }) => path.startsWith(href) && <a href={href}>{title}</a>)}
+            {group && (
+              <>
+                <Icon name="right" size={14} />
+                <a href={'/guides/#' + group.id}>{group.title}</a>
+              </>
+            )}
           </div>
         )}
         <slot />
+        {group && (
+          <nav class="pager" aria-label="Adjacent guides" data-pagefind-ignore>
+            <a rel="prev" hidden>
+              <small>← Previous</small>
+              <span />
+            </a>
+            <a rel="next" hidden>
+              <small>Next →</small>
+              <span />
+            </a>
+          </nav>
+        )}
       </main>
       {!home && (
         <aside class="rail">
@@ -142,15 +192,6 @@ const path = Astro.url.pathname
               ))}
             </nav>
           )}
-          <div class="picked">
-            <div class="label">Your package</div>
-            <a href="/start/">
-              {Object.entries(packages).map(([k, v]) => (
-                <span data-for={k}>{v}</span>
-              ))}
-              <Icon name="right" size={16} />
-            </a>
-          </div>
         </aside>
       )}
     </div>

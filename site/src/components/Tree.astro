@@ -1,0 +1,42 @@
+---
+import { groups, guideURL, groupFor } from '../navigation'
+import { reference } from '../catalog'
+const path = Astro.url.pathname
+const current = groupFor(path)
+---
+
+<nav class="tree" aria-label="Documentation">
+  <a href="/start/" class:list={{ selected: path === '/start/' }}>
+    Get started
+  </a>
+  <a href="/guides/" class:list={{ selected: path === '/guides/' }}>
+    Guides
+  </a>
+  {groups.map((group) => (
+    <details
+      data-group={group.audience}
+      open={group === current || (group.id === 'learn-css' && path === '/guides/')}
+    >
+      <summary>{group.title}</summary>
+      {group.topics.map((item) => (
+        <a href={guideURL(item.slug)} data-topic data-lite={item.lite && guideURL(item.lite)}>
+          {item.title}
+        </a>
+      ))}
+    </details>
+  ))}
+  <a href="/reference/" class:list={{ selected: path === '/reference/' }}>
+    CSS Reference
+  </a>
+  <details open={path.startsWith('/reference/')}>
+    <summary>CSS topics</summary>
+    {reference.map(({ title, href }) => (
+      <a href={href} class:list={{ selected: path === href }}>
+        {title}
+      </a>
+    ))}
+  </details>
+  <a href="/showcase/" class:list={{ selected: path === '/showcase/' }}>
+    Showcase
+  </a>
+</nav>

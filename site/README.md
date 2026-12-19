@@ -23,8 +23,20 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
 ## Content
 
 - Edit the [Markdown guides](../docs/README.md) in place. The site renders the top-level guides, keeps
-  their heading anchors and links to repository files outside this set. Add new guides to the
-  [guide index](src/pages/guides/index.astro).
+  their heading anchors and links to repository files outside this set. Register each page in the
+  [navigation catalog](src/navigation.ts). Its groups supply the index, tree, breadcrumbs,
+  previous and next links, and search. Use a shared topic for CSS concepts. Put setup and
+  troubleshooting in the appropriate framework group. A topic can link to a heading in a
+  longer guide and specify a different destination for Lite.
+- To reuse a Markdown section on both framework pages, put `<!-- include -->` on a line
+  immediately before a link to the source H2, as in [Tailwind for React Native](../docs/RN-TAILWIND.md).
+  The link works in the repository and expands at build time. In a guide that uses the same
+  imports in both Fabric profiles, wrap the repository-only substitution note in
+  `<!-- rn-imports -->` and `<!-- /rn-imports -->`. The site updates the Lite package name
+  in code examples to match the selected profile.
+- Keep old fragments when moving content. An empty named anchor followed by a link to the
+  new section preserves a direct link and gives readers without JavaScript a destination.
+  The legacy Tailwind page also routes shared fragments by package.
 - [Reference topics](src/catalog.ts) link CSS names and search aliases to a [page template](src/pages/reference/[slug].astro).
   Add specific declarations to `EXAMPLES` in the [compiler probes](../crates/css-compiler/src/support.rs).
   From the repository root run `NUC_BLESS=1 cargo test -p css-compiler --all-features support`.

@@ -102,7 +102,7 @@ export default (context) => cssPlugin(context, {
 - A warning or an error in generated CSS names the rule it is in and is placed at the file's start, because a line of
   the generated text is no line of the author's file.
 
-[`@nucss/tailwind`](TAILWIND.md) is such a package.
+[`@nucss/tailwind`](NITRO-TAILWIND.md) is such a package.
 
 ## Limits
 

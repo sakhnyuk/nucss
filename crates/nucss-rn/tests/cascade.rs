@@ -313,6 +313,42 @@ fn vars_at_property_light_dark_inline_vars_oklch_color_mix_and_color_roles() {
 }
 
 #[test]
+fn lite_inherits_typography_through_an_unstyled_view_and_cascades_color_per_label() {
+    let css = r#"
+        .gate { color: #e11d48; font-size: 20px; font-weight: 700; line-height: 1.5; padding: 12px; }
+        .gate:has(.previous) { color: #b5410e; }
+        .previous { color: #475569; }
+    "#;
+    let compiled =
+        css_compiler::compile_for(&[("gate.css", css)], css_compiler::TargetProfile::RnLite)
+            .expect("valid Lite stylesheet");
+    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+    let mut engine = NucRnEngine::new();
+    engine
+        .set_stylesheet(&postcard::to_allocvec(&compiled.sheet).unwrap())
+        .unwrap();
+    engine.upsert_node(1, 1, 0, ComponentKind::View as u32, "gate", &[], &[]);
+    engine.upsert_node(1, 2, 1, ComponentKind::View as u32, "", &[], &[]);
+    engine.upsert_node(1, 3, 2, ComponentKind::Text as u32, "", &[], &[]);
+    let initial = commit_map(&mut engine, 1);
+    assert_eq!(initial[&3].color, 0xffe11d48);
+    assert_eq!(
+        initial[&3].present_layout_mask & NUC_RN_LAYOUT_PADDING_TOP,
+        0
+    );
+
+    engine.upsert_node(1, 4, 2, ComponentKind::Text as u32, "previous", &[], &[]);
+    let updated = commit_map(&mut engine, 1);
+    assert_eq!(updated[&3].color, 0xffb5410e);
+    assert_eq!(updated[&4].color, 0xff475569);
+    for label in [&initial[&3], &updated[&4]] {
+        assert_eq!(label.font_size, 20.0);
+        assert_eq!(label.font_weight, 700);
+        assert_eq!(label.line_height, 30.0);
+    }
+}
+
+#[test]
 fn inheritance_through_view_and_liquid_glass_into_text_svg_symbol_and_tint() {
     let css = r#"
         .parent {

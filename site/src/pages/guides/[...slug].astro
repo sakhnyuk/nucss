@@ -1,13 +1,23 @@
 ---
 import Layout from '../../components/Layout.astro'
+import Gate from '../../components/Gate.astro'
 import { guides, render } from '../../guides'
 export function getStaticPaths() {
   return guides.map(({ slug, title, md }) => ({ params: { slug }, props: { title, md } }))
 }
 const { title, md } = Astro.props
 const { html, sections } = render(md)
+const [before, after] = html.split('<!-- gate-demo -->')
 ---
 
 <Layout title={title} sections={sections}>
-  <div class="prose" set:html={html} />
+  <div class="prose">
+    <Fragment set:html={before} />
+    {after && (
+      <>
+        <Gate />
+        <Fragment set:html={after} />
+      </>
+    )}
+  </div>
 </Layout>

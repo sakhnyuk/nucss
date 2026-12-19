@@ -23,7 +23,8 @@ import Icon from './Icon.astro'
   </div>
 </dialog>
 <script>
-  import { packages, guideTopics, mainNav, reference, type Profile } from '../catalog'
+  import { packages, mainNav, reference, type Profile } from '../catalog'
+  import { groups, quickLinks, topicURL, linkContext, type Topic } from '../navigation'
   import support from '../support.json'
   const modal = document.querySelector<HTMLDialogElement>('#search')!
   const input = modal.querySelector('input')!
@@ -32,9 +33,15 @@ import Icon from './Icon.astro'
   let active = 0
   let revision = 0
   interface Index {
-    search(
-      term: string,
-    ): Promise<{ results: Array<{ data(): Promise<{ url: string; meta: { title: string } }> }> }>
+    search(term: string): Promise<{
+      results: Array<{
+        data(): Promise<{
+          url: string
+          meta: { title: string }
+          sub_results?: { title: string; url: string }[]
+        }>
+      }>
+    }>
   }
   let engine: Promise<Index>
   function highlight(index: number) {
@@ -46,39 +53,79 @@ import Icon from './Icon.astro'
   }
   async function search() {
     const current = ++revision
-    const term = input.value.trim().toLowerCase()
+    const query = input.value.trim().toLowerCase()
+    const root = document.documentElement
+    const activeProfile = root.dataset.profile as Profile
+    const lastRN = root.dataset.lastRn as Profile
+    const qualifier = /(?:^|\s)(?:react native\s+)?(lite|full|nitroui|react native)(?=\s|$)/
+    const requested = query.match(qualifier)?.[1]
+    const key =
+      requested === 'nitroui'
+        ? 'nitro'
+        : requested === 'react native'
+          ? lastRN
+          : requested === 'full' || requested === 'lite'
+            ? requested
+            : activeProfile
+    const term = query.replace(qualifier, ' ').trim()
     const words = term
       .replace(/[`'":()]/g, ' ')
       .trim()
       .split(/\s+/)
+    const rn = key === 'nitro' ? lastRN : key
+    const topicHit = (item: Topic) => ({
+      ...item,
+      href: topicURL(item, rn),
+      section: 'Guides',
+    })
     const pages = [
-      ...guideTopics.map((item) => ({ ...item, section: 'Guides' })),
+      ...quickLinks.map(topicHit),
+      ...groups.flatMap((group) => group.topics.map(topicHit)),
       ...reference,
       ...mainNav.map((item) => ({ ...item, keywords: '', section: 'Documentation' })),
     ]
+    const context = (href: string) => linkContext(href, key, rn)
+    function rank(href: string) {
+      const { target, group } = context(href)
+      return target !== key ? 2 : group?.audience === 'shared' ? 1 : 0
+    }
+    function matchScore(item: { title: string; keywords: string }) {
+      if (!term) return 0
+      const title = item.title.toLowerCase()
+      if (title === term || item.keywords.toLowerCase().split(/\s+/).includes(term)) return 3
+      if (title.startsWith(term)) return 2
+      return title.includes(term) ? 1 : 0
+    }
     const ranked = pages
       .filter((item) =>
         words.every((w) => [item.title, item.keywords, item.section].join(' ').toLowerCase().includes(w)),
       )
       .sort(
-        (a, b) => Number(b.title.toLowerCase().includes(term)) - Number(a.title.toLowerCase().includes(term)),
+        (a, b) =>
+          rank(a.href) - rank(b.href) ||
+          matchScore(b) - matchScore(a) ||
+          (matchScore(a) === 2 ? a.title.length - b.title.length : 0),
       )
     function render(append = false) {
       if (!append) {
         hits.replaceChildren()
         active = 0
       }
-      const key = document.documentElement.dataset.profile as Profile
       for (const { title, href, section } of ranked.slice(hits.childElementCount, 10)) {
         const a = document.createElement('a')
         a.className = 'hit'
-        a.href = href
+        const { href: destination, group, target } = context(href)
+        a.href = destination
         const text = document.createElement('span')
         const name = document.createElement('strong')
         name.textContent = title
         const detail = document.createElement('small')
         const verdict = support[title as keyof typeof support]?.[key]
-        detail.textContent = verdict ? `${section} · ${packages[key]} · ${verdict.status}` : section
+        detail.textContent = verdict
+          ? `${section} · ${packages[key]} · ${verdict.status}`
+          : group && group.audience !== 'shared'
+            ? packages[target] + (a.pathname.endsWith('/tailwind/') ? ' · Tailwind CSS' : '')
+            : (group?.title ?? section)
         text.append(name, detail)
         a.append(text)
         hits.append(a)
@@ -94,11 +141,13 @@ import Icon from './Icon.astro'
       const { results } = await (await engine).search(term)
       const found = await Promise.all(results.slice(0, 10).map((r) => r.data()))
       if (current !== revision) return
-      for (const item of found) {
-        if (!ranked.some((r) => r.href.split('#')[0] === item.url))
+      for (const item of found.sort((a, b) => rank(a.url) - rank(b.url))) {
+        const sub = item.sub_results?.find((s) => s.url.includes('#'))
+        const href = sub?.url ?? item.url
+        if (!ranked.some((r) => r.href === href || r.href.split('#')[0] === item.url))
           ranked.push({
-            title: item.meta.title.replace(/ · NuCSS$/, ''),
-            href: item.url,
+            title: sub?.title || item.meta.title.replace(/ · NuCSS$/, ''),
+            href,
             section: 'Documentation',
             keywords: '',
           })

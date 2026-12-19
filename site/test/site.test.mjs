@@ -88,8 +88,8 @@ test('mobile inspector, profile, setup and theme', async (t) => {
   await p.locator('.pkg[data-select=nitro]').click()
   assert.match(await p.locator('main').innerText(), /layoutEngine/)
   await p.locator('#open-menu').click()
-  await p.locator('#menu a[href="/reference/"]').click()
-  await p.locator('main a[href="/reference/clip-path/"]').click()
+  await p.locator('#menu a[href="/reference/?package=nitro"]').click()
+  await p.locator('main a[href="/reference/clip-path/?package=nitro"]').click()
   assert.equal(await p.locator('.picking.on').getAttribute('data-select'), 'nitro')
   assert.match(await p.locator('.note').innerText(), /iOS only/)
 })
@@ -114,15 +114,15 @@ test('mobile search takes native CSS questions to the right guide section', asyn
   const page = await fixture(t, 360)
   await page.goto(origin + '/guides/')
   for (const [query, destination] of [
-    ['ios:', 'tailwind/#platform-variants'],
-    ['android:', 'tailwind/#platform-variants'],
+    ['ios:', 'react-native/tailwind/#platform-variants'],
+    ['android:', 'react-native/tailwind/#platform-variants'],
     ['useCSSVariable', 'js-values/#hooks-and-packages'],
     ['useColorScheme', 'js-values/#hooks-and-packages'],
     ['!important', 'cascade/'],
     ['architecture', 'how-it-works/'],
     ['md:flex', 'how-it-works/#why-a-style-can-look-different'],
-    ['border-hairline', 'tailwind/#hairline-borders'],
-    ['pt-safe', 'tailwind/#safe-area-utilities'],
+    ['border-hairline', 'react-native/tailwind/#hairline-borders'],
+    ['pt-safe', 'react-native/tailwind/#safe-area-utilities'],
   ]) {
     await page.locator('.find').click()
     await page.locator('#search input').fill(query)
@@ -149,4 +149,136 @@ test('switch from NitroUI back to React Native and inspect a shared selector', a
   assert.equal(await color(), previous)
   await p.locator('.picking[data-select=nitro]').click()
   assert.match(await p.locator('main').innerText(), /from '@nucss\/nitro-ui'/)
+})
+
+test('Lite search goes straight to native variants and keeps the section across frameworks', async (t) => {
+  const p = await fixture(t, 360)
+  await p.goto(origin + '/guides/?package=lite')
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('ios:pt-4')
+  const first = p.locator('.hits a').first()
+  assert.match(await first.innerText(), /React Native Lite/)
+  await first.click()
+  const rn = '/guides/react-native/tailwind/?package=lite#platform-variants'
+  await p.waitForURL(origin + rn)
+  const article = p.locator('.prose')
+  assert.match(await article.innerText(), /@nucss\/rn-lite\/metro/)
+  assert.doesNotMatch(await article.innerText(), /NitroUI|nitro-ui|@nucss\/rn\/metro/)
+  const switchTo = async (key) => {
+    await p.locator('.context [data-open=profile-picker]').click()
+    await p.locator('#profile-picker [data-select=' + key + ']').click()
+  }
+  await switchTo('nitro')
+  await p.waitForURL(origin + '/guides/nitro-ui/tailwind/?package=nitro#platform-variants')
+  assert.match(await article.innerText(), /@nucss\/tailwind\/bundler/)
+  assert.doesNotMatch(await article.innerText(), /withNucss|Metro|@nucss\/rn/)
+  await switchTo('rn')
+  await p.waitForURL(origin + rn)
+  await switchTo('full')
+  assert.match(await article.innerText(), /@nucss\/rn\/metro/)
+  assert.equal(new URL(p.url()).hash, '#platform-variants')
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('NitroUI ios:pt-4')
+  assert.match(await first.getAttribute('href'), /nitro-ui\/tailwind\/\?package=nitro#platform-variants/)
+})
+
+test('old anchors resolve to real sections and direct links leave preferences alone', async (t) => {
+  const p = await fixture(t, 390)
+  await p.goto(origin + '/start/')
+  await p.locator('.pkg[data-select=lite]').click()
+  for (const [source, target] of [
+    ['tailwind/#platform-variants', 'react-native/tailwind/?package=lite#platform-variants'],
+    ['tailwind/?package=nitro#hairline-borders', 'nitro-ui/tailwind/?package=nitro#hairline-borders'],
+    ['tailwind/#how-it-works', 'nitro-ui/tailwind/?package=nitro#how-it-works'],
+    [
+      'js-values/#color-scheme-and-custom-themes',
+      'react-native/hooks/?package=lite#color-scheme-and-custom-themes',
+    ],
+    ['motion/#limits', 'nitro-ui/motion/?package=nitro#limits'],
+  ]) {
+    await p.goto(origin + '/guides/' + source)
+    await p.waitForURL(origin + '/guides/' + target)
+    assert.equal(await p.locator(new URL(p.url()).hash).count(), 1)
+    assert.equal(await p.evaluate(() => localStorage.getItem('nucss-package')), 'lite')
+  }
+  await p.goto(origin + '/guides/components/?package=lite')
+  assert.equal(await p.locator('html').getAttribute('data-profile'), 'nitro')
+  await p.goto(origin + '/reference/display-grid/')
+  assert.equal(await p.locator('.picking.on').getAttribute('data-select'), 'lite')
+})
+
+test('navigation and local headings stay accessible from phone through desktop', async (t) => {
+  const p = await fixture(t, 320)
+  for (const width of [320, 360, 390, 820, 1024, 1280]) {
+    await p.setViewportSize({ width, height: 800 })
+    await p.goto(origin + '/guides/css-for-native-apps/?package=lite')
+    assert.ok(await p.locator('main .gate .previous').isVisible())
+    await p.locator('main .switch').click()
+    assert.equal(await p.locator('main .gate .previous').count(), 0)
+    assert.equal(await p.evaluate(() => document.body.scrollWidth <= innerWidth), true)
+    if (width <= 1040) {
+      await p.locator('[data-open=outline]').click()
+      await p.locator('#outline a[href="#respond-to-a-change"]').click()
+    } else {
+      await p.locator('.rail a[href="#respond-to-a-change"]').click()
+    }
+    const heading = await p.locator('#respond-to-a-change').boundingBox()
+    assert.ok(
+      heading.y >= (width <= 760 ? 105 : width <= 1040 ? 120 : 76),
+      width + 'px heading y ' + heading.y,
+    )
+    if (width <= 760) await p.locator('#open-menu').click()
+    const tree = p.locator(width <= 760 ? '#menu .tree' : '.toc .tree')
+    await tree.getByRole('link', { name: 'Installation', exact: true }).click()
+    await p.waitForURL(origin + '/guides/rn-lite/?package=lite#setup')
+    assert.equal(await tree.locator('[aria-current]').innerText(), 'Installation')
+    assert.match(await p.locator('.pager [rel=next]').innerText(), /Styling components/)
+  }
+})
+
+test('desktop tree follows the profile, and copy uses the displayed import', async (t) => {
+  const p = await fixture(t, 1280)
+  await p.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text) => {
+          window.copied = text
+        },
+      },
+    })
+  })
+  await p.goto(origin + '/guides/react-native/tailwind/?package=full#configure-metro')
+  for (const key of ['lite', 'full']) {
+    await p.locator('.toc [data-select=' + key + ']').click()
+    await p.locator('.prose .block').filter({ hasText: 'getDefaultConfig' }).locator('button').click()
+    const copied = await p.evaluate(() => window.copied)
+    assert.ok(copied.includes(key === 'lite' ? '@nucss/rn-lite/metro' : '@nucss/rn/metro'))
+    assert.equal(new URL(p.url()).hash, '#configure-metro')
+  }
+  await p.locator('.toc [data-select=lite]').click()
+  await p.locator('.toc').getByRole('link', { name: 'Troubleshooting' }).click()
+  await p.waitForURL(origin + '/guides/rn-lite/?package=lite#troubleshooting')
+  await p.locator('.toc [data-select=nitro]').click()
+  await p.waitForURL(origin + '/guides/troubleshooting/?package=nitro')
+  await p.locator('.toc [data-select=rn]').click()
+  await p.waitForURL(origin + '/guides/rn-lite/?package=lite#troubleshooting')
+})
+
+test('search honors an explicit profile and old links work without storage', async (t) => {
+  const p = await fixture(t, 390)
+  await p.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw Error('disabled')
+      },
+    }),
+  )
+  await p.goto(origin + '/guides/nitro-ui/hooks/')
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('React Native Lite ios:pt-4')
+  await p.locator('#search input').press('Enter')
+  await p.waitForURL(origin + '/guides/react-native/tailwind/?package=lite#platform-variants')
+  await p.locator('.pager [rel=next]').click()
+  await p.waitForURL(origin + '/guides/react-native/hooks/?package=lite')
+  assert.match(await p.locator('.prose').innerText(), /@nucss\/rn-lite/)
 })

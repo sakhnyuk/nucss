@@ -101,8 +101,8 @@ Loading, `@import`, images and errors: [how CSS reaches the app](CSS-LOADING.md)
 ## Next
 
 - [From React Native](FROM-REACT-NATIVE.md): the defaults differ.
-- [Layout](LAYOUT.md), [selectors and states](SELECTORS.md), [motion](MOTION.md).
-- [Values in JS and theming](JS-VALUES.md).
+- [Layout](LAYOUT.md), [selectors and states](SELECTORS.md), [motion](NITRO-MOTION.md).
+- [Values in JS and theming](NITRO-HOOKS.md).
 - [Images and fonts](FONTS-AND-IMAGES.md), [nested text](TEXT.md), [scrolling](SCROLL.md).
-- [Tailwind CSS](TAILWIND.md).
+- [Tailwind CSS](NITRO-TAILWIND.md).
 - [CSS support](CSS-SUPPORT.md) and [troubleshooting](TROUBLESHOOTING.md).

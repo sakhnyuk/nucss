@@ -48,6 +48,6 @@ Check each stage separately when a declaration looks right in the source but the
 | A hidden panel stays hidden in Lite at a wider breakpoint | Lite drops native `display: block`. The earlier `display: none` still applies. | Use `hidden md:flex` for a flex container. See [Lite troubleshooting](RN-LITE.md#troubleshooting). |
 | A gate label ignores a parent color | A value on the child can replace the inherited color. | Remove the child's color and [trace the winning rule](CASCADE.md#which-color-wins). |
 | A circular clip works on iOS only | Full and NitroUI accept `clip-path`, but their Android painters skip it. Lite drops it during compilation. | Give a square view a half-width border radius for a circle. See [platform differences](PLATFORMS.md). |
-| A separator looks heavier in NitroUI | The engine lacks the pixel ratio used by the hairline media queries. | Compare [hairline widths](TAILWIND.md#hairline-borders) on the target device. |
+| A separator looks heavier in NitroUI | The engine lacks the pixel ratio used by the hairline media queries. | Compare [hairline widths](NITRO-TAILWIND.md#hairline-borders) on the target device. |
 
 For the implementation, follow the [compiler, runtime and painter source map](internals/ARCHITECTURE.md#pieces).
