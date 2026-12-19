@@ -1,0 +1,63 @@
+---
+const fields = [
+  ['Passenger', 'Inês Almeida'],
+  ['Seat', '14A'],
+  ['Gate', 'D7'],
+  ['Boards', '07:05'],
+  ['Group', '2'],
+  ['Date', '14 May'],
+  ['Departs', '07:40'],
+  ['Arrives', '10:45'],
+]
+---
+
+<div class="block inspector">
+  <div class="codehead">
+    boarding-pass.css <span>Named areas</span>
+  </div>
+  <div class="artgrid">
+    <div class="fields">
+      {fields.map(([label, value], i) => (
+        <button data-row={i < 2 ? 0 : i < 5 ? 1 : 2} aria-pressed={i < 2} class:list={{ lit: i < 2 }}>
+          <small>{label}</small>
+          <strong>{value}</strong>
+        </button>
+      ))}
+    </div>
+  </div>
+  <div class="rows">
+    <span>{'.bp-fields {'}</span>
+    <button aria-pressed="false" data-row="3">
+      {'  grid-template-areas:'}
+    </button>
+    {['"passenger passenger seat"', '"gate boards group"', '"date departs arrives";'].map((line, i) => (
+      <button aria-pressed={!i} class:list={{ on: !i }} data-row={i}>
+        {'    ' + line}
+      </button>
+    ))}
+    <span>{'}'}</span>
+  </div>
+</div>
+<p class="sub" id="grid-caption" aria-live="polite">
+  The passenger name spans two columns. The seat takes the third.
+</p>
+<script>
+  const captions = [
+    'The passenger name spans two columns. The seat takes the third.',
+    'Gate, boarding time and group share the second row.',
+    'Date, departure and arrival fill the last row.',
+    'Each quoted string defines one row of the grid.',
+  ]
+  const items = document.querySelectorAll<HTMLButtonElement>('[data-row]')
+  for (const button of items)
+    button.onclick = () => {
+      const row = button.dataset.row!
+      document.querySelector('.fields')!.classList.toggle('all', row === '3')
+      for (const item of items) {
+        const on = item.dataset.row === row
+        item.classList.toggle(item.closest('.rows') ? 'on' : 'lit', on)
+        item.setAttribute('aria-pressed', String(on))
+      }
+      document.querySelector('#grid-caption')!.textContent = captions[Number(row)]
+    }
+</script>

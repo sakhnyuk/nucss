@@ -1,0 +1,122 @@
+{
+  ":has()": {
+    "css": ".gate:has(.previous) { color: var(--accent); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "@container": {
+    "css": "@container (min-width: 320px) { .tile { padding: 24px; } }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`@container` queries are not supported in `@nucss/rn-lite` and are dropped",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "clip-path": {
+    "css": ".avatar { clip-path: circle(50%); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`clip-path` is dropped in `@nucss/rn-lite`: `clip-path` is not supported in `@nucss/rn-lite`",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "display: flex": {
+    "css": ".fields { display: flex; flex-direction: row; gap: 12px; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "display: grid": {
+    "css": ".fields { display: grid; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`display: grid` is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "grid-template-areas": {
+    "css": ".fields { grid-template-areas: \"passenger passenger seat\" \"gate boards group\" \"date departs arrives\"; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`grid-template-areas` is dropped in `@nucss/rn-lite`: CSS Grid layout is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "mask-image": {
+    "css": ".ticket { mask-image: radial-gradient(circle, transparent, black); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`mask-image` is dropped in `@nucss/rn-lite`: `mask-*` properties are not supported in `@nucss/rn-lite`",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "repeating-linear-gradient()": {
+    "css": ".barcode { background-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 9px); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "`background-image` is dropped in `@nucss/rn-lite`: background image layers are not supported in `@nucss/rn-lite`",
+      "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  }
+}

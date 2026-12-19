@@ -1,0 +1,67 @@
+---
+import { packages, profileKeys } from '../catalog'
+import results from '../support.json'
+import Icon from './Icon.astro'
+interface Props {
+  name: keyof typeof results
+}
+const { name } = Astro.props
+const probe = results[name]
+---
+
+<div class="bar" id="support">
+  <h3>Compiler support</h3>
+  <span class="sub">iOS & Android</span>
+</div>
+<div class="table">
+  {profileKeys.map((id) => (
+    <button data-select={id} class="picking">
+      <span class="dot"></span>
+      {packages[id]}
+      <span class:list={['outcome', { warn: probe[id].status !== 'Accepted' }]}>
+        <Icon name={probe[id].status === 'Accepted' ? 'check' : 'warning'} size={15} />
+        {probe[id].status === 'Warning' ? 'Dropped with warning' : probe[id].status}
+      </span>
+    </button>
+  ))}
+</div>
+<div class="note" aria-live="polite">
+  {profileKeys.map((id) => (
+    <div data-for={id}>
+      <strong>{packages[id]}</strong>
+      {probe[id].message ? (
+        <>
+          {probe[id].message.replaceAll('`', '')}{' '}
+          {name.includes('grid') ? (
+            <a href="#flex" class="link">
+              Use Flexbox for a single row →
+            </a>
+          ) : (
+            <a class="link" href="/start/">
+              Compare packages →
+            </a>
+          )}
+        </>
+      ) : name === 'clip-path' ? (
+        <>
+          Drawn on iOS only. Android does not apply the clip.{' '}
+          <a class="link" href="/guides/platforms/">
+            Platform differences →
+          </a>
+        </>
+      ) : id === 'nitro' ? (
+        <>
+          Use components from <code>@nucss/nitro-ui</code> with the NuCSS layout provider.
+        </>
+      ) : (
+        <>
+          Use <code>className</code> on views imported from <code>react-native</code>.
+        </>
+      )}
+    </div>
+  ))}
+</div>
+<details>
+  <summary>Exact CSS tested</summary>
+  <pre>{probe.css}</pre>
+</details>

@@ -1,0 +1,138 @@
+---
+import Layout from '../../components/Layout.astro'
+import Support from '../../components/Support.astro'
+import Code from '../../components/Code.astro'
+import Grid from '../../components/Grid.astro'
+import Gate from '../../components/Gate.astro'
+import Pass from '../../components/Pass.astro'
+import { rule, gateCss, gateJsx, ticketCss } from '../../examples'
+import { topics } from '../../catalog'
+export function getStaticPaths() {
+  return topics.map((topic) => ({ params: { slug: topic.slug }, props: topic }))
+}
+type Props = (typeof topics)[number]
+const { slug, name, summary } = Astro.props
+const grid = name.includes('grid')
+const paint = slug === 'mask-image' || slug === 'repeating-linear-gradient'
+const flex = '.fields {\n  display: flex;\n  flex-direction: row;\n  gap: 12px;\n}\n.field { flex: 1; }'
+---
+
+<Layout
+  title={name}
+  description={summary}
+  sections={[
+    ['support', 'Compiler support'],
+    ['example', 'Example'],
+    ...(grid ? [['flex', 'Flexbox in Lite']] : []),
+  ]}
+>
+  <h1 class="cssname">
+    {name.startsWith('display:') ? 'display: ' : ''}
+    <span class:list={['active', { long: name.length > 14 }]}>{name.replace('display: ', '')}</span>
+  </h1>
+  <p class="summary">{summary}</p>
+  <Support name={name} />
+  {grid && (
+    <>
+      <h3 id="example">Boarding pass</h3>
+      <p>Tap a line of CSS or a field to see how the named areas fit together.</p>
+      <Grid />
+      {slug === 'grid-template-areas' ? (
+        <>
+          <h3>Place the children</h3>
+          <p>
+            Each row needs the same number of names. Use a dot for an empty cell. Repeated names must form a
+            rectangle. In the first row, both passenger cells belong to a single child.
+          </p>
+        </>
+      ) : (
+        <h3>Define the grid</h3>
+      )}
+      <p>
+        Give all three columns the same share of the available space. Assign each child to its named area with{' '}
+        <code>grid-area</code>.
+      </p>
+      <Code
+        name="boarding-pass.css"
+        code={[
+          rule('.bp-fields'),
+          ...['passenger', 'seat', 'gate', 'boards', 'group', 'date', 'departs', 'arrives'].map((k) =>
+            rule('.bp-f-' + k),
+          ),
+        ].join('\n')}
+      />
+      <h3 id="flex">A single row in Lite</h3>
+      <p>
+        For Gate, Boards and Group, set each child to <code>flex: 1</code>. To reproduce the full layout with
+        named areas, choose React Native Full or NitroUI.
+      </p>
+      <Code name="fields.css" code={flex} />
+    </>
+  )}
+  {slug === 'display-flex' && (
+    <>
+      <h3 id="example">Three equal columns</h3>
+      <p>
+        Give the parent the fields class and each child the field class. The gap separates the items before
+        Flexbox shares out the remaining width.
+      </p>
+      <Code name="fields.css" code={flex} />
+    </>
+  )}
+  {slug === 'has' && (
+    <>
+      <h3 id="example">A gate change</h3>
+      <Gate />
+      <p>
+        Render <code>{'<Gate />'}</code>, then <code>{'<Gate previous="D12" />'}</code>. Both labels inherit
+        the parent’s color when the previous gate appears.
+      </p>
+      {['react-native', '@nucss/nitro-ui'].map((host, i) => (
+        <div data-for={i ? 'nitro' : 'rn'}>
+          <Code name="Gate.tsx" code={`import { Text, View } from '${host}'\n${gateJsx}`} />
+        </div>
+      ))}
+      <Code name="gate.css" code={gateCss} />
+    </>
+  )}
+  {slug === 'clip-path' && (
+    <>
+      <h3 id="example">Keep a visible fallback</h3>
+      <p>
+        Use a rounded square on Android. Apply a circular clip on iOS in Full or NitroUI. In Lite, set a
+        border radius of 40px on the 80px square instead.
+      </p>
+      <Code
+        name="avatar.css"
+        code={
+          '.avatar { width: 80px; height: 80px; border-radius: 12px; }\n@media (platform: ios) {\n  .avatar { clip-path: circle(50%); }\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'container' && (
+    <>
+      <h3 id="example">Respond to available width</h3>
+      <p>
+        Put the tile inside the panel. At 320px or wider, the panel gives its child more breathing room. In
+        Lite, use the base padding alone.
+      </p>
+      <Code
+        name="panel.css"
+        code={
+          '.panel { container-type: inline-size; }\n.tile { padding: 12px; }\n@container (min-width: 320px) {\n  .tile { padding: 24px; }\n}'
+        }
+      />
+    </>
+  )}
+  {paint && (
+    <>
+      <h3 id="example">Boarding pass</h3>
+      <Pass initial={slug === 'mask-image' ? 'mask' : 'barcode'} />
+      <Code name="boarding-pass.css" code={slug === 'mask-image' ? ticketCss : rule('.bp-barcode')} />
+    </>
+  )}
+  <a class="link" data-profile-link href="/start/">
+    Set up your package →
+  </a>
+</Layout>

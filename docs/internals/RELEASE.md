@@ -138,6 +138,7 @@ The job IDs below match [the CI workflow](../../.github/workflows/ci.yml). Most 
 | `changes` | What the change touches | `changes.sh` | Linux |
 | `rust` | Rust tests | `rust.sh` (workspace Rust + C++20 Fabric unit tests) | Linux |
 | `licenses` | Licences, workflow lint, clean tree, docs' links | `licenses.sh`, `lint.sh` (with `clean-tree.sh`, `check-docs.ts`, quarantine & reporter tests) | Linux |
+| `site` | Documentation site, search index and browser tests | [Site checks](../../site/README.md) | Linux |
 | `compiler` | Compiler, plugins, types | `compiler.sh`, `chrome-layout.sh` on pull requests | Linux |
 | `chrome` | Chrome, provider harnesses, and nuc-bench | `chrome.sh` (M1, CDP Chrome frames, paint checks, per-node vars, `bench.sh`) | macOS |
 | `pack` | Packages, and an app installed from them | `rust.sh`, `paint-tests-macos.sh`, `pack.sh`, `install.sh` | macOS |

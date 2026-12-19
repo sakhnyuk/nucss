@@ -1,0 +1,52 @@
+---
+import Layout from '../../components/Layout.astro'
+import { guides } from '../../guides'
+import Icon from '../../components/Icon.astro'
+const groups: [string, string[]][] = [
+  ['React Native', ['rn-full', 'rn-lite']],
+  [
+    'NitroUI',
+    [
+      'getting-started',
+      'migrating-nitro-ui',
+      'components',
+      'third-party-views',
+      'from-react-native',
+      'css-loading',
+      'layout',
+      'selectors',
+      'js-values',
+      'fonts-and-images',
+      'scroll',
+      'stacking',
+      'text',
+      'troubleshooting',
+      'platforms',
+    ],
+  ],
+  ['CSS & Tailwind', ['motion', 'tailwind', 'tailwind-parity', 'css-support']],
+]
+---
+
+<Layout title="Guides">
+  <h1>
+    Developer <em>guides.</em>
+  </h1>
+  <p>
+    Start with your app’s setup or{' '}
+    <a class="link" href="/reference/">
+      compare CSS support →
+    </a>
+  </p>
+  {groups.map(([title, list]) => (
+    <section>
+      <h3>{title}</h3>
+      {list.map((slug) => (
+        <a class="indexrow" href={'/guides/' + slug + '/'}>
+          {guides.find((g) => g.slug === slug)!.title}
+          <Icon name="arrow" />
+        </a>
+      ))}
+    </section>
+  ))}
+</Layout>

@@ -35,7 +35,11 @@ impl Verdict {
 }
 
 fn ask(css: &str) -> Verdict {
-    match crate::compile(&[("probe.css", css)]) {
+    ask_for(css, crate::TargetProfile::Nitro)
+}
+
+fn ask_for(css: &str, profile: crate::TargetProfile) -> Verdict {
+    match crate::compile_for(&[("probe.css", css)], profile) {
         Err(errors) => Verdict::Refused(errors[0].message.clone()),
         Ok(compiled) => match compiled.warnings.first() {
             None => Verdict::Clean,
@@ -650,7 +654,62 @@ const NOTES: &[(&str, &str)] = &[
     ),
 ];
 
-fn page() -> String {
+const MATRIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../site/src/support.json");
+
+/// Probe concrete values. A property accepting `initial` says little about a particular layout or paint.
+const EXAMPLES: &[(&str, &str)] = &[
+    ("display: grid", ".fields { display: grid; }"),
+    (
+        "display: flex",
+        ".fields { display: flex; flex-direction: row; gap: 12px; }",
+    ),
+    (
+        "grid-template-areas",
+        r#".fields { grid-template-areas: "passenger passenger seat" "gate boards group" "date departs arrives"; }"#,
+    ),
+    (":has()", ".gate:has(.previous) { color: var(--accent); }"),
+    ("clip-path", ".avatar { clip-path: circle(50%); }"),
+    (
+        "@container",
+        "@container (min-width: 320px) { .tile { padding: 24px; } }",
+    ),
+    (
+        "mask-image",
+        ".ticket { mask-image: radial-gradient(circle, transparent, black); }",
+    ),
+    (
+        "repeating-linear-gradient()",
+        ".barcode { background-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 9px); }",
+    ),
+];
+
+fn examples(out: &mut String) -> String {
+    use crate::TargetProfile::{Nitro, RnFull, RnLite};
+    let mut matrix = serde_json::Map::new();
+    out.push_str("## Compiler examples by package\n\nEach result describes the specific CSS example. A clean build does not guarantee the same rendering on both [platforms](PLATFORMS.md). The full lists below use the NitroUI profile.\n\n");
+    out.push_str(
+        "| Example | React Native Full | React Native Lite | NitroUI |\n|---|---|---|---|\n",
+    );
+    for &(name, css) in EXAMPLES {
+        let mut row = serde_json::json!({ "css": css });
+        let _ = write!(out, "| `{css}` |");
+        for (id, profile) in [("full", RnFull), ("lite", RnLite), ("nitro", Nitro)] {
+            let (status, message) = match ask_for(css, profile) {
+                Verdict::Clean => ("Accepted", String::new()),
+                Verdict::Warned(m) => ("Warning", m),
+                Verdict::Refused(m) => ("Build error", m),
+            };
+            row[id] = serde_json::json!({"status": status, "message": message});
+            let _ = write!(out, " {status} |");
+        }
+        out.push('\n');
+        matrix.insert(name.to_owned(), row);
+    }
+    out.push('\n');
+    serde_json::to_string_pretty(&matrix).unwrap() + "\n"
+}
+
+fn page() -> (String, String) {
     let mut out = String::new();
     out.push_str(
         "# CSS support\n\n\
@@ -668,6 +727,7 @@ fn page() -> String {
          aliases that utility frameworks write: `-webkit-line-clamp`, `-webkit-backdrop-filter`, \
          `-webkit-text-decoration`.\n\n",
     );
+    let matrix = examples(&mut out);
     out.push_str("## Differences from a browser\n\n| name | difference |\n|---|---|\n");
     for (name, note) in NOTES {
         let _ = writeln!(out, "| `{name}` | {} |", cell(note));
@@ -705,16 +765,21 @@ fn page() -> String {
         out.pop();
     }
     out.push('\n');
-    out
+    (out, matrix)
 }
 
 #[test]
 fn the_committed_page_is_what_the_compiler_says() {
-    let now = page();
+    let (now, matrix) = page();
     if std::env::var_os("NUC_BLESS").is_some() {
+        std::fs::write(MATRIX, &matrix).unwrap();
         std::fs::write(PAGE, &now).expect("docs/CSS-SUPPORT.md is written");
         return;
     }
+    assert!(
+        std::fs::read_to_string(MATRIX).unwrap_or_default() == matrix,
+        "site/src/support.json is stale. Run NUC_BLESS=1 cargo test -p css-compiler --all-features support"
+    );
     let committed = std::fs::read_to_string(PAGE).unwrap_or_default();
     if let Some((i, (a, b))) = committed
         .lines()

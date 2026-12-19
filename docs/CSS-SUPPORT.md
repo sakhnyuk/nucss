@@ -13,6 +13,21 @@ Every name CSS has, and what nucss does with it. The compiler builds a one-line 
 
 Vendor-prefixed names (`-webkit-…`, `-moz-…`) are not listed. They are dropped with a warning, except the aliases that utility frameworks write: `-webkit-line-clamp`, `-webkit-backdrop-filter`, `-webkit-text-decoration`.
 
+## Compiler examples by package
+
+Each result describes the specific CSS example. A clean build does not guarantee the same rendering on both [platforms](PLATFORMS.md). The full lists below use the NitroUI profile.
+
+| Example | React Native Full | React Native Lite | NitroUI |
+|---|---|---|---|
+| `.fields { display: grid; }` | Accepted | Warning | Accepted |
+| `.fields { display: flex; flex-direction: row; gap: 12px; }` | Accepted | Accepted | Accepted |
+| `.fields { grid-template-areas: "passenger passenger seat" "gate boards group" "date departs arrives"; }` | Accepted | Warning | Accepted |
+| `.gate:has(.previous) { color: var(--accent); }` | Accepted | Accepted | Accepted |
+| `.avatar { clip-path: circle(50%); }` | Accepted | Warning | Accepted |
+| `@container (min-width: 320px) { .tile { padding: 24px; } }` | Accepted | Warning | Accepted |
+| `.ticket { mask-image: radial-gradient(circle, transparent, black); }` | Accepted | Warning | Accepted |
+| `.barcode { background-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 9px); }` | Accepted | Warning | Accepted |
+
 ## Differences from a browser
 
 | name | difference |

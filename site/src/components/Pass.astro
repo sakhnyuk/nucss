@@ -1,0 +1,96 @@
+---
+import rn from '../../../docs/screens/rn-boarding-pass.png'
+import nitro from '../../../docs/screens/showcase-boarding-pass.png'
+import Icon from './Icon.astro'
+const { initial = '' } = Astro.props
+const features = [
+  ['grid', 'Grid', 'display: grid', 'display-grid'],
+  ['mask', 'Mask', 'mask-composite: intersect', 'mask-image'],
+  ['barcode', 'Barcode', 'repeating-linear-gradient()', 'repeating-linear-gradient'],
+]
+---
+
+<div class="pass" data-part={initial}>
+  <div class="stage">
+    <svg
+      class="contours"
+      viewBox="0 0 540 450"
+      fill="none"
+      stroke="#ffca98"
+      stroke-opacity=".68"
+      stroke-width="1.25"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      {Array.from({ length: 36 }, (_, i) => (
+        <rect
+          x={212 - i * 9}
+          y={165 - i * 9}
+          width={116 + i * 18}
+          height={120 + i * 18}
+          rx={10 + i * 2.7}
+          transform={`rotate(${i * 1.74 - 26} 270 225)`}
+        />
+      ))}
+    </svg>
+    <div class="pair">
+      {[rn, nitro].map((img, i) => (
+        <div>
+          <div class="ticketname">
+            {i ? 'NitroUI' : 'React Native Full'}
+            <small>iOS</small>
+          </div>
+          <a class="crop" href={img.src}>
+            <img
+              src={img.src}
+              alt={`Full iOS screenshot of the OSL to LIS boarding pass in ${i ? 'NitroUI' : 'React Native Full'}`}
+            />
+            <b class="grid"></b>
+            <b class="mask"></b>
+            <b class="mask other"></b>
+            <b class="barcode"></b>
+          </a>
+        </div>
+      ))}
+    </div>
+  </div>
+  <div class="inspectbar">
+    <div class="tag">01 / Boarding pass</div>
+    <div class="seg">
+      {features.map(([part, name]) => (
+        <button
+          data-part-choice={part}
+          aria-pressed={part === initial}
+          class:list={{ chosen: part === initial }}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+    {features.map(([part, , css, slug]) => (
+      <div class="inspect-result" hidden={part !== (initial || 'grid')} data-result={part}>
+        <code>{css}</code>
+        <a class="link" href={`/reference/${slug}/`}>
+          View CSS <Icon name="arrow" size={17} />
+        </a>
+      </div>
+    ))}
+  </div>
+</div>
+<script>
+  for (const pass of document.querySelectorAll<HTMLElement>('.pass')) {
+    const controls = pass.querySelectorAll<HTMLButtonElement>('[data-part-choice]')
+    for (const button of controls)
+      button.onclick = () => {
+        const part = button.dataset.partChoice === pass.dataset.part ? '' : button.dataset.partChoice!
+        pass.dataset.part = part
+        for (const b of controls) {
+          const on = b.dataset.partChoice === part
+          b.classList.toggle('chosen', on)
+          b.setAttribute('aria-pressed', String(on))
+        }
+        for (const result of pass.querySelectorAll<HTMLElement>('[data-result]'))
+          result.hidden = result.dataset.result !== (part || 'grid')
+      }
+  }
+</script>

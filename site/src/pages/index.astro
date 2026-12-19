@@ -1,0 +1,99 @@
+---
+import Layout from '../components/Layout.astro'
+import Gate from '../components/Gate.astro'
+import Pass from '../components/Pass.astro'
+import Icon from '../components/Icon.astro'
+---
+
+<Layout home title="CSS for native apps">
+  <section class="hero">
+    <div class="intro">
+      <div class="tag">
+        <span class="slash"></span>Native Universal CSS
+      </div>
+      <h1>
+        <em>CSS</em> for
+        <br />
+        native apps.
+      </h1>
+      <p class="lead">
+        Write CSS for <b>React Native</b> and <b>NitroUI</b>. Import a stylesheet and use{' '}
+        <code>className</code> on iOS and Android.
+      </p>
+      <div class="action">
+        <a class="primary" href="/start/#react-native">
+          React Native <Icon name="arrow" />
+        </a>
+        <a class="primary" href="/start/?package=nitro#nitro">
+          NitroUI <Icon name="arrow" />
+        </a>
+      </div>
+    </div>
+    <Pass />
+  </section>
+  <section class="band">
+    <div>
+      <div class="tag">
+        <span class="slash"></span>Selectors / :has()
+      </div>
+      <h2>
+        A change
+        <br />
+        at the <em>gate.</em>
+      </h2>
+      <p>Show the previous gate and both labels inherit the accent color. Try it in Full, Lite or NitroUI.</p>
+      <a class="link" href="/reference/has/">
+        See the component <Icon name="arrow" size={17} />
+      </a>
+    </div>
+    <Gate />
+  </section>
+  <section class="band">
+    <div>
+      <div class="tag">
+        <span class="slash"></span>CSS Reference
+      </div>
+      <h2>
+        Find your <em>rule.</em>
+      </h2>
+      <p>Check a declaration before you ship. Compare packages and see what changes on each platform.</p>
+    </div>
+    <div class="indices">
+      {[
+        ['Grid layout', 'display-grid/'],
+        ['Masks & gradients', 'mask-image/'],
+        ['Browse CSS', ''],
+      ].map(([label, path], i) => (
+        <a class="indexrow" href={'/reference/' + path}>
+          <span class="num">0{i + 1}</span>
+          {label}
+          <Icon name="arrow" />
+        </a>
+      ))}
+    </div>
+  </section>
+  <section class="band">
+    <div>
+      <div class="tag">
+        <span class="slash"></span>Get started
+      </div>
+      <h2>
+        Choose your <em>app.</em>
+      </h2>
+      <p>One package per app. The compiler and native engine come with it.</p>
+    </div>
+    <div class="indices">
+      {[
+        ['React Native · Full & Lite', '/start/#react-native'],
+        ['NitroUI', '/start/?package=nitro#nitro'],
+        ['Explore the showcase', '/showcase/'],
+      ].map(([label, path], i) => (
+        <a class="indexrow" href={path}>
+          <span class="num">0{i + 1}</span>
+          {label}
+          <Icon name="arrow" />
+        </a>
+      ))}
+    </div>
+  </section>
+</Layout>

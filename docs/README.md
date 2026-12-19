@@ -31,6 +31,7 @@ For NitroUI, also see [CSS loading and hot reload](CSS-LOADING.md), [stacking an
 
 ## Working on NuCSS
 
+- [Build the documentation site](../site/README.md)
 - [Contributing](../CONTRIBUTING.md): rules, building and testing
 - [Architecture](internals/ARCHITECTURE.md)
 - [NitroUI](internals/NITRO-UI.md): what nucss uses from it, and the gaps

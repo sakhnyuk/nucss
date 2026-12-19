@@ -1,0 +1,167 @@
+---
+import '../styles/cascade.css'
+import '../styles/site.css'
+import { mainNav, reference, packages } from '../catalog'
+import { version } from '../../../packages/rn/package.json'
+import Icon from './Icon.astro'
+import Search from './Search.astro'
+interface Props {
+  title: string
+  description?: string
+  home?: boolean
+  sections?: string[][]
+}
+const {
+  title,
+  description = 'Write CSS for React Native and NitroUI on iOS and Android.',
+  home = false,
+  sections = [],
+} = Astro.props
+const path = Astro.url.pathname
+---
+
+<!doctype html>
+<html lang="en" id="site">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{title} · NuCSS</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/n.svg" />
+    <script is:inline>
+      const root = document.documentElement
+      const validPackage = (value) => ['full', 'lite', 'nitro'].includes(value)
+      const param = new URLSearchParams(location.search).get('package')
+      let theme, preferred
+      try {
+        theme = localStorage.getItem('nucss-theme')
+        preferred = localStorage.getItem('nucss-package')
+      } catch {}
+      root.classList.toggle(
+        'dark',
+        theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches,
+      )
+      root.dataset.profile = validPackage(param) ? param : validPackage(preferred) ? preferred : 'full'
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#content">
+      Skip to content
+    </a>
+    <header class="top">
+      <a class="brand" href="/">
+        <img width="34" height="34" src="/n.svg" alt="" />
+        NuCSS
+      </a>
+      <span class="ver">{version}</span>
+      <div class="sp"></div>
+      {mainNav.map(({ title, href }) => (
+        <a href={href} class:list={['nav', { active: path.startsWith(href) }]}>
+          {title}
+        </a>
+      ))}
+      <button class="find" aria-label="Search docs">
+        <Icon name="search" />
+        <span>Search docs</span>
+        <span class="key">⌘ K</span>
+      </button>
+      <button class="icon" id="theme" aria-label="Switch theme">
+        <Icon name="moon" />
+        <Icon name="sun" />
+      </button>
+      <button class="compact icon" aria-label="Menu" id="open-menu">
+        <Icon name="menu" />
+      </button>
+    </header>
+    <dialog id="menu" aria-label="Navigation">
+      <div class="menu">
+        <div class="between">
+          <div class="label">Documentation</div>
+          <button class="icon" aria-label="Close menu" data-close>
+            <Icon name="x" />
+          </button>
+        </div>
+        {mainNav.map(({ title, href }) => (
+          <a class="indexrow" href={href}>
+            {title}
+            <Icon name="arrow" />
+          </a>
+        ))}
+        <div class="label">Your package</div>
+        <div class="seg">
+          {Object.keys(packages).map((k, i) => (
+            <button data-select={k}>{['RN Full', 'RN Lite', 'NitroUI'][i]}</button>
+          ))}
+        </div>
+        {sections.length > 0 && (
+          <nav class="local">
+            <div class="label">On this page</div>
+            {sections.map(([id, label]) => (
+              <a href={'#' + id}>{label}</a>
+            ))}
+          </nav>
+        )}
+      </div>
+    </dialog>
+    <Search />
+    <div class:list={{ sheet: !home }}>
+      {!home && (
+        <aside class="toc">
+          <div class="label">Documentation</div>
+          {mainNav.map(({ title, href }) => (
+            <a class:list={{ selected: path === href }} href={href}>
+              {title}
+            </a>
+          ))}
+          <div class="label space">CSS Reference</div>
+          {reference.map(({ title, href }) => (
+            <a href={href} class:list={{ selected: path === href }}>
+              {title}
+            </a>
+          ))}
+          <a href="/guides/css-support/">All compiler results</a>
+        </aside>
+      )}
+      <main id="content" data-pagefind-body class:list={{ article: !home }}>
+        {!home && (
+          <div class="crumb" data-pagefind-ignore>
+            <a href="/">Home</a>
+            <Icon name="right" size={14} />
+            {mainNav.map(({ title, href }) => path.startsWith(href) && <a href={href}>{title}</a>)}
+          </div>
+        )}
+        <slot />
+      </main>
+      {!home && (
+        <aside class="rail">
+          {sections.length > 0 && (
+            <nav>
+              <div class="label">On this page</div>
+              {sections.map(([id, label]) => (
+                <a href={'#' + id}>{label}</a>
+              ))}
+            </nav>
+          )}
+          <div class="picked">
+            <div class="label">Your package</div>
+            <a href="/start/">
+              {Object.entries(packages).map(([k, v]) => (
+                <span data-for={k}>{v}</span>
+              ))}
+              <Icon name="right" size={16} />
+            </a>
+          </div>
+        </aside>
+      )}
+    </div>
+    <footer class="tail">
+      <a href="/" class="brand">
+        <img width="24" height="24" src="/n.svg" alt="" />
+        NuCSS
+      </a>
+      <a href="https://github.com/sakhnyuk/nucss">GitHub ↗</a>
+      <span>Native Universal CSS · {version}</span>
+    </footer>
+    <script src="../client.ts"></script>
+  </body>
+</html>
