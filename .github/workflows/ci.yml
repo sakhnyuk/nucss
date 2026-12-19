@@ -95,6 +95,7 @@ jobs:
         working-directory: site
     env:
       ASTRO_TELEMETRY_DISABLED: '1'
+      WRANGLER_SEND_METRICS: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -106,6 +107,7 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm test
+      - run: npm exec -- wrangler deploy --dry-run
 
   compiler:
     name: Compiler, plugins, types

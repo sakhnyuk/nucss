@@ -38,4 +38,22 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
 ## Releases
 
 Build from the same revision as the packages. The header and install commands use package manifests.
-CI checks the site on documentation changes as well as code changes. The build does not publish it.
+CI checks the site on documentation changes as well as code changes and runs a Wrangler dry run.
+Publishing is a separate step.
+
+## Publish to Cloudflare
+
+The `nucss` Worker serves only the static files in `dist/`. From this directory in a full checkout
+of the tested revision, install dependencies with `npm ci`. Sign in once with Wrangler, then check
+the active account before deploying.
+
+```sh
+npm exec -- wrangler login --device --use-keyring --scopes account:read user:read workers_scripts:write
+npm exec -- wrangler whoami
+npm run deploy
+```
+
+`npm run deploy` rebuilds the site and search index before uploading them. Wrangler prints the
+public URL. Check `/reference/display-grid/?package=lite`, search for a phrase from a guide and
+confirm that an unknown path returns HTTP 404. To test routing locally, run `npm run build` and
+`npm exec -- wrangler dev --local`.
