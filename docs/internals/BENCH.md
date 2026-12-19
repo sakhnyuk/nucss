@@ -320,6 +320,28 @@ such a trace of a mount.
 The engine's tests that depend on the platform run on a device or emulator with
 `scripts/engine-tests-android.sh [--abi arm64-v8a|x86_64] <serial> [test target …]`.
 
+## NitroUI 1000-card benchmark
+
+These release builds use NitroUI 0.4.0 (`2d2f0b0d660b`). The CSS column includes selector matching and
+the cascade. The other columns use NitroUI's `layout` prop. The [Fabric benchmark](#react-native-fabric-1000-card-benchmark)
+uses separate apps.
+
+Times in milliseconds on an iPad Pro 11-inch (M2, iPadOS 27.2.1).
+
+| 1000 cards | NuCSS, CSS classes | NuCSS, `layout` prop | Yoga | Starlight |
+|---|---:|---:|---:|---:|
+| Mount | 198 | 200 | 196 | 192 |
+| Relayout all | 14.3 | 16.1 | 20.4 | 16.4 |
+| One card changes | 13.3 | 11.3 | 15.3 | 13.3 |
+| Every card's padding changes | 17.4 | 25.5 | 28.9 | 24.8 |
+| Unmount | 8.9 | 8.3 | 8.3 | 8.3 |
+
+On a Galaxy A23 5G (Android 14), mounting 1000 cards takes 1.21 s with CSS classes and 1.20 s with
+the `layout` prop on the NuCSS engine. The CSS version takes 14–20% less time for relayout and padding updates.
+
+In the separate showcase theme benchmark on an iPhone 16 Pro Max simulator (iOS 27.0, Apple M4 Pro,
+light appearance), adding the `dark` class to the dashboard takes 5 ms from React render to layout effect.
+
 ## React Native Fabric 1000-card benchmark
 
 Three standalone React Native Release apps (`apps/rn-full-bench` for `@nucss/rn`, `apps/rn-lite-bench` for
