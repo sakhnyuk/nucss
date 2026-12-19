@@ -110,6 +110,31 @@ test('keyboard search uses CSS aliases, diagnostics and the full-text index', as
   assert.equal(await p.locator('#search').isVisible(), false)
 })
 
+test('mobile search takes native CSS questions to the right guide section', async (t) => {
+  const page = await fixture(t, 360)
+  await page.goto(origin + '/guides/')
+  for (const [query, destination] of [
+    ['ios:', 'tailwind/#platform-variants'],
+    ['android:', 'tailwind/#platform-variants'],
+    ['useCSSVariable', 'js-values/#hooks-and-packages'],
+    ['useColorScheme', 'js-values/#hooks-and-packages'],
+    ['!important', 'cascade/'],
+    ['architecture', 'how-it-works/'],
+    ['md:flex', 'how-it-works/#why-a-style-can-look-different'],
+    ['border-hairline', 'tailwind/#hairline-borders'],
+    ['pt-safe', 'tailwind/#safe-area-utilities'],
+  ]) {
+    await page.locator('.find').click()
+    await page.locator('#search input').fill(query)
+    const first = page.locator('.hits a').first()
+    assert.equal(await first.getAttribute('href'), '/guides/' + destination)
+    await first.click()
+    await page.waitForURL(origin + '/guides/' + destination)
+    const hash = new URL(page.url()).hash
+    if (hash) assert.equal(await page.locator(hash).count(), 1)
+  }
+})
+
 test('switch from NitroUI back to React Native and inspect a shared selector', async (t) => {
   const p = await fixture(t, 820)
   await p.goto(origin + '/?package=nitro')

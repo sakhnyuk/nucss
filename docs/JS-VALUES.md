@@ -1,10 +1,47 @@
-# Style values in JS, platform colors
+# Hooks, CSS variables and platform colors
 
-Styles live in the native engine, and React doesn't see them. Some code needs to pass a dynamic value from JS into CSS
-(progress angles, local themes) or read a computed value back into JS (an icon, a chart, a navigation header's
-`tintColor`, or logic that depends on a theme or breakpoint). This page covers inline custom properties,
-`useCSSVariable`, `<CSSScope>`, `documentElement`, color scheme switching (`setColorScheme`), and the platform's
-colors in CSS.
+Use CSS directly when the view takes a class. If a navigation header, chart or icon needs a
+JavaScript value, read the same token that styles the rest of the screen.
+
+## Hooks and packages
+
+Import the hooks from the package installed in your app.
+
+| App | Import |
+|---|---|
+| React Native Full | `import { useCSSVariable, useColorScheme } from '@nucss/rn'` |
+| React Native Lite | `import { useCSSVariable, useColorScheme } from '@nucss/rn-lite'` |
+| NitroUI | `import { useCSSVariable, useColorScheme } from '@nucss/nitro-ui'` |
+
+For example, give a map marker the same accent as the gate label. Define the token on
+`:root` to share it across the app.
+
+```css
+:root { --gate-accent: #b5410e; }
+.gate:has(.previous) { color: var(--gate-accent); }
+@media (prefers-color-scheme: dark) {
+  :root { --gate-accent: #ffb36b; }
+}
+```
+
+```tsx
+function useGateMarker() {
+  const accent = useCSSVariable('--gate-accent')
+  const scheme = useColorScheme()
+  return {
+    tintColor: typeof accent === 'string' ? accent : undefined,
+    icon: scheme === 'dark' ? 'plane-light' : 'plane-dark',
+  }
+}
+```
+
+In light mode the hook reads `#b5410eff`. In dark mode it reads `#ffb36bff`. The last two digits
+encode opacity. If the token lives on a single gate, pass its ref to `useCSSVariable` or wrap
+the subtree in `CSSScope`. A local variable on a regular view does not become a root variable.
+
+All three packages also export `getCSSVariable` for a one-time read, `CSSScope` for descendant
+hooks and `setColorScheme` for an app-wide override. The examples below use NitroUI components.
+For Fabric component props and web behavior see [React Native theming](RN-LITE.md#js-values-theming-and-platform-color-roles).
 
 ## Inline custom properties from JS
 

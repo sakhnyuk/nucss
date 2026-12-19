@@ -85,7 +85,11 @@ const flex = '.fields {\n  display: flex;\n  flex-direction: row;\n  gap: 12px;\
       <Gate />
       <p>
         Render <code>{'<Gate />'}</code>, then <code>{'<Gate previous="D12" />'}</code>. Both labels inherit
-        the parent’s color when the previous gate appears.
+        the parent’s color when the previous gate appears. Follow
+        <a class="link" href="/guides/cascade/">
+          the cascade
+        </a>{' '}
+        to see which color wins in dark mode.
       </p>
       {['react-native', '@nucss/nitro-ui'].map((host, i) => (
         <div data-for={i ? 'nitro' : 'rn'}>

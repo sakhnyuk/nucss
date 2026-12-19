@@ -11,6 +11,9 @@
 
 ## Writing CSS
 
+[How NuCSS works](HOW-IT-WORKS.md) · [The CSS cascade](CASCADE.md) ·
+[Hooks and packages](JS-VALUES.md#hooks-and-packages) · [Tailwind platform variants](TAILWIND.md#platform-variants)
+
 | Topic | React Native | NitroUI |
 |---|---|---|
 | CSS support | [Full](RN-FULL.md#supported-css-targetprofilernfull) · [Lite](RN-LITE.md#supported-and-dropped-css-targetprofilernlite) · [Limits](RN-FULL.md#current-boundaries) | [Compiler reference](CSS-SUPPORT.md) · [iOS and Android](PLATFORMS.md) |
