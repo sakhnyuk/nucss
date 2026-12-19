@@ -1,19 +1,69 @@
-# Tailwind CSS on nucss
+# Tailwind CSS 4 and native utilities
 
-How Tailwind CSS 4 works on nucss, how closely its classes match Chrome, and what the limits are. Setup and the
-variants are in the [package's README](../packages/tailwind/README.md).
+Use `@nucss/tailwind` at the same version as your NuCSS package. Import the stylesheet once
+before rendering the app.
 
-For React Native, follow the [Fabric setup](../packages/tailwind/README.md#react-native-fabric).
-[Full](RN-FULL.md) supports Grid and container queries. [Lite](RN-LITE.md) uses Yoga.
-For [NitroUI](../packages/tailwind/README.md#nitroui), install `@nucss/tailwind` at the same version as
-`@nucss/nitro-ui`. Use `@nucss/tailwind/bundler` as the CSS plugin. Fabric uses `@nucss/tailwind/metro`
-through its profile and needs no NitroUI packages. The diagram and Chrome comparison below use NitroUI.
+```css
+@import "@nucss/tailwind";
+```
+
+- **React Native Full and Lite.** Keep the profile's `withNucss` Metro wrapper. Install
+  `@nucss/tailwind` and `tailwindcss@4`. Metro supplies the base styles without NitroUI.
+  For an app that also uses React Native Web, use `@nucss/tailwind/react-native-web.css`
+  instead. It keeps utilities outside layers so they can compete with the web reset.
+- **NitroUI.** Replace `@nucss/nitro-ui/bundler` with `@nucss/tailwind/bundler` in `app.json`.
+  Keep the NuCSS layout provider, run `bun run nitro-ui prepare` and rebuild the app.
+
+See the [package setup](../packages/tailwind/README.md#setup) for the full configuration.
+
+## Platform variants
+
+Give a gate row different top padding on iOS and Android. Apply a dark background only on
+Android in dark mode.
+
+```tsx
+<View className="gate ios:pt-4 android:pt-2 android:dark:bg-black" />
+```
+
+| Variant | When it applies |
+|---|---|
+| `ios:` | On iOS, through `@media (platform: ios)` |
+| `android:` | On Android, through `@media (platform: android)` |
+| `native:` | On either iOS or Android |
+| `web:` | On the web through the React Native Metro integration |
+
+Both React Native profiles discard rules that cannot match the build target. Metro resolves
+the platform for the browser. On native, the engine evaluates remaining conditions such as
+`prefers-color-scheme`. With plain Tailwind imports, add `@import "@nucss/tailwind/variants.css";`
+to get these four variants.
+
+If the padding stays the same, check for an unlayered `.gate { padding: 12px; }` rule.
+It overrides the default entry's layered utilities. Move the base padding into
+`@layer components` so the utilities can win. See [the cascade](CASCADE.md#class-order-and-layers).
+
+## Screen size and control states
+
+- `md:` tests window width. `@md:` tests an ancestor container in Full and NitroUI. Use
+  window breakpoints in Lite. To reveal a hidden flex row in Lite, use `hidden md:flex`.
+- `checked:` and `invalid:` match control states in Full and Lite. NitroUI warns that these
+  selectors match nothing. Use `aria-checked:` or `data-[state=checked]:` with the corresponding
+  attribute on the component.
+- `dark:` follows the active scheme, including an override from
+  [`setColorScheme`](JS-VALUES.md#color-scheme-and-custom-themes).
+
+## Hairline borders
+
+Use `border-b-hairline border-separator` for a divider below a row. Full and Lite use `1px` below
+2× density, `0.5px` from 2× to below 3×, and `calc(1px / 3)` from 3× up. NitroUI lacks the pixel
+ratio for the resolution queries, so it warns and keeps the `1px` width.
+
+The package also adds [platform colors](#platform-colors-in-the-theme) and
+[safe-area utilities](#safe-area-utilities). The pipeline and Chrome comparison below describe NitroUI.
 
 ## How it works
 
-Tailwind is a compiler from class names to CSS, and nucss executes CSS. So nothing translates utilities: Tailwind's
-own compiler writes the stylesheet, and the engine runs it. A utility does what its CSS does. A gap is a gap of the
-CSS engine, the same for hand-written CSS.
+Tailwind generates CSS from class names. NuCSS compiles that CSS alongside your own rules.
+A utility and its equivalent handwritten declaration have the same layout and paint limits.
 
 ```
 app.css  @import "@nucss/tailwind";        TSX  className="flex gap-4 dark:bg-zinc-900"
@@ -41,10 +91,11 @@ app.css  @import "@nucss/tailwind";        TSX  className="flex gap-4 dark:bg-zi
 
 ## Warnings and errors
 
-CSS that nucss does not apply is a warning and is dropped, as a browser drops what it lacks. Text that is not CSS is
-a build error ([warnings and errors](CSS-LOADING.md#warnings-and-errors)). So only two kinds of class can stop a
-build: one whose CSS no browser accepts either (`justify-baseline` writes `justify-content: baseline`), and a
-mistyped arbitrary value (`w-[12ppx]`). An error in generated CSS names the class, not a line of the author's file.
+NuCSS warns and drops valid declarations the selected package cannot apply. The NitroUI plugin
+reports invalid CSS such as `w-[12ppx]` as a [build error](CSS-LOADING.md#warnings-and-errors).
+In React Native, Metro warns and skips malformed arbitrary values found in scanned class names.
+Invalid CSS written in the stylesheet still stops the build. See
+[Fabric diagnostics](RN-LITE.md#supported-and-dropped-css-targetprofilernlite).
 
 ## Parity with Chrome
 

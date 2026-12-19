@@ -23,7 +23,7 @@ import Icon from './Icon.astro'
   </div>
 </dialog>
 <script>
-  import { packages, mainNav, reference, type Profile } from '../catalog'
+  import { packages, guideTopics, mainNav, reference, type Profile } from '../catalog'
   import support from '../support.json'
   const modal = document.querySelector<HTMLDialogElement>('#search')!
   const input = modal.querySelector('input')!
@@ -52,6 +52,7 @@ import Icon from './Icon.astro'
       .trim()
       .split(/\s+/)
     const pages = [
+      ...guideTopics.map((item) => ({ ...item, section: 'Guides' })),
       ...reference,
       ...mainNav.map((item) => ({ ...item, keywords: '', section: 'Documentation' })),
     ]
@@ -94,7 +95,7 @@ import Icon from './Icon.astro'
       const found = await Promise.all(results.slice(0, 10).map((r) => r.data()))
       if (current !== revision) return
       for (const item of found) {
-        if (!ranked.some((r) => r.href === item.url))
+        if (!ranked.some((r) => r.href.split('#')[0] === item.url))
           ranked.push({
             title: item.meta.title.replace(/ · NuCSS$/, ''),
             href: item.url,

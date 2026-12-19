@@ -79,3 +79,41 @@ export const mainNav = [
   { title: 'CSS Reference', href: '/reference/' },
   { title: 'Showcase', href: '/showcase/' },
 ]
+
+export const guideTopics = [
+  {
+    title: 'How NuCSS works',
+    href: '/guides/how-it-works/',
+    keywords: 'architecture internals compiler native engine fabric metro taffy yoga layout paint',
+  },
+  {
+    title: 'Why a style can look different',
+    href: '/guides/how-it-works/#why-a-style-can-look-different',
+    keywords: 'troubleshooting differences quirks caveats hidden md:flex',
+  },
+  {
+    title: 'The CSS cascade',
+    href: '/guides/cascade/',
+    keywords: 'cascade layers @layer inheritance specificity !important className order inline style',
+  },
+  {
+    title: 'Tailwind platform variants',
+    href: '/guides/tailwind/#platform-variants',
+    keywords: 'ios: android: native: web: dark: ios:pt-4 android:pt-2 @nucss/tailwind',
+  },
+  {
+    title: 'Hooks and CSS variables',
+    href: '/guides/js-values/#hooks-and-packages',
+    keywords: 'useCSSVariable useColorScheme CSSScope getCSSVariable setColorScheme theme',
+  },
+  {
+    title: 'Tailwind hairline borders',
+    href: '/guides/tailwind/#hairline-borders',
+    keywords: 'border-hairline border-b-hairline density separator',
+  },
+  {
+    title: 'Tailwind safe-area utilities',
+    href: '/guides/tailwind/#safe-area-utilities',
+    keywords: 'pt-safe pb-safe safe-area-inset offset',
+  },
+]
