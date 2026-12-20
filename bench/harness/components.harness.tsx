@@ -69,6 +69,22 @@ it("a ref to an Image is NitroUI's image view", async () => {
   expect(Math.round(p.image!.getFrame().width)).toBe(160)
 })
 
+if (ios) {
+  it('an Image paints an SF Symbol and clears it when the source is removed', async () => {
+    let wrap: unknown
+    const draw = (filled: boolean) => render(
+      <View className="cp-wrap" ref={(r: unknown) => { wrap = r }}>
+        <Image className="cp-img cp-fit" image={filled ? { sfSymbol: 'circle.fill' } : undefined} style={{ tintColor: '#ff0000' }} />
+      </View>,
+    )
+    const center = () => rgb(probe.sample(wrap as never, 80, 50))
+    await draw(true)
+    await waitFor(() => expect(center()).toBe(0xff0000))
+    await draw(false)
+    await waitFor(() => expect(center()).toBe(WHITE))
+  })
+}
+
 it('a ref to a Text is its native view, a label when the text has no nested texts', async () => {
   let plain: NativeView | null = null
   let rich: NativeView | null = null

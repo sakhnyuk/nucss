@@ -215,6 +215,7 @@ export const labelMembers = {
 } satisfies Listed<Own<LabelHybrid>>
 
 export const scrollViewMembers = {
+  panGestureRecognizer: true,
   setOnScroll: true,
   showsVerticalScrollIndicator: true,
   showsHorizontalScrollIndicator: true,

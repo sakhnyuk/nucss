@@ -39,8 +39,9 @@ tables.
 ## `pointer-events`
 
 A view with `pointer-events: none` is no target of a press: the press goes to what is behind it. The property
-inherits. A descendant with `pointer-events: auto` takes its presses, and such a press reaches its ancestors'
-handlers too, as an event bubbles on the web. `visibility: hidden` and `display: contents` follow the same rule.
+inherits. A descendant with `pointer-events: auto` takes its presses. Ancestor recognizers still see the touch,
+but the innermost tap wins by default. To recognize both taps, return `true` from
+`shouldRecognizeSimultaneouslyWith` for that pair. `visibility: hidden` and `display: contents` follow the same rule.
 
 ## `position: fixed`
 

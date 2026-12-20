@@ -137,7 +137,10 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
       }
     }
     let resolvedFont: UIFont
-    if let font, let asset = Self.assetFont(name: font, size: fontSize) {
+    if let font {
+      guard let asset = CssPaint.Fonts.assetFont(name: font, size: fontSize) else {
+        throw RuntimeError("Font asset \(font) is missing. Import the font file and rebuild the app.")
+      }
       resolvedFont = asset
     } else {
       resolvedFont = UIFont.systemFont(ofSize: fontSize, weight: Self.weight(fontWeight))
@@ -174,20 +177,5 @@ final class HybridCssRichText: HybridCssRichTextSpec, TextContentHolder {
     case .semibold: .semibold
     case .bold: .bold
     }
-  }
-
-  /// A font the app was built with (an imported .ttf / .otf in its asset catalog). NitroUI's own label also finds a
-  /// font its dev server sent, in a registry of NitroUI's that another class can't read (docs/internals/NITRO-UI.md): such a
-  /// font is not found here until the app is built again, and the system font is used, with a report.
-  private static var descriptors: [String: CTFontDescriptor] = [:]
-  private static func assetFont(name: String, size: CGFloat) -> UIFont? {
-    if descriptors[name] == nil, let asset = NSDataAsset(name: name) {
-      descriptors[name] = CTFontManagerCreateFontDescriptorFromData(asset.data as CFData)
-    }
-    guard let descriptor = descriptors[name] else {
-      CssPaint.report("a text's font \(name) is not in the app's asset catalog (a font sent by the dev server needs an app build for a text with nested texts): the system font is used")
-      return nil
-    }
-    return CTFontCreateWithFontDescriptor(descriptor, size, nil) as UIFont
   }
 }

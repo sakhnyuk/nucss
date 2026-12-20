@@ -24,11 +24,11 @@ import com.margelo.nitro.css.text.cssTextMeasure
 import com.margelo.nitro.css.text.release
 import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
-import com.margelo.nitro.renderer.AssetFonts
 import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import com.nucss.paint.CssFonts
 import java.lang.ref.WeakReference
 import kotlin.math.ceil
 
@@ -191,7 +191,9 @@ private constructor(
   private fun applyFont() {
     val asset = font
     if (asset != null) {
-      label.typeface = AssetFonts.load(asset)
+      label.typeface = requireNotNull(CssFonts.assetTypeface(asset)) {
+        "Font asset $asset is missing. Import the font file and rebuild the app."
+      }
       return
     }
     if (fontWeight == CssFontWeight.REGULAR) {

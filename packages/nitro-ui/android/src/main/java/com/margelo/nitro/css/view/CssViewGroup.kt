@@ -17,12 +17,9 @@ import com.nucss.paint.ViewPaint
  * The Android view of nucss's `View` (`HybridCssView`): NitroUI's container view group, which draws,
  * measures, lays out and dispatches touches as before, plus hit-testing by [cssHitMode] ([CssHitTarget]).
  *
- * NitroUI reaches a view's own gestures two ways: its recognizers watch every touch of the view's stream through
- * [observeTouch] (called by `NitroViewGroup.dispatchTouchEvent` before the children), and a tap makes the view
- * clickable, which its `onTouchEvent` answers. In mode 1 the view takes no touch on its own area: `onTouchEvent`
- * answers no, and its recognizers see a stream only once a child took it (as an element with `pointer-events: none`
- * still sees the events of a child that has them on the web, and an iOS recognizer those of its subviews). A stream
- * no child takes is not handled here and goes on to what is behind the view.
+ * In mode 1 a gesture still sees touches on a child. Let NitroUI enroll this view before the child so its
+ * arbiter delivers the touch innermost first. If no child takes the down, [onTouchEvent] withdraws this view
+ * before arbitration and the touch continues to what is behind it.
  *
  * Clipping its children: with [childClip] (the painter's, for `overflow` other than `visible`) the children are drawn
  * inside that path, the padding box with the inner radii (CSS Overflow 3 §3, CSS Backgrounds 3 §5.3): a child's
@@ -78,33 +75,14 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssContainerView
     resized?.invoke()
   }
 
-  private var touchObserver: ((MotionEvent) -> Unit)? = null
-
-  /** In mode 1, while the children are asked: NitroUI's dispatch must not call the observer before them. */
-  private var askingChildren = false
-
-  /** In mode 1: a child took the current stream. */
-  private var childTook = false
-
-  override var observeTouch: ((MotionEvent) -> Unit)?
-    get() = if (askingChildren) null else touchObserver
-    set(value) {
-      touchObserver = value
-    }
+  private var missedChildren = false
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    if (isInert) return false
-    if (cssHitMode and CssHitTarget.NOT_SUBTREE != 0) return false
-    if (cssHitMode and CssHitTarget.NOT_SELF == 0) return super.dispatchTouchEvent(event)
-    askingChildren = true
-    val handled = try {
-      super.dispatchTouchEvent(event)
-    } finally {
-      askingChildren = false
-    }
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) childTook = handled
-    if (childTook) touchObserver?.invoke(event)
-    return handled
+    if (isInert || cssHitMode and CssHitTarget.NOT_SUBTREE != 0) return false
+    missedChildren = false
+    val handled = super.dispatchTouchEvent(event)
+    // NitroUI also returns true for the presence of an observer alone.
+    return handled && !missedChildren
   }
 
   /** The path the children are clipped to, in the view's pixels; `null`: NitroUI's clip only. */
@@ -128,7 +106,19 @@ class CssViewGroup(context: Context) : NitroViewGroup(context), CssContainerView
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
-    if (cssHitMode and CssHitTarget.NOT_SELF != 0) return false
-    return super.onTouchEvent(event)
+    if (cssHitMode and CssHitTarget.NOT_SELF == 0) return super.onTouchEvent(event)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      missedChildren = true
+      observeTouch?.let { observe ->
+        val cancel = MotionEvent.obtain(event)
+        try {
+          cancel.action = MotionEvent.ACTION_CANCEL
+          observe(cancel)
+        } finally {
+          cancel.recycle()
+        }
+      }
+    }
+    return false
   }
 }

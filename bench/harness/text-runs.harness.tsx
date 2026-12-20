@@ -271,6 +271,11 @@ function Broken(): ReactNode {
 
 class Caught extends Component<{ report: (message: string) => void; children?: ReactNode }, { failed: boolean }> {
   override state = { failed: false }
+  // NitroUI logs React's errorBoundary with each caught error. Give the console a
+  // printable boundary instead of serializing the mounted Fiber tree four times.
+  toJSON() {
+    return { name: 'Caught', failed: this.state.failed }
+  }
   static getDerivedStateFromError() {
     return { failed: true }
   }

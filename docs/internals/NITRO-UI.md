@@ -16,7 +16,7 @@ nucss touches NitroUI in four places:
 | Layout provider contract | `packages/nitro-ui-layout/include/NitroLayout/Layout.h`, about 45 C functions | `crates/nucss-engine/src/ffi.rs` implements them; `packages/nitro-ui/layout` is the provider an app names in `layoutEngine` |
 | `registerView` with nucss's own props | `packages/nitro-ui-renderer/src/ViewRegistry.ts` | `src/components.ts` |
 | A view's native view and layout node | `specs/View.nitro.ts`: `layoutNodePtr` is the node's address; the native view is `View.view` (iOS) or `ViewState` (Android) | `ios/PaintBridge.swift`, `PaintBridge.kt` |
-| Bundler plugin hook | `packages/bundler/src/plugins.ts`: `app.json` `bundler.plugins`; the factory receives `{ root, platform, mode }` | `packages/nitro-ui/bundler/index.ts` ([CSS loading](../CSS-LOADING.md)) |
+| Bundler plugin hook | `packages/bundler/src/plugins.ts`: `app.json` `bundler.plugins`; the factory receives `{ root, platform, mode, target }` | `packages/nitro-ui/bundler/index.ts` ([CSS loading](../CSS-LOADING.md)) |
 
 Native views such as a self-sizing `TextInput` call `invalidateLayout()` when content changes outside React.
 NitroUI marks the node dirty and schedules `NLLayoutIfNeeded`. The provider finds the current root and, if dirty,
@@ -28,7 +28,7 @@ Two of these have no compile-time check:
   fail the build. `scripts/nitro-canary.sh` compares the header with the pin's, and `conformance/build-providers.sh`
   checks with `nm` that every declared function is exported.
 - **The bundler hook promises only the factory's context.** The plugin also relies on the dev server's Rolldown
-  options, its HMR client, its build error screen and Rolldown's experimental dev engine (1.3.4 at the pin). The
+  options, its HMR client, its build error screen and Rolldown's experimental dev engine (1.4.0 at the pin). The
   plugin's tests run full builds through NitroUI's `bundle()` and hot updates through its HMR client.
 
 ## What else nucss relies on
@@ -60,7 +60,7 @@ Two of these have no compile-time check:
 | changes a rule in its label | a `Text` with nested texts and one without drift apart | `bench/harness/text-runs.harness.tsx` |
 | makes the label's height differ between "exactly W wide" and "at most W wide" | texts get the wrong height | `bench/harness/measure.harness.tsx` |
 | changes how the asset plugin handles an import from a virtual module, or stops keeping an SVG as vectors | CSS images are missing, or an icon blurs when scaled up | `bench/harness/paint.harness.tsx` |
-| moves or renames the font asset on a platform | a face falls back to the next family | `bench/harness/fonts.harness.tsx`, Release and Debug |
+| moves or renames the font asset on a platform | CSS falls back or a rich label fails to resolve its `font` | `bench/harness/fonts.harness.tsx` in Debug, inspect the packaged resources in Release |
 
 Why the setter lookup matters: the setters object's prototype answers for the attribute names it does not list
 (`withAttributes` in `src/attributes.ts`). Why an added prop matters: `packages/nitro-ui/test/props.ts` lists NitroUI's
@@ -100,8 +100,19 @@ them as it packages an app's own assets ([Fonts and images](../FONTS-AND-IMAGES.
 | Under the dev server | bitmaps arrive; an SVG needs an app build (gap 42) | the plugin's own module carries the bytes |
 
 Where a font asset is stored has no contract. Under its dev server and in `nitro-ui test`, NitroUI packages no font
-and keeps the bytes in a registry another package cannot read on iOS (gap 38). The plugin cannot tell which kind of
-build it is in, so its own module carries the bytes in every development build.
+and keeps downloaded fonts in a registry tied to its own labels (gap 38). In development the plugin carries
+the bytes of CSS fonts and wraps direct font imports for the `font` prop. The wrapper imports NitroUI's original
+asset, registers the bytes under its name before the first measure and exports that name unchanged. Plain text
+uses NitroUI's loader. Nested text reads the registered bytes or the packaged asset on both platforms.
+
+NitroUI's internal `AssetFonts.load` takes a `HybridLabel` to notify when a download succeeds or fails.
+`HybridCssRichText` is a separate class. Neither it nor CSS can read NitroUI's runtime registry or
+`OTAAssetRegistry` through the NuCSS font lookup. See [shipping font changes](../FONTS-AND-IMAGES.md#shipping-font-changes).
+
+At each pin change, check whether a native view can resolve packaged, registered and OTA fonts and
+observe a pending font without a `HybridLabel`. Before removing the development wrapper, verify that a
+late download cannot overwrite a newer `font` prop, that a failed download is reported and that the
+label requests layout when its current font arrives.
 
 ### Copied code
 
@@ -117,7 +128,7 @@ NitroUI is MIT, Copyright (c) Margelo. Each copy names its source at the top of 
 | `text/CssTextView.kt` | `ParagraphTextView`, `textMeasure` and `TextLineHeightSpan.kt` |
 | `HybridCssRichText.kt` | the props of `HybridLabel.kt` |
 
-The copies match NitroUI's label files at `069a53a5bb62` (gap 36). NitroUI's `core-text` renderer, which draws one
+The label copies follow NitroUI `77846d1f7612` with a separate font lookup for nested text (gaps 36 and 38). NitroUI's `core-text` renderer, which draws one
 line with Core Text, is not copied: a `Text` with nested texts is always a `UILabel`. **At every pin move, compare
 those NitroUI files with the copies**: a rule NitroUI changes in its label must change here too.
 
@@ -126,7 +137,7 @@ those NitroUI files with the copies**: a rule NitroUI changes in its label must 
 `scripts/nitro-pin` holds the one NitroUI commit nucss is built and tested against, as a full sha. The scripts and CI
 read it.
 
-- Current pin: `069a53a5bb62`, the tag `v0.6.1`.
+- Current pin: `77846d1f7612`, the tag `v0.7.0`.
 - `third_party/nitro-ui` (git-ignored) is NitroUI at the pin, unchanged. `scripts/nitro-checkout.sh` creates it or
   moves it to another ref, and is safe to run again.
 
@@ -134,10 +145,10 @@ read it.
 
 | Package | Depends on | Range | Why |
 |---|---|---|---|
-| `@nucss/nitro-ui` | `nitro-ui-renderer` (peer) | `~0.6.1` | `registerView`, the hybrid views |
+| `@nucss/nitro-ui` | `nitro-ui-renderer` (peer) | `~0.7.0` | `registerView`, the hybrid views |
 | `@nucss/nitro-ui` | `nitro-core` (peer) | the exact nightly in NitroUI's catalog | the generated bindings match one `nitrogen`; NitroUI's CLI refuses a module that resolves another `nitro-core` |
-| `@nucss/nitro-ui` | `nitro-ui-bundler` (optional peer) | `~0.6.1` | `bundler.plugins` |
-| `@nucss/nitro-ui` | `nitro-ui-layout` (peer) | `~0.6.1` | the provider contract |
+| `@nucss/nitro-ui` | `nitro-ui-bundler` (optional peer) | `~0.7.0` | `bundler.plugins` |
+| `@nucss/nitro-ui` | `nitro-ui-layout` (peer) | `~0.7.0` | the provider contract |
 | `@nucss/tailwind` | `@nucss/nitro-ui` (optional peer) | the same version, exact | Only the NitroUI bundler plugin imports it |
 | `@nucss/tailwind` | `tailwindcss` (optional peer) | `^4.0.0` | `@tailwindcss/node` (`^4.3.5`) provides matching Tailwind CSS; tested with `4.3.5` ([Tailwind](../TAILWIND.md)) |
 
@@ -206,8 +217,7 @@ CI builds against the pin only. A build against a newer NitroUI commit is the ca
 
 ## Gaps
 
-What NitroUI does not provide, or makes nucss work around, at the pin. nucss has reported none of them to NitroUI;
-where NitroUI already tracks a gap, the last column names its issue or pull request, and a dash means nucss has no
+What NitroUI does not provide, or makes nucss work around, at the pin. Where NitroUI already tracks a gap, the last column names its issue or pull request, and a dash means nucss has no
 proposal. The numbers are identifiers that code comments and other pages cite, so they do not follow the tables' order.
 
 ### Layout
@@ -220,23 +230,23 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 4 | NitroUI's own components cannot say which `layout` fields are set | both | for them a value equal to NitroUI's default counts as unset; nucss's components send a mask (`src/layoutMask.ts`) | — |
 | 5 | The frame owner is NitroUI's C++ `LayoutNode`, not the view | Android | an index from node to view (`NodeViews.kt`) | — |
 | 6 | `NLDestroy` is called from any thread, and the contract names none ([details](#gap-6-nldestroy-off-the-ui-thread)) | both | the destroy is queued and done on the UI thread | — |
-| 49 | A view whose box changed asks for Android's layout pass unless its parent's class is exactly `NitroViewGroup` ([details](#gap-49-a-layout-pass-for-every-moved-view-under-nucsss-view)) | Android | none: views under nucss's `View` keep that pass | `ViewState.setFrame` asking the parent whether it places its children from NitroUI's frames (a property of `NitroViewGroup` that a subclass overrides) instead of comparing its class |
-| 33 | A scroll view's border is not part of its content geometry ([details](#gap-33-a-scroll-view-with-a-border)) | both | the painter tells the scroll view its border | NitroUI doing so from its own `borderWidth` |
+| 49 | A view whose box changed asks for Android's layout pass unless its parent's class is exactly `NitroViewGroup` ([details](#gap-49-a-layout-pass-for-every-moved-view-under-nucsss-view)) | Android | none: views under nucss's `View` keep that pass | `ViewState.setFrame` asking the parent whether it places its children from NitroUI's frames (a property of `NitroViewGroup` that a subclass overrides) instead of comparing its class ([#1344](https://github.com/margelo/nitro-ui/pull/1344)) |
+| 33 | A scroll view's border is not part of its content geometry ([details](#gap-33-a-scroll-view-with-a-border)) | both | the painter tells the scroll view its border | [NitroUI accounting for its own `borderWidth`](https://github.com/margelo/nitro-ui/issues/1371) |
 
 ### Components and props
 
 | # | Gap | Platform | Workaround in nucss | What would remove it |
 |---|---|---|---|---|
-| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)); a prop NitroUI adds fails `packages/nitro-ui/test/props.ts` | exporting them, or a way to add setters to a NitroUI host |
+| 34 | The prop setters of `Text`, `ScrollView` and `Image` are not exported | both | copied ([Copied code](#copied-code)); a prop NitroUI adds fails `packages/nitro-ui/test/props.ts` | [exporting them](https://github.com/margelo/nitro-ui/pull/1345) |
 | 8 | Only NitroUI's own `Text` gets text children (`shouldSetTextContent`) | both | nucss's `Text` passes them as a `text` prop | — |
 | 9 | `TextInput`'s host component and its setters are internal, and it has no focus events | both | the class is attached in a layout effect, its built-in `height: 44` dropped, focus watched natively (`src/TextInput.ts`) | an exported host with focus events (draft pull request #924 adds `onFocus` / `onBlur`) |
-| 10 | The image loader never reports the picture's natural size | both | none: an image has no intrinsic size; `object-fit: scale-down` is drawn as `contain` | the loader reporting the size |
+| 10 | The image loader never reports the picture's natural size | both | none: an image has no intrinsic size; `object-fit: scale-down` is drawn as `contain` | [intrinsic image sizing](https://github.com/margelo/nitro-ui/issues/1372) |
 | 11 | The appearance is known only once the first window exists | both | following it starts lazily (`src/engine.ts`) | — |
 | 35 | `View` and `TextInput` have no `disabled`, `editable` / `readOnly` or accessibility props | both | nucss detaches gestures and blocks touches or edits itself (`src/attributes.ts`), and bridges `role`, `aria-*`, `disabled`, `readOnly`, and `inert` directly to UIKit and Android `ViewCompat` / `AccessibilityDelegateCompat` (`src/accessibility.ts`) | those props (accessibility: issue #838 and its pull requests; input props: draft #924) |
 | 36 | The label takes no children and no runs | both | label classes of nucss's own for a `Text` with nested texts | issue #1029; draft pull requests #1034 (`runs`), #634 (`RichText`) |
-| 38 | Another package cannot turn a font asset into a font: `AssetFonts` is internal, and a font the dev server registered cannot be read back | both | nucss reads the packaged asset itself. On iOS a `Text` with nested texts shows a `font` the dev server sent only after an app build | a public `Fonts.descriptor(of:)` / `Fonts.typeface(of:)` |
+| 38 | Custom labels cannot use NitroUI's internal font lookup or observe pending downloads | both | [Nested text and CSS](#images-and-fonts) read packaged fonts and the plugin's development copies | Public native font lookup covering packaged, registered and OTA assets with completion and failure notifications |
 | 39 | A gesture recognizer gives no touch location | both | nucss watches touches itself to find the pressed nested text (`ios/TextHit.swift`, `TextHit.kt`) | the location in the event (pull request #1108) |
-| 40 | Recognizers choose no winner among nested views; on iOS the innermost wins | Android | none: a press on a nested text also fires a tap recognizer of a view around the `Text` | issue #813 (a root-level arbiter) |
+| 40 | The window observer for nested text runs does not participate in NitroUI's gesture arbitration | Android | A press on a nested text also fires a tap recognizer of a view around the `Text` | A recognizer with the touch location (gap 39) |
 
 ### Painting
 
@@ -275,7 +285,7 @@ What would remove two of them: for gap 41, a `placeholderStyle` prop (color, fon
 ### Bundler plugins
 
 All are worked around in `packages/nitro-ui/bundler/index.ts`; [CSS loading](../CSS-LOADING.md) explains each. They hold
-for the pin's bundler with Rolldown 1.3.4.
+for the pin's bundler with Rolldown 1.4.0.
 
 | # | Gap | Workaround in nucss |
 |---|---|---|

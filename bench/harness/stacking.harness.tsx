@@ -145,6 +145,8 @@ it('presses the view a press lands on, not one under it (:active)', async () => 
 const tapped = new Set<string>()
 function tap(name: string) {
   const t = new TapGestureRecognizer()
+  // Observe the entire hit path, including ancestors, even when a child wins the tap.
+  t.shouldRecognizeSimultaneouslyWith = () => true
   t.onTap = () => {
     tapped.add(name)
   }
@@ -154,8 +156,7 @@ const taps = { root: tap('root'), under: tap('under'), over: tap('over'), auto: 
 
 /**
  * Where a press at each point lands: iOS the deepest view UIKit's hit test gives (the probe's `hit`); Android the tap
- * recognizers that fired on a real press (every recognizer on the stream's path sees it, as on the web an event
- * bubbles through ancestors; the probe's `hit` would count a view that lets presses through as a target).
+ * recognizers that fired on a real press with simultaneous recognition enabled.
  */
 async function landings(points: [number, number][], names: string[]): Promise<string[]> {
   const out: string[] = []

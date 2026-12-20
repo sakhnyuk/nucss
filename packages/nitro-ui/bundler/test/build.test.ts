@@ -374,3 +374,21 @@ test('a font file that is missing fails the build at its url()', async () => {
   expect(message).toContain("can't read the font file `src/fonts/Missing.ttf`")
   expect(message).toContain('src/app.css:2:41')
 })
+
+for (const mode of ['development', 'production'] as const) {
+  test(`${mode}: an imported font keeps its NitroUI asset name and is available to nested Text`, async () => {
+    made = app({
+      'src/index.ts': "import face from './Brand.otf'\nglobalThis.__ran = face\n",
+      'src/Brand.otf': 'brand bytes',
+    })
+    const catalog = made.path('build/Assets.xcassets')
+    const result = await bundle(made.entry, undefined, {
+      platform: 'ios', mode, reactCompiler: false, assetCatalog: catalog, appPlugins: { root: made.root, entries: [plugin, stub] },
+    })
+    const { fonts, ran } = run(result.output.map(output => output.type === 'chunk' ? output.code : '').join('\n'))
+    if (typeof ran !== 'string') throw new Error('Expected a font asset name')
+    expect(ran).toMatch(/^nitro_font_[0-9a-f]{64}$/)
+    expect(readdirSync(catalog)).toContain(`${ran}.dataset`)
+    expect(fonts).toEqual(mode === 'development' ? [{ name: ran, base64: Buffer.from('brand bytes').toString('base64') }] : [])
+  })
+}
