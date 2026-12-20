@@ -161,7 +161,7 @@ custom properties in `style` apply; the other props belong to the outer text.
 | `onScroll`, `showsVerticalScrollIndicator`, `showsHorizontalScrollIndicator`, `contentInsetAdjustmentBehavior`, `isNestedScrollingEnabled` | Unchanged ([scrolling](SCROLL.md#props)) |
 | Fills its parent: `layout` defaults to `{ flex: 1, overflow: 'scroll' }` | A box sized by its CSS: give it a height or `flex: 1` |
 | Its child is a `ScrollViewContent` you write, with its own `layout` | Write the children directly. The scroll view's own `display`, `padding` and `gap` lay them out |
-| `ref`: NitroUI's native scroll view | The same |
+| `ref`: NitroUI's native scroll view | The same, including `panGestureRecognizer` for gesture relationships |
 
 ## `Image`
 
@@ -173,6 +173,10 @@ custom properties in `style` apply; the other props belong to the outer text.
 | `style.filter` (drop shadows) | The same. An inline style: it overrides `filter` |
 | The picture may overflow the view | Clipped to the box (`overflow: clip`), as an `<img>` |
 | `ref`: NitroUI's image view | The same |
+
+For SF Symbols on iOS, pass `image={{ sfSymbol: 'star.fill' }}`. For Material Symbols, add
+`nitro-ui-material-symbols/bundler` to your app's bundler plugins and use a literal such as
+`image={{ materialSymbol: 'star' }}` so the plugin can include the icon.
 
 `androidEnableHardwareBitmap` keeps a decoded picture in graphics memory on Android 10 and later. CSS on the image
 (`object-fit`, a radius, a mask, `filter: drop-shadow()`, opacity) draws the same with it. NitroUI's own limit

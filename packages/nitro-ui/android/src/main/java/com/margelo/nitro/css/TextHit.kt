@@ -14,9 +14,8 @@ import java.util.WeakHashMap
  * `ios/TextHit.swift`.
  *
  * Touches are watched by [StateObservers]' window callback, which takes none: the engine keeps `:active` and calls
- * the press handler when a touch ends on the element it went down on. Android's gesture recognizers of NitroUI
- * choose no winner among views, so a tap recognizer of a view around the text fires as it would for any pressable
- * view inside it (docs/internals/NITRO-UI.md).
+ * the press handler when a touch ends on the element it went down on. This window observer is outside NitroUI's
+ * gesture arbitration, so a tap recognizer around the text can fire too (docs/internals/NITRO-UI.md).
  */
 internal object TextHit {
   private const val DOWN = 0

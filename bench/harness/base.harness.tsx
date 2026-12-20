@@ -16,8 +16,10 @@ const refs: { root?: Ref; parent?: Ref; child?: Ref } = {}
 const tapped = new Set<string>()
 let setEnabled: (enabled: boolean) => void = () => {}
 
-function tap(name: string) {
+function tap(name: string, simultaneous = true) {
   const t = new TapGestureRecognizer()
+  // Observe the entire hit path, including ancestors, even when a child wins the tap.
+  if (simultaneous) t.shouldRecognizeSimultaneouslyWith = () => true
   t.onTap = () => {
     tapped.add(name)
   }
@@ -25,18 +27,20 @@ function tap(name: string) {
 }
 const taps = { root: tap('root'), parent: tap('parent'), child: tap('child') }
 
-function Tree() {
+const exclusive = { root: tap('root', false), parent: tap('parent', false), child: tap('child', false) }
+
+function Tree({ gestures = taps }: { gestures?: typeof taps }) {
   const [enabled, set] = useState(true)
   setEnabled = set
   return (
-    <View className="bp-root" ref={(r: Ref) => { refs.root = r }} gestureRecognizers={[taps.root]}>
+    <View className="bp-root" ref={(r: Ref) => { refs.root = r }} gestureRecognizers={[gestures.root]}>
       <View
         className="bp-parent"
         ref={(r: Ref) => { refs.parent = r }}
-        gestureRecognizers={[taps.parent]}
+        gestureRecognizers={[gestures.parent]}
         isUserInteractionEnabled={enabled}
       >
-        <View className="bp-child" ref={(r: Ref) => { refs.child = r }} gestureRecognizers={[taps.child]} />
+        <View className="bp-child" ref={(r: Ref) => { refs.child = r }} gestureRecognizers={[gestures.child]} />
       </View>
     </View>
   )
@@ -69,11 +73,19 @@ it('our View is our own class and takes hit modes', async () => {
   for (const r of [refs.root, refs.parent, refs.child]) expect(probe.setHitMode(r as never, 0)).toBe(true)
 })
 
+it('the deepest target wins a default tap even through a non-target parent', async () => {
+  await render(<Tree gestures={exclusive} />)
+  await waitFor(() => expect(refs.child).toBeDefined())
+  expect(await landings()).toEqual({ child: 'child', parent: 'parent', root: 'root' })
+  probe.setHitMode(refs.parent as never, 1)
+  expect(await landings()).toEqual({ child: 'child', parent: 'root', root: 'root' })
+})
+
 it('lands a press by the hit modes, with isUserInteractionEnabled winning', async () => {
   await render(<Tree />)
   await waitFor(() => expect(refs.child).toBeDefined())
   const pressAndroid = probe.press(refs.root as never, -1000, -1000, false)
-  // Android: every recognizer on the stream's path sees it (NitroUI's dispatch); iOS: the deepest view hit.
+  // Android: all simultaneous recognizers on the stream's path; iOS: the deepest view hit.
   const want = (android: string, ios: string) => (pressAndroid ? android : ios)
 
   probe.setHitMode(refs.parent as never, 0)

@@ -18,12 +18,12 @@
     "app-launchargs": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "nitro-ui-cli": "0.6.1",
-    "nitro-ui-core": "0.6.1",
+    "nitro-ui-cli": "0.7.0",
+    "nitro-ui-core": "0.7.0",
     "@nucss/nitro-ui": "0.4.0",
     "@nucss/tailwind": "0.4.0",
-    "nitro-ui-navigation": "0.6.1",
-    "nitro-ui-renderer": "0.6.1",
+    "nitro-ui-navigation": "0.7.0",
+    "nitro-ui-renderer": "0.7.0",
     "react": "19.3.0",
     "tailwind-merge": "3.7.3",
     "tailwindcss": "4.3.5",
@@ -31,7 +31,7 @@
   },
   "devDependencies": {
     "@types/react": "19.3.0",
-    "nitro-ui-harness": "0.6.1",
+    "nitro-ui-harness": "0.7.0",
     "typescript": "7.0.2"
   }
 }

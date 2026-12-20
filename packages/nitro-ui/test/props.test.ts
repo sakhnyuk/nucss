@@ -92,6 +92,30 @@ describe("the setters nucss has for NitroUI's props", () => {
     ])
   })
 
+  for (const host of ['Image', 'CssImage']) {
+    test(host + ': SF Symbols resolve once for equal sources and clear on removal', async () => {
+      const { ImageFactory } = await import('../node_modules/nitro-ui-renderer/src/specs/Image/ImageFactory.nitro.ts')
+      const image = fakeNative()
+      // The native stand-in only provides a constructor. Supply the factory for this test.
+      const descriptor = Object.getOwnPropertyDescriptor(ImageFactory, 'loadFromSymbol')
+      Object.defineProperty(ImageFactory, 'loadFromSymbol', { configurable: true, value: () => image })
+      try {
+        const source = { sfSymbol: host === 'Image' ? 'star.fill' : 'heart.fill' }
+        const calls = applied(host, 'image', [source, { ...source }, undefined])
+        expect(calls.map(([key]) => key)).toEqual(['set image', 'set image'])
+        expect(calls[0]![1]).toBe(image)
+        expect(calls[1]![1]).toBeUndefined()
+      } finally {
+        if (descriptor) Object.defineProperty(ImageFactory, 'loadFromSymbol', descriptor)
+        else Reflect.deleteProperty(ImageFactory, 'loadFromSymbol')
+      }
+    })
+
+    test(host + ': an unbundled Material Symbol reports the missing plugin', () => {
+      expect(() => applied(host, 'image', [{ materialSymbol: 'star' }])).toThrow('nitro-ui-material-symbols/bundler')
+    })
+  }
+
   test('Image: androidEnableHardwareBitmap is set on the image view', () => {
     expect(applied('CssImage', 'androidEnableHardwareBitmap', [true, undefined])).toEqual([
       ['set androidEnableHardwareBitmap', true],

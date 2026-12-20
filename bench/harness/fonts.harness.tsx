@@ -6,6 +6,8 @@ import { expect, it, render, waitFor } from 'nitro-ui-harness'
 import { Text, View } from '@nucss/nitro-ui'
 import { CssProbe } from '@nucss/bench'
 import { nativeFrame, type NativeView } from '../../conformance/css/values'
+import regular from './fonts/NucTest-Regular.ttf'
+import bold from './fonts/NucTest-Bold.ttf'
 import probeFile from './fonts/probe.json'
 import './fonts-probe.css'
 
@@ -68,4 +70,18 @@ it('a face registered after its text is on screen (a stylesheet reached through 
   await import('./fonts-late-probe.css')
   // Its module ran: the face is NucTest's bold file, 0.6em a letter, with no render and no new props.
   await waitFor(() => expect(Math.abs(width() - 60)).toBeLessThanOrEqual(1))
+})
+
+it('nested Text measures an imported font on first render and after the font prop changes', async () => {
+  let label: unknown
+  for (const [font, width] of [[regular, 50], [bold, 60], [regular, 50]] as const) {
+    await render(
+      <View className="ffh-row">
+        <Text font={font} fontSize={20} ref={(r: unknown) => { label = r }}>ab<Text>cde</Text></Text>
+      </View>,
+    )
+    await waitFor(() => expect(label).toBeDefined())
+    const measured = probe.measure(label as never, 0, 0, 0, 0)
+    expect(Math.abs(measured[0]! - width)).toBeLessThanOrEqual(1)
+  }
 })

@@ -80,6 +80,13 @@ object CssFonts {
     changed()
   }
 
+  /** An imported font prop on a rich label, without CSS face matching or synthesis. */
+  internal fun assetTypeface(name: String): Typeface? {
+    val asset = load(FontSource.Asset(name)) ?: return null
+    asset.file?.let { return Typeface.createFromFile(it) }
+    return CssPaintHost.appContext?.resources?.getFont(asset.resource)
+  }
+
   /** Texts styled before a face was there get their typefaces again; nothing when no painted text is laid out. */
   private fun changed() {
     resolved.clear()

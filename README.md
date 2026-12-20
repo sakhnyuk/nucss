@@ -99,7 +99,7 @@ a prebuilt engine and a WebAssembly compiler, so you can build your app without 
 configure Metro. Both profiles work independently of NitroUI. Expo needs a native development or release
 build. See [Expo with Full](docs/RN-FULL.md#expo-development-builds) or [Expo with Lite](docs/RN-LITE.md#expo-development-builds).
 
-**NitroUI** · Use NitroUI `~0.6.1`. Import CSS components from `@nucss/nitro-ui` and select
+**NitroUI** · Use NitroUI `~0.7.0`. Import CSS components from `@nucss/nitro-ui` and select
 `@nucss/nitro-ui/layout` in `app.json`. NitroUI's own components keep their `layout` prop.
 See [which components to import](docs/COMPONENTS.md).
 

@@ -44,6 +44,14 @@ extension CssPaint {
             return true
         }
 
+        /// An imported font prop on a rich label, without CSS face matching or synthesis.
+        static func assetFont(name: String, size: CGFloat) -> UIFont? {
+            let source = FontFace.Source.asset(name)
+            if descriptors[source] == nil { descriptors[source] = load(source) }
+            guard let descriptor = descriptors[source] ?? nil else { return nil }
+            return CTFontCreateWithFontDescriptor(descriptor, size, nil) as UIFont
+        }
+
         /// Texts styled before a face was there get their fonts again; nothing when no painted text is laid out.
         @MainActor
         private static func changed() {

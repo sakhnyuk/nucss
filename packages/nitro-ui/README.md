@@ -27,7 +27,7 @@ Merge these entries into `app.json`. Keep your other modules, plugins and settin
 }
 ```
 
-Then run `bun run nitro-ui prepare` and build the app. It is built for NitroUI `~0.6.1`; apps run on iOS 16.0 and
+Then run `bun run nitro-ui prepare` and build the app. It is built for NitroUI `~0.7.0`; apps run on iOS 16.0 and
 Android API 26 and up. The engine ships inside this package. Use `@nucss/nitro-ui/layout` only in
 `layoutEngine`. For Tailwind CSS 4, add `@nucss/tailwind` at the same version and replace the CSS
 plugin with `@nucss/tailwind/bundler`.

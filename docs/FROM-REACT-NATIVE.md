@@ -96,4 +96,4 @@ More in [nested text](TEXT.md).
 | A `View` or an `Image` inside a `Text` | an inline view | an error | a native label draws characters only |
 | Box styles on a nested `Text` (`padding`, `margin`, `borderRadius`) | partly applied | not applied; a debug build reports it | a label's range has no box |
 | White space in a `Text` | as written | as written. CSS would collapse spaces and turn a line break into a space | React Native's behavior is kept |
-| A pressed nested `Text` inside a pressable parent | only the text's `onPress` | iOS: the same. Android: the parent's tap recognizer runs too | NitroUI's Android gestures choose no winner among views |
+| A pressed nested `Text` inside a pressable parent | only the text's `onPress` | iOS: the same. Android: the parent's tap recognizer runs too | NuCSS handles text presses outside NitroUI's gesture arbitration on Android |

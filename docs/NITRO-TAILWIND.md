@@ -5,7 +5,7 @@ Start in a [NitroUI project](GETTING-STARTED.md#new-app). Use matching NuCSS ver
 ## Install
 
 ```sh
-bun add @nucss/nitro-ui@0.4.0 @nucss/tailwind@0.4.0
+bun add @nucss/nitro-ui @nucss/tailwind
 ```
 
 The plugin includes the Tailwind CSS 4 compiler. Installing `tailwindcss` in the app

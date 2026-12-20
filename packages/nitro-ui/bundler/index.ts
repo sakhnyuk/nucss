@@ -30,6 +30,7 @@ export interface BuildContext {
   /** Undefined when the build doesn't target one platform. */
   platform: 'ios' | 'android' | undefined
   mode: 'development' | 'production'
+  target?: 'app' | 'widget'
 }
 
 /** One `.css` file the app imports, before it is compiled. */
@@ -78,11 +79,12 @@ const fontsRuntime = fileURLToPath(new URL('../src/fonts.ts', import.meta.url))
 /**
  * The modules that carry a font file's bytes in a development build, by the file's hash. There NitroUI's own module
  * of an imported font may hand the bytes to NitroUI's registry instead of packaging the file (under its dev server
- * and in `nitro-ui test`; a plugin can't tell), and no other package can read that registry on iOS. A production
+ * and in `nitro-ui test`; a plugin can't tell), and custom labels cannot read that registry. A production
  * build needs none of this: the file is packaged, and the painters read it from the app. No `\0`, as the sheet
  * module's id.
  */
 const FONT_ID = 'virtual:nucss/font/'
+const PROP_FONT_ID = 'virtual:nucss/prop-font/'
 /** The image files NitroUI's bundler ships (its `nativeAssets`: an asset catalog on iOS, resources on Android). */
 const SHIPPED = /\.(svg|png|jpe?g|webp)$/i
 
@@ -851,12 +853,33 @@ export function cssPlugin(context: BuildContext, options: CssPluginOptions = {})
       if (isCss(id) || isInput(id)) newRound()
     },
     resolveId: {
-      filter: { id: /^virtual:nucss\/(sheet$|font\/)/ },
-      handler: (source) => source,
+      filter: { id: /^virtual:nucss\/(sheet$|font\/)|\.(ttf|otf)$/i },
+      async handler(source, importer) {
+        if (source === SHEET_ID || source.startsWith(FONT_ID)) return source
+        // Keep NitroUI's import for plain Text. A nested Text has its own label and needs
+        // the same asset's bytes before its first measure, even on the dev server.
+        if (context.mode !== 'development' || context.target === 'widget' || importer?.startsWith(PROP_FONT_ID)) return null
+        const file = await this.resolve(source, importer, { skipSelf: true })
+        if (!file || file.external || !isAbsolute(file.id) || !/\.(ttf|otf)$/i.test(file.id)) return null
+        const id = PROP_FONT_ID + file.id
+        fontModules.set(id, file.id)
+        return id
+      },
     },
     load: {
-      filter: { id: /\.css$|^virtual:nucss\/(sheet$|font\/)/ },
+      filter: { id: /\.css$|^virtual:nucss\/(sheet$|font\/|prop-font\/)/ },
       handler(id) {
+        if (id.startsWith(PROP_FONT_ID)) {
+          const file = fontModules.get(id)
+          if (!file) return null
+          this.addWatchFile(file)
+          const code =
+            `import name from ${JSON.stringify(file)}\n` +
+            `import { registerFontData } from ${JSON.stringify(fontsRuntime)}\n` +
+            `registerFontData(name, ${JSON.stringify(readFileSync(file).toString('base64'))})\n` +
+            'export default name\n'
+          return { code, moduleType: 'js' as const, moduleSideEffects: false }
+        }
         if (id === SHEET_ID) return loadSheet(this)
         if (id.startsWith(FONT_ID)) return { code: fontModule(id), moduleType: 'js' as const, moduleSideEffects: 'no-treeshake' as const }
         if (isCss(id)) return loadCss(this, id)

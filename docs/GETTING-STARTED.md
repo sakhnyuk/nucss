@@ -1,6 +1,6 @@
 # Getting started with NitroUI
 
-Use `@nucss/nitro-ui` with NitroUI `~0.6.1` on iOS 16.0+ or Android API 26+.
+Use `@nucss/nitro-ui` with NitroUI `~0.7.0` on iOS 16.0+ or Android API 26+.
 For React Native Fabric, follow the [Full](RN-FULL.md#setup) or [Lite](RN-LITE.md#setup) guide.
 
 ## Install
@@ -12,14 +12,15 @@ and the Android SDK and put `adb` on your `PATH`. The package ships a prebuilt e
 ### New app
 
 ```sh
-bunx create-nitro-ui@0.6.1 MyApp --no-install
+bunx create-nitro-ui@0.7.0 MyApp --no-install
 cd MyApp
 ```
 
 ### Existing app
 
 Start in your app directory. If the app already uses separate NuCSS packages, follow the [migration guide](MIGRATING-NITRO-UI.md).
-For a NitroUI SDK upgrade, update the SDK packages together. Replace `createListDataSource<T>()` with
+Update the NitroUI SDK packages together and rebuild the native app. NitroUI 0.7.0 uses a new Hermes compiler.
+Run `bun run nitro-ui upgrade --json` to check the native project revisions. Replace `createListDataSource<T>()` with
 `new ListDataSource<T>()` from `nitro-ui-renderer` and remove `scaleZ` from NitroUI style props. CSS
 `transform: scaleZ(...)` still works.
 

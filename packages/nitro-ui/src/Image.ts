@@ -1,6 +1,7 @@
 import { accessibility } from './accessibility'
 import { withAttributes, type AttributeProps } from './attributes'
 import { processColor, registerView, viewPropsSetters, type ImageProps as NitroImageProps, type ViewDefinitionMap } from 'nitro-ui-renderer'
+import { isSameSymbol, loadSymbolImage, throwUnbundledMaterialSymbol } from 'nitro-ui-renderer/symbols'
 import { ImageView as ImageViewHybrid } from 'nitro-ui-renderer/hybrids'
 import { createElement, type RefAttributes } from 'react'
 import { className, layout, type WithCssLayout } from './components'
@@ -84,7 +85,13 @@ const CssImage = registerView(
     inlinePaint(view, names) {
       engine.setInlinePaint(view.layoutNodePtr, names ?? '')
     },
-    image(view, value) {
+    image(view, value, previous) {
+      if (value && 'sfSymbol' in value) {
+        if (previous && 'sfSymbol' in previous && isSameSymbol(value, previous)) return
+        view.image = loadSymbolImage(value)
+        return
+      }
+      if (value && 'materialSymbol' in value) throwUnbundledMaterialSymbol(value)
       view.image = value
     },
     recyclingKey(view, value) {
