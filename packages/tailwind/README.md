@@ -18,7 +18,7 @@ Start with [Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md) o
 Use the same version of `@nucss/tailwind` as the installed profile.
 
 ```sh
-npm install --save-exact @nucss/tailwind@0.4.0 tailwindcss@4
+npm install --save-exact @nucss/tailwind@0.5.0 tailwindcss@4
 ```
 
 Keep the profile's `withNucss` wrapper from `@nucss/rn/metro` or `@nucss/rn-lite/metro`.

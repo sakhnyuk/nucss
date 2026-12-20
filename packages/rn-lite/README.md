@@ -21,7 +21,7 @@ npm installs the matching `@nucss/rn-shared` automatically, including the CSS co
 See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-SETUP-OPTIONS.md#updating-and-switching-profiles).
 
 ```sh
-npm install --save-exact @nucss/rn-lite@0.4.0
+npm install --save-exact @nucss/rn-lite@0.5.0
 ```
 
 ### Bare React Native
@@ -85,7 +85,7 @@ Use the same nucss version as the profile. Add `@import "@nucss/tailwind";` at t
 and restart Metro to use utilities like these.
 
 ```sh
-npm install --save-exact @nucss/tailwind@0.4.0 tailwindcss@4
+npm install --save-exact @nucss/tailwind@0.5.0 tailwindcss@4
 ```
 
 ```tsx
