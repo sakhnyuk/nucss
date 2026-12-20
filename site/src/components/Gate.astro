@@ -1,3 +1,7 @@
+---
+import { highlight } from '../highlight'
+---
+
 <div class="sample">
   <div class="codehead">
     gate.css{' '}
@@ -16,7 +20,7 @@
       </svg>
     </span>
   </div>
-  <pre><i>.gate:has(.previous)</i>{' {\n  color: var(--accent);\n}'}</pre>
+  <Fragment set:html={highlight('.gate:has(.previous) {\n  color: var(--accent);\n}', 'css')} />
 </div>
 <script>
   for (const demo of document.querySelectorAll('.sample')) {

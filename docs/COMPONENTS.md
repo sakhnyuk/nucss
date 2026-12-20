@@ -22,7 +22,7 @@ NitroUI's components take no `className`. To style one today:
 - **Its size and place:** its own `layout` prop.
 - **Its content:** nucss's components inside it, each with its classes.
 - **Its colors, where it takes them as props** (a refresh indicator's tint, a header's tint): a value read from the
-  stylesheet with [`useCSSVariable`](JS-VALUES.md).
+  stylesheet with [`useCSSVariable`](NITRO-HOOKS.md).
 
 [The last section](#nitrouis-components-without-a-nucss-one) goes through them one by one.
 
@@ -72,13 +72,13 @@ More, with the same rules for another package's views: [Views of other packages]
 | NitroUI's prop | On nucss's component |
 |---|---|
 | `layout` | The same fields, and `display` (`'block'`, `'flex'`, `'grid'`, `'none'`). An inline style: field by field it overrides every rule except an `!important` one ([layout](LAYOUT.md)) |
-| `style` | The same fields, plus CSS custom properties (`--*`, string or number; [JS values](JS-VALUES.md#inline-custom-properties-from-js)). An inline style: each field overrides the CSS properties it stands for (below) |
+| `style` | The same fields, plus CSS custom properties (`--*`, string or number; [JS values](NITRO-HOOKS.md#inline-custom-properties-from-js)). An inline style: each field overrides the CSS properties it stands for (below) |
 | `gestureRecognizers` | Unchanged. On a `View` with `disabled` they are detached until it is enabled again |
 | `isUserInteractionEnabled` | Unchanged |
 | `ref` | The native view (per component, below) |
 
 nucss adds `className`, `dir`, `role`, `data-*`, `aria-*` and `inert` to all five ([selectors](SELECTORS.md), [accessibility](#accessibility)); the transition and
-animation events to `View` and `Text` ([motion](MOTION.md)); `disabled` to `View` and `TextInput`.
+animation events to `View` and `Text` ([motion](NITRO-MOTION.md)); `disabled` to `View` and `TextInput`.
 
 **`dir` (`'ltr' | 'rtl' | 'auto'`).** Sets the element's writing direction for layout, logical properties, text
 alignment, and `:dir()` / `[dir=]` selectors (`documentElement.dir` sets it for the whole app). `dir="auto"` infers
@@ -113,7 +113,7 @@ writes over it at the next restyle. Use the `style` prop, or leave that property
 | `ref`: NitroUI's container view | nucss's view: every method and property of NitroUI's (`getFrame`, `getFrameInWindow`, `animate`, `animateSpring`, `setBackgroundGradient`, `setBoxShadows`, …). `setBoxShadows` takes the shadows only |
 
 `CSSScope` is a thin wrapper over `View` (taking the same props) that provides its layout node to descendant
-`useCSSVariable` calls without requiring a `ref` ([JS values](JS-VALUES.md#usecssvariable-and-cssscope)).
+`useCSSVariable` calls without requiring a `ref` ([JS values](NITRO-HOOKS.md#usecssvariable-and-cssscope)).
 
 ## `Text`
 

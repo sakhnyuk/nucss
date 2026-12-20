@@ -1,4 +1,5 @@
 ---
+import { highlight } from '../highlight'
 import { packages, profileKeys } from '../catalog'
 import results from '../support.json'
 import Icon from './Icon.astro'
@@ -63,5 +64,5 @@ const probe = results[name]
 </div>
 <details>
   <summary>Exact CSS tested</summary>
-  <pre>{probe.css}</pre>
+  <Fragment set:html={highlight(probe.css, 'css')} />
 </details>

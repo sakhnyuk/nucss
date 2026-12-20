@@ -75,7 +75,7 @@ NitroUI packages or Rust toolchain are needed.
 npm install --save-exact @nucss/rn@0.4.0
 ```
 
-For [Tailwind CSS 4](../packages/tailwind/README.md#react-native-fabric), also run
+For [Tailwind CSS 4](RN-TAILWIND.md), also run
 `npm install --save-exact @nucss/tailwind@0.4.0 tailwindcss@4`. The profile and the Tailwind plugin
 must have the same nucss version. With Expo, skip the manual native project edits and use the
 [config plugin](#expo-development-builds).
@@ -299,10 +299,10 @@ This rule applies only to Full and only to inline gaps.
 
 ### Motion, selectors, cascade & JS API
 
-- **CSS motion:** native `transition`, `@keyframes`, `@starting-style`, `transition-behavior: allow-discrete`, `prefers-reduced-motion`, `-nuc-spring()`, `resetMotion()`, and `onTransitionRun` / `onTransitionStart` / `onTransitionEnd` / `onTransitionCancel` / `onAnimationStart` / `onAnimationEnd` / `onAnimationIteration` / `onAnimationCancel`. See [MOTION.md](MOTION.md).
+- **CSS motion:** native `transition`, `@keyframes`, `@starting-style`, `transition-behavior: allow-discrete`, `prefers-reduced-motion`, `-nuc-spring()`, `resetMotion()`, and `onTransitionRun` / `onTransitionStart` / `onTransitionEnd` / `onTransitionCancel` / `onAnimationStart` / `onAnimationEnd` / `onAnimationIteration` / `onAnimationCancel`. See [Motion in React Native](RN-MOTION.md).
 - **Inline style & `!important` cascade:** explicit inline `style` overrides normal CSS rules on both layout and visual channels; CSS `!important` overrides inline `style`. Removing an inline property restores the underlying stylesheet rule cleanly.
 - **Selectors & inheritance:** full cascade, `@layer`, `:root`, `:is()`, `:where()`, `:not()`, `:has()`, `:active`, `:focus`, `:focus-within`, `:disabled`, `:enabled`, `:checked`, `:invalid`, `:hover`, `:dir(ltr|rtl)`, `:nth-child()`, attribute selectors, and inheritance of custom properties (`--*`) and text styles across `<View>` / `<CssView>` / `<Text>` trees.
-- **JS values & theming:** `documentElement`, `setColorScheme`, `getColorSchemePreference`, `useColorScheme`, `getCSSVariable`, `useCSSVariable`, `subscribeCSSValues`, `<CSSScope>` (rendered as `<CssView>` so it stays inside the Taffy island), `setSafeAreaInsets`, `registerCssTarget`, composite `*ClassName` props, and 26 semantic platform color roles (`-nuc-color(...)`). See [JS-VALUES.md](JS-VALUES.md).
+- **JS values & theming:** `documentElement`, `setColorScheme`, `getColorSchemePreference`, `useColorScheme`, `getCSSVariable`, `useCSSVariable`, `subscribeCSSValues`, `<CSSScope>` (rendered as `<CssView>` so it stays inside the Taffy island), `setSafeAreaInsets`, `registerCssTarget`, composite `*ClassName` props, and 26 semantic platform color roles (`-nuc-color(...)`). See [Hooks and theming](RN-HOOKS.md).
 
 On native, `className` on `TouchableOpacity`, `TouchableHighlight` and `Modal` styles the animated view,
 the underlay container and the modal content view respectively. For `TouchableWithoutFeedback` and
@@ -338,7 +338,7 @@ applies on Full at 2x and above. Lite skips that import because Yoga lacks Grid.
   If a later declaration lists multiple shadows, the earlier supported shadow still applies.
   Some unsupported values can be detected only after `var()` substitution on an element, so build warnings
   cannot cover every dynamic value.
-- **Animating a background:** Use `background-color` in [keyframes](MOTION.md#react-native-fabric).
+- **Animating a background:** Use `background-color` in [keyframes](RN-MOTION.md#limits).
   In an ordinary rule with an unsupported URL, an explicit background color can still apply.
 
 - **Text rendering:** `<Text>` uses stock React Native Fabric `ParagraphProps` (standard color, font family/size/weight/style, line height, letter spacing, decoration, single text shadow, `line-clamp`, `text-overflow`); advanced typography properties that require a custom text host (`text-decoration-style: wavy`, multiple `text-shadow` layers, `font-variation-settings`, `hyphens`) are dropped with a warning.

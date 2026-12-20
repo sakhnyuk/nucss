@@ -1,49 +1,30 @@
 ---
 import Layout from '../../components/Layout.astro'
-import { guides } from '../../guides'
+import { groups, guideURL } from '../../navigation'
 import Icon from '../../components/Icon.astro'
-const groups: [string, string[]][] = [
-  ['CSS essentials', ['how-it-works', 'cascade', 'tailwind', 'js-values', 'motion']],
-  ['React Native', ['rn-full', 'rn-lite']],
-  [
-    'NitroUI',
-    [
-      'getting-started',
-      'migrating-nitro-ui',
-      'components',
-      'third-party-views',
-      'from-react-native',
-      'css-loading',
-      'layout',
-      'selectors',
-      'fonts-and-images',
-      'scroll',
-      'stacking',
-      'text',
-      'troubleshooting',
-      'platforms',
-    ],
-  ],
-  ['Compiler and parity reports', ['tailwind-parity', 'css-support']],
-]
 ---
 
-<Layout title="Guides">
+<Layout title="Guides" sections={groups.map((g) => [g.id, g.title])}>
   <h1>
     Developer <em>guides.</em>
   </h1>
-  <p>
-    Start with your app’s setup or{' '}
-    <a class="link" href="/reference/">
-      compare CSS support →
-    </a>
-  </p>
-  {groups.map(([title, list]) => (
+  <p class="summary">Learn how CSS works, then follow the steps for your app.</p>
+  <div class="paths">
+    {groups
+      .filter((g) => g.audience !== 'shared')
+      .map((g) => (
+        <a href={'#' + g.id}>
+          {g.title}
+          <Icon name="arrow" size={17} />
+        </a>
+      ))}
+  </div>
+  {groups.map(({ title, id, topics }) => (
     <section>
-      <h3>{title}</h3>
-      {list.map((slug) => (
-        <a class="indexrow" href={'/guides/' + slug + '/'}>
-          {guides.find((g) => g.slug === slug)!.title}
+      <h2 id={id}>{title}</h2>
+      {topics.map((item) => (
+        <a class="indexrow" href={guideURL(item.slug)} data-lite={item.lite && guideURL(item.lite)}>
+          {item.title}
           <Icon name="arrow" />
         </a>
       ))}
