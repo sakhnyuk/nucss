@@ -18,7 +18,7 @@ The native libraries are prebuilt. You need neither Rust nor NitroUI.
 
 Install one native runtime per app. Remove `@nucss/rn` or `@nucss/nitro-ui` before switching.
 npm installs the matching `@nucss/rn-shared` automatically, including the CSS compiler that runs in Metro.
-See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#updating-lite).
+See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-SETUP-OPTIONS.md#updating-and-switching-profiles).
 
 ```sh
 npm install --save-exact @nucss/rn-lite@0.4.0
@@ -29,7 +29,7 @@ npm install --save-exact @nucss/rn-lite@0.4.0
 - **Android** — Set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties` before building.
 - **iOS** — Set the deployment target to at least 15.1 in the Podfile and Xcode. Keep higher app minimums.
   Run `(cd ios && pod install)` from the app root. With the iOS 27 SDK on iOS 27, check the
-  [host's scene lifecycle](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md#ios-27-hosts).
+  [host's scene lifecycle](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-SETUP-OPTIONS.md#ios-27-hosts).
 
 ### Metro and TypeScript
 
