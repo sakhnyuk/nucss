@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, before, after } from 'node:test'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
@@ -236,8 +236,7 @@ test('navigation and local headings stay accessible from phone through desktop',
   }
 })
 
-test('desktop tree follows the profile, and copy uses the displayed import', async (t) => {
-  const p = await fixture(t, 1280)
+async function captureCopy(p) {
   await p.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -247,6 +246,51 @@ test('desktop tree follows the profile, and copy uses the displayed import', asy
       },
     })
   })
+}
+
+test('focused rules change colors with the theme and copy verbatim', async (t) => {
+  const p = await fixture(t, 360)
+  await captureCopy(p)
+  await p.goto(origin + '/guides/cascade/')
+  const block = p.locator('.prose .block:has(.with-focus)')
+  assert.deepEqual(await block.locator('.focused').allTextContents(), [
+    '.gate:has(.previous) {',
+    '  color: var(--accent);',
+    '}',
+  ])
+  const colors = () =>
+    block
+      .locator('.line > span')
+      .evaluateAll((nodes) =>
+        ['.gate', 'color', '#172033'].map(
+          (text) => getComputedStyle(nodes.find((node) => node.textContent.trim() === text)).color,
+        ),
+      )
+  const light = await colors()
+  await p.locator('#theme').click()
+  const dark = await colors()
+  assert.equal(new Set(light).size, 3)
+  assert.equal(new Set(dark).size, 3)
+  assert.ok(light.every((color, i) => color !== dark[i]))
+  await block.locator('button').click()
+  const source = readFileSync('../docs/CASCADE.md', 'utf8')
+  const rule = source.match(/^```css .*\n([\s\S]*?)\n```/m)[1]
+  assert.equal(await p.evaluate(() => window.copied), rule)
+})
+
+test('both Tailwind guides distinguish stacked variants inside JSX', async (t) => {
+  const p = await fixture(t, 360)
+  for (const framework of ['react-native', 'nitro-ui']) {
+    await p.goto(origin + '/guides/' + framework + '/tailwind/')
+    const line = p.locator('.prose .focused')
+    assert.deepEqual(await line.locator('.variant').allTextContents(), ['ios:', 'android:', 'android:dark:'])
+    assert.equal(await line.textContent(), '  className="gate ios:pt-4 android:pt-2 android:dark:bg-black"')
+  }
+})
+
+test('desktop tree follows the profile, and copy uses the displayed import', async (t) => {
+  const p = await fixture(t, 1280)
+  await captureCopy(p)
   await p.goto(origin + '/guides/react-native/tailwind/?package=full#configure-metro')
   for (const key of ['lite', 'full']) {
     await p.locator('.toc [data-select=' + key + ']').click()

@@ -15,17 +15,22 @@ Render the [gate component](../README.md#a-gate-change) with and without its pre
 </View>
 ```
 
-```css
+```css {6-8}
 .gate {
   --accent: #b5410e;
   color: #172033;
 }
 
-.gate:has(.previous) { color: var(--accent); }
+.gate:has(.previous) {
+  color: var(--accent);
+}
 .previous { opacity: 0.75; }
 
 @media (prefers-color-scheme: dark) {
-  .gate { --accent: #ffb36b; color: white; }
+  .gate {
+    --accent: #ffb36b;
+    color: white;
+  }
 }
 ```
 

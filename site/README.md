@@ -34,6 +34,10 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
   imports in both Fabric profiles, wrap the repository-only substitution note in
   `<!-- rn-imports -->` and `<!-- /rn-imports -->`. The site updates the Lite package name
   in code examples to match the selected profile.
+- [Shiki](src/highlight.ts) highlights code at build time. Use `css`, `tsx`, `ts`, `js`, `json`
+  or `sh` on a Markdown fence. Add a one-based line or range to emphasize a rule, for example
+  `css {6-8}` or `tsx {2}`. Astro's [Code component](src/components/Code.astro) uses the
+  filename and accepts `focus={[6, 8]}`. Keep diagrams in unlabelled fences.
 - Keep old fragments when moving content. An empty named anchor followed by a link to the
   new section preserves a direct link and gives readers without JavaScript a destination.
   The legacy Tailwind page also routes shared fragments by package.

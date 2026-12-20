@@ -1,9 +1,12 @@
 ---
+import { highlight, type Focus } from '../highlight'
 interface Props {
   name: string
   code: string
+  focus?: Focus
 }
-const { name, code } = Astro.props
+const { name, code, focus } = Astro.props
+const lang = name === 'Terminal' ? 'sh' : name.split('.').pop()!
 ---
 
 <div class="block">
@@ -13,5 +16,5 @@ const { name, code } = Astro.props
       Copy
     </button>
   </div>
-  <pre><code>{code}</code></pre>
+  <Fragment set:html={highlight(code, lang, focus)} />
 </div>

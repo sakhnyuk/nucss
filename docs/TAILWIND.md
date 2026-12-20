@@ -10,11 +10,13 @@ Choose your app for installation, platform variants and troubleshooting.
 Give a gate row different top padding on iOS and Android. Apply a dark background only on
 Android in dark mode.
 
-```tsx
+```tsx {2}
 <View
   className="gate ios:pt-4 android:pt-2 android:dark:bg-black"
 >
-  <Text className="text-label">Gate D7</Text>
+  <Text className="text-label">
+    Gate D7
+  </Text>
 </View>
 ```
 

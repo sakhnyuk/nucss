@@ -63,11 +63,16 @@ parent can't beat the child's own color. Check the child's inline styles, too.
 Remove the gray override and try the [gate change](CASCADE.md#which-color-wins).
 Render the second label only when there is a previous gate.
 
-```css
+```css {2-4}
 .gate { --accent: #b5410e; }
-.gate:has(.previous) { color: var(--accent); }
+.gate:has(.previous) {
+  color: var(--accent);
+}
 @media (prefers-color-scheme: dark) {
-  .gate { --accent: #ffb36b; color: white; }
+  .gate {
+    --accent: #ffb36b;
+    color: white;
+  }
 }
 ```
 

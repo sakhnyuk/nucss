@@ -1,4 +1,5 @@
 import { Marked, Renderer } from 'marked'
+import { highlight, type Focus } from './highlight'
 import tailwind from '../../packages/tailwind/package.json'
 import nitro from '../../packages/nitro-ui/package.json'
 import { groupFor, guideURL } from './navigation'
@@ -62,8 +63,10 @@ export function render(md: string) {
             text = text.replace(new RegExp(pkg.name + '@[^\\s]+', 'g'), pkg.name + '@' + pkg.version)
           }
         }
-        const code = imports(defaults.code({ ...token, text }))
         const lang = token.lang.match(/^\w+/)?.[0] ?? ''
+        const focus = token.lang.match(/\{(\d+)(?:-(\d+))?\}/)
+        const lines: Focus | undefined = focus ? [Number(focus[1]), Number(focus[2] ?? focus[1])] : undefined
+        const code = imports(highlight(text, lang, lines))
         return `<div class="block"><div class="codehead" data-pagefind-ignore>${lang}<button data-copy aria-live="polite">Copy</button></div>${code}</div>`
       },
       codespan(token) {
