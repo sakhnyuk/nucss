@@ -26,7 +26,7 @@ its path from the CSS file, or holds a `data:` URL.
 
 ## Fonts
 
-`@font-face` is the whole declaration of an app's fonts:
+Use `@font-face` to name a family and let CSS choose the face for each weight and style.
 
 ```css
 @font-face { font-family: "Brand"; src: url("./fonts/Brand-Regular.ttf"); }
@@ -57,6 +57,40 @@ its path from the CSS file, or holds a `data:` URL.
 - **Tailwind.** A theme's `--font-*` families (`font-sans`, `font-brand`) and `font-[family-name:Brand]` name the
   faces as any `font-family` does.
 
+### Imported fonts and nested text
+
+To give a paragraph a single font file, import it and set `font` on the outer `Text`. To change the family
+of a word inside it, use `font-family` in CSS on the [nested text](TEXT.md#properties).
+
+```tsx
+import { Text } from '@nucss/nitro-ui'
+import brand from './fonts/Brand-Regular.ttf'
+
+export function Greeting() {
+  return <Text font={brand}>Hello <Text className="name">Sam</Text></Text>
+}
+```
+
+Plain text uses NitroUI's label. A paragraph with nested text uses a NuCSS label so each range can have
+its own styles. In development the NuCSS plugin includes an extra copy of the imported font in the JS
+bundle so the label can measure the paragraph on first render. In a release build it reads the font
+from the installed app's resources.
+
+### Shipping font changes
+
+**Ship new or changed font files in a native app build** before using them in an over-the-air (OTA)
+update. An OTA update can reuse fonts already packaged in the installed version. Check the oldest
+app version that will receive the update. Replacing a file changes its asset name even if the filename
+stays the same.
+
+NuCSS cannot read a font supplied only by NitroUI's OTA store or `Fonts.registerFont` on iOS or Android.
+If a font works in plain text but fails after adding a nested `Text`, check how the app received the file.
+
+| Where the missing file is used | What to expect |
+|---|---|
+| `font` on a paragraph with nested text | The label reports a missing font asset error. Import the file in the app and rebuild it. |
+| CSS `@font-face` | NuCSS tries the next usable source or fallback family. Text width and line breaks can change. |
+
 ## Limits
 
 | What | Result |
@@ -77,6 +111,8 @@ its path from the CSS file, or holds a `data:` URL.
   (`packages/nitro-ui/test/vectors/font-match.txt`, `conformance/css/fonts.ts`).
 - A probe stylesheet of 28 texts is rendered in Chrome and in the bench app on iOS 27, Android 16 and Android 9. Each
   text has its face's width right after its first render (`bench/harness/fonts.harness.tsx`).
+- The same harness measures a paragraph with nested text on first render and after switching its imported
+  `font` from regular to bold and back.
 - The plugin's builds and hot updates, and Tailwind's families, have their own tests (`packages/nitro-ui/bundler/test`,
   `packages/tailwind/test/fonts.test.ts`).
 

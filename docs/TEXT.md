@@ -36,6 +36,10 @@ component that returns a translated string (call a function instead: `<Text>{t('
 A nested text takes `className`, `dir`, `role`, `data-*` and `aria-*` attributes, `onPress`, and `color`, `fontSize` and
 `fontWeight`, which override its CSS.
 
+Set an imported `font` on the outer `Text`. For a different family on an inner `Text`, use CSS
+`font-family`. [Shipping font changes](FONTS-AND-IMAGES.md#shipping-font-changes) explains which files
+must be in the installed app for an over-the-air update.
+
 `onPress` on a nested text is a press on its characters. On the outer text it is a press anywhere in its box, except
 on a nested text with a handler of its own. A press calls one handler, the innermost around the pressed character.
 

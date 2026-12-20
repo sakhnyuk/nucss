@@ -60,7 +60,7 @@ Two of these have no compile-time check:
 | changes a rule in its label | a `Text` with nested texts and one without drift apart | `bench/harness/text-runs.harness.tsx` |
 | makes the label's height differ between "exactly W wide" and "at most W wide" | texts get the wrong height | `bench/harness/measure.harness.tsx` |
 | changes how the asset plugin handles an import from a virtual module, or stops keeping an SVG as vectors | CSS images are missing, or an icon blurs when scaled up | `bench/harness/paint.harness.tsx` |
-| moves or renames the font asset on a platform | a face falls back to the next family | `bench/harness/fonts.harness.tsx`, Release and Debug |
+| moves or renames the font asset on a platform | CSS falls back or a rich label fails to resolve its `font` | `bench/harness/fonts.harness.tsx` in Debug, inspect the packaged resources in Release |
 
 Why the setter lookup matters: the setters object's prototype answers for the attribute names it does not list
 (`withAttributes` in `src/attributes.ts`). Why an added prop matters: `packages/nitro-ui/test/props.ts` lists NitroUI's
@@ -104,6 +104,15 @@ and keeps downloaded fonts in a registry tied to its own labels (gap 38). In dev
 the bytes of CSS fonts and wraps direct font imports for the `font` prop. The wrapper imports NitroUI's original
 asset, registers the bytes under its name before the first measure and exports that name unchanged. Plain text
 uses NitroUI's loader. Nested text reads the registered bytes or the packaged asset on both platforms.
+
+NitroUI's internal `AssetFonts.load` takes a `HybridLabel` to notify when a download succeeds or fails.
+`HybridCssRichText` is a separate class. Neither it nor CSS can read NitroUI's runtime registry or
+`OTAAssetRegistry` through the NuCSS font lookup. See [shipping font changes](../FONTS-AND-IMAGES.md#shipping-font-changes).
+
+At each pin change, check whether a native view can resolve packaged, registered and OTA fonts and
+observe a pending font without a `HybridLabel`. Before removing the development wrapper, verify that a
+late download cannot overwrite a newer `font` prop, that a failed download is reported and that the
+label requests layout when its current font arrives.
 
 ### Copied code
 
@@ -235,7 +244,7 @@ proposal. The numbers are identifiers that code comments and other pages cite, s
 | 11 | The appearance is known only once the first window exists | both | following it starts lazily (`src/engine.ts`) | — |
 | 35 | `View` and `TextInput` have no `disabled`, `editable` / `readOnly` or accessibility props | both | nucss detaches gestures and blocks touches or edits itself (`src/attributes.ts`), and bridges `role`, `aria-*`, `disabled`, `readOnly`, and `inert` directly to UIKit and Android `ViewCompat` / `AccessibilityDelegateCompat` (`src/accessibility.ts`) | those props (accessibility: issue #838 and its pull requests; input props: draft #924) |
 | 36 | The label takes no children and no runs | both | label classes of nucss's own for a `Text` with nested texts | issue #1029; draft pull requests #1034 (`runs`), #634 (`RichText`) |
-| 38 | Another package cannot turn a font asset into a font: `AssetFonts` is internal, and a font the dev server registered cannot be read back | both | Nested text and CSS read packaged fonts and the plugin's development copies | a public `Fonts.descriptor(of:)` / `Fonts.typeface(of:)` |
+| 38 | Custom labels cannot use NitroUI's internal font lookup or observe pending downloads | both | [Nested text and CSS](#images-and-fonts) read packaged fonts and the plugin's development copies | Public native font lookup covering packaged, registered and OTA assets with completion and failure notifications |
 | 39 | A gesture recognizer gives no touch location | both | nucss watches touches itself to find the pressed nested text (`ios/TextHit.swift`, `TextHit.kt`) | the location in the event (pull request #1108) |
 | 40 | The window observer for nested text runs does not participate in NitroUI's gesture arbitration | Android | A press on a nested text also fires a tap recognizer of a view around the `Text` | A recognizer with the touch location (gap 39) |
 
