@@ -44,6 +44,14 @@ export const topics = [
       'Change a child’s styles based on the space in its container. The same component can adapt to a sidebar or a full screen.',
   },
   {
+    slug: 'media-platform',
+    name: '@media (platform:)',
+    group: 'At-rules',
+    aliases: 'platform ios android native web media query',
+    summary:
+      'Target iOS, Android, or web directly in CSS. Metro drops unreachable platform rules in React Native; NitroUI evaluates them natively.',
+  },
+  {
     slug: 'clip-path',
     name: 'clip-path',
     group: 'Paint',
@@ -65,6 +73,62 @@ export const topics = [
     aliases: 'barcode background-image stripes',
     summary:
       'Repeat a pattern of color stops along a line. Layer three different periods to draw the barcode.',
+  },
+  {
+    slug: 'box-shadow',
+    name: 'box-shadow',
+    group: 'Paint',
+    aliases: 'shadow elevation inset drop-shadow',
+    summary:
+      'Draw one or more outer shadows across all three packages (Android API 28+ in Lite), and inset shadows in React Native Full and NitroUI.',
+  },
+  {
+    slug: 'border-radius',
+    name: 'border-radius',
+    group: 'Paint',
+    aliases: 'rounded corners pill rounded-full elliptical corner-shape',
+    summary:
+      'Round corners with lengths or percentages in every package, or use elliptical radii and corner-shape in Full and NitroUI.',
+  },
+  {
+    slug: 'transition',
+    name: 'transition',
+    group: 'Motion',
+    aliases: 'animate animation duration easing timing-function spring reduced-motion',
+    summary:
+      'Interpolate visual and layout properties natively on state changes. Put the transition on the resting rule so it runs both ways.',
+  },
+  {
+    slug: 'keyframes',
+    name: '@keyframes',
+    group: 'Motion',
+    aliases: 'animation keyframes pulse spin infinite onAnimationEnd',
+    summary:
+      'Define multi-step animations driven natively on iOS and Android, with standard React animation events.',
+  },
+  {
+    slug: 'var',
+    name: 'var()',
+    group: 'Values',
+    aliases: 'custom properties variables tokens fallback --label',
+    summary:
+      'Inherit custom properties down the view tree, provide fallbacks, and read the same tokens in JavaScript with useCSSVariable.',
+  },
+  {
+    slug: 'env-safe-area',
+    name: 'env(safe-area-inset-*)',
+    group: 'Values',
+    aliases: 'safe area notch status bar insets safe-area-inset',
+    summary:
+      'Read system bar and display cutout insets directly in CSS, including inside calc() and max().',
+  },
+  {
+    slug: 'light-dark',
+    name: 'light-dark()',
+    group: 'Values',
+    aliases: 'dark mode color-scheme theme prefers-color-scheme',
+    summary:
+      'Pick a color per color scheme inline. Follows the element’s own color-scheme and overrides from setColorScheme.',
   },
 ] as const
 export const reference = topics.map(({ slug, name, aliases, group }) => ({

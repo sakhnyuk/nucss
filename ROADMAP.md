@@ -15,7 +15,7 @@ These limits affect the choice of package. They do not imply that Lite will adop
 | Both | Metro does not package image files from CSS | React Native `Image` |
 | Both | Native text supports one text shadow | Use a single shadow and check [Android rendering](docs/RN-FULL.md#known-issues-on-android) |
 | Full | `interpolate-size: allow-keywords` is dropped | Transition between explicit lengths |
-| Lite | Yoga and stock views lack CSS Grid, container queries and gradient painting | Use Flexbox or [switch to Full](docs/RN-LITE.md#updating-lite) |
+| Lite | Yoga and stock views lack CSS Grid, container queries and gradient painting | Use Flexbox or [switch to Full](docs/RN-SETUP-OPTIONS.md#switching-from-lite-to-full) |
 
 See [Full's current boundaries](docs/RN-FULL.md#current-boundaries) and the [Lite guide](docs/RN-LITE.md).
 

@@ -136,6 +136,131 @@ const flex = '.fields {\n  display: flex;\n  flex-direction: row;\n  gap: 12px;\
       <Code name="boarding-pass.css" code={slug === 'mask-image' ? ticketCss : rule('.bp-barcode')} />
     </>
   )}
+  {slug === 'box-shadow' && (
+    <>
+      <h3 id="example">Elevated card and inset groove</h3>
+      <p>
+        Single and multi-layer outer shadows work in React Native Full, Lite (Android API 28+ via stock React
+        Native), and NitroUI. Add an <code>inset</code> shadow in Full or NitroUI to recess a surface; in Lite,{' '}
+        <code>inset</code> is dropped with a warning.
+      </p>
+      <Code
+        name="card.css"
+        code={
+          '.card {\n  background-color: var(--background);\n  border-radius: 12px;\n  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);\n}\n.well {\n  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.2);\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'border-radius' && (
+    <>
+      <h3 id="example">Rounded cards and pills</h3>
+      <p>
+        Standard corner lengths and pill radii work in every package. Elliptical radii (<code>16px / 8px</code>)
+        and <code>corner-shape</code> are drawn by <code>CssPaint</code> in Full and NitroUI and dropped with a
+        warning in Lite.
+      </p>
+      <Code
+        name="corners.css"
+        code={
+          '.card { border-radius: 12px; }\n.pill { border-radius: 9999px; }\n.arch { border-radius: 24px / 12px; }'
+        }
+      />
+    </>
+  )}
+  {slug === 'transition' && (
+    <>
+      <h3 id="example">Press feedback with reduced motion</h3>
+      <p>
+        Declare <code>transition</code> on the resting selector so both press and release animate smoothly.
+        Disable the transition when the user prefers reduced motion.
+      </p>
+      <Code
+        name="button.css"
+        code={
+          '.save {\n  opacity: 1;\n  transition: opacity 150ms ease-out;\n}\n.save:active {\n  opacity: 0.65;\n}\n@media (prefers-reduced-motion: reduce) {\n  .save { transition: none; }\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'keyframes' && (
+    <>
+      <h3 id="example">Entrance fade</h3>
+      <p>
+        Define named stops in <code>@keyframes</code> and attach them with <code>animation</code>. Listen for{' '}
+        <code>onAnimationEnd</code> or <code>onAnimationCancel</code> in JSX, and use longhand{' '}
+        <code>background-color</code> rather than <code>background</code> inside keyframes in React Native Full.
+      </p>
+      <Code
+        name="banner.css"
+        code={
+          '@keyframes fade {\n  from { opacity: 0; transform: translateY(6px); }\n  to { opacity: 1; transform: translateY(0); }\n}\n.banner {\n  animation: fade 200ms ease-out;\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'var' && (
+    <>
+      <h3 id="example">Inherited tokens and fallbacks</h3>
+      <p>
+        Declare shared tokens on <code>:root</code> and override them on any ancestor. Descendants inherit the
+        closest value, and JavaScript components can read the same variable via <code>useCSSVariable</code>.
+      </p>
+      <Code
+        name="tokens.css"
+        code={
+          ':root {\n  --brand: #0a84ff;\n}\n.callout {\n  --brand: #b5410e;\n}\n.link {\n  color: var(--brand, #0a84ff);\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'media-platform' && (
+    <>
+      <h3 id="example">Platform-specific spacing</h3>
+      <p>
+        Use <code>@media (platform: ios)</code>, <code>android</code>, or <code>web</code>. To match both native
+        platforms in plain CSS, combine them with a comma (<code>@media (platform: ios), (platform: android)</code>
+        ). Metro strips unreachable platform branches in React Native builds; NitroUI evaluates them natively. With
+        Tailwind, write <code>ios:pt-4 android:pt-2</code> or <code>native:px-4</code>.
+      </p>
+      <Code
+        name="bar.css"
+        code={
+          '.bar { padding-top: 8px; }\n@media (platform: ios), (platform: android) {\n  .bar { padding-inline: 16px; }\n}\n@media (platform: ios) {\n  .bar { padding-top: 12px; }\n}\n@media (platform: android) {\n  .bar { padding-top: 6px; }\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'env-safe-area' && (
+    <>
+      <h3 id="example">Clear system bars and cutouts</h3>
+      <p>
+        Combine <code>env(safe-area-inset-*)</code> with <code>calc()</code> or <code>max()</code> to keep a
+        minimum gutter on devices without a cutout.
+      </p>
+      <Code
+        name="screen.css"
+        code={
+          '.header {\n  padding-top: calc(env(safe-area-inset-top, 0px) + 12px);\n}\n.footer {\n  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);\n}'
+        }
+      />
+    </>
+  )}
+  {slug === 'light-dark' && (
+    <>
+      <h3 id="example">Scheme-aware colors without duplicate rules</h3>
+      <p>
+        <code>light-dark()</code> resolves against the element’s own <code>color-scheme</code>, so a panel
+        with <code>color-scheme: dark</code> stays dark even inside a light app.
+      </p>
+      <Code
+        name="surface.css"
+        code={
+          '.card {\n  color-scheme: light dark;\n  background-color: light-dark(#ffffff, #141218);\n  color: light-dark(#172033, #f4f1ea);\n}\n.card-dark {\n  color-scheme: dark;\n}'
+        }
+      />
+    </>
+  )}
   <a class="link" data-profile-link href="/start/">
     Set up your package →
   </a>

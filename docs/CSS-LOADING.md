@@ -192,10 +192,9 @@ there first. The Rolldown behaviors the plugin works around are listed in
   a trap: the loader reports it and makes a new instance.
 - **The same bytes as native.** The module calls the two functions the CLI calls. Tests compare its output with a
   golden report of the engine's tests and with the native CLI on the same files.
-- **Build.** `scripts/build-compiler-wasm.sh` writes identical copies to `packages/nitro-ui/bundler/nuc_css.wasm`
-  and `packages/rn-shared/metro/nuc_css.wasm`. The nucss 0.3.2 release build with Rust 1.100.0 produced
-  1,565,948 bytes per copy (505,673 bytes with `gzip -9n`). Each integration ships its compiler in npm.
-  The module runs on the build host and stays out of the app.
+- **Build.** `scripts/build-compiler-wasm.sh` compiles the WebAssembly module shipped in
+  `packages/nitro-ui/bundler/nuc_css.wasm` (the same compiler binary is also packaged for React Native under
+  `@nucss/rn-shared`). The module runs on the build host and stays out of the app.
 
 ## Speed
 

@@ -1,8 +1,13 @@
-# From React Native
+# Coming to `@nucss/nitro-ui` from React Native
 
-Where nucss differs from what a React Native developer expects, and the CSS rule behind each difference. nucss's
-components (`View`, `Text`, `ScrollView`, `Image`, `TextInput` from `@nucss/nitro-ui`) are CSS boxes, with a `className`
+<a id="from-react-native"></a>
+
+Where `@nucss/nitro-ui` differs from what a React Native developer expects, and the CSS rule behind each difference.
+The `@nucss/nitro-ui` components (`View`, `Text`, `ScrollView`, `Image`, `TextInput`) are CSS boxes, with a `className`
 or without, and Chrome is the reference. NitroUI's own components keep NitroUI's `layout` semantics.
+
+If you are staying on stock React Native Fabric instead of NitroUI, see [`@nucss/rn`](RN-FULL.md) (Full) and
+[`@nucss/rn-lite`](RN-LITE.md) (Lite).
 
 ## What you meet first
 
@@ -19,7 +24,7 @@ or without, and Chrome is the reference. NitroUI's own components keep NitroUI's
 A nucss component starts from CSS's initial values, with or without a `className`. Its `layout` prop is its inline
 style: it beats every rule except an `!important` one, field by field.
 
-| | React Native, and NitroUI's own components | nucss's components | Why |
+| | React Native, and NitroUI's own components | `@nucss/nitro-ui` | Why |
 |---|---|---|---|
 | `display` | `flex`, a column | `block`: children stack, each the full width. `flexDirection`, `alignItems`, `gap` do nothing until `display: flex` (in CSS or `layout={{ display: 'flex' }}`) | CSS Display 3; flex properties apply to flex containers only |
 | `layout.display` | none (only `'none'` through unmounting or `hideInstance`) | `'block' \| 'flex' \| 'grid' \| 'none'` | the web allows `style="display: flex"` |
@@ -41,7 +46,7 @@ style: it beats every rule except an `!important` one, field by field.
 
 More in [stacking](STACKING.md).
 
-| | React Native | nucss | Why |
+| | React Native | `@nucss/nitro-ui` | Why |
 |---|---|---|---|
 | Paint order of siblings | tree order; `zIndex` reorders | negative `z-index`, then in-flow boxes, then positioned boxes and `z-index: 0`, then positive `z-index`. Within a group: `order` for flex and grid items, then tree order | CSS 2 Appendix E; Flexbox §5.4 |
 | An `absolute` view written before static siblings | under them | over them | positioned boxes paint after in-flow ones |
@@ -55,7 +60,7 @@ More in [stacking](STACKING.md).
 
 ## Painting
 
-| | React Native | nucss | Why |
+| | React Native | `@nucss/nitro-ui` | Why |
 |---|---|---|---|
 | Colors per scheme | one scheme for the app (`useColorScheme`, `PlatformColor`) | `light-dark()` follows the element's own `color-scheme`: a `color-scheme: dark` card is dark in a light app | CSS Color 5 |
 | `overflow: 'hidden'` with a radius and a border | children clipped at the outer edge | children clipped to the padding box, with the inner radii. iOS clips at the outer edge and draws the border over the children | CSS Overflow 3 §3, Backgrounds 3 §5.3 |
@@ -68,7 +73,7 @@ More in [stacking](STACKING.md).
 
 Scrolling is NitroUI's scroll view: nucss styles it and lays out its content. More in [scrolling](SCROLL.md).
 
-| | React Native | nucss | Why |
+| | React Native | `@nucss/nitro-ui` | Why |
 |---|---|---|---|
 | What scrolls | `ScrollView`, `FlatList` | `ScrollView` and NitroUI's `List`. `overflow: auto` on a plain `View` clips | a native view's class is chosen when it is created, before its CSS is known |
 | `horizontal` | a prop | none: a `ScrollView` scrolls every axis its content overflows. A row is `overflow-x: auto; overflow-y: hidden; display: flex` | CSS Overflow 3 |
@@ -85,7 +90,7 @@ Scrolling is NitroUI's scroll view: nucss styles it and lays out its content. Mo
 
 More in [nested text](TEXT.md).
 
-| | React Native | nucss | Why |
+| | React Native | `@nucss/nitro-ui` | Why |
 |---|---|---|---|
 | A `Text` inside a `Text` | part of the paragraph, styled by `style` | the same, styled by CSS as an inline element, through any component | CSS Display 3: an inline box |
 | A `View` or an `Image` inside a `Text` | an inline view | an error | a native label draws characters only |

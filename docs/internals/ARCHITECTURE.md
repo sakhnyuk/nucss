@@ -11,9 +11,11 @@ to the shadow tree. Neither requires a NitroUI checkout.
 
 - [Lite](../RN-LITE.md) uses stock React Native views and Yoga. The compiler warns about declarations
   that require Full, such as Grid layout.
-- [Full](../RN-FULL.md#architecture) adds `CssViewShadowNode`. Subtrees that need CSS layout use Taffy.
+- [Full](../RN-FULL.md) adds `CssViewShadowNode`. Subtrees that need CSS layout use Taffy.
   Yoga handles the surrounding tree. Full shares its [native painters](../../native/paint/) with NitroUI.
   Both Fabric profiles use React Native text.
+
+See [React Native Fabric internals](RN-ARCHITECTURE.md) for the commit-hook pipeline, `CssViewShadowNode` traits, Taffy islands, and release benchmarks.
 
 ## From a `.css` file to pixels
 

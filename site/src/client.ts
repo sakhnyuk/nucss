@@ -63,6 +63,9 @@ function reflect() {
   for (const el of document.querySelectorAll('[data-rn-import]')) {
     el.textContent = selection === 'lite' ? '@nucss/rn-lite' : '@nucss/rn'
   }
+  for (const el of document.querySelectorAll('[data-host-import]')) {
+    el.textContent = selection === 'nitro' ? '@nucss/nitro-ui' : 'react-native'
+  }
   for (const b of choices) {
     const on = b.dataset.select === selection || (b.dataset.select === 'rn' && selection !== 'nitro')
     b.setAttribute('aria-pressed', String(on))

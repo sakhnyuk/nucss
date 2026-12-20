@@ -83,5 +83,6 @@ including an invalid `@apply`, stops the build.
 
 Lite warns and drops Grid, container queries, gradients and masks.
 Use Flexbox, window breakpoints and solid backgrounds, or
-[switch to Full](RN-LITE.md#switching-from-lite-to-full). Check
-[Full's limits](RN-FULL.md#current-boundaries) for platform differences.
+[switch to Full](RN-SETUP-OPTIONS.md#switching-from-lite-to-full). Check
+[shared Fabric limits](RN-STYLING.md#shared-fabric-limits) and
+[iOS and Android differences](PLATFORMS.md) for platform caveats.

@@ -81,7 +81,7 @@ that property. A matching `!important` declaration beats the inline value.
 
 | App | Where to look |
 |---|---|
-| React Native Full and Lite | Check [inline style and direct props](RN-LITE.md#styling-model), including a text color or image tint passed by a wrapper. |
+| React Native Full and Lite | Check [inline style and direct props](RN-STYLING.md#stylesheet-loading-and-priority), including a text color or image tint passed by a wrapper. |
 | NitroUI | Check [component props](COMPONENTS.md), including `layout`, `style` and `Text`'s `color`. |
 
 If the gate changes color but one label stays white, start at that label. Check its props and

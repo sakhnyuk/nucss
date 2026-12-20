@@ -6,6 +6,7 @@ const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
 
 <Layout
   title="Showcase"
+  description="Inspect the same CSS boarding pass rendered in React Native Full and NitroUI with CSS Grid, radial masks, and repeating linear gradients."
   sections={[
     ['pass', 'Boarding pass'],
     ['sources', 'Source files'],
@@ -15,10 +16,10 @@ const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
     Boarding <em>pass.</em>
   </h1>
   <p class="summary">
-    One flight, two apps. Select a CSS feature to inspect both iOS screenshots. Tap a ticket to open the full
-    image.
+    One flight, two apps. Follow any CSS callout to inspect the rule, or tap a ticket to open the full iOS
+    screenshot.
   </p>
-  <Pass initial="grid" />
+  <Pass />
   <h3 id="sources">Source files</h3>
   {[
     ['React Native Full', 'apps/rn-showcase/src/screens'],

@@ -1,11 +1,29 @@
 ---
+import { getImage } from 'astro:assets'
 import Layout from '../components/Layout.astro'
 import Gate from '../components/Gate.astro'
 import Pass from '../components/Pass.astro'
 import Icon from '../components/Icon.astro'
+import { highlight } from '../highlight'
+import androidPaintLight from '../../../docs/screens/android/paint.png'
+import androidPaintDark from '../../../docs/screens/android/paint-dark.png'
+
+const tailwindSnippet = `<View className="flex flex-row items-center gap-3 pt-safe border-b-hairline ios:px-4 android:px-3 dark:bg-slate-950">
+  <Text className="font-semibold text-slate-900 dark:text-white">Gate D7</Text>
+  <Text className="text-orange-700 dark:text-orange-300">Was D12</Text>
+</View>`
+
+const [androidLightWebp, androidDarkWebp] = await Promise.all([
+  getImage({ src: androidPaintLight, format: 'webp', quality: 90 }),
+  getImage({ src: androidPaintDark, format: 'webp', quality: 90 }),
+])
 ---
 
-<Layout home title="CSS for native apps">
+<Layout
+  home
+  title="NuCSS — CSS for React Native and NitroUI"
+  description="Write real CSS and Tailwind CSS 4 for React Native Fabric (Full & Lite) and NitroUI on iOS and Android. Build-time WebAssembly compiler and prebuilt native engine, no Rust required."
+>
   <section class="hero">
     <div class="intro">
       <div class="tag">
@@ -49,7 +67,125 @@ import Icon from '../components/Icon.astro'
         See the component <Icon name="arrow" size={17} />
       </a>
     </div>
-    <Gate />
+    <Gate showJsx />
+  </section>
+  <section class="band" id="tailwind">
+    <div>
+      <div class="tag">
+        <span class="slash"></span>Tailwind CSS 4
+      </div>
+      <h2>
+        Your utilities,
+        <br />
+        <em>native.</em>
+      </h2>
+      <p>
+        Use <code>@nucss/tailwind</code> across React Native Full, Lite and NitroUI. Platform variants (
+        <code>ios:</code>, <code>android:</code>, <code>dark:</code>), safe-area utilities (
+        <code>pt-safe</code>) and <code>border-hairline</code> compile into the same binary stylesheet.
+      </p>
+      <a class="link learn-link" href="/guides/react-native/tailwind/">
+        React Native setup →
+      </a>
+      <a class="link" href="/guides/nitro-ui/tailwind/">
+        NitroUI setup <Icon name="arrow" size={17} />
+      </a>
+    </div>
+    <div class="block tailwind-card">
+      <div class="codehead">
+        GateRow.tsx <span class="muted">@nucss/tailwind</span>
+      </div>
+      <Fragment set:html={highlight(tailwindSnippet, 'tsx', [1])} />
+      <div class="blockfoot">
+        <span class="muted">25,168 Tailwind 4 utilities checked against Chrome</span>
+        <a class="link" href="/guides/tailwind-parity/">
+          Parity report →
+        </a>
+      </div>
+    </div>
+  </section>
+  <section class="band" id="architecture">
+    <div>
+      <div class="tag">
+        <span class="slash"></span>Build time + Native engine
+      </div>
+      <h2>
+        Compiled once,
+        <br />
+        run <em>natively.</em>
+      </h2>
+      <p>
+        A WebAssembly compiler checks every stylesheet at build time — no Rust toolchain required. Prebuilt
+        native libraries run the cascade, layout and painting on iOS and Android, with Hot CSS reload in
+        development.
+      </p>
+      <dl class="facts">
+        <div>
+          <dt>0</dt>
+          <dd>Rust toolchain required</dd>
+        </div>
+        <div>
+          <dt>~1.8 ms</dt>
+          <dd>1,032-node theme toggle (iOS Lite)</dd>
+        </div>
+        <div>
+          <dt>iOS &amp; Android</dt>
+          <dd>Lite 15.1/API 24 · Full 16/24 · NitroUI 16/26</dd>
+        </div>
+      </dl>
+      <a class="link" href="/guides/how-it-works/">
+        How NuCSS works <Icon name="arrow" size={17} />
+      </a>
+    </div>
+    <div class="arch-visual">
+      <ol class="pipeline">
+        <li>
+          <span class="num">01</span>
+          <span>
+            <strong>Stylesheets</strong>
+            <small>*.css &amp; @nucss/tailwind</small>
+          </span>
+        </li>
+        <li>
+          <span class="num">02</span>
+          <span>
+            <strong>Build time</strong>
+            <small>WASM compiler · binary sheet</small>
+          </span>
+        </li>
+        <li>
+          <span class="num">03</span>
+          <span>
+            <strong>Native runtime</strong>
+            <small>iOS &amp; Android engine · Hot CSS reload</small>
+          </span>
+        </li>
+      </ol>
+      <figure class="android-card">
+        <figcaption class="codehead">
+          <span>Native paint</span>
+          <span class="muted">Android · Kotlin painter</span>
+        </figcaption>
+        <div class="android-crop">
+          <img
+            class="shot-light"
+            src={androidLightWebp.src}
+            width={androidPaintLight.width}
+            height={androidPaintLight.height}
+            alt="Native Android rendering of CSS gradients, color-mix, light-dark and borders in light mode"
+            decoding="async"
+          />
+          <img
+            class="shot-dark"
+            src={androidDarkWebp.src}
+            width={androidPaintDark.width}
+            height={androidPaintDark.height}
+            alt="Native Android rendering of CSS gradients, color-mix, light-dark and borders in dark mode"
+            decoding="async"
+          />
+        </div>
+      </figure>
+    </div>
   </section>
   <section class="band">
     <div>
@@ -84,7 +220,7 @@ import Icon from '../components/Icon.astro'
         Choose your <em>app.</em>
       </h2>
       <p>
-        One package per app. The compiler and native engine come with it.
+        One package per app. The compiler and native engine come with it.{' '}
         <a class="link" href="/guides/how-it-works/">
           How NuCSS works →
         </a>
@@ -92,13 +228,29 @@ import Icon from '../components/Icon.astro'
     </div>
     <div class="indices">
       {[
-        ['React Native · Full & Lite', '/start/#react-native'],
-        ['NitroUI', '/start/?package=nitro#nitro'],
-        ['Explore the showcase', '/showcase/'],
-      ].map(([label, path], i) => (
+        [
+          'React Native Full',
+          'Taffy Grid, @container, gradients and masks · iOS 16+ · API 24+',
+          '/start/?package=full#react-native',
+        ],
+        [
+          'React Native Lite',
+          'Yoga layout and stock views, selectors and motion · iOS 15.1+ · API 24+',
+          '/start/?package=lite#react-native',
+        ],
+        [
+          'NitroUI',
+          'CSS components, layout provider and bundler plugin · iOS 16+ · API 26+',
+          '/start/?package=nitro#nitro',
+        ],
+        ['Explore the showcase', 'Boarding pass side by side in React Native Full and NitroUI', '/showcase/'],
+      ].map(([label, detail, path], i) => (
         <a class="indexrow" href={path}>
           <span class="num">0{i + 1}</span>
-          {label}
+          <span class="indexcopy">
+            <span>{label}</span>
+            <small class="indexsub">{detail}</small>
+          </span>
           <Icon name="arrow" />
         </a>
       ))}

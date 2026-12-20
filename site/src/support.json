@@ -29,6 +29,66 @@
       "status": "Accepted"
     }
   },
+  "@keyframes": {
+    "css": "@keyframes fade { from { opacity: 0; } to { opacity: 1; } } .banner { animation: fade 200ms ease-out; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "@media (platform:)": {
+    "css": "@media (platform: ios) { .bar { padding-top: 12px; } }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "border-radius": {
+    "css": ".card { border-radius: 12px; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "box-shadow": {
+    "css": ".card { box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
   "clip-path": {
     "css": ".avatar { clip-path: circle(50%); }",
     "full": {
@@ -74,6 +134,21 @@
       "status": "Accepted"
     }
   },
+  "env(safe-area-inset-*)": {
+    "css": ".header { padding-top: env(safe-area-inset-top, 0px); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
   "grid-template-areas": {
     "css": ".fields { grid-template-areas: \"passenger passenger seat\" \"gate boards group\" \"date departs arrives\"; }",
     "full": {
@@ -83,6 +158,21 @@
     "lite": {
       "message": "`grid-template-areas` is dropped in `@nucss/rn-lite`: CSS Grid layout is not supported by React Native's Yoga engine in `@nucss/rn-lite`",
       "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "light-dark()": {
+    "css": ".card { color-scheme: light dark; background-color: light-dark(#ffffff, #141218); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
     },
     "nitro": {
       "message": "",
@@ -113,6 +203,36 @@
     "lite": {
       "message": "`background-image` is dropped in `@nucss/rn-lite`: background image layers are not supported in `@nucss/rn-lite`",
       "status": "Warning"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "transition": {
+    "css": ".save { transition: opacity 150ms ease-out; }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "nitro": {
+      "message": "",
+      "status": "Accepted"
+    }
+  },
+  "var()": {
+    "css": ":root { --brand: #0a84ff; } .link { color: var(--brand, #0a84ff); }",
+    "full": {
+      "message": "",
+      "status": "Accepted"
+    },
+    "lite": {
+      "message": "",
+      "status": "Accepted"
     },
     "nitro": {
       "message": "",

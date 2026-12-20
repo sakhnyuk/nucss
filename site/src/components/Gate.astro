@@ -1,11 +1,20 @@
 ---
 import { highlight } from '../highlight'
+interface Props {
+  showJsx?: boolean
+}
+const { showJsx = false } = Astro.props
+const gateJsx = `<View className="gate">
+  <Text>Gate D7</Text>
+  {previous && <Text className="previous">Was {previous}</Text>}
+</View>`
+const gateCss = '.gate:has(.previous) {\n  color: var(--accent);\n}'
 ---
 
 <div class="sample">
   <div class="codehead">
-    gate.css{' '}
-    <button class="switch on" aria-pressed="true">
+    {showJsx ? 'Gate.tsx + gate.css' : 'gate.css'}{' '}
+    <button type="button" class="switch on" aria-pressed="true">
       Gate change <i></i>
     </button>
   </div>
@@ -20,7 +29,20 @@ import { highlight } from '../highlight'
       </svg>
     </span>
   </div>
-  <Fragment set:html={highlight('.gate:has(.previous) {\n  color: var(--accent);\n}', 'css')} />
+  {showJsx ? (
+    <div class="code-pair">
+      <div class="code-pane">
+        <div class="pane-label">Gate.tsx</div>
+        <Fragment set:html={highlight(gateJsx, 'tsx')} />
+      </div>
+      <div class="code-pane">
+        <div class="pane-label">gate.css</div>
+        <Fragment set:html={highlight(gateCss, 'css')} />
+      </div>
+    </div>
+  ) : (
+    <Fragment set:html={highlight(gateCss, 'css')} />
+  )}
 </div>
 <script>
   for (const demo of document.querySelectorAll('.sample')) {
