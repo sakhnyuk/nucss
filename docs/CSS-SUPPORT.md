@@ -27,6 +27,14 @@ Each result describes the specific CSS example. A clean build does not guarantee
 | `@container (min-width: 320px) { .tile { padding: 24px; } }` | Accepted | Warning | Accepted |
 | `.ticket { mask-image: radial-gradient(circle, transparent, black); }` | Accepted | Warning | Accepted |
 | `.barcode { background-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 9px); }` | Accepted | Warning | Accepted |
+| `.card { box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }` | Accepted | Accepted | Accepted |
+| `.card { border-radius: 12px; }` | Accepted | Accepted | Accepted |
+| `.save { transition: opacity 150ms ease-out; }` | Accepted | Accepted | Accepted |
+| `@keyframes fade { from { opacity: 0; } to { opacity: 1; } } .banner { animation: fade 200ms ease-out; }` | Accepted | Accepted | Accepted |
+| `:root { --brand: #0a84ff; } .link { color: var(--brand, #0a84ff); }` | Accepted | Accepted | Accepted |
+| `@media (platform: ios) { .bar { padding-top: 12px; } }` | Accepted | Accepted | Accepted |
+| `.header { padding-top: env(safe-area-inset-top, 0px); }` | Accepted | Accepted | Accepted |
+| `.card { color-scheme: light dark; background-color: light-dark(#ffffff, #141218); }` | Accepted | Accepted | Accepted |
 
 ## Differences from a browser
 
@@ -38,7 +46,9 @@ Each result describes the specific CSS example. A clean build does not guarantee
 | `transform` | NitroUI's `translation`, `scale` and `rotation` props write the same view properties: the later write wins. On Android a transform with a skew or a perspective is drawn, but a press lands on the box where it is laid out (a debug build reports it). |
 | `::placeholder` | On iOS a multiline `TextInput`'s placeholder takes its color, not its font. |
 | `hover` | `(hover: hover)` never matches, so Tailwind's `hover:` utilities do not apply. The `:hover` pseudo-class follows a pointer (an iPad's trackpad or mouse), not a finger. |
-| `resolution` | `@nucss/rn-lite` answers `resolution`, `min-resolution` and `max-resolution` from the device pixel ratio (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, with a warning. |
+| `resolution` | `@nucss/rn` and `@nucss/rn-lite` answer `resolution`, `min-resolution` and `max-resolution` from the device pixel ratio (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, with a warning. |
+| `:checked` | In `@nucss/rn` and `@nucss/rn-lite`, matches `Switch` (`value`), `aria-checked`, and `accessibilityState.checked`. In NitroUI (`@nucss/nitro-ui`), selects nothing with a warning; use an attribute selector such as `[aria-checked="true"]`. |
+| `:invalid` | In `@nucss/rn` and `@nucss/rn-lite`, matches `aria-invalid` (`true`, `grammar`, `spelling`). In NitroUI (`@nucss/nitro-ui`), selects nothing with a warning; use an attribute selector such as `[aria-invalid="true"]`. |
 | `clip-path` | Drawn on iOS, not on Android (a debug build reports it). |
 | `mix-blend-mode` | Drawn on iOS, not on Android (a debug build reports it). |
 | `perspective` | On Android the property on a parent does not apply to its children (a debug build reports it). |

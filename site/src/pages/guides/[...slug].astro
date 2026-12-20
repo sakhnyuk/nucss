@@ -2,16 +2,18 @@
 import Layout from '../../components/Layout.astro'
 import Gate from '../../components/Gate.astro'
 import { guides, render } from '../../guides'
+import { legacyGuides } from '../../navigation'
 export function getStaticPaths() {
-  return guides.map(({ slug, title, md }) => ({ params: { slug }, props: { title, md } }))
+  return guides.map(({ slug, title, md }) => ({ params: { slug }, props: { slug, title, md } }))
 }
-const { title, md } = Astro.props
+const { slug, title, md } = Astro.props
 const { html, sections } = render(md)
 const [before, after] = html.split('<!-- gate-demo -->')
+const legacy = legacyGuides.has(slug)
 ---
 
 <Layout title={title} sections={sections}>
-  <div class="prose">
+  <div class="prose" data-pagefind-ignore={legacy ? '' : undefined}>
     <Fragment set:html={before} />
     {after && (
       <>

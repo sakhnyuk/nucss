@@ -50,6 +50,145 @@ const probe = results[name]
             Platform differences →
           </a>
         </>
+      ) : name === 'box-shadow' ? (
+        id === 'lite' ? (
+          <>
+            One or more outer shadows work via React Native <code>ViewProps</code> (iOS 15.1+, Android API 28+;
+            React Native’s renderer skips them on Android API 24–27). <code>inset</code> shadows are dropped with
+            a warning and require React Native Full or NitroUI.{' '}
+            <a class="link" href="/start/">
+              Compare packages →
+            </a>
+          </>
+        ) : (
+          <>
+            Supports outer, <code>inset</code>, and multi-layer shadows across all supported iOS and Android API
+            levels. Note that <code>overflow: hidden</code> clips outer shadows.
+          </>
+        )
+      ) : name === 'border-radius' ? (
+        id === 'lite' ? (
+          <>
+            Supports lengths, percentages (including <code>rounded-full</code>), and single-length{' '}
+            <code>calc()</code>. Elliptical radii (<code>16px / 8px</code>) and <code>corner-shape</code> are
+            dropped with a warning.{' '}
+            <a class="link" href="/start/">
+              Compare packages →
+            </a>
+          </>
+        ) : (
+          <>
+            Supports lengths, percentages, elliptical radii (<code>16px / 8px</code>), <code>calc()</code>, and{' '}
+            <code>corner-shape</code>.
+          </>
+        )
+      ) : name === 'transition' ? (
+        id === 'nitro' ? (
+          <>
+            Runs natively with Core Animation on iOS and Choreographer on Android, including{' '}
+            <code>interpolate-size: allow-keywords</code>.{' '}
+            <a class="link" href="/guides/nitro-ui/motion/">
+              Motion in NitroUI →
+            </a>
+          </>
+        ) : (
+          <>
+            Runs natively on iOS and Android with <code>onTransitionEnd</code> and{' '}
+            <code>onTransitionCancel</code>. <code>interpolate-size: allow-keywords</code> is dropped with a
+            warning.{' '}
+            <a class="link" href="/guides/react-native/motion/">
+              Motion in React Native →
+            </a>
+          </>
+        )
+      ) : name === '@keyframes' ? (
+        id === 'full' ? (
+          <>
+            Runs natively with <code>onAnimationEnd</code> and <code>onAnimationCancel</code>. Inside{' '}
+            <code>@keyframes</code>, use <code>background-color</code> instead of the <code>background</code>{' '}
+            shorthand.{' '}
+            <a class="link" href="/guides/react-native/motion/#limits">
+              Motion limits →
+            </a>
+          </>
+        ) : id === 'lite' ? (
+          <>
+            Runs natively on iOS and Android with <code>onAnimationEnd</code> and <code>onAnimationCancel</code>.{' '}
+            <a class="link" href="/guides/react-native/motion/">
+              Motion in React Native →
+            </a>
+          </>
+        ) : (
+          <>
+            Runs natively on iOS and Android with <code>onAnimationEnd</code> and <code>onAnimationCancel</code>.{' '}
+            <a class="link" href="/guides/nitro-ui/motion/">
+              Motion in NitroUI →
+            </a>
+          </>
+        )
+      ) : name === 'var()' ? (
+        <>
+          Inherits through the view tree and resolves fallbacks. Read computed values in JavaScript with{' '}
+          <code>useCSSVariable</code> or <code>CSSScope</code>.{' '}
+          <a class="link" href="/guides/js-values/">
+            CSS variables and themes →
+          </a>
+        </>
+      ) : name === '@media (platform:)' ? (
+        id === 'nitro' ? (
+          <>
+            Supports <code>ios</code>, <code>android</code>, and <code>web</code> (combine{' '}
+            <code>(platform: ios), (platform: android)</code> to match both native platforms, as Tailwind’s{' '}
+            <code>native:</code> variant does). NitroUI keeps all rules in the stylesheet and evaluates them
+            natively.{' '}
+            <a class="link" href="/guides/nitro-ui/tailwind/#platform-variants">
+              Platform variants →
+            </a>
+          </>
+        ) : (
+          <>
+            Supports <code>ios</code>, <code>android</code>, and <code>web</code> (combine{' '}
+            <code>(platform: ios), (platform: android)</code> to match both native platforms, as Tailwind’s{' '}
+            <code>native:</code> variant does). Metro drops unreachable platform rules at build time.{' '}
+            <a class="link" href="/guides/react-native/tailwind/#platform-variants">
+              Platform variants →
+            </a>
+          </>
+        )
+      ) : name === 'env(safe-area-inset-*)' ? (
+        id === 'nitro' ? (
+          <>
+            Reads native safe-area insets for <code>top</code>, <code>right</code>, <code>bottom</code>, and{' '}
+            <code>left</code>, including inside <code>calc()</code> and <code>max()</code>.{' '}
+            <a class="link" href="/guides/nitro-ui/tailwind/#safe-area-utilities">
+              Safe-area utilities →
+            </a>
+          </>
+        ) : (
+          <>
+            Reads native safe-area insets (and updates from <code>setSafeAreaInsets</code>) for <code>top</code>,{' '}
+            <code>right</code>, <code>bottom</code>, and <code>left</code>.{' '}
+            <a class="link" href="/guides/react-native/tailwind/#safe-area-utilities">
+              Safe-area utilities →
+            </a>
+          </>
+        )
+      ) : name === 'light-dark()' ? (
+        id === 'nitro' ? (
+          <>
+            Follows the element’s own <code>color-scheme</code> and overrides from <code>setColorScheme</code>.{' '}
+            <a class="link" href="/guides/nitro-ui/hooks/">
+              Hooks and theming →
+            </a>
+          </>
+        ) : (
+          <>
+            Follows the element’s own <code>color-scheme</code> and overrides from <code>setColorScheme</code>.{' '}
+            <a class="link" href="/guides/react-native/hooks/#color-scheme-and-custom-themes">
+              Color scheme and themes →
+            </a>
+          </>
+        )
       ) : id === 'nitro' ? (
         <>
           Use components from <code>@nucss/nitro-ui</code> with the NuCSS layout provider.

@@ -1,16 +1,38 @@
 ---
+import { getImage } from 'astro:assets'
 import rn from '../../../docs/screens/rn-boarding-pass.png'
 import nitro from '../../../docs/screens/showcase-boarding-pass.png'
 import Icon from './Icon.astro'
 const { initial = '' } = Astro.props
-const features = [
-  ['grid', 'Grid', 'display: grid', 'display-grid'],
-  ['mask', 'Mask', 'mask-composite: intersect', 'mask-image'],
-  ['barcode', 'Barcode', 'repeating-linear-gradient()', 'repeating-linear-gradient'],
-]
+const callouts = [
+  { id: 'grid', label: 'display: grid', slug: 'display-grid' },
+  { id: 'mask', label: 'mask-image', slug: 'mask-image' },
+  { id: 'barcode', label: 'repeating-linear-gradient()', slug: 'repeating-linear-gradient' },
+] as const
+const tickets = await Promise.all(
+  [
+    {
+      src: rn,
+      label: 'React Native Full',
+      platform: 'iOS',
+      kind: 'rn',
+      alt: 'Full iOS screenshot of the OSL to LIS boarding pass in React Native Full',
+    },
+    {
+      src: nitro,
+      label: 'NitroUI',
+      platform: 'iOS',
+      kind: 'nitro',
+      alt: 'Full iOS screenshot of the OSL to LIS boarding pass in NitroUI',
+    },
+  ].map(async (item) => ({
+    ...item,
+    webp: await getImage({ src: item.src, format: 'webp', quality: 90 }),
+  })),
+)
 ---
 
-<div class="pass" data-part={initial}>
+<div class="pass" data-focus={initial}>
   <div class="stage">
     <svg
       class="contours"
@@ -33,64 +55,103 @@ const features = [
         />
       ))}
     </svg>
-    <div class="pair">
-      {[rn, nitro].map((img, i) => (
-        <div>
-          <div class="ticketname">
-            {i ? 'NitroUI' : 'React Native Full'}
-            <small>iOS</small>
-          </div>
-          <a class="crop" href={img.src}>
-            <img
-              src={img.src}
-              alt={`Full iOS screenshot of the OSL to LIS boarding pass in ${i ? 'NitroUI' : 'React Native Full'}`}
-            />
-            <b class="grid"></b>
-            <b class="mask"></b>
-            <b class="mask other"></b>
-            <b class="barcode"></b>
-          </a>
+    <div class="ticketheads">
+      {tickets.map((ticket) => (
+        <div class="ticketname">
+          {ticket.label}
+          <small>{ticket.platform}</small>
         </div>
       ))}
     </div>
-  </div>
-  <div class="inspectbar">
-    <div class="tag">01 / Boarding pass</div>
-    <div class="seg">
-      {features.map(([part, name]) => (
+    <div class="tickets">
+      {tickets.map((ticket) => (
         <button
-          data-part-choice={part}
-          aria-pressed={part === initial}
-          class:list={{ chosen: part === initial }}
+          type="button"
+          class:list={['crop', ticket.kind]}
+          data-lightbox-src={ticket.webp.src}
+          data-lightbox-alt={ticket.alt}
+          data-lightbox-title={`${ticket.label} · ${ticket.platform}`}
+          aria-label={`Inspect full ${ticket.label} ${ticket.platform} screenshot`}
         >
-          {name}
+          <img
+            src={ticket.webp.src}
+            width={ticket.src.width}
+            height={ticket.src.height}
+            alt={ticket.alt}
+            decoding="async"
+          />
         </button>
       ))}
+      <svg class="callout-svg" viewBox="0 0 1000 748" fill="none" aria-hidden="true">
+        <g class="callout-item" data-callout-part="grid">
+          <path class="leader-halo" d="M 118 746 L 118 706 L -20 706 L -20 356 L 26 356" />
+          <path class="leader-line" d="M 118 746 L 118 706 L -20 706 L -20 356 L 26 356" />
+          <circle class="leader-dot" cx="26" cy="356" r="10.5" />
+        </g>
+        <g class="callout-item" data-callout-part="mask">
+          <path class="leader-halo" d="M 468 524 L 500 554 L 500 700 L 424 700 L 424 746 M 532 500 L 500 530 L 500 554" />
+          <path class="leader-line" d="M 468 524 L 500 554 L 500 700 L 424 700 L 424 746 M 532 500 L 500 530 L 500 554" />
+          <circle class="leader-dot" cx="468" cy="524" r="10.5" />
+          <circle class="leader-dot" cx="532" cy="500" r="10.5" />
+        </g>
+        <g class="callout-item" data-callout-part="barcode">
+          <path class="leader-halo" d="M 800 746 L 800 592" />
+          <path class="leader-line" d="M 800 746 L 800 592" />
+          <circle class="leader-dot" cx="800" cy="592" r="10.5" />
+        </g>
+      </svg>
     </div>
-    {features.map(([part, , css, slug]) => (
-      <div class="inspect-result" hidden={part !== (initial || 'grid')} data-result={part}>
-        <code>{css}</code>
-        <a class="link" href={`/reference/${slug}/`}>
-          View CSS <Icon name="arrow" size={17} />
+    <nav class="callouts" aria-label="CSS features shown in the boarding pass">
+      {callouts.map(({ id, label, slug }) => (
+        <a
+          class:list={['callout-pill', { active: initial === id }]}
+          href={`/reference/${slug}/`}
+          data-callout={id}
+        >
+          <code>{label}</code>
         </a>
-      </div>
-    ))}
+      ))}
+    </nav>
   </div>
+  <dialog class="lightbox" aria-label="Boarding pass screenshot preview">
+    <div class="lightbox-frame">
+      <div class="between lightbox-head">
+        <strong data-lightbox-caption></strong>
+        <button type="button" class="icon" data-close aria-label="Close preview">
+          <Icon name="x" />
+        </button>
+      </div>
+      <div class="lightbox-body">
+        <img data-lightbox-img alt="" />
+      </div>
+    </div>
+  </dialog>
 </div>
 <script>
   for (const pass of document.querySelectorAll<HTMLElement>('.pass')) {
-    const controls = pass.querySelectorAll<HTMLButtonElement>('[data-part-choice]')
-    for (const button of controls)
-      button.onclick = () => {
-        const part = button.dataset.partChoice === pass.dataset.part ? '' : button.dataset.partChoice!
-        pass.dataset.part = part
-        for (const b of controls) {
-          const on = b.dataset.partChoice === part
-          b.classList.toggle('chosen', on)
-          b.setAttribute('aria-pressed', String(on))
-        }
-        for (const result of pass.querySelectorAll<HTMLElement>('[data-result]'))
-          result.hidden = result.dataset.result !== (part || 'grid')
+    const pinned = pass.dataset.focus ?? ''
+    const setFocus = (id: string) => {
+      pass.dataset.focus = id || pinned
+    }
+    for (const pill of pass.querySelectorAll<HTMLAnchorElement>('[data-callout]')) {
+      const id = pill.dataset.callout!
+      pill.addEventListener('pointerenter', () => setFocus(id))
+      pill.addEventListener('pointerleave', () => setFocus(''))
+      pill.addEventListener('focus', () => setFocus(id))
+      pill.addEventListener('blur', () => setFocus(''))
+    }
+    const dialog = pass.querySelector<HTMLDialogElement>('dialog.lightbox')
+    const preview = dialog?.querySelector<HTMLImageElement>('[data-lightbox-img]')
+    const caption = dialog?.querySelector<HTMLElement>('[data-lightbox-caption]')
+    if (dialog && preview && caption) {
+      for (const trigger of pass.querySelectorAll<HTMLButtonElement>('[data-lightbox-src]')) {
+        trigger.addEventListener('click', () => {
+          preview.src = trigger.dataset.lightboxSrc!
+          preview.alt = trigger.dataset.lightboxAlt ?? ''
+          caption.textContent = trigger.dataset.lightboxTitle ?? ''
+          dialog.showModal()
+        })
       }
+    }
   }
 </script>

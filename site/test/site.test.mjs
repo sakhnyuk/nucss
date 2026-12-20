@@ -69,10 +69,8 @@ test('every page fits small screens and links to existing pages and headings', a
 test('mobile inspector, profile, setup and theme', async (t) => {
   const p = await fixture(t, 390)
   await p.goto(origin)
-  await p.locator('[data-part-choice=mask]').click()
-  assert.equal(await p.locator('.mask:visible').count(), 4)
-  await p.locator('[data-part-choice=grid]').click()
-  await p.locator('.inspect-result:visible a').click()
+  assert.equal(await p.locator('[data-callout]').count(), 3)
+  await p.locator('[data-callout=grid]').click()
   await p.locator('.picking[data-select=lite]').click()
   assert.equal(await p.locator('.picking:visible').count(), 3)
   assert.match(await p.locator('.note').innerText(), /Yoga/)
@@ -325,4 +323,153 @@ test('search honors an explicit profile and old links work without storage', asy
   await p.locator('.pager [rel=next]').click()
   await p.waitForURL(origin + '/guides/react-native/hooks/?package=lite')
   assert.match(await p.locator('.prose').innerText(), /@nucss\/rn-lite/)
+})
+
+test('RN Full and Lite links stay on the active profile without jumping', async (t) => {
+  const p = await fixture(t, 1280)
+  for (const [start, expectedPkg, linkText, targetPath] of [
+    ['/guides/rn-full/?package=full', 'full', 'Metro and Expo options', '/guides/react-native/setup-options/'],
+    ['/guides/rn-full/?package=full', 'full', 'Targets and composite props', '/guides/react-native/targets/'],
+    ['/guides/rn-full/?package=full', 'full', 'Web, Expo Web, Vite, SSR and Jest', '/guides/react-native/web-and-tests/'],
+    ['/guides/rn-full/?package=full', 'full', 'Fonts and images', '/guides/react-native/styling/'],
+    ['/guides/rn-lite/?package=lite', 'lite', 'Metro and Expo options', '/guides/react-native/setup-options/'],
+    ['/guides/rn-lite/?package=lite', 'lite', 'Fonts and images', '/guides/react-native/styling/'],
+  ]) {
+    await p.goto(origin + start)
+    await p.locator('.prose').getByRole('link', { name: linkText }).first().click()
+    await p.waitForURL((url) => url.pathname === targetPath)
+    assert.equal(await p.locator('html').getAttribute('data-profile'), expectedPkg)
+    const text = await p.locator('.prose').innerText()
+    if (targetPath !== '/guides/react-native/styling/') {
+      assert.match(text, expectedPkg === 'full' ? /@nucss\/rn\b/ : /@nucss\/rn-lite\b/)
+      assert.doesNotMatch(text, expectedPkg === 'full' ? /@nucss\/rn-lite\/(metro|jest|web)/ : /@nucss\/rn\/(metro|jest|web)/)
+    }
+  }
+})
+
+test('clip-path platform differences keep Full profile and shared intro switches host import', async (t) => {
+  const p = await fixture(t, 1280)
+  await p.goto(origin + '/reference/clip-path/?package=full')
+  await p.locator('.note [data-for=full] a[href^="/guides/platforms/"]').click()
+  await p.waitForURL((url) => url.pathname === '/guides/platforms/')
+  assert.equal(await p.locator('html').getAttribute('data-profile'), 'full')
+
+  await p.goto(origin + '/guides/css-for-native-apps/?package=nitro')
+  assert.match(await p.locator('.prose .block').first().innerText(), /from '@nucss\/nitro-ui'/)
+  await p.goto(origin + '/guides/css-for-native-apps/?package=full')
+  assert.match(await p.locator('.prose .block').first().innerText(), /from 'react-native'/)
+})
+
+test('CSS Reference lists 16 topics, all three package support guides, and renders new topics', async (t) => {
+  const p = await fixture(t, 1280)
+  await p.goto(origin + '/reference/')
+  assert.equal(await p.locator('main a.indexrow[href^="/reference/"]').count(), 16)
+  const mainText = await p.locator('main').innerText()
+  assert.doesNotMatch(mainText, /Browse all CSS names for NitroUI/)
+  assert.ok(await p.locator('main a[href^="/guides/rn-full/"]').count())
+  assert.ok(await p.locator('main a[href^="/guides/rn-lite/"]').count())
+  assert.ok(await p.locator('main a[href^="/guides/css-support/"]').count())
+
+  for (const slug of [
+    'box-shadow',
+    'border-radius',
+    'transition',
+    'keyframes',
+    'var',
+    'media-platform',
+    'env-safe-area',
+    'light-dark',
+  ]) {
+    await p.goto(origin + '/reference/' + slug + '/?package=lite')
+    assert.equal(await p.locator('#support').count(), 1)
+    assert.equal(await p.locator('#example').count(), 1)
+    assert.equal(await p.locator('.picking:visible').count(), 3)
+  }
+
+  await p.goto(origin + '/reference/media-platform/?package=full')
+  const platformFull = await p.locator('main').innerText()
+  assert.doesNotMatch(platformFull, /platform:\s*native/)
+  assert.match(platformFull, /\(platform: ios\), \(platform: android\)/)
+  assert.match(await p.locator('.note').innerText(), /Metro drops unreachable platform rules/)
+  await p.goto(origin + '/reference/media-platform/?package=nitro')
+  assert.match(await p.locator('.note').innerText(), /NitroUI keeps all rules/)
+
+  await p.goto(origin + '/reference/box-shadow/?package=lite')
+  const shadowNote = await p.locator('.note').innerText()
+  assert.match(shadowNote, /Android API 28\+/)
+  assert.match(shadowNote, /inset shadows are dropped/i)
+
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('light-dark()')
+  assert.equal(await p.locator('.hits a').first().getAttribute('href'), '/reference/light-dark/?package=lite')
+})
+
+test('Pagefind finds @nucss/rn/metro, Reports hides legacy tailwind, and moved RN anchors redirect', async (t) => {
+  const p = await fixture(t, 1280)
+  await p.goto(origin + '/guides/?package=full')
+  assert.equal(await p.locator('.toc a[href="/guides/tailwind/"]').count(), 0)
+
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('@nucss/rn/metro')
+  await p.locator('.hits a[href^="/guides/react-native/"]').first().waitFor()
+
+  for (const [source, expectedPath, expectedHash, expectedProfile] of [
+    ['rn-full/#withnucss-options', '/guides/react-native/setup-options/', '#withnucss-options', 'full'],
+    ['rn-full/#local-fonts', '/guides/react-native/styling/', '#fonts-and-images', 'full'],
+    ['rn-lite/#ios-27-hosts', '/guides/react-native/setup-options/', '#ios-27-hosts', 'lite'],
+    [
+      'rn-lite/#targets-and-composite-props',
+      '/guides/react-native/targets/',
+      '#built-in-and-custom-targets-registercsstarget',
+      'lite',
+    ],
+    [
+      'rn-lite/#switching-from-lite-to-full',
+      '/guides/react-native/setup-options/',
+      '#switching-from-lite-to-full',
+      'lite',
+    ],
+  ]) {
+    await p.goto(origin + '/guides/' + source)
+    await p.waitForURL((url) => url.pathname === expectedPath && url.hash === expectedHash)
+    assert.equal(await p.locator('html').getAttribute('data-profile'), expectedProfile)
+    assert.equal(await p.locator(expectedHash).count(), 1)
+  }
+})
+
+test('literal package names stay intact in Full and direct Full routes override stored Lite preference', async (t) => {
+  const p = await fixture(t, 1280)
+  await captureCopy(p)
+
+  // B1: literal-imports sections keep @nucss/rn-lite even in Full, while shared Metro options still switch
+  await p.goto(origin + '/guides/react-native/setup-options/?package=full')
+  const setupText = await p.locator('.prose').innerText()
+  assert.match(setupText, /from @nucss\/rn\/metro/)
+  assert.match(setupText, /Remove Lite with npm uninstall @nucss\/rn-lite before installing Full/)
+  await p.locator('.prose .block').filter({ hasText: '@nucss/rn-lite@' }).locator('button').click()
+  assert.match(await p.evaluate(() => window.copied), /@nucss\/rn-lite@/)
+
+  await p.goto(origin + '/guides/react-native/styling/?package=full')
+  assert.match(await p.locator('.prose').innerText(), /@nucss\/rn, @nucss\/rn-lite, and @nucss\/nitro-ui/)
+
+  // B2: stored Lite preference must not hijack direct visits to /guides/rn-full/ (redirects or normal links)
+  await p.goto(origin + '/start/')
+  await p.locator('.pkg[data-select=lite]').click()
+  assert.equal(await p.evaluate(() => localStorage.getItem('nucss-package')), 'lite')
+
+  await p.goto(origin + '/guides/rn-full/#withnucss-options')
+  await p.waitForURL(origin + '/guides/react-native/setup-options/?package=full#withnucss-options')
+  assert.equal(await p.locator('html').getAttribute('data-profile'), 'full')
+  assert.match(await p.locator('.prose').innerText(), /from @nucss\/rn\/metro/)
+
+  await p.goto(origin + '/guides/rn-full/')
+  await p.locator('.prose').getByRole('link', { name: 'Targets and composite props' }).first().click()
+  await p.waitForURL(origin + '/guides/react-native/targets/?package=full')
+  assert.equal(await p.locator('html').getAttribute('data-profile'), 'full')
+  await p.locator('.prose .block').first().locator('button').click()
+  assert.match(await p.evaluate(() => window.copied), /from '@nucss\/rn'/)
+
+  // M1: legacy #from-react-native anchor still resolves on Coming to @nucss/nitro-ui from React Native
+  await p.goto(origin + '/guides/from-react-native/#from-react-native')
+  assert.equal(await p.locator('#from-react-native').count(), 1)
 })

@@ -74,13 +74,11 @@ const columns = useCSSVariable('--columns')   // 1 or 2, as the window changes
 
 ## Platform color reference
 
-The platform details below describe the NitroUI provider. Both Fabric profiles
-also expose [semantic color roles](RN-LITE.md#js-values-theming-and-platform-color-roles).
+Platform color roles, CSS system colors, text style roles, and `prefers-contrast` work across all three packages (`@nucss/rn`, `@nucss/rn-lite`, and `@nucss/nitro-ui`).
 
 ## Color roles
 
-A role is a platform color that the platform's stylesheet declares at the root as a custom property:
-`color: var(--label)`.
+A role is a platform color exposed as a root custom property: `color: var(--label)`. Use the 26 roles directly with `var(--…)`, through Tailwind utilities (`text-label`, `bg-background`), or via [CSS system colors](#css-system-colors).
 
 An author's declaration of the same name is an ordinary custom property and wins by the cascade where it reaches:
 `:root { --background: … }` everywhere, `.card { --accent: red }` inside `.card` only. shadcn/ui's tokens have such
@@ -108,7 +106,7 @@ names. `@property` of a role's name is dropped with a warning.
 | `--system-gray` | `.systemGray` | `outline` |
 | `--system-orange`, `-yellow`, `-green`, `-teal`, `-blue`, `-indigo`, `-purple`, `-pink` | `.systemOrange` … | the iOS 17 values: Material has no role for a named hue |
 
-On iOS a role is UIKit's dynamic color: it follows light and dark, Increase Contrast and the elevated level.
+On iOS a role resolves UIKit's dynamic color: it follows light and dark and Increase Contrast across all three packages (and the elevated interface level in NitroUI).
 
 ### Roles on Android
 
@@ -119,7 +117,7 @@ between light and dark.
 |---|---|
 | API 34 and up | The system's own Material 3 role colors, from the wallpaper's dynamic colors and the contrast setting |
 | API 31–33 | The role's tone of the system's dynamic tonal palettes |
-| API 26–30 | Material 3's baseline scheme |
+| API 24–30 (React Native) / API 26–30 (NitroUI) | Material 3's baseline scheme |
 
 On API 31–33 a vendor's role colors can differ from its palettes. Computed on newer devices, the palette path is
 within ΔE 1.5 of the system's role colors with Google's palette (Android 16 emulator), but up to 22 away on a Galaxy
@@ -129,8 +127,9 @@ A23 (One UI, Android 14) and up to 112 on a Lenovo TB321FU (Android 16).
 
 `--font-large-title`, `--font-title`, `--font-title2`, `--font-title3`, `--font-headline`, `--font-subheadline`,
 `--font-body`, `--font-callout`, `--font-footnote`, `--font-caption` and `--font-caption2` set `font-size` and
-`font-weight`. On iOS they are `UIFont.TextStyle` and follow the system's text size. Android uses iOS's sizes and
-weights.
+`font-weight`. In NitroUI on iOS they use `UIFont.TextStyle` and follow the system's text size (Android uses iOS's
+base sizes and weights). In React Native Full and Lite they scale the iOS Dynamic Type base sizes by the platform's
+`fontScale` on both iOS and Android (`--font-headline` is weight `600`, all others `400`).
 
 ### In Tailwind
 
@@ -163,9 +162,11 @@ The 23 deprecated system colors are the colors the specification maps them to: `
 
 ## `prefers-contrast`
 
+Applies across React Native Full, React Native Lite, and NitroUI:
+
 | Platform | What the engine is told |
 |---|---|
-| iOS | Increase Contrast, as `prefers-contrast: more` |
+| iOS | Increase Contrast (`UIAccessibilityContrastHigh`), as `prefers-contrast: more` |
 | Android | Nothing: `prefers-contrast: more` never matches |
 
 `prefers-contrast: less` matches on neither platform.

@@ -66,8 +66,8 @@ and `ScrollView` take no `disabled`.
 - **`:focus-visible`** is `:focus`. Chrome matches it on a text field focused by a tap, and a text field is the only
   focusable element.
 - **`:checked` and `:invalid`** select nothing and give a warning in NitroUI (`@nucss/nitro-ui`); write the state as an
-  attribute (`[aria-checked="true"]`, `[data-state="checked"]`). In `@nucss/rn-lite`, `:checked` and `:invalid` match
-  React Native control states directly ([RN-LITE](RN-LITE.md#inheritance-selectors-and-interactive-states)).
+  attribute (`[aria-checked="true"]`, `[data-state="checked"]`). In `@nucss/rn` and `@nucss/rn-lite`, `:checked` and
+  `:invalid` match React Native control states directly ([interactive states](RN-STYLING.md#interactive-states)).
 - **`:indeterminate`, `:valid`, `:required`** and the other validation states select nothing and give a warning. Write
   the state as an attribute: `[aria-checked="mixed"]`, `[data-state="invalid"]`.
 

@@ -1,7 +1,13 @@
 # What CSS brings to native apps
 
 Set the color and type on a `View` once. Both labels inside `GateLabels` inherit them, even
-through another `View`. You can try this with React Native Lite.
+through another `View`. The same stylesheet works in React Native Full, React Native Lite and NitroUI.
+
+<!-- host-imports -->
+
+For NitroUI, import `Text` and `View` from `@nucss/nitro-ui` instead of `react-native`.
+
+<!-- /host-imports -->
 
 ```tsx
 import { Text, View } from 'react-native'
@@ -40,8 +46,7 @@ export function Gate() {
 
 Both labels have a line height of 30 (1.5 × 20). Only the outer box gets padding.
 The component boundary doesn't interrupt inheritance. The engine follows the views
-that the components render. The same example works in Full. In NitroUI, import
-`Text` and `View` from `@nucss/nitro-ui`.
+that the components render across all three packages.
 
 ## Give one label its own color
 
@@ -107,7 +112,7 @@ Pass the gate's ref for a local token, or define a shared token on `:root`.
 - **React Native Lite** keeps Yoga and stock views. Use Flexbox for a row of flight details.
 - **React Native Full** adds Grid, container queries and native painting for effects such
   as gradients and masks. Taffy lays out Grid subtrees inside the surrounding Yoga tree.
-  [Switching from Lite to Full](RN-LITE.md#switching-from-lite-to-full) requires a native rebuild.
+  [Switching from Lite to Full](RN-SETUP-OPTIONS.md#switching-from-lite-to-full) requires a native rebuild.
 - **NitroUI** uses [its own components](COMPONENTS.md) and the NuCSS layout provider.
   Taffy computes the frames and NitroUI applies them.
 

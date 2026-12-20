@@ -1,6 +1,6 @@
 # Images and fonts
 
-For React Native Full and Lite, see [Local fonts](RN-FULL.md#local-fonts).
+For React Native Full and Lite, see [Fonts and images](RN-STYLING.md#fonts-and-images).
 
 In NitroUI the bundler plugin finds image and font files in the stylesheet and ships them with the app. There
 is no asset catalog to edit, no `Info.plist` entry and no call from JavaScript.

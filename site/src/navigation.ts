@@ -34,6 +34,7 @@ export const groups = [
       ),
       topic('CSS variables and themes', 'js-values', 'platform colors'),
       topic('Transitions and animations', 'motion', 'keyframes reduced motion'),
+      topic('iOS and Android', 'platforms', 'platform differences clip-path mix-blend-mode'),
     ],
   },
   {
@@ -41,12 +42,16 @@ export const groups = [
     id: 'react-native',
     audience: 'rn',
     topics: [
-      topic('Profile overview', 'rn-full', 'Fabric compatibility', 'rn-lite'),
+      topic('Profile overview', 'rn-full', 'Fabric compatibility layout defaults', 'rn-lite'),
       topic('Installation', 'rn-full#setup', 'Bare Expo Metro TypeScript', 'rn-lite#setup'),
-      topic('Styling components', 'react-native/styling', 'className JSX'),
+      topic('Styling components', 'react-native/styling', 'className JSX hot reload foreign CSS'),
       topic('Inheritance and selectors', 'react-native/styling#inheritance-and-selectors', 'View Text'),
       topic('Interactive states', 'react-native/styling#interactive-states', 'checked invalid focus active'),
-      topic('Composite components', 'react-native/styling#composite-components', 'contentContainerClassName'),
+      topic(
+        'Targets and composite props',
+        'react-native/targets',
+        'registerCssTarget contentContainerClassName imageClassName Modal TouchableOpacity',
+      ),
       topic('Tailwind CSS', 'react-native/tailwind', 'Metro utilities'),
       topic('Hooks and theming', 'react-native/hooks', 'CSSScope documentElement navigation'),
       topic(
@@ -55,16 +60,20 @@ export const groups = [
         'supported css limits',
         'rn-lite#supported-and-dropped-css-targetprofilernlite',
       ),
-      topic('Fonts and images', 'react-native/styling#fonts-and-images', 'TTF OTF'),
+      topic('Fonts and images', 'react-native/styling#fonts-and-images', 'TTF OTF @font-face'),
       topic('Motion', 'react-native/motion', 'animations'),
       topic(
-        'Web and Expo Web',
-        'rn-full#web-expo-web-vite-and-ssr',
-        'Vite SSR',
-        'rn-lite#web-expo-web-vite-and-ssr',
+        'Metro and Expo options',
+        'react-native/setup-options',
+        'withNucss jsxInclude Expo config plugin iOS 27 scene',
       ),
+      topic('Web, Expo Web and Jest', 'react-native/web-and-tests', 'Vite SSR Jest react-native-web'),
       topic('Troubleshooting', 'rn-full#troubleshooting', 'warnings errors', 'rn-lite#troubleshooting'),
-      topic('Switching from Lite to Full', 'rn-lite#switching-from-lite-to-full', 'migration upgrade'),
+      topic(
+        'Switching from Lite to Full',
+        'react-native/setup-options#switching-from-lite-to-full',
+        'migration upgrade updating lite',
+      ),
     ],
   },
   {
@@ -85,7 +94,6 @@ export const groups = [
       topic('Stacking and presses', 'stacking', 'z-index truncation'),
       topic('Nested text', 'text'),
       topic('Motion', 'nitro-ui/motion', 'animations events'),
-      topic('iOS and Android', 'platforms', 'platform differences'),
       topic('Troubleshooting', 'troubleshooting', 'warnings errors'),
       topic('Migration', 'migrating-nitro-ui'),
       topic('Coming from React Native', 'from-react-native'),
@@ -98,10 +106,11 @@ export const groups = [
     topics: [
       topic('Compiler results', 'css-support', 'CSS support'),
       topic('Tailwind parity', 'tailwind-parity', 'Chrome'),
-      topic('Tailwind utilities', 'tailwind'),
     ],
   },
 ] satisfies { title: string; id: string; audience: Audience; topics: Topic[] }[]
+
+export const legacyGuides = new Set(['tailwind'])
 
 export function guideURL(slug: string) {
   const [page, hash] = slug.split('#')
@@ -134,14 +143,25 @@ export function profileFor(path: string, selection: Profile, lastRN: Profile): P
   return selection
 }
 
+function storedProfile(): Profile | null {
+  try {
+    const value = localStorage.getItem('nucss-package')
+    return value === 'full' || value === 'lite' || value === 'nitro' ? value : null
+  } catch {
+    return null
+  }
+}
+
 export function linkContext(href: string, selection: Profile, lastRN: Profile) {
   const url = new URL(href, location.href)
   const group = groupFor(url.pathname)
   const target = profileFor(url.pathname, selection, lastRN)
+  const saved = storedProfile()
   if (
     target !== 'full' ||
     target !== document.documentElement.dataset.profile ||
-    new URLSearchParams(location.search).has('package')
+    new URLSearchParams(location.search).has('package') ||
+    (saved !== null && saved !== target)
   ) {
     url.searchParams.set('package', target)
   }
@@ -198,6 +218,7 @@ const paired: [string, string, string[]][] = [
   ],
   ['react-native/hooks', 'nitro-ui/hooks', []],
   ['react-native/styling', 'components', []],
+  ['react-native/targets', 'third-party-views', []],
   ['react-native/motion', 'nitro-ui/motion', ['events', 'limits']],
 ]
 
@@ -218,9 +239,6 @@ export function destination(current: URL, selection: Profile) {
         'bare-react-native',
         'typescript-and-a-first-stylesheet',
         'expo-development-builds',
-        'withnucss-options',
-        'web-expo-web-vite-and-ssr',
-        'tests-jest',
         'troubleshooting',
       ].includes(hash)
     )

@@ -631,9 +631,21 @@ const NOTES: &[(&str, &str)] = &[
     ),
     (
         "resolution",
-        "`@nucss/rn-lite` answers `resolution`, `min-resolution` and `max-resolution` from the device pixel ratio \
-         (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, with a \
-         warning.",
+        "`@nucss/rn` and `@nucss/rn-lite` answer `resolution`, `min-resolution` and `max-resolution` from the device \
+         pixel ratio (`dppx`, `x`, `dpi`, `dpcm`). NitroUI's engine does not have the ratio: there the query is false, \
+         with a warning.",
+    ),
+    (
+        ":checked",
+        "In `@nucss/rn` and `@nucss/rn-lite`, matches `Switch` (`value`), `aria-checked`, and \
+         `accessibilityState.checked`. In NitroUI (`@nucss/nitro-ui`), selects nothing with a warning; use an \
+         attribute selector such as `[aria-checked=\"true\"]`.",
+    ),
+    (
+        ":invalid",
+        "In `@nucss/rn` and `@nucss/rn-lite`, matches `aria-invalid` (`true`, `grammar`, `spelling`). In NitroUI \
+         (`@nucss/nitro-ui`), selects nothing with a warning; use an attribute selector such as \
+         `[aria-invalid=\"true\"]`.",
     ),
     (
         "clip-path",
@@ -680,6 +692,35 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "repeating-linear-gradient()",
         ".barcode { background-image: repeating-linear-gradient(90deg, black 0 2px, transparent 2px 9px); }",
+    ),
+    (
+        "box-shadow",
+        ".card { box-shadow: 0 4px 12px rgb(0 0 0 / 0.15); }",
+    ),
+    ("border-radius", ".card { border-radius: 12px; }"),
+    (
+        "transition",
+        ".save { transition: opacity 150ms ease-out; }",
+    ),
+    (
+        "@keyframes",
+        "@keyframes fade { from { opacity: 0; } to { opacity: 1; } } .banner { animation: fade 200ms ease-out; }",
+    ),
+    (
+        "var()",
+        ":root { --brand: #0a84ff; } .link { color: var(--brand, #0a84ff); }",
+    ),
+    (
+        "@media (platform:)",
+        "@media (platform: ios) { .bar { padding-top: 12px; } }",
+    ),
+    (
+        "env(safe-area-inset-*)",
+        ".header { padding-top: env(safe-area-inset-top, 0px); }",
+    ),
+    (
+        "light-dark()",
+        ".card { color-scheme: light dark; background-color: light-dark(#ffffff, #141218); }",
     ),
 ];
 
@@ -806,6 +847,9 @@ fn every_note_is_about_a_name_of_css() {
             || name
                 .strip_prefix("::")
                 .is_some_and(|n| PSEUDO_ELEMENTS.contains(&n))
+            || name
+                .strip_prefix(':')
+                .is_some_and(|n| PSEUDO_CLASSES.contains(&n))
             || MEDIA_FEATURES.contains(name);
         assert!(known, "NOTES has `{name}`, which is no name of CSS");
     }
