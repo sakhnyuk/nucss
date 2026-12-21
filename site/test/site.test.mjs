@@ -133,6 +133,52 @@ test('mobile search takes native CSS questions to the right guide section', asyn
   }
 })
 
+test('the CSS pipeline follows the selected package, scenario and stage', async (t) => {
+  const page = await fixture(t, 1280)
+  await page.goto(origin + '/guides/how-it-works/?package=lite')
+  const flow = page.locator('figure.flow')
+  const nodes = flow.locator('.flow-node')
+  const detail = flow.locator('.detail:visible')
+  const next = flow.getByRole('button', { name: 'Next stage' })
+  assert.match(await detail.innerText(), /Metro/)
+  await next.click()
+  assert.match(await detail.innerText(), /Fabric/)
+  await nodes.nth(1).press('ArrowRight')
+  assert.equal(await nodes.nth(2).getAttribute('aria-pressed'), 'true')
+  assert.match(await detail.innerText(), /base color/)
+  await nodes.last().click()
+  assert.match(await detail.innerText(), /text props/)
+
+  await flow.locator('.package').click()
+  await page.locator('#profile-picker [data-select=nitro]').click()
+  assert.match(await detail.innerText(), /Taffy/)
+  assert.match(await nodes.nth(1).innerText(), /NitroUI/)
+  await next.click()
+  assert.match(await detail.innerText(), /NitroUI plugin/)
+  await flow.getByRole('button', { name: 'Previous stage' }).click()
+  await detail.getByRole('link').click()
+  await page.waitForURL(origin + '/guides/how-it-works/?package=nitro#lay-out-and-paint')
+
+  for (const width of [320, 390, 540, 1280]) {
+    await page.setViewportSize({ width, height: 850 })
+    const height = (await flow.boundingBox()).height
+    await flow.getByRole('button', { name: 'Gate change' }).click()
+    assert.match(await nodes.last().innerText(), /Was D12/)
+    assert.match(await nodes.nth(2).innerText(), /:has\(\) matches/)
+    assert.match(await flow.locator('.join').innerText(), /Reused rules/)
+    assert.equal((await flow.boundingBox()).height, height)
+    await flow.getByRole('button', { name: 'First render' }).click()
+    assert.doesNotMatch(await nodes.last().innerText(), /Was D12/)
+    assert.equal(await flow.evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+  }
+
+  await flow.locator('.package').click()
+  await page.locator('#profile-picker [data-select=rn]').click()
+  assert.match(await detail.innerText(), /text props/)
+  await page.locator('.toc [data-select=full]').click()
+  assert.match(await detail.innerText(), /Yoga.*Taffy/)
+})
+
 test('the runtime guide shows how a new child changes the selector match and inherited color', async (t) => {
   const page = await fixture(t, 390)
   await page.goto(origin + '/guides/how-it-works/#build-the-stylesheet')

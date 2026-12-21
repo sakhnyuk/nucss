@@ -1,0 +1,399 @@
+---
+import Icon from './Icon.astro'
+import { packages, profileKeys } from '../catalog'
+
+const stages = [
+  {
+    name: 'Compile CSS',
+    icon: 'M8 5 2 12l6 7m8-14 6 7-6 7M14 3l-4 18',
+    section: 'compile-the-css',
+    title: 'Build time',
+    initial: {
+      rn: 'Metro collects gate.css. The WebAssembly compiler turns it into binary rules for the app bundle.',
+      nitro: 'The NitroUI plugin collects gate.css. The WebAssembly compiler turns it into binary rules for the app bundle.',
+    },
+    update: 'The app reuses the rules it loaded at startup. Adding “Was D12” does not recompile gate.css.',
+  },
+  {
+    name: 'Render views',
+    icon: 'M9 2h6v6H9zM2 16h6v6H2zm14 0h6v6h-6zM12 8v4m-7 4v-4h14v4',
+    section: 'connect-jsx-to-native-views',
+    title: 'View tree',
+    initial: {
+      rn: 'The JSX runtime records className="gate". The Fabric hook tells the engine which nodes to check.',
+      nitro: 'NitroUI creates layout nodes for the gate and its label. The View component passes the gate class to the layout provider.',
+    },
+    update: 'React adds a Text child with className="previous". The parent keeps its gate class, but its children have changed.',
+  },
+  {
+    name: 'Match & cascade',
+    icon: 'm2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+    section: 'match-selectors-and-apply-the-cascade',
+    title: 'Cascade',
+    initial: 'Gate D7 is the only label. Without a .previous child, the gate keeps its base color.',
+    update: 'The new label makes .gate:has(.previous) match. Both labels inherit the accent color from the parent.',
+  },
+  {
+    name: 'Layout & paint',
+    icon: 'M3 4h18v16H3zM3 10h18M11 10v10',
+    section: 'lay-out-and-paint',
+    title: 'Output',
+    initial: {
+      full: 'Yoga positions this flex row and React Native draws the text. Full can hand a subtree that needs CSS Grid to Taffy.',
+      lite: 'Yoga positions the label. React Native draws Gate D7 using the text props that NuCSS applied during the Fabric commit.',
+      nitro: 'Taffy computes the frame. NitroUI positions the label and the native painter applies its text color.',
+    },
+    update: 'The row now needs room for two labels. Gate D7 and Was D12 share the same accent color.',
+  },
+]
+---
+
+<figure class="flow" aria-label="From CSS to pixels" data-pagefind-ignore>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Render scenario">
+      <button type="button" class="chosen" aria-pressed="true">First render</button>
+      <button type="button" aria-pressed="false">Gate change</button>
+    </div>
+    <button type="button" class="package" data-open="profile-picker" aria-haspopup="dialog">
+      {profileKeys.map((key) => <span data-for={key}>{packages[key]}</span>)}
+      <Icon name="right" size={14} />
+    </button>
+  </div>
+  <div class="map" role="group" aria-label="Inspect a stage">
+    {stages.map((stage, i) => (
+      <button type="button" class="flow-node" aria-pressed={i === 0} aria-controls="flow-detail">
+        <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d={stage.icon} />
+        </svg>
+        <span>
+          <strong>{stage.name}</strong>
+          <small>
+            {i === 0 && <><span data-for="rn">Metro</span><span data-for="nitro">Bundler</span> + WASM</>}
+            {i === 1 && <><span data-for="rn">Fabric</span><span data-for="nitro">NitroUI</span></>}
+            {i === 2 && <><span class="first">:has() inactive</span><span class="changed">:has() matches</span></>}
+            {i === 3 && <><span data-for="rn">Yoga</span><span data-for="nitro">Taffy</span></>}
+          </small>
+        </span>
+        {i === 3 && (
+          <span class="ticket">D7 <span class="changed">Was D12</span></span>
+        )}
+      </button>
+    ))}
+    <div class="join" aria-hidden="true">
+      <span><span class="first">Compiled rules</span><span class="changed">Reused rules</span></span>
+      <span><span class="first">View tree</span><span class="changed">New child</span></span>
+    </div>
+    <div class="down" aria-hidden="true"></div>
+  </div>
+  <figcaption>
+    <div id="flow-detail" aria-live="polite" aria-atomic="true">
+      {stages.map(({ section, title, initial, update }, i) => (
+        <div class="detail" aria-hidden={i !== 0}>
+          <div class="caption">
+            <span class="count">0{i + 1} / 0{stages.length}</span>
+            <a href={'#' + section}>{title} <Icon name="arrow" size={16} /></a>
+          </div>
+          <div class="description">
+            <span class="first">
+              {typeof initial === 'string' ? initial : Object.entries(initial).map(([key, text]) =>
+                <span data-for={key}>{text}</span>
+              )}
+            </span>
+            <span class="changed">{update}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+    <div class="steps-nav">
+      <button type="button" aria-label="Previous stage"><Icon name="arrow" size={18} /></button>
+      <button type="button" aria-label="Next stage"><Icon name="arrow" size={18} /></button>
+    </div>
+  </figcaption>
+</figure>
+
+<script>
+  for (const flow of document.querySelectorAll<HTMLElement>('.flow')) {
+    const stages = flow.querySelectorAll<HTMLButtonElement>('.flow-node')
+    const details = flow.querySelectorAll<HTMLElement>('.detail')
+    const modes = flow.querySelectorAll<HTMLButtonElement>('.seg button')
+    const [back, next] = flow.querySelectorAll<HTMLButtonElement>('.steps-nav button')
+    let current = 0
+
+    function select(index: number) {
+      current = (index + stages.length) % stages.length
+      stages.forEach((stage, i) => {
+        stage.setAttribute('aria-pressed', String(i === current))
+        details[i].setAttribute('aria-hidden', String(i !== current))
+      })
+    }
+
+    stages.forEach((stage, i) => {
+      stage.onclick = () => select(i)
+      stage.onkeydown = (event) => {
+        if (!['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].includes(event.key)) return
+        event.preventDefault()
+        select(i + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1))
+        stages[current].focus()
+      }
+    })
+    back.onclick = () => select(current - 1)
+    next.onclick = () => select(current + 1)
+    modes.forEach((mode, index) => {
+      mode.onclick = () => {
+        flow.classList.toggle('update', index === 1)
+        for (const item of modes) {
+          item.classList.toggle('chosen', item === mode)
+          item.setAttribute('aria-pressed', String(item === mode))
+        }
+      }
+    })
+  }
+</script>
+
+<style>
+  .flow {
+    margin: 24px 0 36px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--ticket);
+  }
+  .tools, .package, .flow-node, .caption, .caption a, .steps-nav {
+    display: flex;
+    align-items: center;
+  }
+  .tools {
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 16px;
+  }
+  .seg button, .package {
+    font-size: 13px;
+    font-weight: 550;
+    height: 34px;
+  }
+  .seg button {
+    padding: 0 12px;
+    white-space: nowrap;
+  }
+  .chosen, .flow-node svg, .flow.update .ticket, .count {
+    color: var(--accent);
+  }
+  .package {
+    gap: 5px;
+  }
+  .package :global(svg) {
+    transform: rotate(90deg);
+  }
+  .map {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 58px auto 31px auto;
+    column-gap: 10%;
+    padding: 24px 7%;
+    border-block: 1px solid var(--line);
+    background: radial-gradient(var(--line) .7px, transparent 1px) center / 14px 14px var(--paper);
+  }
+  .flow-node {
+    gap: 12px;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    min-height: 68px;
+    background: var(--ticket);
+    box-shadow: 0 2px 0 var(--line);
+    text-align: left;
+  }
+  .flow-node[aria-pressed=true] {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--wash);
+    box-shadow: 0 2px 0 var(--accent);
+  }
+  .flow-node strong {
+    display: block;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -.025em;
+  }
+  .flow-node small, .join, .count {
+    font: 12px/1.45 var(--mono);
+    letter-spacing: -.03em;
+  }
+  .flow-node small {
+    display: block;
+    color: var(--muted);
+  }
+  .flow-node:nth-child(3), .flow-node:nth-child(4) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: 66%;
+  }
+  .flow-node:nth-child(3) { grid-row: 3; }
+  .flow-node:nth-child(4) { grid-row: 5; }
+  .ticket {
+    border-left: 1px dashed var(--line);
+    min-width: 65px;
+    padding: 4px 0 4px 16px;
+    margin-left: 4px;
+    font-weight: 650;
+    font-size: 22px;
+    letter-spacing: -.05em;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .ticket .changed {
+    font: 12px/1.4 var(--mono);
+    letter-spacing: -.04em;
+  }
+  .join, .down {
+    grid-column: 1 / -1;
+    position: relative;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .join {
+    grid-row: 2;
+    display: flex;
+    justify-content: center;
+    padding-bottom: 18px;
+  }
+  .join > span {
+    width: 27.5%;
+    position: relative;
+    border-bottom: 1px solid;
+  }
+  .join > span > span {
+    position: absolute;
+    top: 7px;
+    padding: 2px 6px;
+    background: var(--paper);
+    white-space: nowrap;
+  }
+  .join > span:first-child > span { left: 0; transform: translateX(-50%); }
+  .join > span:last-child > span { right: 0; transform: translateX(50%); }
+  .join > span:first-child {
+    border-left: 1px solid;
+    border-bottom-left-radius: 12px;
+  }
+  .join > span:last-child {
+    border-right: 1px solid;
+    border-bottom-right-radius: 12px;
+  }
+  .down { grid-row: 4; }
+  .join::before, .down::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 2px;
+    top: 0;
+    border-left: 1px solid;
+  }
+  .join::before { top: auto; height: 17px; }
+  .join::after, .down::after {
+    content: '';
+    position: absolute;
+    bottom: 3px;
+    left: 50%;
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateX(-44%) rotate(45deg);
+  }
+  .map:has(.flow-node:first-child[aria-pressed=true]) .join > span:first-child,
+  .map:has(.flow-node:nth-child(2)[aria-pressed=true]) .join > span:last-child,
+  .map:has(.flow-node:nth-child(3)[aria-pressed=true]) .join,
+  .map:has(.flow-node:nth-child(4)[aria-pressed=true]) .down {
+    color: var(--accent);
+  }
+  .update .join, .update .down { color: var(--accent); }
+  .update .join > span:first-child {
+    color: var(--muted);
+    border-style: dashed;
+    border-width: 0 0 1px 1px;
+  }
+  .map .changed { display: none; }
+  .update .map .first { display: none; }
+  .update .map .changed { display: block; }
+  .description { display: grid; }
+  .description > span { grid-area: 1 / 1; }
+  .flow:not(.update) .description .changed, .update .description .first {
+    visibility: hidden;
+  }
+  figcaption {
+    position: relative;
+    padding: 14px 18px 18px;
+  }
+  #flow-detail {
+    display: grid;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .detail {
+    grid-area: 1 / 1;
+  }
+  .detail[aria-hidden=true] { visibility: hidden; }
+  .caption {
+    gap: 12px;
+    min-height: 36px;
+    margin: 0 78px 8px 0;
+  }
+  .caption a {
+    gap: 5px;
+    font-weight: 600;
+    font-size: 16px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .caption :global(svg) { color: var(--accent); transform: rotate(90deg); }
+  .steps-nav {
+    position: absolute;
+    right: 12px;
+    top: 14px;
+    gap: 4px;
+  }
+  .steps-nav button {
+    display: grid;
+    place-items: center;
+    height: 36px;
+    width: 36px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+  }
+  .steps-nav button:first-child :global(svg) { transform: rotate(180deg); }
+  @media (hover: hover) and (pointer: fine) {
+    .flow-node:hover, .steps-nav button:hover, .package:hover, .caption a:hover {
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .flow-node, .steps-nav button {
+      transition: transform 120ms ease-out;
+    }
+    .flow-node:active:not(:focus-visible), .steps-nav button:active:not(:focus-visible) {
+      transform: scale(.975);
+    }
+  }
+  @container article (max-width: 510px) {
+    .tools { padding: 8px 10px; }
+    .seg button { padding-inline: 7px; }
+    .map { padding: 18px 12px; column-gap: 4%; }
+    .join > span { width: 26%; }
+    .flow-node { gap: 7px; }
+    .flow-node strong { font-size: 14px; }
+    .flow-node:nth-child(3), .flow-node:nth-child(4) { width: 80%; }
+    .flow-node small, .join { font-size: 11px; }
+  }
+  @container article (max-width: 414px) {
+    .tools { flex-wrap: wrap; justify-content: center; gap: 2px; }
+    .seg { width: 100%; }
+    .seg button { flex: 1; }
+    .flow-node:nth-child(-n+2) { flex-direction: column; gap: 3px; text-align: center; padding-block: 8px; }
+    .flow-node:nth-child(3), .flow-node:nth-child(4) { width: 100%; }
+    .caption { flex-wrap: wrap; gap: 0 8px; }
+    figcaption { padding-inline: 12px; }
+  }
+</style>
