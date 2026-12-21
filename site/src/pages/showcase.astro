@@ -1,6 +1,7 @@
 ---
 import Layout from '../components/Layout.astro'
 import Radio from '../components/Radio.astro'
+import RadioGallery from '../components/RadioGallery.astro'
 import Pass from '../components/Pass.astro'
 const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
 ---
@@ -8,15 +9,16 @@ const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
 <Layout
   wide
   title="Showcase"
-  description="Tune an FM radio in your browser with the CSS from React Native Full. Inspect iOS screenshots and compare a boarding pass in React Native and NitroUI."
+  description="Tune an FM radio in your browser with the CSS from React Native Full. Inspect iOS and Android screenshots and compare a boarding pass in React Native and NitroUI."
   sections={[
     ['radio', 'FM radio'],
-    ['ios', 'iOS screenshots'],
+    ['screenshots', 'Native screenshots'],
     ['pass', 'Boarding pass'],
     ['sources', 'Boarding pass source'],
   ]}
 >
   <Radio />
+  <RadioGallery />
   <h2 id="pass">
     Boarding <em>pass.</em>
   </h2>

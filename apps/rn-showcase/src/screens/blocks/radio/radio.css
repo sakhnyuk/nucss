@@ -77,3 +77,20 @@
   .radio { padding: 16px; }
   .radio-title { font-size: 58px; }
 }
+
+/* Reserve space for navigation, the title and full-size presets on short screens. */
+@media (max-height: 760px), (platform: android) and (max-height: 844px) {
+  .radio { padding: 14px 16px; }
+  .radio-topline { padding-bottom: 8px; }
+  .radio-title { font-size: 48px; margin: 0 0 8px; }
+  .radio-legend { margin: 10px 0 6px; }
+  .radio-vinyl {
+    width: clamp(120px, calc(100vh - 452px), 306px);
+    max-width: 100%;
+    margin-inline: auto;
+  }
+  .radio-label { width: 40%; height: auto; aspect-ratio: 1; }
+  .radio-sun { top: 13%; left: 19%; width: 62%; height: 62%; }
+  .radio-waves { top: 50%; width: 100%; height: 50%; }
+  .radio-hole { top: 44%; left: 44%; width: 12%; height: 12%; border-width: 2px; }
+}

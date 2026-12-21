@@ -1,30 +1,16 @@
 ---
-import { getImage } from 'astro:assets'
 import { compile } from 'tailwindcss'
 import theme from 'tailwindcss/theme.css?raw'
 import '../../../apps/rn-showcase/src/screens/blocks/radio/radio.css'
 import license from '../../../apps/rn-showcase/src/screens/blocks/radio/OFL.txt?url'
 import css from '../../../apps/rn-showcase/src/screens/blocks/radio/radio.css?raw'
 import { levels, stations } from '../../../apps/rn-showcase/src/screens/blocks/radio/stations'
-import solar from '../../../docs/screens/rn-radio-solar.png'
-import lunar from '../../../docs/screens/rn-radio-lunar.png'
-import flora from '../../../docs/screens/rn-radio-flora.png'
 import Code from './Code.astro'
-import Lightbox from './Lightbox.astro'
 
 const source = 'https://github.com/sakhnyuk/nucss/blob/main/apps/rn-showcase/src/screens/blocks/radio/'
 const grid = 'grid grid-cols-3 gap-2'
 const compiler = await compile(theme + '\n@tailwind utilities;')
 const utilities = compiler.build(grid.split(' '))
-const images = { solar, lunar, flora }
-const captures = await Promise.all(
-  stations.map(async ({ id, name }) => ({
-    name,
-    full: await getImage({ src: images[id], format: 'webp', quality: 94 }),
-    thumbnail: await getImage({ src: images[id], width: 540, format: 'webp', quality: 85 }),
-  })),
-)
-
 // Keep the inspector in sync with the shared rules, omitting unrelated declarations.
 function excerpt(pattern: RegExp) {
   const match = css.match(pattern)
@@ -164,34 +150,6 @@ ${excerpt(/@keyframes radio-spin \{[\s\S]+?\n\}/)}`,
     </div>
   </div>
 </div>
-<h2 id="ios">
-  React Native on <em>iOS.</em>
-</h2>
-<p>
-  These screenshots come from the standalone radio running NuCSS 0.5.0 in Release mode on the iOS simulator.
-  Select one to enlarge it.
-</p>
-<div class="captures">
-  {captures.map(({ name, full, thumbnail }) => (
-    <button
-      type="button"
-      data-lightbox-src={full.src}
-      data-lightbox-alt={`${name} in React Native Full on iOS`}
-      data-lightbox-title={`${name} · React Native Full · iOS`}
-      aria-label={`Enlarge ${name} iOS screenshot`}
-    >
-      <img
-        src={thumbnail.src}
-        width={thumbnail.attributes.width}
-        height={thumbnail.attributes.height}
-        loading="lazy"
-        alt=""
-      />
-      {name}
-    </button>
-  ))}
-  <Lightbox label="Radio screenshot preview" />
-</div>
 <script>
   const demo = document.querySelector<HTMLElement>('#radio')!
   const presets = demo.querySelectorAll<HTMLButtonElement>('[data-station]')
@@ -303,30 +261,6 @@ ${excerpt(/@keyframes radio-spin \{[\s\S]+?\n\}/)}`,
     color: var(--muted);
     text-wrap: pretty;
   }
-  #ios {
-    font-size: clamp(28px, 3cqw, 42px);
-  }
-  .captures {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: clamp(8px, 2cqw, 24px);
-  }
-  .captures button {
-    font-weight: 550;
-  }
-  .captures img {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 1 / 1.42;
-    object-fit: cover;
-    display: block;
-    border-radius: 14px;
-    margin-bottom: 10px;
-    cursor: zoom-in;
-  }
-  .captures button:hover {
-    color: var(--accent);
-  }
   @container site (max-width: 1140px) {
     #radio {
       grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
@@ -343,9 +277,6 @@ ${excerpt(/@keyframes radio-spin \{[\s\S]+?\n\}/)}`,
     .player {
       max-width: 400px;
       margin: 20px auto 12px;
-    }
-    .captures button {
-      font-size: 14px;
     }
   }
   @container site (max-width: 410px) {

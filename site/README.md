@@ -51,8 +51,10 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
   The site checks shared CSS against both showcase files and imports the gate from the root README.
 - The [FM radio](src/components/Radio.astro) at `/showcase/#radio` imports the React Native
   [stylesheet and station data](../apps/rn-showcase/src/screens/blocks/radio/). Astro compiles the three
-  Tailwind utilities at build time. The browser changes the station name and selected class. The three
-  `rn-radio-*.png` files in [screens](../docs/screens/) are standalone iOS Release captures.
+  Tailwind utilities at build time. The browser changes the station name and selected class. The
+  [screenshot gallery](src/components/RadioGallery.astro) uses `rn-radio-*.png` captures from two
+  Release builds. The [iOS simulator](../docs/screens/) shows the standalone radio on NuCSS 0.5.0.
+  The [Android screenshots](../docs/screens/android/) show the Showcase APK running in apksim.
 - Link directly to each framework's overview and architecture guide. The guide URL determines
   the integration. Shared guides show the same examples to everyone. Use `?package=full` or
   `?package=lite` for profile-specific React Native examples. Setup and CSS Reference also

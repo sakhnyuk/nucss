@@ -376,22 +376,59 @@ test('The radio uses the shared font, station rules, motion and Tailwind grid', 
   assert.equal(await radio.locator('[data-pause]').isVisible(), false)
 })
 
+test('The radio keeps full-size presets on short screens', async (t) => {
+  const page = await fixture(t, 360)
+  await page.goto(origin + '/showcase/#radio')
+  await page.evaluate(() => document.fonts.ready)
+  let previousDiameter = (await page.locator('.radio-vinyl').boundingBox()).width
+  for (const [width, height] of [
+    [360, 640],
+    [320, 568],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const player = page.locator('.player')
+    assert.ok(
+      await player.evaluate((el) => el.scrollWidth <= el.clientWidth && el.offsetHeight <= innerHeight),
+    )
+    const record = await page.locator('.radio-vinyl').boundingBox()
+    assert.equal(record.width, record.height)
+    assert.ok(record.width > 0 && record.width < previousDiameter)
+    previousDiameter = record.width
+    assert.deepEqual(
+      await page.locator('.preset').evaluateAll((els) => els.map((el) => el.offsetHeight)),
+      [52, 52, 52],
+    )
+  }
+})
+
 test('Radio opens native screenshots independently of the boarding pass on mobile', async (t) => {
   const page = await fixture(t, 320)
   await page.goto(origin + '/showcase/')
-  const player = page.locator('.player')
-  assert.ok(await player.evaluate((el) => el.scrollWidth <= el.clientWidth))
-  const gallery = page.locator('.captures')
-  assert.equal(await gallery.locator('button[data-lightbox-src]').count(), 3)
-  for (const station of ['Solar', 'Lunar', 'Flora']) {
-    await gallery.getByRole('button', { name: new RegExp(station) }).click()
-    const image = gallery.locator('dialog img')
-    await image.evaluate((el) => el.decode())
-    assert.match(await image.getAttribute('src'), new RegExp('rn-radio-' + station.toLowerCase()))
-    assert.equal(await image.evaluate((el) => el.naturalWidth), 1320)
-    assert.equal(await page.locator('.pass dialog').isVisible(), false)
-    await page.keyboard.press('Escape')
+  await page.locator('.preset.lunar').click()
+  const gallery = page.locator('#screenshots')
+  const ios = gallery.getByRole('button', { name: 'iOS', exact: true })
+  assert.equal(await ios.getAttribute('aria-pressed'), 'true')
+  for (const [platform, width] of [
+    ['iOS', 1320],
+    ['Android', 1080],
+  ]) {
+    const choice = gallery.getByRole('button', { name: platform, exact: true })
+    await choice.click()
+    assert.equal(await choice.getAttribute('aria-pressed'), 'true')
+    assert.equal(await gallery.getByRole('button', { name: /Enlarge/ }).count(), 3)
+    for (const station of ['Solar', 'Lunar', 'Flora']) {
+      await gallery.getByRole('button', { name: `Enlarge ${station} FM ${platform} screenshot` }).click()
+      const image = gallery.locator('dialog[open] img')
+      await image.evaluate((el) => el.decode())
+      assert.match(await image.getAttribute('src'), new RegExp('rn-radio-' + station.toLowerCase()))
+      assert.equal(await image.evaluate((el) => el.naturalWidth), width)
+      assert.equal(await page.locator('.pass dialog').isVisible(), false)
+      await page.keyboard.press('Escape')
+    }
   }
+  await ios.click()
+  assert.equal(await gallery.getByRole('button', { name: /iOS screenshot/ }).count(), 3)
+  assert.equal(await page.locator('.radio-title').innerText(), 'Lunar FM')
   await page.goto(origin + '/showcase/#pass')
   await page.locator('.pass .crop').first().click()
   assert.equal(await page.locator('.pass dialog').isVisible(), true)

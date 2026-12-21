@@ -10,7 +10,10 @@ export function RadioScreen() {
   const [current, tune] = useState(0);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: resolved === 'dark' ? '#151515' : '#f4f4f5' }}>
+    <SafeAreaView
+      edges={Platform.OS === 'android' ? [] : undefined}
+      style={{ flex: 1, backgroundColor: resolved === 'dark' ? '#151515' : '#f4f4f5' }}
+    >
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         contentContainerStyle={{
