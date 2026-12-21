@@ -1,13 +1,9 @@
 # What CSS brings to native apps
 
 Set the color and type on a `View` once. Both labels inside `GateLabels` inherit them, even
-through another `View`. The same stylesheet works in React Native Full, React Native Lite and NitroUI.
-
-<!-- host-imports -->
+through another `View`. The same CSS works in React Native and NitroUI.
 
 For NitroUI, import `Text` and `View` from `@nucss/nitro-ui` instead of `react-native`.
-
-<!-- /host-imports -->
 
 ```tsx
 import { Text, View } from 'react-native'

@@ -24,7 +24,7 @@ import Icon from './Icon.astro'
 </dialog>
 <script>
   import { packages, mainNav, reference, type Profile } from '../catalog'
-  import { groups, quickLinks, topicURL, linkContext, type Topic } from '../navigation'
+  import { groups, quickLinks, topicURL, linkContext, usesProfile, type Topic } from '../navigation'
   import support from '../support.json'
   const modal = document.querySelector<HTMLDialogElement>('#search')!
   const input = modal.querySelector('input')!
@@ -87,12 +87,18 @@ import Icon from './Icon.astro'
     const context = (href: string) => linkContext(href, key, rn)
     function rank(href: string) {
       const { target, group } = context(href)
-      return target !== key ? 2 : group?.audience === 'shared' ? 1 : 0
+      if (requested && !term && href.endsWith('/overview/') && target === key) return -1
+      if (group?.audience === 'shared') {
+        const inFramework = root.dataset.audience === 'rn' || root.dataset.audience === 'nitro'
+        return requested || inFramework ? 1 : 0
+      }
+      return target === key ? 0 : 2
     }
     function matchScore(item: { title: string; keywords: string }) {
       if (!term) return 0
       const title = item.title.toLowerCase()
-      if (title === term || item.keywords.toLowerCase().split(/\s+/).includes(term)) return 3
+      const keywords = ' ' + item.keywords.toLowerCase() + ' '
+      if (title === term || keywords.includes(' ' + term + ' ')) return 3
       if (title.startsWith(term)) return 2
       return title.includes(term) ? 1 : 0
     }
@@ -123,7 +129,7 @@ import Icon from './Icon.astro'
         const verdict = support[title as keyof typeof support]?.[key]
         detail.textContent = verdict
           ? `${section} · ${packages[key]} · ${verdict.status}`
-          : group && group.audience !== 'shared'
+          : usesProfile(a.pathname) || group?.audience === 'nitro'
             ? packages[target] + (a.pathname.endsWith('/tailwind/') ? ' · Tailwind CSS' : '')
             : (group?.title ?? section)
         text.append(name, detail)

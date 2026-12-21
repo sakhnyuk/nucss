@@ -133,6 +133,126 @@ test('mobile search takes native CSS questions to the right guide section', asyn
   }
 })
 
+test('the shared CSS pipeline leads to two independent architecture guides', async (t) => {
+  const page = await fixture(t, 1280)
+  await page.addInitScript(() => localStorage.setItem('nucss-package', 'nitro'))
+  const flow = page.locator('figure.flow')
+  const nodes = flow.locator('.flow-node')
+  const detail = flow.locator('.detail:visible')
+  for (const [host, labels] of [
+    ['', ['CSS files', 'WASM compiler', 'Compiled CSS', 'Native engine']],
+    ['react-native', ['Metro', 'JSX runtime', 'Fabric commit hook', 'Yoga', 'Taffy']],
+    ['nitro-ui', ['Bundler plugin', 'Layout nodes', 'NuCSS provider', 'Taffy', 'Native views']],
+  ]) {
+    await page.goto(origin + '/guides/how-it-works/?package=nitro')
+    if (host) {
+      const path = '/guides/' + host + '/how-it-works/'
+      await flow.locator('a[href="' + path + '"]').click()
+      await page.waitForURL(origin + path)
+      assert.equal(await page.locator('.toc details[open] summary').innerText(),
+        host === 'react-native' ? 'React Native' : 'NitroUI')
+    } else {
+      assert.doesNotMatch(await flow.innerText(), /Gate|D12|Full|Lite/)
+      assert.equal(await flow.locator('.branch').count(), 2)
+      assert.equal(await page.locator('#match-selectors-and-apply-the-cascade ~ .sample').count(), 1)
+    }
+    assert.equal(await page.locator('.picker').count(), 0)
+    assert.deepEqual(await nodes.locator('strong').allTextContents(), labels)
+    await flow.getByRole('button', { name: 'Next stage' }).click()
+    assert.equal(await detail.locator('a').innerText(), labels[1])
+    await nodes.nth(1).press('ArrowRight')
+    assert.equal(await nodes.nth(2).getAttribute('aria-pressed'), 'true')
+    await nodes.first().click()
+    await flow.getByRole('button', { name: 'Previous stage' }).click()
+    assert.equal(await detail.locator('a').innerText(), labels.at(-1))
+    await detail.getByRole('link').click()
+    assert.equal(await page.locator('h2:target').count(), 1)
+    for (const width of [320, 390, 540, 1280]) {
+      await page.setViewportSize({ width, height: 850 })
+      const height = (await flow.boundingBox()).height
+      await nodes.first().click()
+      assert.equal((await flow.boundingBox()).height, height)
+      assert.equal(await flow.evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+      await nodes.last().click()
+    }
+  }
+})
+
+test('search respects framework names and the current guide, even with a saved NitroUI choice', async (t) => {
+  const page = await fixture(t, 390)
+  await page.addInitScript(() => localStorage.setItem('nucss-package', 'nitro'))
+  for (const [path, query, result] of [
+    ['', 'architecture', 'how-it-works'],
+    ['', 'how it works', 'how-it-works'],
+    ['', 'React Native', 'react-native/overview'],
+    ['', 'NitroUI', 'nitro-ui/overview'],
+    ['react-native/overview/', 'architecture', 'react-native/how-it-works'],
+    ['react-native/overview/', 'NitroUI architecture', 'nitro-ui/how-it-works'],
+    ['nitro-ui/overview/', 'architecture', 'nitro-ui/how-it-works'],
+    ['nitro-ui/overview/', 'React Native architecture', 'react-native/how-it-works'],
+  ]) {
+    await page.goto(origin + '/guides/' + path)
+    await page.locator('.find').click()
+    await page.locator('#search input').fill(query)
+    assert.equal(await page.locator('.hits a').first().getAttribute('href'), '/guides/' + result + '/')
+  }
+})
+
+test('a saved NitroUI comparison cannot change the React Native reading path', async (t) => {
+  const page = await fixture(t, 1280)
+  await page.goto(origin + '/reference/display-grid/')
+  await page.locator('.picking[data-select=nitro]').click()
+  await page.goto(origin + '/guides/')
+  await page.locator('.paths').getByRole('link', { name: 'React Native' }).click()
+  await page.waitForURL(origin + '/guides/react-native/overview/')
+  assert.equal(await page.locator('html').getAttribute('data-profile'), 'full')
+  assert.equal(await page.locator('.picker').count(), 0)
+  await page.locator('.pager [rel=next]').click()
+  await page.waitForURL(origin + '/guides/react-native/how-it-works/')
+  await page.locator('.pager [rel=next]').click()
+  await page.waitForURL(origin + '/guides/rn-full/#setup')
+  assert.deepEqual(await page.locator('.toc .picker button').allTextContents(), ['Full', 'Lite'])
+  await page.locator('.toc [data-select=lite]').click()
+  await page.waitForURL(origin + '/guides/rn-lite/?package=lite#setup')
+  await page.locator('.toc [data-select=full]').click()
+  await page.waitForURL(origin + '/guides/rn-full/?package=full#setup')
+  await page.locator('.toc').getByRole('link', { name: 'CSS Reference' }).click()
+  assert.equal(await page.locator('html').getAttribute('data-profile'), 'full')
+})
+
+test('the runtime guide shows how a new child changes the selector match and inherited color', async (t) => {
+  const page = await fixture(t, 390)
+  await page.goto(origin + '/guides/how-it-works/#build-the-stylesheet')
+  assert.equal(await page.locator('#build-the-stylesheet').count(), 1)
+  const source = page.getByRole('link', { name: 'gate component', exact: true })
+  assert.equal(await source.getAttribute('href'), '/reference/has/#example')
+  const demo = page.locator('main .sample')
+  const toggle = demo.getByRole('button', { name: 'Gate change' })
+  const status = demo.getByRole('status')
+  const gate = demo.locator('.gate')
+  const previous = gate.locator('.previous')
+  const color = (label) => label.evaluate((el) => getComputedStyle(el).color)
+  const initialColor = await color(gate)
+  const height = (await demo.boundingBox()).height
+  assert.equal(await previous.count(), 0)
+  assert.equal(await status.innerText(), 'No match')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+
+  await toggle.click()
+  assert.equal(await gate.getAttribute('class'), 'gate')
+  assert.equal(await previous.innerText(), 'Was D12')
+  assert.equal(await status.innerText(), 'Selector matches')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+  assert.notEqual(await color(gate), initialColor)
+  assert.equal(await color(previous), await color(gate))
+  assert.equal((await demo.boundingBox()).height, height)
+
+  await toggle.press('Space')
+  assert.equal(await previous.count(), 0)
+  assert.equal(await status.innerText(), 'No match')
+  assert.equal(await color(gate), initialColor)
+})
+
 test('switch from NitroUI back to React Native and inspect a shared selector', async (t) => {
   const p = await fixture(t, 820)
   await p.goto(origin + '/?package=nitro')
@@ -166,18 +286,21 @@ test('Lite search goes straight to native variants and keeps the section across 
     await p.locator('.context [data-open=profile-picker]').click()
     await p.locator('#profile-picker [data-select=' + key + ']').click()
   }
-  await switchTo('nitro')
-  await p.waitForURL(origin + '/guides/nitro-ui/tailwind/?package=nitro#platform-variants')
+  await p.locator('.find').click()
+  await p.locator('#search input').fill('NitroUI ios:pt-4')
+  await first.click()
+  await p.waitForURL(origin + '/guides/nitro-ui/tailwind/#platform-variants')
   assert.match(await article.innerText(), /@nucss\/tailwind\/bundler/)
   assert.doesNotMatch(await article.innerText(), /withNucss|Metro|@nucss\/rn/)
-  await switchTo('rn')
+  assert.equal(await p.locator('.picker').count(), 0)
+  await p.goBack()
   await p.waitForURL(origin + rn)
   await switchTo('full')
   assert.match(await article.innerText(), /@nucss\/rn\/metro/)
   assert.equal(new URL(p.url()).hash, '#platform-variants')
   await p.locator('.find').click()
   await p.locator('#search input').fill('NitroUI ios:pt-4')
-  assert.match(await first.getAttribute('href'), /nitro-ui\/tailwind\/\?package=nitro#platform-variants/)
+  assert.match(await first.getAttribute('href'), /nitro-ui\/tailwind\/#platform-variants/)
 })
 
 test('old anchors resolve to real sections and direct links leave preferences alone', async (t) => {
@@ -186,13 +309,13 @@ test('old anchors resolve to real sections and direct links leave preferences al
   await p.locator('.pkg[data-select=lite]').click()
   for (const [source, target] of [
     ['tailwind/#platform-variants', 'react-native/tailwind/?package=lite#platform-variants'],
-    ['tailwind/?package=nitro#hairline-borders', 'nitro-ui/tailwind/?package=nitro#hairline-borders'],
-    ['tailwind/#how-it-works', 'nitro-ui/tailwind/?package=nitro#how-it-works'],
+    ['tailwind/?package=nitro#hairline-borders', 'nitro-ui/tailwind/#hairline-borders'],
+    ['tailwind/#how-it-works', 'nitro-ui/tailwind/#how-it-works'],
     [
       'js-values/#color-scheme-and-custom-themes',
       'react-native/hooks/?package=lite#color-scheme-and-custom-themes',
     ],
-    ['motion/#limits', 'nitro-ui/motion/?package=nitro#limits'],
+    ['motion/#limits', 'nitro-ui/motion/#limits'],
   ]) {
     await p.goto(origin + '/guides/' + source)
     await p.waitForURL(origin + '/guides/' + target)
@@ -227,10 +350,11 @@ test('navigation and local headings stay accessible from phone through desktop',
     )
     if (width <= 760) await p.locator('#open-menu').click()
     const tree = p.locator(width <= 760 ? '#menu .tree' : '.toc .tree')
-    await tree.getByRole('link', { name: 'Installation', exact: true }).click()
+    await tree.locator('[data-group=rn] summary').click()
+    await tree.locator('[data-group=rn]').getByRole('link', { name: 'Installation', exact: true }).click()
     await p.waitForURL(origin + '/guides/rn-lite/?package=lite#setup')
     assert.equal(await tree.locator('[aria-current]').innerText(), 'Installation')
-    assert.match(await p.locator('.pager [rel=next]').innerText(), /Styling components/)
+    assert.match(await p.locator('.pager [rel=next]').innerText(), /Full vs Lite/)
   }
 })
 
@@ -300,9 +424,12 @@ test('desktop tree follows the profile, and copy uses the displayed import', asy
   await p.locator('.toc [data-select=lite]').click()
   await p.locator('.toc').getByRole('link', { name: 'Troubleshooting' }).click()
   await p.waitForURL(origin + '/guides/rn-lite/?package=lite#troubleshooting')
-  await p.locator('.toc [data-select=nitro]').click()
-  await p.waitForURL(origin + '/guides/troubleshooting/?package=nitro')
-  await p.locator('.toc [data-select=rn]').click()
+  await p.locator('.toc [data-group=nitro] summary').click()
+  await p.locator('.toc [data-group=nitro]').getByRole('link', { name: 'Troubleshooting' }).click()
+  await p.waitForURL(origin + '/guides/troubleshooting/')
+  assert.equal(await p.locator('.picker').count(), 0)
+  await p.locator('.toc [data-group=rn] summary').click()
+  await p.locator('.toc [data-group=rn]').getByRole('link', { name: 'Troubleshooting' }).click()
   await p.waitForURL(origin + '/guides/rn-lite/?package=lite#troubleshooting')
 })
 
@@ -347,7 +474,7 @@ test('RN Full and Lite links stay on the active profile without jumping', async 
   }
 })
 
-test('clip-path platform differences keep Full profile and shared intro switches host import', async (t) => {
+test('clip-path links to platform differences and the shared intro is independent of profile', async (t) => {
   const p = await fixture(t, 1280)
   await p.goto(origin + '/reference/clip-path/?package=full')
   await p.locator('.note [data-for=full] a[href^="/guides/platforms/"]').click()
@@ -355,9 +482,11 @@ test('clip-path platform differences keep Full profile and shared intro switches
   assert.equal(await p.locator('html').getAttribute('data-profile'), 'full')
 
   await p.goto(origin + '/guides/css-for-native-apps/?package=nitro')
-  assert.match(await p.locator('.prose .block').first().innerText(), /from '@nucss\/nitro-ui'/)
+  const intro = await p.locator('.prose').innerText()
+  assert.ok(intro.includes('@nucss/nitro-ui'))
+  assert.ok(intro.includes("from 'react-native'"))
   await p.goto(origin + '/guides/css-for-native-apps/?package=full')
-  assert.match(await p.locator('.prose .block').first().innerText(), /from 'react-native'/)
+  assert.equal(await p.locator('.prose').innerText(), intro)
 })
 
 test('CSS Reference lists 16 topics, all three package support guides, and renders new topics', async (t) => {

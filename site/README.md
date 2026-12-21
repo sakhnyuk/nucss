@@ -49,7 +49,10 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
 - A probe describes one stylesheet. Document painting and platform caveats separately. The boarding pass
   images are iOS screenshots from the two apps. The overlays and gate interaction run in the browser.
   The site checks shared CSS against both showcase files and imports the gate from the root README.
-- Use `?package=full`, `?package=lite` or `?package=nitro` to link to a specific selection.
+- Link directly to each framework's overview and architecture guide. The guide URL determines
+  the integration. Shared guides show the same examples to everyone. Use `?package=full` or
+  `?package=lite` for profile-specific React Native examples. Setup and CSS Reference also
+  accept `?package=nitro` for package comparisons.
 
 ## Releases
 

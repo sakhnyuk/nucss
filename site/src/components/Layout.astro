@@ -7,7 +7,7 @@ import Icon from './Icon.astro'
 import Search from './Search.astro'
 import Tree from './Tree.astro'
 import Picker from './Picker.astro'
-import { groupFor } from '../navigation'
+import { groupFor, usesProfile } from '../navigation'
 interface Props {
   title: string
   description?: string
@@ -24,6 +24,7 @@ const {
 } = Astro.props
 const path = Astro.url.pathname
 const group = groupFor(path)
+const showProfile = usesProfile(path)
 const pageTitle = home ? title : `${title} · NuCSS`
 const isNotFound = noindex || path === '/404.html' || path === '/404/'
 const canonical = isNotFound ? undefined : new URL(path, Astro.site).href
@@ -68,20 +69,20 @@ const ogImage = new URL('/og.png', Astro.site).href
         'dark',
         theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches,
       )
-      const chosen = validPackage(param) ? param : validPackage(preferred) ? preferred : 'full'
-      root.dataset.lastRn =
-        chosen === 'lite' || (chosen === 'nitro' && (lastRN ?? preferred) === 'lite') ? 'lite' : 'full'
-      root.dataset.profile =
-        root.dataset.audience === 'nitro'
-          ? 'nitro'
-          : location.pathname === '/guides/rn-lite/'
-            ? 'lite'
-            : location.pathname === '/guides/rn-full/'
-              ? 'full'
-              : root.dataset.audience === 'rn'
-                ? root.dataset.lastRn
-                : chosen
-      if (root.dataset.profile !== 'nitro') root.dataset.lastRn = root.dataset.profile
+      const path = location.pathname
+      const manual = path.match(/^\/guides\/rn-(full|lite)\/$/)?.[1]
+      const savedRN = (lastRN ?? preferred) === 'lite' ? 'lite' : 'full'
+      const rn = manual ?? (param === 'lite' || param === 'full' ? param : savedRN)
+      root.dataset.lastRn = rn
+      // A framework guide always gets its integration from the URL.
+      let profile = rn
+      if (root.dataset.audience === 'nitro') profile = 'nitro'
+      else if (path.startsWith('/reference/')) {
+        profile = validPackage(param) ? param : validPackage(preferred) ? preferred : rn
+      } else if (path === '/start/' || path === '/guides/tailwind/') {
+        if (param === 'nitro' || (!param && location.hash === '#nitro')) profile = 'nitro'
+      }
+      root.dataset.profile = profile
     </script>
   </head>
   <body>
@@ -122,20 +123,19 @@ const ogImage = new URL('/og.png', Astro.site).href
           </button>
         </div>
         {home ? (
-          <>
-            <Picker frameworkOnly />
-            <nav class="tree" aria-label="Documentation">
-              {mainNav.map(({ title, href }) => <a href={href}>{title}</a>)}
-            </nav>
-          </>
+          <nav class="tree" aria-label="Documentation">
+            <a href="/guides/react-native/overview/">React Native</a>
+            <a href="/guides/nitro-ui/overview/">NitroUI</a>
+            {mainNav.map(({ title, href }) => <a href={href}>{title}</a>)}
+          </nav>
         ) : <Tree />}
       </div>
     </dialog>
-    {!home && (
-      <dialog id="profile-picker" aria-label="Choose your package">
+    {showProfile && (
+      <dialog id="profile-picker" aria-label="Choose a React Native profile">
         <div class="menu">
           <div class="between">
-            <strong>Choose your package</strong>
+            <strong>Choose a React Native profile</strong>
             <button class="icon" aria-label="Close" data-close>
               <Icon name="x" />
             </button>
@@ -161,14 +161,15 @@ const ogImage = new URL('/og.png', Astro.site).href
         </div>
       </dialog>
     )}
-    {!home && (
+    {(showProfile || sections.length > 0) && (
       <div class="context">
-        <button data-open="profile-picker" aria-haspopup="dialog">
-          {Object.entries(packages).map(([key, label]) => (
-            <span data-for={key}>{label}</span>
-          ))}
-          <Icon name="right" size={14} />
-        </button>
+        {showProfile ? (
+          <button data-open="profile-picker" aria-haspopup="dialog">
+            <span data-for="full">{packages.full}</span>
+            <span data-for="lite">{packages.lite}</span>
+            <Icon name="right" size={14} />
+          </button>
+        ) : group && <a href={'/guides/#' + group.id}>{group.title}</a>}
         {sections.length > 0 && (
           <button data-open="outline" aria-haspopup="dialog">
             On this page <Icon name="right" size={14} />
@@ -180,7 +181,7 @@ const ogImage = new URL('/og.png', Astro.site).href
     <div class:list={{ sheet: !home }}>
       {!home && (
         <aside class="toc">
-          <Picker />
+          {showProfile && <Picker />}
           <Tree />
         </aside>
       )}
