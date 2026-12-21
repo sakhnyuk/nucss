@@ -17,7 +17,7 @@ const legacy = legacyGuides.has(slug)
     <Fragment set:html={before} />
     {after && (
       <>
-        <Gate />
+        <Gate showMatch={slug === 'how-it-works'} />
         <Fragment set:html={after} />
       </>
     )}

@@ -133,6 +133,39 @@ test('mobile search takes native CSS questions to the right guide section', asyn
   }
 })
 
+test('the runtime guide shows how a new child changes the selector match and inherited color', async (t) => {
+  const page = await fixture(t, 390)
+  await page.goto(origin + '/guides/how-it-works/#build-the-stylesheet')
+  assert.equal(await page.locator('#build-the-stylesheet').count(), 1)
+  const source = page.getByRole('link', { name: 'gate component', exact: true })
+  assert.equal(await source.getAttribute('href'), '/reference/has/#example')
+  const demo = page.locator('main .sample')
+  const toggle = demo.getByRole('button', { name: 'Gate change' })
+  const status = demo.getByRole('status')
+  const gate = demo.locator('.gate')
+  const previous = gate.locator('.previous')
+  const color = (label) => label.evaluate((el) => getComputedStyle(el).color)
+  const initialColor = await color(gate)
+  const height = (await demo.boundingBox()).height
+  assert.equal(await previous.count(), 0)
+  assert.equal(await status.innerText(), 'No match')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false')
+
+  await toggle.click()
+  assert.equal(await gate.getAttribute('class'), 'gate')
+  assert.equal(await previous.innerText(), 'Was D12')
+  assert.equal(await status.innerText(), 'Selector matches')
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true')
+  assert.notEqual(await color(gate), initialColor)
+  assert.equal(await color(previous), await color(gate))
+  assert.equal((await demo.boundingBox()).height, height)
+
+  await toggle.press('Space')
+  assert.equal(await previous.count(), 0)
+  assert.equal(await status.innerText(), 'No match')
+  assert.equal(await color(gate), initialColor)
+})
+
 test('switch from NitroUI back to React Native and inspect a shared selector', async (t) => {
   const p = await fixture(t, 820)
   await p.goto(origin + '/?package=nitro')

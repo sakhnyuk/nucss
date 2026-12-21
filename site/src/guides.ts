@@ -146,6 +146,10 @@ export function render(md: string) {
         token.href = '/showcase/#pass'
         return
       }
+      if (path === '../README.md' && hash === 'a-gate-change') {
+        token.href = '/reference/has/#example'
+        return
+      }
       const file = posix.normalize('docs/' + path)
       const guide = guides.find((g) => file === 'docs/' + g.file)
       const target = guide

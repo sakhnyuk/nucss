@@ -2,8 +2,10 @@
 import { highlight } from '../highlight'
 interface Props {
   showJsx?: boolean
+  showMatch?: boolean
 }
-const { showJsx = false } = Astro.props
+const { showJsx = false, showMatch = false } = Astro.props
+const previousLabel = 'Was D12'
 const gateJsx = `<View className="gate">
   <Text>Gate D7</Text>
   {previous && <Text className="previous">Was {previous}</Text>}
@@ -11,15 +13,18 @@ const gateJsx = `<View className="gate">
 const gateCss = '.gate:has(.previous) {\n  color: var(--accent);\n}'
 ---
 
+{showMatch && (
+  <p>Turn on <strong>Gate change</strong> to add “Was D12”. Watch what happens to “Gate D7”.</p>
+)}
 <div class="sample">
   <div class="codehead">
     {showJsx ? 'Gate.tsx + gate.css' : 'gate.css'}{' '}
-    <button type="button" class="switch on" aria-pressed="true">
+    <button type="button" class:list={['switch', { on: !showMatch }]} aria-pressed={!showMatch}>
       Gate change <i></i>
     </button>
   </div>
-  <div class="gate">
-    Gate D7 <small class="previous">Was D12</small>
+  <div class="gate" data-previous={showMatch ? previousLabel : undefined}>
+    Gate D7 {!showMatch && <small class="previous">{previousLabel}</small>}
     <span class="stub">
       <svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
         <path
@@ -41,19 +46,28 @@ const gateCss = '.gate:has(.previous) {\n  color: var(--accent);\n}'
       </div>
     </div>
   ) : (
-    <Fragment set:html={highlight(gateCss, 'css')} />
+    <div class:list={{ 'gate-rule': showMatch }}>
+      <Fragment set:html={highlight(gateCss, 'css')} />
+      {showMatch && <span role="status" data-pagefind-ignore>No match</span>}
+    </div>
   )}
 </div>
 <script>
   for (const demo of document.querySelectorAll('.sample')) {
-    const gate = demo.querySelector('.gate')!
-    const prev = demo.querySelector('.previous')!
+    const gate = demo.querySelector<HTMLElement>('.gate')!
+    const status = demo.querySelector('[role=status]')
+    const prev = gate.querySelector('.previous') ?? document.createElement('small')
+    if (gate.dataset.previous) {
+      prev.className = 'previous'
+      prev.textContent = gate.dataset.previous
+    }
     const toggle = demo.querySelector('button')!
     toggle.onclick = () => {
       const on = toggle.classList.toggle('on')
       toggle.setAttribute('aria-pressed', String(on))
       if (on) gate.insertBefore(prev, gate.querySelector('.stub'))
       else prev.remove()
+      if (status) status.textContent = gate.matches('.gate:has(.previous)') ? 'Selector matches' : 'No match'
     }
   }
 </script>

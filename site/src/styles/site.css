@@ -108,6 +108,38 @@ html:not([data-profile='nitro']) [data-for='rn'] {
 .sample .gate:has(.previous) {
   color: var(--accent);
 }
+.gate-rule {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 16px;
+}
+@container article (max-width: 400px) {
+  .gate-rule {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.gate-rule pre {
+  padding-bottom: 0;
+}
+.gate-rule [role='status'] {
+  margin: 6px 18px 0;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.gate-rule [role='status']::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.gate:has(.previous) + .gate-rule [role='status'] {
+  color: var(--accent);
+}
 .code-pair {
   display: grid;
   grid-template-columns: 1.25fr 0.95fr;
