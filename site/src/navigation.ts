@@ -22,15 +22,11 @@ export const groups = [
         'css-for-native-apps',
         'inherit font typography color View Text',
       ),
+      topic('How NuCSS works', 'how-it-works', 'how it works architecture internals compiler native engine layout paint'),
       topic(
         'The CSS cascade',
         'cascade',
         'layers @layer inheritance specificity !important className order inline style',
-      ),
-      topic(
-        'How NuCSS works',
-        'how-it-works',
-        'architecture internals compiler native engine fabric metro taffy yoga layout paint',
       ),
       topic('CSS variables and themes', 'js-values', 'platform colors'),
       topic('Transitions and animations', 'motion', 'keyframes reduced motion'),
@@ -42,8 +38,10 @@ export const groups = [
     id: 'react-native',
     audience: 'rn',
     topics: [
-      topic('Profile overview', 'rn-full', 'Fabric compatibility layout defaults', 'rn-lite'),
+      topic('Overview', 'react-native/overview', 'React Native Fabric compatibility'),
+      topic('How it works', 'react-native/how-it-works', 'architecture Fabric commit hook JSX Yoga Taffy'),
       topic('Installation', 'rn-full#setup', 'Bare Expo Metro TypeScript', 'rn-lite#setup'),
+      topic('Full vs Lite', 'react-native/overview#full-vs-lite', 'profiles compare packages'),
       topic('Styling components', 'react-native/styling', 'className JSX hot reload foreign CSS'),
       topic('Inheritance and selectors', 'react-native/styling#inheritance-and-selectors', 'View Text'),
       topic('Interactive states', 'react-native/styling#interactive-states', 'checked invalid focus active'),
@@ -81,6 +79,8 @@ export const groups = [
     id: 'nitro-ui',
     audience: 'nitro',
     topics: [
+      topic('Overview', 'nitro-ui/overview', 'NitroUI components'),
+      topic('How it works', 'nitro-ui/how-it-works', 'architecture layout provider Taffy layoutEngine'),
       topic('Installation', 'getting-started', 'setup new app'),
       topic('Components', 'components'),
       topic('Third-party views', 'third-party-views'),
@@ -143,27 +143,28 @@ export function profileFor(path: string, selection: Profile, lastRN: Profile): P
   return selection
 }
 
-function storedProfile(): Profile | null {
-  try {
-    const value = localStorage.getItem('nucss-package')
-    return value === 'full' || value === 'lite' || value === 'nitro' ? value : null
-  } catch {
-    return null
-  }
+export function usesProfile(path: string) {
+  return (
+    groupFor(path)?.audience === 'rn' &&
+    !['overview', 'how-it-works', 'motion'].some((slug) => path === guideURL('react-native/' + slug))
+  )
 }
 
 export function linkContext(href: string, selection: Profile, lastRN: Profile) {
   const url = new URL(href, location.href)
   const group = groupFor(url.pathname)
   const target = profileFor(url.pathname, selection, lastRN)
-  const saved = storedProfile()
-  if (
-    target !== 'full' ||
-    target !== document.documentElement.dataset.profile ||
-    new URLSearchParams(location.search).has('package') ||
-    (saved !== null && saved !== target)
-  ) {
-    url.searchParams.set('package', target)
+  const packagePage = url.pathname === '/start/' || url.pathname.startsWith('/reference/')
+  if (usesProfile(url.pathname) || packagePage) {
+    // Carry explicit choices, including Full when it overrides a saved Lite preference.
+    if (
+      target !== 'full' ||
+      new URLSearchParams(location.search).has('package') ||
+      location.pathname === '/guides/rn-full/' ||
+      target !== document.documentElement.dataset.profile ||
+      (packagePage && document.documentElement.dataset.audience === 'rn')
+    )
+      url.searchParams.set('package', target)
   }
   return { href: url.pathname + url.search + url.hash, target, group }
 }
@@ -199,72 +200,28 @@ export const quickLinks = [
   ]),
 ]
 
-// A framework change follows the same task. Only carry fragments known on both pages.
-const paired: [string, string, string[]][] = [
-  [
-    'react-native/tailwind',
-    'nitro-ui/tailwind',
-    [
-      'install',
-      'import-your-stylesheet',
-      'platform-variants',
-      'screen-size-and-control-states',
-      'hairline-borders',
-      'safe-area-utilities',
-      'platform-colors-in-the-theme',
-      'warnings-and-errors',
-      'limits',
-    ],
-  ],
-  ['react-native/hooks', 'nitro-ui/hooks', []],
-  ['react-native/styling', 'components', []],
-  ['react-native/targets', 'third-party-views', []],
-  ['react-native/motion', 'nitro-ui/motion', ['events', 'limits']],
-]
-
+// Only the two package manuals have separate URLs for the same React Native topic.
 export function destination(current: URL, selection: Profile) {
-  const path = current.pathname
+  if (selection === 'nitro' || !/^\/guides\/rn-(full|lite)\/$/.test(current.pathname)) return current
   const hash = current.hash.slice(1)
-  const group = groupFor(path)
-  if (!group || group.audience === 'shared') return current
-  const toNitro = selection === 'nitro'
-  const profilePage = /^\/guides\/rn-(full|lite)\/$/.test(path)
-  if (profilePage && !toNitro) {
-    const next = new URL(guideURL('rn-' + selection), current)
-    if (
-      [
-        'architecture',
-        'setup',
-        'compatibility',
-        'bare-react-native',
-        'typescript-and-a-first-stylesheet',
-        'expo-development-builds',
-        'troubleshooting',
-      ].includes(hash)
-    )
-      next.hash = hash
-    else if (hash.startsWith('supported-'))
-      next.hash =
-        selection === 'full'
-          ? 'supported-css-targetprofilernfull'
-          : 'supported-and-dropped-css-targetprofilernlite'
-    return next
+  const next = new URL(guideURL('rn-' + selection), current)
+  if (
+    [
+      'architecture',
+      'setup',
+      'compatibility',
+      'bare-react-native',
+      'typescript-and-a-first-stylesheet',
+      'expo-development-builds',
+      'troubleshooting',
+    ].includes(hash)
+  ) {
+    next.hash = hash
+  } else if (hash.startsWith('supported-')) {
+    next.hash =
+      selection === 'full'
+        ? 'supported-css-targetprofilernfull'
+        : 'supported-and-dropped-css-targetprofilernlite'
   }
-  if ((group.audience === 'nitro') === toNitro) return current
-  if (path === guideURL('react-native/styling') && hash === 'fonts-and-images')
-    return new URL(guideURL('fonts-and-images'), current)
-  if (path === guideURL('fonts-and-images'))
-    return new URL(guideURL('react-native/styling#fonts-and-images'), current)
-  if (profilePage && hash === 'troubleshooting') return new URL(guideURL('troubleshooting'), current)
-  if (path === guideURL('troubleshooting'))
-    return new URL(guideURL('rn-' + selection + '#troubleshooting'), current)
-  if (profilePage && hash === 'setup') return new URL(guideURL('getting-started'), current)
-  if (path === guideURL('getting-started')) return new URL(guideURL('rn-' + selection + '#setup'), current)
-  for (const [rn, nitro, anchors] of paired) {
-    if (guideURL(toNitro ? rn : nitro).split('#')[0] !== path) continue
-    const next = new URL(guideURL(toNitro ? nitro : rn), current)
-    if (anchors.includes(hash)) next.hash = hash
-    return next
-  }
-  return new URL('/guides/#' + (toNitro ? 'nitro-ui' : 'react-native'), current)
+  return next
 }

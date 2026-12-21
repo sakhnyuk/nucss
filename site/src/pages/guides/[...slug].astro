@@ -3,7 +3,7 @@ import Layout from '../../components/Layout.astro'
 import CssPipeline from '../../components/CssPipeline.astro'
 import Gate from '../../components/Gate.astro'
 import { guides, render } from '../../guides'
-import { legacyGuides } from '../../navigation'
+import { legacyGuides, groupFor } from '../../navigation'
 export function getStaticPaths() {
   return guides.map(({ slug, title, md }) => ({ params: { slug }, props: { slug, title, md } }))
 }
@@ -17,7 +17,7 @@ const legacy = legacyGuides.has(slug)
   <div class="prose" data-pagefind-ignore={legacy ? '' : undefined}>
     {parts.map((part, index) => {
       if (index % 2 === 0) return <Fragment set:html={part} />
-      if (part === 'css-pipeline') return <CssPipeline />
+      if (part === 'css-pipeline') return <CssPipeline audience={groupFor(Astro.url.pathname)!.audience} />
       return <Gate showMatch={slug === 'how-it-works'} />
     })}
   </div>

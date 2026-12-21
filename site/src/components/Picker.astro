@@ -1,20 +1,7 @@
----
-const { frameworkOnly = false } = Astro.props
----
-
 <div class="picker">
-  <div class="label">Framework</div>
-  <div class="seg" role="group" aria-label="Framework">
-    <button data-select="rn">React Native</button>
-    <button data-select="nitro">NitroUI</button>
+  <div class="label">React Native profile</div>
+  <div class="seg" role="group" aria-label="React Native profile">
+    <button data-select="full">Full</button>
+    <button data-select="lite">Lite</button>
   </div>
-  {!frameworkOnly && (
-    <div data-for="rn">
-      <div class="label">Profile</div>
-      <div class="seg" role="group" aria-label="Profile">
-        <button data-select="full">Full</button>
-        <button data-select="lite">Lite</button>
-      </div>
-    </div>
-  )}
 </div>

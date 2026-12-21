@@ -16,6 +16,8 @@
 
 | Topic | React Native | NitroUI |
 |---|---|---|
+| Overview | [React Native](RN-OVERVIEW.md) | [NitroUI](NITRO-OVERVIEW.md) |
+| How it works | [Fabric integration](RN-HOW-IT-WORKS.md) | [Layout provider](NITRO-HOW-IT-WORKS.md) |
 | CSS support | [Full](RN-FULL.md#supported-css-targetprofilernfull) · [Lite](RN-LITE.md#supported-and-dropped-css-targetprofilernlite) · [Limits](RN-STYLING.md#shared-fabric-limits) | [Compiler reference](CSS-SUPPORT.md) · [iOS and Android](PLATFORMS.md) |
 | Components | [Styling components](RN-STYLING.md) · [Targets & composite props](RN-TARGETS.md) | [Components and props](COMPONENTS.md) · [Third-party views](THIRD-PARTY-VIEWS.md) |
 | Layout | [Full layout](RN-FULL.md#layout-taffy-via-css-layout) · [Yoga in Lite](RN-LITE.md#supported) | [CSS defaults](FROM-REACT-NATIVE.md) · [Layout](LAYOUT.md) |

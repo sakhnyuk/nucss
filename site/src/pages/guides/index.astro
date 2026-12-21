@@ -13,7 +13,7 @@ import Icon from '../../components/Icon.astro'
     {groups
       .filter((g) => g.audience !== 'shared')
       .map((g) => (
-        <a href={'#' + g.id}>
+        <a href={guideURL(g.topics[0].slug)}>
           {g.title}
           <Icon name="arrow" size={17} />
         </a>

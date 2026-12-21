@@ -1,8 +1,8 @@
 # How NuCSS works
 
-NuCSS compiles your CSS at build time. On the device, a native Rust engine matches
-those rules against the views React renders. Follow `gate.css` from the first render
-of “Gate D7” to the moment React adds “Was D12”.
+NuCSS compiles CSS files into binary rules when you build your app. On the device,
+a native Rust engine matches those rules against the views React renders. The
+result tells the framework how to lay out and draw each view.
 
 <!-- css-pipeline -->
 
@@ -10,15 +10,14 @@ of “Gate D7” to the moment React adds “Was D12”.
 
 ## Compile the CSS
 
-The path starts with an import in your component.
+Import a CSS file in a component or in your app entry point.
 
 ```tsx
-import './gate.css'
+import './app.css'
 ```
 
-Metro collects the CSS files your React Native app imports. The NitroUI bundler plugin
-does the same for NitroUI. If you use [Tailwind](TAILWIND.md), it first generates CSS
-from the utility classes in your source files.
+The bundler collects CSS imports. If you use [Tailwind](TAILWIND.md), its compiler
+first generates CSS from the utility classes in your source files.
 
 The Rust compiler runs as WebAssembly in the build tools. It parses the CSS and checks
 each declaration against your package. Invalid CSS stops the build. For a valid but
@@ -29,26 +28,21 @@ The JavaScript bundle carries the compiled rules as binary data. When the app st
 it loads those rules into the native engine. The engine can read the selectors and
 declarations directly, without parsing the CSS text on the device.
 
-## Connect JSX to native views
+<a id="connect-jsx-to-native-views"></a>
 
-The engine also needs the view tree. A selector can depend on a parent, a sibling
-or a child, so the string `"gate"` alone can't tell the engine which rules apply.
+## Run the native engine
 
-**React Native.** With the default Metro setup, `withNucss()` routes app JSX through
-the NuCSS JSX runtime. It captures `className`, attributes and inline style keys. NuCSS
-associates that information with nodes in Fabric's shadow tree, React Native's description
-of the views it will display. When Fabric commits a new tree, a C++ hook calls the Rust
-engine and writes the resulting values into native props. For example, a CSS `color`
-can become the foreground color of a React Native text node.
+The app supplies two inputs to the engine. The compiled rules describe what to look
+for. The current view tree supplies the classes, attributes, interaction states and
+relationships between views. A selector can depend on a sibling, a child or an ancestor.
 
-Lite keeps React Native's standard `View`. In Full, the JSX runtime substitutes a
-`CssView` for `View` so the engine can also request CSS layout and painting when needed.
-See [how the JSX runtime handles CSS props](RN-STYLING.md#stylesheet-loading-and-priority).
+The engine resolves styles against this tree. The framework determines when that
+happens and how the result reaches the screen.
 
-**NitroUI.** Each native view has a layout node. Components from `@nucss/nitro-ui`
-pass classes, attributes and interaction states to that node. NuCSS runs as the
-[layout provider](GETTING-STARTED.md) and resolves styles before computing the frames
-that NitroUI assigns to the views.
+- [React Native](RN-HOW-IT-WORKS.md) calls NuCSS during a Fabric commit. The engine
+  styles affected nodes in the tree that React Native is about to display.
+- [NitroUI](NITRO-HOW-IT-WORKS.md) uses NuCSS as its layout engine. NuCSS resolves
+  styles and computes frames for the entire view tree.
 
 ## Match selectors and apply the cascade
 
@@ -92,11 +86,9 @@ Layout determines the size and position of each view. Painting draws the text, b
 and other effects. For the gate, the gap between the labels affects their positions.
 The accent color affects how the letters look.
 
-| Package | Who computes the frames? | Who draws the result? |
-|---|---|---|
-| [React Native Full](RN-FULL.md#architecture) | Yoga handles the surrounding tree. A subtree that needs CSS Grid uses Taffy inside a measurable `CssView`. | React Native views, with native CSS painters for effects such as masks. |
-| [React Native Lite](RN-LITE.md#architecture) | Yoga lays out the updated Fabric nodes. | Stock React Native views use the resulting props. |
-| [NitroUI](internals/ARCHITECTURE.md#from-a-css-file-to-pixels) | The NuCSS layout provider runs Taffy. NitroUI sets the view frames. | Swift and Kotlin painters apply the engine's paint records. |
+In [React Native](RN-HOW-IT-WORKS.md#lay-out-with-yoga), Yoga handles the surrounding
+layout. In [NitroUI](NITRO-HOW-IT-WORKS.md#compute-frames-with-taffy), NuCSS uses
+Taffy to lay out the whole tree.
 
 ## Update the view tree
 
@@ -110,9 +102,6 @@ needs to check depends on what changed.
   Removing the child makes `:has(.previous)` stop matching.
 - **The theme changes.** A [color scheme query](JS-VALUES.md#hooks-and-packages)
   can change `--accent`. Both labels pick up the new value while the selector still matches.
-
-NuCSS tracks which parts of the tree need work. The Fabric hook can skip unchanged
-subtrees. The NitroUI layout provider checks nodes marked for an update before layout.
 
 Editing `gate.css` itself takes a different path. During development, Hot CSS reload compiles
 the updated CSS and sends the new rules to the running app.

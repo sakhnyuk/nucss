@@ -784,6 +784,7 @@ body:has(dialog[open]) {
     z-index: 8;
     padding: 0 var(--pad);
   }
+  .context a,
   .context button {
     display: flex;
     align-items: center;
@@ -791,7 +792,7 @@ body:has(dialog[open]) {
     font-size: 14px;
     min-height: 44px;
   }
-  .context button:first-child {
+  .context > :first-child {
     color: var(--accent);
     font-weight: 550;
   }

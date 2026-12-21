@@ -63,18 +63,10 @@ function reflect() {
   for (const el of document.querySelectorAll('[data-rn-import]')) {
     el.textContent = selection === 'lite' ? '@nucss/rn-lite' : '@nucss/rn'
   }
-  for (const el of document.querySelectorAll('[data-host-import]')) {
-    el.textContent = selection === 'nitro' ? '@nucss/nitro-ui' : 'react-native'
-  }
   for (const b of choices) {
-    const on = b.dataset.select === selection || (b.dataset.select === 'rn' && selection !== 'nitro')
+    const on = b.dataset.select === selection
     b.setAttribute('aria-pressed', String(on))
     b.classList.toggle(b.closest('.seg') ? 'chosen' : 'on', on)
-  }
-  for (const el of document.querySelectorAll<HTMLDetailsElement>('[data-group]:not([data-group=shared])')) {
-    el.open =
-      !location.pathname.startsWith('/reference/') &&
-      el.dataset.group === (selection === 'nitro' ? 'nitro' : 'rn')
   }
   for (const [a, href] of initial) {
     if (
@@ -102,7 +94,8 @@ function selectPackage(id: Profile) {
   root.dataset.profile = id
   if (id !== 'nitro') root.dataset.lastRn = id
   try {
-    localStorage.setItem('nucss-package', id)
+    if (location.pathname === '/start/' || location.pathname.startsWith('/reference/'))
+      localStorage.setItem('nucss-package', id)
     localStorage.setItem('nucss-rn', lastRN())
   } catch {}
   url.searchParams.set('package', id)
@@ -114,10 +107,8 @@ function selectPackage(id: Profile) {
   reflect()
 }
 for (const button of choices)
-  button.addEventListener('click', () => {
-    const choice = button.dataset.select!
-    selectPackage(choice === 'rn' ? lastRN() : (choice as Profile))
-  })
+  button.addEventListener('click', () => selectPackage(button.dataset.select as Profile))
+
 function followMovedSection() {
   const hash = location.hash.slice(1)
   if (!hash) return

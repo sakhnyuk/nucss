@@ -183,8 +183,9 @@ test('home offers frameworks and leaves the profile choice to React Native setup
   await page.locator('#open-menu').click()
   const menu = page.locator('#menu')
   assert.doesNotMatch(await menu.innerText(), /\b(?:Full|Lite)\b/i)
-  assert.deepEqual(await menu.locator('[data-select]').allTextContents(), ['React Native', 'NitroUI'])
-  await menu.locator('[data-select=nitro]').click()
+  assert.equal(await menu.locator('[data-select]').count(), 0)
+  assert.equal(await menu.locator('a[href="/guides/react-native/overview/"]').innerText(), 'React Native')
+  assert.equal(await menu.locator('a[href="/guides/nitro-ui/overview/"]').innerText(), 'NitroUI')
   await menu.locator('[data-close]').click()
 
   // Both paths into setup remember the last React Native profile.
@@ -260,6 +261,13 @@ test('SEO metadata, OpenGraph, robots.txt, sitemap.xml, and llms.txt are valid',
 
   // llms.txt — clearly separates React Native Full, React Native Lite, and NitroUI
   const llms = readFileSync(resolve(dist, 'llms.txt'), 'utf8')
+  for (const host of ['react-native', 'nitro-ui']) {
+    for (const topic of ['overview', 'how-it-works']) {
+      const url = siteOrigin + '/guides/' + host + '/' + topic + '/'
+      assert.ok(locs.includes(url))
+      assert.ok(llms.includes(url))
+    }
+  }
   assert.match(llms, /^# NuCSS/m)
   assert.ok(llms.includes(siteOrigin + '/start/'))
   assert.match(llms, /React Native Full \(`@nucss\/rn@/)

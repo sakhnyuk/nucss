@@ -53,9 +53,7 @@ export const guides = Object.entries(sources)
   .filter(([path]) => !path.endsWith('/README.md'))
   .map(([path, md]) => {
     const basename = posix.basename(path, '.md').toLowerCase()
-    const slug = basename
-      .replace(/^rn-(tailwind|hooks|styling|motion|setup-options|targets|web-and-tests)$/, 'react-native/$1')
-      .replace(/^nitro-(tailwind|hooks|motion)$/, 'nitro-ui/$1')
+    const slug = basename.replace(/^rn-(?!full$|lite$)/, 'react-native/').replace(/^nitro-/, 'nitro-ui/')
     if (!groupFor(guideURL(slug)) && !legacyGuides.has(slug))
       throw Error('Guide missing from navigation: ' + slug)
     return {
@@ -70,13 +68,8 @@ export const guides = Object.entries(sources)
 export function render(md: string) {
   const defaults = new Renderer()
   const rnImports = md.includes('<!-- rn-imports -->')
-  const hostImports = md.includes('<!-- host-imports -->')
-  const imports = (html: string) => {
-    let out = html
-    if (rnImports) out = out.replaceAll('@nucss/rn-lite', '<span data-rn-import>@nucss/rn-lite</span>')
-    if (hostImports) out = out.replaceAll("'react-native'", "'<span data-host-import>react-native</span>'")
-    return out
-  }
+  const imports = (html: string) =>
+    rnImports ? html.replaceAll('@nucss/rn-lite', '<span data-rn-import>@nucss/rn-lite</span>') : html
   const ids = new Set<string>()
   const sections: string[][] = []
   let literal = false
@@ -160,11 +153,8 @@ export function render(md: string) {
       token.href = target + (hash ? '#' + hash : '')
     },
   })
-  const html = parser.parse(
-    md
-      .replace(/<!-- rn-imports -->[\s\S]*?<!-- \/rn-imports -->/g, '')
-      .replace(/<!-- host-imports -->[\s\S]*?<!-- \/host-imports -->/g, ''),
-    { async: false },
-  )
+  const html = parser.parse(md.replace(/<!-- rn-imports -->[\s\S]*?<!-- \/rn-imports -->/g, ''), {
+    async: false,
+  })
   return { html, sections }
 }
