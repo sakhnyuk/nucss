@@ -2490,16 +2490,19 @@ void diffWalk(
         committedMeta.inlineMasks.visualMask != effectiveMeta->inlineMasks.visualMask ||
         committedMeta.inlineMasks.textMask != effectiveMeta->inlineMasks.textMask));
 
-#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE) && !defined(NUC_RN_FULL)
-  // Losing a physical key under an unchanged shorthand (or vice versa)
-  // can leave all four mask bits unchanged even on a metadata-only edit.
-  if (!inlineMaskChanged && !isNew && hasPendingMeta &&
-      ((committedMeta.inlineMasks.layoutMask & kBorderWidthSidesMask) == kBorderWidthSidesMask ||
-       (committedMeta.inlineMasks.visualMask & kBorderColorSidesMask) == kBorderColorSidesMask) &&
-      compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle() &&
-      committedMeta.inlineStyleKeys != effectiveMeta->inlineStyleKeys &&
-      !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid()) {
-    inlineMaskChanged = true;
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+  // Removing a longhand under a shorthand (or vice versa) can leave
+  // every cascade bit unchanged even on a metadata-only edit.
+  if (!inlineMaskChanged && !isNew && hasPendingMeta) {
+    bool overlap = (committedMeta.inlineMasks.layoutMask & kGapAxesMask) == kGapAxesMask &&
+        usesStockViewProps(committedIt->second.componentName);
+#ifndef NUC_RN_FULL
+    overlap |= ((committedMeta.inlineMasks.layoutMask & kBorderWidthSidesMask) == kBorderWidthSidesMask ||
+                (committedMeta.inlineMasks.visualMask & kBorderColorSidesMask) == kBorderColorSidesMask) &&
+        compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle();
+#endif
+    inlineMaskChanged = overlap && committedMeta.inlineStyleKeys != effectiveMeta->inlineStyleKeys &&
+        !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
   }
 #endif
 
@@ -2565,7 +2568,7 @@ void diffWalk(
       uint64_t text = staged.applied.appliedTextMask;
       auto baselineInput = incomingProps;
       bool hasReactDelta = false;
-      uint64_t retainedWidths = 0;
+      uint64_t retainedLayout = 0;
       uint64_t retainedColors = 0;
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
 #ifndef NUC_RN_FULL
@@ -2585,8 +2588,8 @@ void diffWalk(
         const auto& old = committedMeta.inlineMasks;
         const auto& next = effectiveMeta->inlineMasks;
         const bool tracked = hasPendingMeta && committedMeta.version && effectiveMeta->version;
-        hasReactDelta = freshReactProps &&
-            !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+        const bool deltaMode = !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+        hasReactDelta = freshReactProps && deltaMode;
         InlineStyleMasks written{};
         if (hasReactDelta && incomingProps->rawProps.isObject()) {
           written = freshInlineMasks(
@@ -2607,33 +2610,36 @@ void diffWalk(
 #endif
         const auto appliedLayout = layout;
         const auto appliedVisual = visual;
-        AndroidBorderBaseline widths, colors;
+        AndroidShorthandBaseline gaps, widths, colors;
+        const auto& raw = incomingProps->rawProps;
+        const auto wrote = [&](const char* key) {
+          return hasReactDelta && raw.isObject() && raw.count(key);
+        };
+        if (deltaMode && (layout & kGapAxesMask)) {
+          gaps = androidGapBaseline(layout, committedMeta.inlineStyleKeys,
+                                    effectiveMeta->inlineStyleKeys, wrote);
+        }
 #ifndef NUC_RN_FULL
-        if (((layout & kBorderWidthSidesMask) || (visual & kBorderColorSidesMask)) &&
-            compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle() &&
-            !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid()) {
-          const auto& raw = incomingProps->rawProps;
-          const auto wrote = [&](const char* key) {
-            return hasReactDelta && raw.isObject() && raw.count(key);
-          };
+        if (deltaMode && ((layout & kBorderWidthSidesMask) || (visual & kBorderColorSidesMask)) &&
+            compName == ViewComponentName && newNode->getComponentHandle() == ViewShadowNode::Handle()) {
           widths = androidBorderBaseline(layout, true, committedMeta.inlineStyleKeys,
                                          effectiveMeta->inlineStyleKeys, wrote);
           colors = androidBorderBaseline(visual, false, committedMeta.inlineStyleKeys,
                                          effectiveMeta->inlineStyleKeys, wrote);
-          retainedWidths = widths.retain;
           retainedColors |= colors.retain;
         }
 #endif
+        retainedLayout = widths.retain | gaps.retain;
         layout = baselineCarryMask(layout, old.layoutMask, next.layoutMask, tracked, written.layoutMask);
         visual = baselineCarryMask(
             visual, opacityBaselineMask(old.visualMask), opacityBaselineMask(next.visualMask),
             tracked, opacityBaselineMask(written.visualMask));
         text = baselineCarryMask(text, old.textMask, next.textMask, tracked, written.textMask);
-        layout &= ~widths.reset;
+        layout &= ~(widths.reset | gaps.reset);
         visual &= ~colors.reset;
         if (tracked && inlineMaskChanged) {
           const InlineStyleMasks removed{
-              (appliedLayout & old.layoutMask & ~next.layoutMask) | widths.reset,
+              (appliedLayout & old.layoutMask & ~next.layoutMask) | widths.reset | gaps.reset,
               (appliedVisual & opacityBaselineMask(old.visualMask) &
                   ~opacityBaselineMask(next.visualMask)) | colors.reset,
               staged.applied.appliedTextMask & old.textMask & ~next.textMask};
@@ -2645,6 +2651,13 @@ void diffWalk(
         }
       }
 #endif
+      if (!hasReactDelta && (layout & kGapAxesMask) && hasPendingMeta &&
+          committedMeta.inlineStyleKeys != effectiveMeta->inlineStyleKeys) {
+        // A changed axis declaration is a React write even when the typed
+        // value equals the previous CSS clone (e.g. rowGap: 0 on iOS).
+        layout &= ~(inlineGapAxes(committedMeta.inlineStyleKeys) ^
+                    inlineGapAxes(effectiveMeta->inlineStyleKeys));
+      }
       if (reactUpdatedProps || baselineInput != incomingProps) {
         auto refreshed = baselineInput ? refreshBaselineProps(
             *newNode,
@@ -2652,12 +2665,12 @@ void diffWalk(
             staged.baselineProps,
             staged.lastAppliedProps.lock(),
             baselineInput,
-            layout | retainedWidths,
+            layout | retainedLayout,
             visual | retainedColors,
             text,
             // Exact longhand carry is unconditional. A shorthand update
             // writes only the aggregate, even when it covers these bits.
-            effectiveMeta->inlineMasks.layoutMask & ~retainedWidths,
+            effectiveMeta->inlineMasks.layoutMask & ~retainedLayout,
             effectiveMeta->inlineMasks.visualMask & ~retainedColors,
             effectiveMeta->inlineMasks.textMask,
             /*hasTrackedInlineMasks=*/effectiveMeta->version != 0,

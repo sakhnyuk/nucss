@@ -2949,6 +2949,42 @@ void exercisePreallocQueue() {
 
 } // namespace prealloc_test
 
+void testAndroidGapBaseline() {
+  using namespace nucss::rnlite;
+  constexpr uint64_t row = NUC_RN_LAYOUT_ROW_GAP;
+  constexpr uint64_t column = NUC_RN_LAYOUT_COLUMN_GAP;
+  std::map<std::string, std::optional<int>> delta;
+  auto baseline = [&](uint64_t applied, const char* before, const char* after) {
+    return androidGapBaseline(applied, before, after,
+                              [&](const char* key) { return delta.count(key); });
+  };
+
+  // The typed-only path must distinguish a newly declared zero from an
+  // unchanged aggregate, even when the cascade mask covers both axes.
+  assert(inlineGapAxes("gap") == 0);
+  assert(inlineGapAxes("gap,rowGap") == row);
+  assert(inlineGapAxes("columnGap,gap") == column);
+  assert(inlineGapAxes("rowGap,columnGap") == (row | column));
+
+  // Leaving block layout writes Gutter::All over two zeroed axis fields.
+  delta["gap"] = 9;
+  assert(baseline(row | column, "", "gap").retain == (row | column));
+  assert(baseline(column, "", "gap").retain == column);
+  assert(baseline(NUC_RN_LAYOUT_WIDTH, "", "gap").retain == 0);
+  // A deliberate zero and an explicit removal are both React writes.
+  delta["rowGap"] = 0;
+  assert(baseline(row | column, "", "gap,rowGap").retain == column);
+  delta["columnGap"] = std::nullopt;
+  assert(baseline(row | column, "columnGap", "gap,rowGap").retain == 0);
+
+  delta.clear();
+  const auto dropRow = baseline(row | column, "gap,rowGap", "gap");
+  assert(dropRow.reset == row && dropRow.retain == column);
+  const auto dropGap = baseline(row | column, "gap,columnGap", "columnGap");
+  assert(dropGap.reset == (row | column) && dropGap.retain == (row | column));
+  assert(baseline(row | column, "rowGap", "columnGap").retain == 0);
+}
+
 void testAndroidBorderShorthandBaseline() {
   using namespace nucss::rnlite;
   struct Raw : std::map<std::string, std::optional<int>> {
@@ -2972,9 +3008,9 @@ void testAndroidBorderShorthandBaseline() {
   delta["borderColor"] = 0xffcc00;
   assert(baseline(true, both, both).retain == (left | right));
   assert(baseline(false, both, both).retain == (lc | rc));
-  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderWidth"));
-  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
-  assert(AndroidBorderBaseline::keepAll(false, delta, "borderWidth"));
+  assert(!AndroidShorthandBaseline::keepAll(true, delta, "borderWidth"));
+  assert(!AndroidShorthandBaseline::keepAll(true, delta, "borderColor"));
+  assert(AndroidShorthandBaseline::keepAll(false, delta, "borderWidth"));
   assert(AndroidBorderRoute::refreshWidthSetters(true, delta));
   assert(!AndroidBorderRoute::refreshWidthSetters(false, delta));
 
@@ -2985,7 +3021,7 @@ void testAndroidBorderShorthandBaseline() {
   assert(baseline(false, withRight, both).retain == lc);
   delta.clear();
   assert(!AndroidBorderRoute::refreshWidthSetters(true, delta));
-  assert(AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
+  assert(AndroidShorthandBaseline::keepAll(true, delta, "borderColor"));
   assert(baseline(true, withRight, withRight).retain == (left | right));
   assert(baseline(false, withRight, withRight).retain == (lc | rc));
   // Metadata-only removal under a shorthand leaves the cascade mask intact.
@@ -2998,8 +3034,8 @@ void testAndroidBorderShorthandBaseline() {
   assert(baseline(false, withRight, onlyRight).reset == (lc | rc));
   delta["borderWidth"] = std::nullopt;
   delta["borderColor"] = std::nullopt;
-  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderWidth"));
-  assert(!AndroidBorderBaseline::keepAll(true, delta, "borderColor"));
+  assert(!AndroidShorthandBaseline::keepAll(true, delta, "borderWidth"));
+  assert(!AndroidShorthandBaseline::keepAll(true, delta, "borderColor"));
   assert(baseline(true, both, "").retain == (left | right));
   assert(baseline(false, both, "").retain == (lc | rc));
 
@@ -3965,6 +4001,8 @@ int main() {
   testFlatTagSetMatchesUnorderedSet();
   testWritableStylePatchCopiesScalarsOnly();
   testTargetTableLooksUpByView();
+  testAndroidGapBaseline();
+  std::printf("[PASS] testAndroidGapBaseline\n");
   testAndroidBorderShorthandBaseline();
   std::printf("[PASS] testAndroidBorderShorthandBaseline\n");
   testAndroidReactDeltas();

@@ -19,6 +19,7 @@
 /* S1: Yoga passthrough. A view with no display is a block container. */
 .smk-w300 { width: 300px; }
 .smk-flexrow { display: flex; flex-direction: row; width: 300px; }
+.smk-gap-row { flex-direction: row; }
 .smk-grow { flex-grow: 1; height: 20px; background-color: #ef4444; }
 .smk-fixed { width: 60px; height: 20px; background-color: #22c55e; }
 .smk-cell { height: 4px; background-color: #3b82f6; }

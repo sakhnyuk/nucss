@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <typeinfo>
@@ -33,6 +34,8 @@ constexpr const char* androidBorderStyleReset(std::optional<Style> baseline) {
     default: return "solid";
   }
 }
+
+inline constexpr uint64_t kGapAxesMask = NUC_RN_LAYOUT_ROW_GAP | NUC_RN_LAYOUT_COLUMN_GAP;
 
 inline constexpr uint64_t kBorderWidthSidesMask =
     NUC_RN_LAYOUT_BORDER_TOP_WIDTH | NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH |
@@ -1156,6 +1159,14 @@ inline bool inlineKeysContains(const std::string& csv, std::string_view key) {
   return false;
 }
 
+// Without a raw React delta, a newly declared zero can look identical to
+// an axis suppressed by block layout. Only exact axis keys establish that
+// an axis appeared or disappeared. The gap shorthand writes Gutter::All.
+inline uint64_t inlineGapAxes(const std::string& keys) {
+  return (inlineKeysContains(keys, "rowGap") ? NUC_RN_LAYOUT_ROW_GAP : 0) |
+      (inlineKeysContains(keys, "columnGap") ? NUC_RN_LAYOUT_COLUMN_GAP : 0);
+}
+
 // With an RTL surface and swapping enabled RN moves typed left/right colors
 // to start/end during Yoga layout. An unchanged longhand can therefore be
 // missing from both a React delta and its typed props, even after CSS was
@@ -1173,10 +1184,9 @@ inline uint64_t retainedAndroidBorderColors(
       keep(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor");
 }
 
-// The cascade mask for borderWidth or borderColor covers four sides,
-// but React updates only Edge::All or borderColors.all. A clone can still
-// contain CSS in each individual field, including the opposite RTL edge.
-struct AndroidBorderBaseline {
+// A shorthand covers all its longhands in the cascade, but React writes a
+// separate aggregate field. Its clone can still contain CSS in each longhand.
+struct AndroidShorthandBaseline {
   uint64_t retain{0};
   uint64_t reset{0};
 
@@ -1189,40 +1199,61 @@ struct AndroidBorderBaseline {
 };
 
 template <class Written>
-inline AndroidBorderBaseline androidBorderBaseline(
-    uint64_t applied, bool widths, const std::string& oldKeys,
-    const std::string& nextKeys, Written written) {
-  applied &= widths ? kBorderWidthSidesMask : kBorderColorSidesMask;
+inline AndroidShorthandBaseline androidShorthandBaseline(
+    uint64_t applied, const char* all,
+    std::initializer_list<std::pair<uint64_t, const char*>> longhands,
+    const std::string& oldKeys, const std::string& nextKeys, Written written) {
   if (!applied) return {};
-  const char* all = widths ? "borderWidth" : "borderColor";
   const bool hadAll = inlineKeysContains(oldKeys, all);
   const bool hasAll = inlineKeysContains(nextKeys, all);
   if (!hadAll && !hasAll && !written(all)) return {};
 
-  AndroidBorderBaseline result;
+  AndroidShorthandBaseline result;
   // A surviving longhand can hide the disappearance of the shorthand
   // from the mask diff. Ask the RN parser to reset only missing keys.
   if (hadAll && !hasAll) result.reset = applied;
-  auto side = [&](uint64_t bit, const char* key) {
-    if (!(applied & bit) || written(key)) return;
+  for (const auto& [bit, key] : longhands) {
+    if (!(applied & bit) || written(key)) continue;
     if (inlineKeysContains(oldKeys, key) && !inlineKeysContains(nextKeys, key)) {
       result.reset |= bit;
     } else {
       result.retain |= bit;
     }
-  };
-  if (widths) {
-    side(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, "borderLeftWidth");
-    side(NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, "borderRightWidth");
-    side(NUC_RN_LAYOUT_BORDER_TOP_WIDTH, "borderTopWidth");
-    side(NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, "borderBottomWidth");
-  } else {
-    side(NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor");
-    side(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor");
-    side(NUC_RN_VISUAL_BORDER_TOP_COLOR, "borderTopColor");
-    side(NUC_RN_VISUAL_BORDER_BOTTOM_COLOR, "borderBottomColor");
   }
   return result;
+}
+
+template <class Written>
+inline AndroidShorthandBaseline androidGapBaseline(
+    uint64_t applied, const std::string& oldKeys, const std::string& nextKeys, Written written) {
+  // Yoga stores gap in Gutter::All. Preserve only the axis fields that CSS
+  // overwrote, so a new aggregate can take effect after leaving block layout.
+  return androidShorthandBaseline(
+      applied & kGapAxesMask, "gap",
+      {{NUC_RN_LAYOUT_ROW_GAP, "rowGap"}, {NUC_RN_LAYOUT_COLUMN_GAP, "columnGap"}},
+      oldKeys, nextKeys, written);
+}
+
+template <class Written>
+inline AndroidShorthandBaseline androidBorderBaseline(
+    uint64_t applied, bool widths, const std::string& oldKeys,
+    const std::string& nextKeys, Written written) {
+  if (widths) {
+    return androidShorthandBaseline(
+        applied & kBorderWidthSidesMask, "borderWidth",
+        {{NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, "borderLeftWidth"},
+         {NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH, "borderRightWidth"},
+         {NUC_RN_LAYOUT_BORDER_TOP_WIDTH, "borderTopWidth"},
+         {NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH, "borderBottomWidth"}},
+        oldKeys, nextKeys, written);
+  }
+  return androidShorthandBaseline(
+      applied & kBorderColorSidesMask, "borderColor",
+      {{NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor"},
+       {NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor"},
+       {NUC_RN_VISUAL_BORDER_TOP_COLOR, "borderTopColor"},
+       {NUC_RN_VISUAL_BORDER_BOTTOM_COLOR, "borderBottomColor"}},
+      oldKeys, nextKeys, written);
 }
 
 // A removed inline declaration revokes the old baseline only for the bits
