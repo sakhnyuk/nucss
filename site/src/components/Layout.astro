@@ -25,14 +25,9 @@ const {
 const path = Astro.url.pathname
 const group = groupFor(path)
 const pageTitle = home ? title : `${title} · NuCSS`
-const siteUrl = (
-  Astro.site?.href ??
-  process.env.SITE_URL ??
-  'https://nucss.sakhnyukmikhail.workers.dev'
-).replace(/\/+$/, '')
 const isNotFound = noindex || path === '/404.html' || path === '/404/'
-const canonical = isNotFound ? undefined : new URL(path, siteUrl + '/').href
-const ogImage = `${siteUrl}/og.png`
+const canonical = isNotFound ? undefined : new URL(path, Astro.site).href
+const ogImage = new URL('/og.png', Astro.site).href
 ---
 
 <!doctype html>
@@ -126,21 +121,29 @@ const ogImage = `${siteUrl}/og.png`
             <Icon name="x" />
           </button>
         </div>
-        {home && <Picker />}
-        <Tree />
+        {home ? (
+          <>
+            <Picker frameworkOnly />
+            <nav class="tree" aria-label="Documentation">
+              {mainNav.map(({ title, href }) => <a href={href}>{title}</a>)}
+            </nav>
+          </>
+        ) : <Tree />}
       </div>
     </dialog>
-    <dialog id="profile-picker" aria-label="Choose your package">
-      <div class="menu">
-        <div class="between">
-          <strong>Choose your package</strong>
-          <button class="icon" aria-label="Close" data-close>
-            <Icon name="x" />
-          </button>
+    {!home && (
+      <dialog id="profile-picker" aria-label="Choose your package">
+        <div class="menu">
+          <div class="between">
+            <strong>Choose your package</strong>
+            <button class="icon" aria-label="Close" data-close>
+              <Icon name="x" />
+            </button>
+          </div>
+          <Picker />
         </div>
-        <Picker />
-      </div>
-    </dialog>
+      </dialog>
+    )}
     {sections.length > 0 && (
       <dialog id="outline" aria-label="On this page">
         <div class="menu">

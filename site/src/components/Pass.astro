@@ -3,7 +3,7 @@ import { getImage } from 'astro:assets'
 import rn from '../../../docs/screens/rn-boarding-pass.png'
 import nitro from '../../../docs/screens/showcase-boarding-pass.png'
 import Icon from './Icon.astro'
-const { initial = '' } = Astro.props
+const { initial = '', rnLabel = 'React Native Full' } = Astro.props
 const callouts = [
   { id: 'grid', label: 'display: grid', slug: 'display-grid' },
   { id: 'mask', label: 'mask-image', slug: 'mask-image' },
@@ -13,20 +13,19 @@ const tickets = await Promise.all(
   [
     {
       src: rn,
-      label: 'React Native Full',
+      label: rnLabel,
       platform: 'iOS',
       kind: 'rn',
-      alt: 'Full iOS screenshot of the OSL to LIS boarding pass in React Native Full',
     },
     {
       src: nitro,
       label: 'NitroUI',
       platform: 'iOS',
       kind: 'nitro',
-      alt: 'Full iOS screenshot of the OSL to LIS boarding pass in NitroUI',
     },
   ].map(async (item) => ({
     ...item,
+    alt: `OSL to LIS boarding pass in ${item.label} on ${item.platform}`,
     webp: await getImage({ src: item.src, format: 'webp', quality: 90 }),
   })),
 )
@@ -71,7 +70,7 @@ const tickets = await Promise.all(
           data-lightbox-src={ticket.webp.src}
           data-lightbox-alt={ticket.alt}
           data-lightbox-title={`${ticket.label} · ${ticket.platform}`}
-          aria-label={`Inspect full ${ticket.label} ${ticket.platform} screenshot`}
+          aria-label={`Inspect ${ticket.label} ${ticket.platform} screenshot`}
         >
           <img
             src={ticket.webp.src}

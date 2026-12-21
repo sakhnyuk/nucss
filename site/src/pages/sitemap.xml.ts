@@ -7,10 +7,6 @@ function escapeXml(value: string) {
 }
 
 export const GET: APIRoute = ({ site }) => {
-  const origin = (site?.href ?? process.env.SITE_URL ?? 'https://nucss.sakhnyukmikhail.workers.dev').replace(
-    /\/+$/,
-    '',
-  )
   const paths = new Set<string>(['/'])
   for (const item of mainNav) paths.add(item.href)
   for (const group of groups) {
@@ -25,7 +21,7 @@ export const GET: APIRoute = ({ site }) => {
 
   const urls = [...paths]
     .sort()
-    .map((pathname) => `  <url><loc>${escapeXml(new URL(pathname, origin + '/').href)}</loc></url>`)
+    .map((pathname) => `  <url><loc>${escapeXml(new URL(pathname, site).href)}</loc></url>`)
     .join('\n')
 
   return new Response(

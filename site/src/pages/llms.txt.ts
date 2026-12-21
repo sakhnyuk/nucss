@@ -7,11 +7,7 @@ import nitro from '../../../packages/nitro-ui/package.json'
 import tailwind from '../../../packages/tailwind/package.json'
 
 export const GET: APIRoute = ({ site }) => {
-  const origin = (site?.href ?? process.env.SITE_URL ?? 'https://nucss.sakhnyukmikhail.workers.dev').replace(
-    /\/+$/,
-    '',
-  )
-  const abs = (path: string) => new URL(path, origin + '/').href
+  const abs = (path: string) => new URL(path, site).href
 
   const lines: string[] = [
     '# NuCSS',
