@@ -2959,6 +2959,13 @@ void testAndroidGapBaseline() {
                               [&](const char* key) { return delta.count(key); });
   };
 
+  // The typed-only path must distinguish a newly declared zero from an
+  // unchanged aggregate, even when the cascade mask covers both axes.
+  assert(inlineGapAxes("gap") == 0);
+  assert(inlineGapAxes("gap,rowGap") == row);
+  assert(inlineGapAxes("columnGap,gap") == column);
+  assert(inlineGapAxes("rowGap,columnGap") == (row | column));
+
   // Leaving block layout writes Gutter::All over two zeroed axis fields.
   delta["gap"] = 9;
   assert(baseline(row | column, "", "gap").retain == (row | column));

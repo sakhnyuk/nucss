@@ -2651,6 +2651,13 @@ void diffWalk(
         }
       }
 #endif
+      if (!hasReactDelta && (layout & kGapAxesMask) && hasPendingMeta &&
+          committedMeta.inlineStyleKeys != effectiveMeta->inlineStyleKeys) {
+        // A changed axis declaration is a React write even when the typed
+        // value equals the previous CSS clone (e.g. rowGap: 0 on iOS).
+        layout &= ~(inlineGapAxes(committedMeta.inlineStyleKeys) ^
+                    inlineGapAxes(effectiveMeta->inlineStyleKeys));
+      }
       if (reactUpdatedProps || baselineInput != incomingProps) {
         auto refreshed = baselineInput ? refreshBaselineProps(
             *newNode,

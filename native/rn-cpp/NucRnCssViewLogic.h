@@ -1159,6 +1159,14 @@ inline bool inlineKeysContains(const std::string& csv, std::string_view key) {
   return false;
 }
 
+// Without a raw React delta, a newly declared zero can look identical to
+// an axis suppressed by block layout. Only exact axis keys establish that
+// an axis appeared or disappeared. The gap shorthand writes Gutter::All.
+inline uint64_t inlineGapAxes(const std::string& keys) {
+  return (inlineKeysContains(keys, "rowGap") ? NUC_RN_LAYOUT_ROW_GAP : 0) |
+      (inlineKeysContains(keys, "columnGap") ? NUC_RN_LAYOUT_COLUMN_GAP : 0);
+}
+
 // With an RTL surface and swapping enabled RN moves typed left/right colors
 // to start/end during Yoga layout. An unchanged longhand can therefore be
 // missing from both a React delta and its typed props, even after CSS was
