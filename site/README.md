@@ -67,9 +67,12 @@ artifact is available and the commit is still current.
 
 ## Publish manually to Cloudflare
 
-The `nucss` Worker serves only the static files in `dist/`. From this directory in a full checkout
-of the tested revision, install dependencies with `npm ci`. Sign in once with Wrangler, then check
-the active account before deploying.
+The `nucss` Worker serves the static files in `dist/` at [nucss.dev](https://nucss.dev/).
+Wrangler manages the custom domain and keeps the workers.dev address available. Astro uses
+`https://nucss.dev` for absolute URLs unless you set `SITE_URL` before building.
+
+In a full checkout of the tested revision, run `npm ci` in this directory. Sign in once with
+Wrangler, then check the active account before deploying.
 
 ```sh
 npm exec -- wrangler login --device --use-keyring --scopes account:read user:read workers_scripts:write

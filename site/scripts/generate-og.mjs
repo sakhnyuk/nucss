@@ -254,7 +254,7 @@ const html = `<!doctype html>
       <div class="tag"><span class="slash"></span>iOS &amp; Android</div>
       <h1><em>CSS</em> for<br />native apps.</h1>
       <p class="lead">
-        Write real CSS and <b>Tailwind CSS 4</b> for <b>React Native</b> and <b>NitroUI</b>.
+        Write CSS and <b>Tailwind CSS 4</b> for <b>React&nbsp;Native</b> and <b>NitroUI</b>.
       </p>
       <div class="foot">Build-time WASM compiler · Native engine · No Rust required</div>
     </div>
@@ -263,7 +263,7 @@ const html = `<!doctype html>
         ${rects}
       </svg>
       <div class="ticketheads">
-        <div class="ticketname">React Native Full <small>iOS</small></div>
+        <div class="ticketname">React Native <small>iOS</small></div>
         <div class="ticketname">NitroUI <small>iOS</small></div>
       </div>
       <div class="tickets">

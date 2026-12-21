@@ -22,7 +22,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
 <Layout
   home
   title="NuCSS — CSS for React Native and NitroUI"
-  description="Write real CSS and Tailwind CSS 4 for React Native Fabric (Full & Lite) and NitroUI on iOS and Android. Build-time WebAssembly compiler and prebuilt native engine, no Rust required."
+  description="Write CSS and Tailwind CSS 4 for React Native and NitroUI on iOS and Android. Import a stylesheet and use className on native components."
 >
   <section class="hero">
     <div class="intro">
@@ -47,7 +47,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
         </a>
       </div>
     </div>
-    <Pass />
+    <Pass rnLabel="React Native" />
   </section>
   <section class="band">
     <div>
@@ -59,7 +59,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
         <br />
         at the <em>gate.</em>
       </h2>
-      <p>Show the previous gate and both labels inherit the accent color. Try it in Full, Lite or NitroUI.</p>
+      <p>Toggle the previous gate to see how <code>:has()</code> changes the color of both labels.</p>
       <a class="link learn-link" href="/guides/css-for-native-apps/">
         See what CSS can do →
       </a>
@@ -80,7 +80,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
         <em>native.</em>
       </h2>
       <p>
-        Use <code>@nucss/tailwind</code> across React Native Full, Lite and NitroUI. Platform variants (
+        Use <code>@nucss/tailwind</code> with React Native and NitroUI. Platform variants (
         <code>ios:</code>, <code>android:</code>, <code>dark:</code>), safe-area utilities (
         <code>pt-safe</code>) and <code>border-hairline</code> compile into the same binary stylesheet.
       </p>
@@ -126,11 +126,11 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
         </div>
         <div>
           <dt>~1.8 ms</dt>
-          <dd>1,032-node theme toggle (iOS Lite)</dd>
+          <dd>Theme change on 1,032 React Native nodes (iOS, Yoga)</dd>
         </div>
         <div>
           <dt>iOS &amp; Android</dt>
-          <dd>Lite 15.1/API 24 · Full 16/24 · NitroUI 16/26</dd>
+          <dd><a class="link" href="/start/#install">Check OS requirements →</a></dd>
         </div>
       </dl>
       <a class="link" href="/guides/how-it-works/">
@@ -195,7 +195,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
       <h2>
         Find your <em>rule.</em>
       </h2>
-      <p>Check a declaration before you ship. Compare packages and see what changes on each platform.</p>
+      <p>Check a declaration before you ship. Compare CSS support in React Native and NitroUI.</p>
     </div>
     <div class="indices">
       {[
@@ -217,7 +217,7 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
         <span class="slash"></span>Get started
       </div>
       <h2>
-        Choose your <em>app.</em>
+        Choose your <em>framework.</em>
       </h2>
       <p>
         One package per app. The compiler and native engine come with it.{' '}
@@ -229,21 +229,16 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
     <div class="indices">
       {[
         [
-          'React Native Full',
-          'Taffy Grid, @container, gradients and masks · iOS 16+ · API 24+',
-          '/start/?package=full#react-native',
-        ],
-        [
-          'React Native Lite',
-          'Yoga layout and stock views, selectors and motion · iOS 15.1+ · API 24+',
-          '/start/?package=lite#react-native',
+          'React Native',
+          'Style existing views with className in Expo or bare React Native apps',
+          '/start/#react-native',
         ],
         [
           'NitroUI',
-          'CSS components, layout provider and bundler plugin · iOS 16+ · API 26+',
+          'Use CSS components with the NitroUI layout provider and bundler plugin',
           '/start/?package=nitro#nitro',
         ],
-        ['Explore the showcase', 'Boarding pass side by side in React Native Full and NitroUI', '/showcase/'],
+        ['Explore the showcase', 'Compare the same boarding pass in React Native and NitroUI', '/showcase/'],
       ].map(([label, detail, path], i) => (
         <a class="indexrow" href={path}>
           <span class="num">0{i + 1}</span>

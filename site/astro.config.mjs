@@ -1,6 +1,6 @@
 import { defineConfig } from 'astro/config'
 
-const site = (process.env.SITE_URL ?? 'https://nucss.sakhnyukmikhail.workers.dev').replace(/\/+$/, '')
+const site = (process.env.SITE_URL ?? 'https://nucss.dev').replace(/\/+$/, '')
 
 export default defineConfig({
   site,

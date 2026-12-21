@@ -3,6 +3,7 @@
   "name": "nucss",
   "compatibility_date": "2026-12-16",
   "workers_dev": true,
+  "routes": [{ "pattern": "nucss.dev", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     "html_handling": "force-trailing-slash",

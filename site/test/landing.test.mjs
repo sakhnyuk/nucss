@@ -86,7 +86,7 @@ test('Pass shows always-visible CSS callouts, uses WebP, and opens lightbox', as
   await pass.locator('.crop').first().click()
   assert.equal(page.url(), origin + '/')
   assert.equal(await dialog.isVisible(), true)
-  assert.match(await dialog.locator('[data-lightbox-caption]').innerText(), /React Native Full · iOS/)
+  assert.match(await dialog.locator('[data-lightbox-caption]').innerText(), /React Native · iOS/)
   assert.match(await dialog.locator('[data-lightbox-img]').getAttribute('src'), /\.webp$/)
 
   // Close with close button
@@ -130,7 +130,7 @@ test('search input suppresses native cancel button', async (t) => {
   assert.equal(suppressed, true)
 })
 
-test('landing page covers Tailwind 4, architecture with Android, TSX+CSS gate, Full vs Lite, and spacing', async (t) => {
+test('landing page covers Tailwind 4, architecture with Android, TSX+CSS gate, frameworks, and spacing', async (t) => {
   const page = await fixture(t, 1440)
   await page.goto(origin + '/')
 
@@ -142,8 +142,8 @@ test('landing page covers Tailwind 4, architecture with Android, TSX+CSS gate, F
   assert.match(text, /no Rust toolchain required/i)
   assert.match(text, /Hot CSS reload/)
   assert.match(text, /~1\.8 ms/)
-  assert.match(text, /React Native Full/)
-  assert.match(text, /React Native Lite/)
+  assert.doesNotMatch(text, /\b(?:Full|Lite)\b/i)
+  assert.match(text, /React Native/)
   assert.match(text, /NitroUI/)
 
   // Gate on landing shows compact TSX + CSS pair
@@ -177,6 +177,28 @@ test('landing page covers Tailwind 4, architecture with Android, TSX+CSS gate, F
   assert.equal(await page.locator('.sample .code-pane').count(), 0)
 })
 
+test('home offers frameworks and leaves the profile choice to React Native setup', async (t) => {
+  const page = await fixture(t, 390)
+  await page.goto(origin + '/?package=lite')
+  await page.locator('#open-menu').click()
+  const menu = page.locator('#menu')
+  assert.doesNotMatch(await menu.innerText(), /\b(?:Full|Lite)\b/i)
+  assert.deepEqual(await menu.locator('[data-select]').allTextContents(), ['React Native', 'NitroUI'])
+  await menu.locator('[data-select=nitro]').click()
+  await menu.locator('[data-close]').click()
+
+  // Both paths into setup remember the last React Native profile.
+  const links = page.locator('main a[href^="/start/"][href*="#react-native"], main a[href$="#nitro"]')
+  const pair = ['/start/?package=lite#react-native', '/start/?package=nitro#nitro']
+  assert.deepEqual(await links.evaluateAll((items) => items.map((a) => a.getAttribute('href'))), [
+    ...pair,
+    ...pair,
+  ])
+  await links.nth(2).click()
+  assert.equal(await page.locator('.pkg.on').getAttribute('data-select'), 'lite')
+  assert.deepEqual(await page.locator('.pkg strong').allTextContents(), ['Full', 'Lite', 'NitroUI'])
+})
+
 test('SEO metadata, OpenGraph, robots.txt, sitemap.xml, and llms.txt are valid', async (t) => {
   const page = await fixture(t, 1280)
   await page.goto(origin + '/')
@@ -192,11 +214,12 @@ test('SEO metadata, OpenGraph, robots.txt, sitemap.xml, and llms.txt are valid',
     ogImage: document.querySelector('meta[property="og:image"]')?.getAttribute('content'),
     twitterCard: document.querySelector('meta[name="twitter:card"]')?.getAttribute('content'),
   }))
-  const siteOrigin = (process.env.SITE_URL ?? 'https://nucss.sakhnyukmikhail.workers.dev').replace(/\/$/, '')
+  const siteOrigin = (process.env.SITE_URL ?? 'https://nucss.dev').replace(/\/$/, '')
   assert.equal(meta.canonical, `${siteOrigin}/`)
   assert.equal(meta.llms, '/llms.txt')
   assert.equal(meta.ogTitle, 'NuCSS — CSS for React Native and NitroUI')
   assert.ok(meta.ogDesc && meta.ogDesc.length > 40)
+  assert.doesNotMatch(meta.ogDesc, /\b(?:Full|Lite)\b/i)
   assert.equal(meta.ogType, 'website')
   assert.equal(meta.ogUrl, `${siteOrigin}/`)
   assert.equal(meta.ogImage, `${siteOrigin}/og.png`)
@@ -230,13 +253,15 @@ test('SEO metadata, OpenGraph, robots.txt, sitemap.xml, and llms.txt are valid',
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])
   assert.ok(locs.length >= 40)
   for (const loc of locs) {
-    const { pathname } = new URL(loc)
+    const { pathname, origin } = new URL(loc)
+    assert.equal(origin, siteOrigin)
     assert.ok(existsSync(resolve(dist, '.' + pathname + 'index.html')), `Missing built page for ${loc}`)
   }
 
   // llms.txt — clearly separates React Native Full, React Native Lite, and NitroUI
   const llms = readFileSync(resolve(dist, 'llms.txt'), 'utf8')
   assert.match(llms, /^# NuCSS/m)
+  assert.ok(llms.includes(siteOrigin + '/start/'))
   assert.match(llms, /React Native Full \(`@nucss\/rn@/)
   assert.match(llms, /React Native Lite \(`@nucss\/rn-lite@/)
   assert.match(llms, /NitroUI \(`@nucss\/nitro-ui@/)
