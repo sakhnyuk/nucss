@@ -109,6 +109,14 @@ test('Pass shows always-visible CSS callouts, uses WebP, and opens lightbox', as
   assert.equal(await dialog.isVisible(), false)
 })
 
+test('footer links to the repository with a decorative GitHub mark', async (t) => {
+  const page = await fixture(t, 390)
+  await page.goto(origin + '/')
+  const link = page.locator('footer').getByRole('link', { name: 'GitHub', exact: true })
+  assert.equal(await link.getAttribute('href'), 'https://github.com/sakhnyuk/nucss')
+  assert.ok(await link.locator('svg[aria-hidden="true"]').isVisible())
+})
+
 test('search input suppresses native cancel button', async (t) => {
   const page = await fixture(t, 1280)
   await page.goto(origin + '/')

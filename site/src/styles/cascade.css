@@ -603,6 +603,14 @@ pre i {
   color: var(--muted);
   font-size: 14px;
 }
+.github {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  color: var(--ink);
+  font-weight: 550;
+}
 .tail .brand {
   color: var(--ink);
   font-size: 20px;
