@@ -4,10 +4,20 @@ Flagship Expo Development Build showcasing [`@nucss/rn`](../../docs/RN-FULL.md) 
 
 ## What Is Inside
 
-- **Screens:** six complete screens drawn in CSS (Boarding pass, Weather, Chat list and thread, Wallet, Day planner, Training summary) using radial mask cutouts, repeating-gradient barcodes and skies, `:has()`, `@container`, conic arcs, and `@starting-style`.
+- **Screens:** seven complete screens drawn in CSS (FM radio, Boarding pass, Weather, Chat list and thread, Wallet, Day planner, Training summary) using radial mask cutouts, repeating-gradient barcodes and skies, `:has()`, `@container`, conic arcs, and `@starting-style`.
 - **Tailwind:** interactive Tailwind CSS 4 playground demonstrating `@container`, CSS Grid (`grid-cols-*`, `col-span-*`, `auto-fill`), gradients, inset and layered shadows, `dark:` / `ios:` / `android:` variants, `:active` / `:focus-within` / `:has()`, `oklch()`, `color-mix()`, and runtime CSS custom properties.
 - **Docs:** nine live interactive pages focused on CSS capabilities unavailable in stock React Native (CSS Grid, Block & Sizing, `@container` & `cq*`, Paint & Gradients, Masks/Clip/Blend, Transforms & 3D, Motion, Selectors & Cascade, Colors & Theming with all 26 platform color roles and `useCSSVariable`).
 - **Global Theme:** `System` / `Light` / `Dark` switcher synchronizing `@nucss/rn` (`setColorScheme` + `documentElement`) with native `Appearance` chrome (native Tab Bar, navigation headers, status bar).
+
+## FM radio
+
+Open **Screens → FM radio** or use `nucss-showcase://screens/radio`. Tap a frequency to change
+the station. [React](src/screens/blocks/radio/Radio.tsx) updates the name and the selected class.
+[CSS](src/screens/blocks/radio/radio.css) uses `:has()` to set the case and label color, draws the
+record with gradients and spins the label unless Reduce Motion is on. Tailwind supplies the three-column
+grid. The demo has no audio. [Try the same CSS in your browser](https://nucss.dev/showcase/#radio).
+
+DM Serif Display ships under the [SIL Open Font License](src/screens/blocks/radio/OFL.txt).
 
 ## Running Locally
 

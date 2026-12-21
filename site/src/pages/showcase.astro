@@ -1,25 +1,32 @@
 ---
 import Layout from '../components/Layout.astro'
+import Radio from '../components/Radio.astro'
 import Pass from '../components/Pass.astro'
 const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
 ---
 
 <Layout
+  wide
   title="Showcase"
-  description="Inspect the same CSS boarding pass rendered in React Native Full and NitroUI with CSS Grid, radial masks, and repeating linear gradients."
+  description="Tune an FM radio in your browser with the CSS from React Native Full. Inspect iOS screenshots and compare a boarding pass in React Native and NitroUI."
   sections={[
+    ['radio', 'FM radio'],
+    ['ios', 'iOS screenshots'],
     ['pass', 'Boarding pass'],
-    ['sources', 'Source files'],
+    ['sources', 'Boarding pass source'],
   ]}
 >
-  <h1 id="pass">
+  <Radio />
+  <h2 id="pass">
     Boarding <em>pass.</em>
-  </h1>
+  </h2>
   <p class="summary">
     One flight, two apps. Follow any CSS callout to inspect the rule, or tap a ticket to open the full iOS
     screenshot.
   </p>
-  <Pass />
+  <div class="boarding">
+    <Pass />
+  </div>
   <h3 id="sources">Source files</h3>
   {[
     ['React Native Full', 'apps/rn-showcase/src/screens'],
@@ -38,3 +45,15 @@ const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
     </a>
   </p>
 </Layout>
+
+<style>
+  #pass {
+    margin: 48px 0 14px;
+    padding-top: 36px;
+    border-top: 1px solid var(--line);
+    font-size: clamp(36px, 4cqw, 58px);
+  }
+  .boarding {
+    max-width: 720px;
+  }
+</style>

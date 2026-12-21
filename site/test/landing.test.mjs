@@ -326,3 +326,74 @@ test('tables stay tabular on 900px tablet, fold cleanly on 320px, and landing ha
     assert.equal(overflow, false, `Landing page overflows at ${width}px`)
   }
 })
+
+test('The radio uses the shared font, station rules, motion and Tailwind grid', async (t) => {
+  const page = await fixture(t, 1280)
+  await page.goto(origin + '/showcase/#radio')
+  const radio = page.locator('#radio')
+  const title = radio.locator('.radio-title')
+  const label = radio.locator('.radio-label')
+  await page.evaluate(() => document.fonts.ready)
+  assert.equal(await title.evaluate((el) => getComputedStyle(el).fontFamily), 'Radio')
+  assert.ok(
+    await page.evaluate(() => [...document.fonts].some((f) => f.family === 'Radio' && f.status === 'loaded')),
+  )
+  const grid = await radio.locator('.grid').evaluate((el) => {
+    const style = getComputedStyle(el)
+    return [style.display, style.gridTemplateColumns.split(' ').length, style.gap]
+  })
+  assert.deepEqual(grid, ['grid', 3, '8px'])
+
+  for (const [name, color, rule] of [
+    ['Lunar FM', 'rgb(182, 171, 255)', '.radio:has(.lunar.on)'],
+    ['Flora FM', 'rgb(211, 246, 107)', '.radio:has(.flora.on)'],
+    ['Solar FM', 'rgb(255, 99, 57)', '.radio {'],
+  ]) {
+    const preset = radio.getByRole('button', { name: new RegExp(name) })
+    await preset.press('Enter')
+    assert.equal(await title.innerText(), name)
+    assert.equal(await preset.getAttribute('aria-pressed'), 'true')
+    assert.equal(await radio.locator('.preset.on').count(), 1)
+    assert.equal(await radio.locator('.radio').evaluate((el) => getComputedStyle(el).backgroundColor), color)
+    assert.equal(await label.evaluate((el) => getComputedStyle(el).backgroundColor), color)
+    assert.ok((await radio.locator('.focused').innerText()).includes(rule))
+  }
+  for (const [topic, snippet] of [
+    ['Font', '@font-face'],
+    ['Spin', '@keyframes'],
+    ['Grid', 'grid-cols-3'],
+  ]) {
+    await radio.getByRole('button', { name: topic, exact: true }).click()
+    assert.ok((await radio.locator('pre:visible').innerText()).includes(snippet))
+  }
+  assert.equal(await label.evaluate((el) => getComputedStyle(el).animationDuration), '1.8s')
+  await radio.getByRole('button', { name: 'Pause spin' }).click()
+  assert.equal(await label.evaluate((el) => getComputedStyle(el).animationPlayState), 'paused')
+  await radio.getByRole('button', { name: 'Resume spin' }).click()
+  assert.equal(await label.evaluate((el) => getComputedStyle(el).animationPlayState), 'running')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await label.evaluate((el) => el.getAnimations().length), 0)
+  assert.equal(await radio.locator('[data-pause]').isVisible(), false)
+})
+
+test('Radio opens native screenshots independently of the boarding pass on mobile', async (t) => {
+  const page = await fixture(t, 320)
+  await page.goto(origin + '/showcase/')
+  const player = page.locator('.player')
+  assert.ok(await player.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  const gallery = page.locator('.captures')
+  assert.equal(await gallery.locator('button[data-lightbox-src]').count(), 3)
+  for (const station of ['Solar', 'Lunar', 'Flora']) {
+    await gallery.getByRole('button', { name: new RegExp(station) }).click()
+    const image = gallery.locator('dialog img')
+    await image.evaluate((el) => el.decode())
+    assert.match(await image.getAttribute('src'), new RegExp('rn-radio-' + station.toLowerCase()))
+    assert.equal(await image.evaluate((el) => el.naturalWidth), 1320)
+    assert.equal(await page.locator('.pass dialog').isVisible(), false)
+    await page.keyboard.press('Escape')
+  }
+  await page.goto(origin + '/showcase/#pass')
+  await page.locator('.pass .crop').first().click()
+  assert.equal(await page.locator('.pass dialog').isVisible(), true)
+  assert.equal(await gallery.locator('dialog').isVisible(), false)
+})

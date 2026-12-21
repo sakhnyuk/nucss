@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { ThemeToggleButton } from '../../../src/components/ThemeToggleButton';
 
+export const unstable_settings = { initialRouteName: 'index' };
+
 export default function ScreensStackLayout() {
   return (
     <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
@@ -11,6 +13,13 @@ export default function ScreensStackLayout() {
         options={{
           title: 'Screens',
           headerLargeTitle: true,
+          headerRight: () => <ThemeToggleButton />,
+        }}
+      />
+      <Stack.Screen
+        name="radio"
+        options={{
+          title: 'FM radio',
           headerRight: () => <ThemeToggleButton />,
         }}
       />
