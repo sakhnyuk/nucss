@@ -2156,10 +2156,10 @@ Props::Shared refreshBaselineProps(
 #ifdef RN_SERIALIZABLE_STATE
   const auto& raw = incomingProps->rawProps;
   if (prevAppliedVisual & kBorderColorSidesMask) {
-    preserveBorderColor = AndroidBorderBaseline::keepAll(hasReactDelta, raw, "borderColor");
+    preserveBorderColor = AndroidShorthandBaseline::keepAll(hasReactDelta, raw, "borderColor");
   }
   if (prevAppliedLayout & kBorderWidthSidesMask) {
-    preserveBorderWidth = AndroidBorderBaseline::keepAll(hasReactDelta, raw, "borderWidth");
+    preserveBorderWidth = AndroidShorthandBaseline::keepAll(hasReactDelta, raw, "borderWidth");
   }
 #endif
 

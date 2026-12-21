@@ -55,6 +55,41 @@ function S1Tree(props: { flex: boolean; refs: S1Refs; ctx: SmokeContext }) {
   );
 }
 
+async function checkInlineGaps(ctx: SmokeContext, rec: SmokeRecorder) {
+  // Keep both parents mounted. Removing style enters block layout, where Yoga
+  // gets explicit zero gaps. Those zeros must not override a later shorthand.
+  const check = async (
+    label: string,
+    style: { gap: number; rowGap?: number; columnGap?: number } | undefined,
+  ) => {
+    await ctx.render(
+      <View>
+        <View style={style}>
+          <View className="smk-fixed" />
+          <View className="smk-fixed" onLayout={ctx.onLayout('gap-column')} />
+        </View>
+        <View className="smk-gap-row" style={style}>
+          <View className="smk-fixed" />
+          <View className="smk-fixed" onLayout={ctx.onLayout('gap-row')} />
+        </View>
+      </View>,
+    );
+    const column = await ctx.frame('gap-column');
+    const row = await ctx.frame('gap-row');
+    rec.px(`${label}: row gap`, column.y, 20 + (style?.rowGap ?? style?.gap ?? 0));
+    rec.px(`${label}: column gap`, row.x, style ? 60 + (style.columnGap ?? style.gap) : 0);
+  };
+  await check('initial gap', { gap: 9 });
+  await check('zero gap', { gap: 0 });
+  await check('remove style', undefined);
+  await check('restore gap', { gap: 9 });
+  await check('remove before mixed gap', undefined);
+  await check('restore with rowGap', { gap: 6, rowGap: 0 });
+  await check('explicit axes', { gap: 5, rowGap: 0, columnGap: 7 });
+  await check('remove columnGap', { gap: 11, rowGap: 0 });
+  await check('remove rowGap', { gap: 11 });
+}
+
 function S1Many(props: { n: number }) {
   const cells = [];
   for (let i = 0; i < props.n; i++) cells.push(<View key={i} className="smk-cell" />);
@@ -125,6 +160,8 @@ const S1: Case = {
     });
     noTaffy(rec, 'flex to block', toBlock);
     rec.recordSums('toBlock', toBlock);
+
+    await checkInlineGaps(ctx, rec);
 
     // 200 styled views in one commit: the pending-metadata sweep stays linear in the views.
     const n = 200;
