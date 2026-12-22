@@ -4275,6 +4275,21 @@ std::shared_ptr<const ShadowNode> applyClones(
               staged.applied.appliedTextMask, effPresentText, dynPatch);
           mountSvgReset = svgReset;
 #endif
+#ifdef __ANDROID__
+          // RN puts the theme's padding on the start and end edges of an unpadded TextInput. When a
+          // clone then sets all four sides, RN clears those edges in the props but not in Yoga, where
+          // they win over left and right. Clear them before the Yoga node is built.
+          if (staged.componentName == "AndroidTextInput") {
+            for (const auto& [side, edge] :
+                 {std::pair{"paddingLeft", "paddingStart"}, std::pair{"paddingRight", "paddingEnd"}}) {
+              const auto it = dynPatch.find(side);
+              if (it != dynPatch.items().end() && !it->second.isNull() && dynPatch.count(edge) == 0 &&
+                  !inlineKeysContains(stagedMeta.inlineStyleKeys, edge)) {
+                dynPatch[edge] = nullptr;
+              }
+            }
+          }
+#endif
           if (!dynPatch.empty() || cloneFromBaseline || refreshWidthSetters) {
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
             // In delta mode cloneProps serializes only its RawProps argument.
