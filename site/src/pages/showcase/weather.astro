@@ -1,0 +1,80 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import WeatherDemo from '../../components/WeatherDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+
+import iosClear from '../../../../docs/screens/rn-weather-clear.png'
+import iosRain from '../../../../docs/screens/rn-weather-rain.png'
+import iosNight from '../../../../docs/screens/rn-weather-night.png'
+import androidClear from '../../../../docs/screens/android/rn-weather-clear.png'
+import androidRain from '../../../../docs/screens/android/rn-weather-rain.png'
+import androidNight from '../../../../docs/screens/android/rn-weather-night.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Clear day',
+        src: iosClear,
+        alt: 'Clear daytime sky in the Weather screen on iOS',
+        title: 'Clear day · React Native Full · iOS',
+      },
+      {
+        label: 'Rain showers',
+        src: iosRain,
+        alt: 'Animated rain sky in the Weather screen on iOS',
+        title: 'Rain showers · React Native Full · iOS',
+      },
+      {
+        label: 'Clear night',
+        src: iosNight,
+        alt: 'Night sky with stars and crescent moon in the Weather screen on iOS',
+        title: 'Clear night (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Clear day',
+        src: androidClear,
+        alt: 'Clear daytime sky in the Weather screen on Android',
+        title: 'Clear day · React Native Full · Android',
+      },
+      {
+        label: 'Rain showers',
+        src: androidRain,
+        alt: 'Animated rain sky in the Weather screen on Android',
+        title: 'Rain showers · React Native Full · Android',
+      },
+      {
+        label: 'Clear night',
+        src: androidNight,
+        alt: 'Night sky with stars and crescent moon in the Weather screen on Android',
+        title: 'Clear night (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Weather · Showcase"
+  description="Interactive CSS weather screen with crossfading oklch skies, day and night themes, masked rain, 10-day range bars, and conic dials."
+  sections={[
+    ['weather', 'Weather'],
+    ['screenshots', 'Native screenshots'],
+  ]}
+>
+  <ShowcaseNav current="weather" />
+  <WeatherDemo />
+  <ShowcaseGallery lightboxLabel="Weather screenshot preview" platforms={platforms} />
+  <ShowcasePager current="weather" />
+</Layout>

@@ -1,0 +1,80 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import TrainingDemo from '../../components/TrainingDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+
+import iosRings from '../../../../docs/screens/rn-training-rings.png'
+import iosStats from '../../../../docs/screens/rn-training-stats.png'
+import iosDark from '../../../../docs/screens/rn-training-dark.png'
+import androidRings from '../../../../docs/screens/android/rn-training-rings.png'
+import androidStats from '../../../../docs/screens/android/rn-training-stats.png'
+import androidDark from '../../../../docs/screens/android/rn-training-dark.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Conic rings',
+        src: iosRings,
+        alt: 'Training load conic rings and weekly effort bars on iOS',
+        title: 'Conic rings · React Native Full · iOS',
+      },
+      {
+        label: 'Zones & stats',
+        src: iosStats,
+        alt: 'Heart-rate zones, 2x2 stats grid, and recent sessions on iOS',
+        title: 'Zones & stats · React Native Full · iOS',
+      },
+      {
+        label: 'Dark mode',
+        src: iosDark,
+        alt: 'Training summary rings in dark mode on iOS',
+        title: 'Training (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Conic rings',
+        src: androidRings,
+        alt: 'Training load conic rings and weekly effort bars on Android',
+        title: 'Conic rings · React Native Full · Android',
+      },
+      {
+        label: 'Zones & stats',
+        src: androidStats,
+        alt: 'Heart-rate zones, 2x2 stats grid, and recent sessions on Android',
+        title: 'Zones & stats · React Native Full · Android',
+      },
+      {
+        label: 'Dark mode',
+        src: androidDark,
+        alt: 'Training summary rings in dark mode on Android',
+        title: 'Training (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Training · Showcase"
+  description="Interactive CSS training summary with masked conic-gradient rings, @starting-style sweep transitions, heart-rate zones, and stats grid."
+  sections={[
+    ['training', 'Training'],
+    ['screenshots', 'Native screenshots'],
+  ]}
+>
+  <ShowcaseNav current="training" />
+  <TrainingDemo />
+  <ShowcaseGallery lightboxLabel="Training screenshot preview" platforms={platforms} />
+  <ShowcasePager current="training" />
+</Layout>

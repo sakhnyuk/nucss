@@ -25,6 +25,7 @@ import Icon from './Icon.astro'
 <script>
   import { packages, mainNav, reference, type Profile } from '../catalog'
   import { groups, quickLinks, topicURL, linkContext, usesProfile, type Topic } from '../navigation'
+  import { showcaseScreens } from '../showcase'
   import support from '../support.json'
   const modal = document.querySelector<HTMLDialogElement>('#search')!
   const input = modal.querySelector('input')!
@@ -82,6 +83,12 @@ import Icon from './Icon.astro'
       ...quickLinks.map(topicHit),
       ...groups.flatMap((group) => group.topics.map(topicHit)),
       ...reference,
+      ...showcaseScreens.map((screen) => ({
+        title: screen.title,
+        href: screen.href,
+        section: 'Showcase',
+        keywords: `${screen.summary} ${screen.tags.join(' ')}`,
+      })),
       ...mainNav.map((item) => ({ ...item, keywords: '', section: 'Documentation' })),
     ]
     const context = (href: string) => linkContext(href, key, rn)

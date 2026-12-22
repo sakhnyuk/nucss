@@ -49,12 +49,15 @@ requests locally and read from `dist/`. The output expects a host rooted at `/`.
 - A probe describes one stylesheet. Document painting and platform caveats separately. The boarding pass
   images are iOS screenshots from the two apps. The overlays and gate interaction run in the browser.
   The site checks shared CSS against both showcase files and imports the gate from the root README.
-- The [FM radio](src/components/Radio.astro) at `/showcase/#radio` imports the React Native
-  [stylesheet and station data](../apps/rn-showcase/src/screens/blocks/radio/). Astro compiles the three
-  Tailwind utilities at build time. The browser changes the station name and selected class. The
-  [screenshot gallery](src/components/RadioGallery.astro) uses `rn-radio-*.png` captures from two
-  Release builds. The [iOS simulator](../docs/screens/) shows the standalone radio on NuCSS 0.5.0.
-  The [Android screenshots](../docs/screens/android/) show the Showcase APK running in apksim.
+- The [Showcase](src/pages/showcase/index.astro) at `/showcase/` and `/showcase/<slug>/` renders
+  seven interactive React Native screens (`FM radio`, `Boarding pass`, `Weather`, `Chat`, `Wallet`,
+  `Day planner`, and `Training`) live in the browser from the shared stylesheets in
+  [apps/rn-showcase/src/screens/blocks/](../apps/rn-showcase/src/screens/blocks/). Each non-radio
+  screen mounts its unmodified stylesheet inside an open Declarative Shadow DOM with a local
+  Light/Dark toggle, an interactive CSS rule inspector, and a [screenshot gallery](src/components/ShowcaseGallery.astro)
+  of iOS Simulator and Android (`apksim`) Release captures from [docs/screens/](../docs/screens/).
+  The [FM radio](src/components/Radio.astro) at `/showcase/#radio` compiles its three Tailwind
+  utilities at build time and pairs with [RadioGallery.astro](src/components/RadioGallery.astro).
 - Link directly to each framework's overview and architecture guide. The guide URL determines
   the integration. Shared guides show the same examples to everyone. Use `?package=full` or
   `?package=lite` for profile-specific React Native examples. Setup and CSS Reference also

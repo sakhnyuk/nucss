@@ -1,0 +1,175 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import Radio from '../../components/Radio.astro'
+import RadioGallery from '../../components/RadioGallery.astro'
+import Pass from '../../components/Pass.astro'
+import { showcaseScreens } from '../../showcase'
+
+const root = 'https://github.com/sakhnyuk/nucss/blob/main/'
+const moreScreens = showcaseScreens.filter((screen) => screen.slug !== 'radio')
+---
+
+<Layout
+  wide
+  title="Showcase"
+  description="Interactive browser demos powered by the exact CSS from React Native Full, paired with iOS and Android native screenshots."
+  sections={[
+    ['radio', 'FM radio'],
+    ['screenshots', 'Native screenshots'],
+    ['screens', 'More screens'],
+    ['pass', 'Boarding pass'],
+    ['sources', 'Boarding pass source'],
+  ]}
+>
+  <ShowcaseNav current="radio" />
+  <Radio />
+  <RadioGallery />
+
+  <section class="more-screens" aria-labelledby="screens">
+    <h2 id="screens">
+      More <em>screens.</em>
+    </h2>
+    <p class="summary">
+      Every screen below runs its real React Native stylesheet live in your browser with a Light and Dark
+      switcher, CSS inspector, and iOS and Android captures.
+    </p>
+    <div class="screen-grid">
+      {moreScreens.map((screen) => (
+        <a class="screen-card" href={screen.href}>
+          <div class="screen-card-head">
+            <strong>{screen.title}</strong>
+            <span class="arrow" aria-hidden="true">→</span>
+          </div>
+          <p>{screen.summary}</p>
+          <div class="screen-tags">
+            {screen.tags.map((tag) => (
+              <code>{tag}</code>
+            ))}
+          </div>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <h2 id="pass">
+    Boarding <em>pass.</em>
+  </h2>
+  <p class="summary">
+    One flight, two apps. Follow any CSS callout to inspect the rule, tap a ticket to open the full iOS
+    screenshot, or{' '}
+    <a class="link" href="/showcase/boarding-pass/">
+      try the live boarding pass →
+    </a>
+  </p>
+  <div class="boarding">
+    <Pass />
+  </div>
+  <h3 id="sources">Source files</h3>
+  {[
+    ['React Native Full', 'apps/rn-showcase/src/screens'],
+    ['NitroUI', 'showcase/src'],
+  ].map(([label, path]) => (
+    <div class="sources">
+      <strong>{label}</strong>
+      <a href={root + path + '/blocks/boarding-pass/BoardingPass.tsx'}>Component ↗</a>
+      <a href={root + path + '/blocks/boarding-pass/boarding-pass.css'}>CSS ↗</a>
+    </div>
+  ))}
+  <p>
+    Lite uses Yoga. For a smaller example that works in all three packages, try{' '}
+    <a class="link" href="/reference/has/">
+      a gate change →
+    </a>
+  </p>
+  <ShowcasePager current="radio" />
+</Layout>
+
+<style>
+  .more-screens {
+    margin: 52px 0 12px;
+    padding-top: 36px;
+    border-top: 1px solid var(--line);
+  }
+  .more-screens h2,
+  #pass {
+    margin: 0 0 14px;
+    font-size: clamp(32px, 3.6cqw, 52px);
+  }
+  #pass {
+    margin-top: 52px;
+    padding-top: 36px;
+    border-top: 1px solid var(--line);
+  }
+  .screen-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 22px;
+  }
+  .screen-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: var(--slab);
+    transition: border-color 0.14s ease, transform 0.14s ease;
+  }
+  .screen-card:hover {
+    border-color: var(--accent);
+    transform: translateY(-2px);
+    color: inherit;
+  }
+  .screen-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .screen-card-head strong {
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .screen-card-head .arrow {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .screen-card p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--muted);
+    flex: 1;
+  }
+  .screen-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .screen-tags code {
+    font: 12px var(--mono);
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .boarding {
+    max-width: 720px;
+  }
+  @container site (max-width: 960px) {
+    .screen-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container site (max-width: 600px) {
+    .screen-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

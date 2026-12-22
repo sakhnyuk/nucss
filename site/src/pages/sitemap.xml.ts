@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro'
 import { mainNav, topics } from '../catalog'
 import { groups, guideURL } from '../navigation'
+import { showcaseScreens } from '../showcase'
 
 function escapeXml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -9,6 +10,7 @@ function escapeXml(value: string) {
 export const GET: APIRoute = ({ site }) => {
   const paths = new Set<string>(['/'])
   for (const item of mainNav) paths.add(item.href)
+  for (const screen of showcaseScreens) paths.add(screen.href)
   for (const group of groups) {
     for (const item of group.topics) {
       for (const slug of [item.slug, item.lite]) {

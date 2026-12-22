@@ -1,0 +1,80 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import WalletDemo from '../../components/WalletDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+
+import iosStack from '../../../../docs/screens/rn-wallet-stack.png'
+import iosOpen from '../../../../docs/screens/rn-wallet-open.png'
+import iosDark from '../../../../docs/screens/rn-wallet-dark.png'
+import androidStack from '../../../../docs/screens/android/rn-wallet-stack.png'
+import androidOpen from '../../../../docs/screens/android/rn-wallet-open.png'
+import androidDark from '../../../../docs/screens/android/rn-wallet-dark.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Stacked cards',
+        src: iosStack,
+        alt: 'Wallet card stack in React Native Full on iOS (Light)',
+        title: 'Stacked cards · React Native Full · iOS',
+      },
+      {
+        label: 'Open card',
+        src: iosOpen,
+        alt: 'Expanded brushed titanium card in React Native Full on iOS',
+        title: 'Open card · React Native Full · iOS',
+      },
+      {
+        label: 'Dark mode',
+        src: iosDark,
+        alt: 'Wallet screen in dark mode on iOS',
+        title: 'Wallet (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Stacked cards',
+        src: androidStack,
+        alt: 'Wallet card stack in React Native Full on Android (Light)',
+        title: 'Stacked cards · React Native Full · Android',
+      },
+      {
+        label: 'Open card',
+        src: androidOpen,
+        alt: 'Expanded brushed titanium card in React Native Full on Android',
+        title: 'Open card · React Native Full · Android',
+      },
+      {
+        label: 'Dark mode',
+        src: androidDark,
+        alt: 'Wallet screen in dark mode on Android',
+        title: 'Wallet (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Wallet · Showcase"
+  description="Interactive CSS wallet with brushed titanium, weave, aurora, and guilloche gradient cards, calc() stack overlap, and 3D :active tilt."
+  sections={[
+    ['wallet', 'Wallet'],
+    ['screenshots', 'Native screenshots'],
+  ]}
+>
+  <ShowcaseNav current="wallet" />
+  <WalletDemo />
+  <ShowcaseGallery lightboxLabel="Wallet screenshot preview" platforms={platforms} />
+  <ShowcasePager current="wallet" />
+</Layout>

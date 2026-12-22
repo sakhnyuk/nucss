@@ -1,0 +1,273 @@
+---
+import { getImage } from 'astro:assets'
+import css from '../../../apps/rn-showcase/src/screens/blocks/boarding-pass/boarding-pass.css?raw'
+import { legs, passenger } from '../../../apps/rn-showcase/src/screens/blocks/boarding-pass/data'
+import lisbonPhoto from '../../../apps/rn-showcase/src/screens/blocks/boarding-pass/lisbon.webp'
+import license from '../../../apps/rn-showcase/src/screens/blocks/boarding-pass/LICENSE.md?url'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import { blockIcon } from '../showcaseIcons'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('boarding-pass')
+const lisbon = await getImage({ src: lisbonPhoto, format: 'webp', quality: 88 })
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: 'Notches',
+    code: excerpt(css, /\.bp-ticket \{[\s\S]+?\n\}/, 'bp-ticket'),
+    text: 'Two radial masks at left 0 bottom 152px and right 0 bottom 152px intersect to punch semicircular notches right at the tear line — no wrapper views or fake background dots.',
+    ref: { label: 'mask-image reference', href: '/reference/mask-image/' },
+    license: { label: 'Lisbon photo license', href: license },
+  },
+  {
+    title: 'Barcode',
+    code: excerpt(css, /\.bp-barcode \{[\s\S]+?\n\}/, 'bp-barcode'),
+    text: 'Three overlapping repeating-linear-gradient() layers with prime-spaced periods (9px, 5px, 13px) produce a realistic barcode without an image or SVG.',
+    ref: { label: 'repeating-linear-gradient() reference', href: '/reference/repeating-linear-gradient/' },
+  },
+  {
+    title: 'Grid areas',
+    code: excerpt(css, /\.bp-fields \{[\s\S]+?\n\}/, 'bp-fields'),
+    text: 'Named grid areas let the passenger name span two columns while seat, gate, boarding, and departure fields align cleanly in a three-column ticket grid.',
+    ref: { label: 'grid-template-areas reference', href: '/reference/grid-template-areas/' },
+  },
+  {
+    title: 'Stack & flight',
+    code: `${excerpt(css, /\.bp-stack \{[\s\S]+?\.bp-pass\[data-pos="2"\][^\n]+/, 'bp-stack')}\n\n${excerpt(css, /@keyframes bp-fly \{[\s\S]+?\n\}/, 'bp-fly')}`,
+    text: 'All three passes share grid-area: 1 / 1. Clicking any pass updates data-pos so CSS transitions the stack while a rotating arm flies the plane along the dashed arc.',
+    ref: { label: '@keyframes reference', href: '/reference/keyframes/' },
+  },
+]
+
+const extraCss = `
+.bp { padding: 18px 16px 28px; max-width: none; }
+.bp-pass { display: block; width: 100%; }
+.bp-leg { width: 100%; }
+.bp-band-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bp-plane svg,
+.bp-note-icon svg { color: var(--bp-accent); }
+.bp-leg-chevron { color: var(--bp-muted); }
+.bp-screen.paused .bp-arm { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .bp-screen .bp-arm { animation: none; }
+}
+`
+---
+
+<ShowcaseStage
+  id="boarding-pass"
+  screen={screen}
+  titleLead="Boarding"
+  titleEm="pass"
+  summary="Tap any pass or trip leg to bring it forward. This browser demo runs the exact boarding-pass.css from React Native Full."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+>
+  <button slot="control" type="button" data-stage-action="pause-flight">
+    Pause flight
+  </button>
+
+  <div class="bp-screen">
+    <div class="bp">
+      <div class="bp-head">
+        <div class="bp-kicker">Trip · 3 flights</div>
+        <div class="bp-title">Lisbon and Madeira</div>
+      </div>
+
+      <div class="bp-stack">
+        {legs.map((leg, i) => (
+          <button
+            type="button"
+            class="bp-pass"
+            data-pos={String(i)}
+            data-leg-id={leg.id}
+            aria-label={`Bring ${leg.from.code} to ${leg.to.code} boarding pass to front`}
+          >
+            <div class="bp-ticket">
+              <div class={`bp-band bp-band-${leg.band}`}>
+                {leg.band === 'photo' && (
+                  <>
+                    <img
+                      class="bp-band-img"
+                      src={lisbon.src}
+                      width={lisbon.attributes.width}
+                      height={lisbon.attributes.height}
+                      alt=""
+                    />
+                    <div class="bp-band-scrim" />
+                  </>
+                )}
+                <div class="bp-band-content">
+                  <div class="bp-band-top">
+                    <span class="bp-band-kicker">Boarding pass</span>
+                    <span class="bp-band-flight">Flight {leg.flight}</span>
+                  </div>
+                  <div>
+                    <div class="bp-band-city">{leg.to.city}</div>
+                    <div class="bp-band-country">{leg.to.country}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bp-body">
+                <div class="bp-route">
+                  <div class="bp-end">
+                    <span class="bp-code">{leg.from.code}</span>
+                    <span class="bp-city">{leg.from.city}</span>
+                  </div>
+                  <div class="bp-flight">
+                    <div class="bp-arc">
+                      <div class="bp-arm">
+                        <div class="bp-plane">
+                          <Fragment set:html={blockIcon('plane', 14)} />
+                        </div>
+                      </div>
+                    </div>
+                    <span class="bp-duration">{leg.duration}</span>
+                  </div>
+                  <div class="bp-end bp-end-to">
+                    <span class="bp-code">{leg.to.code}</span>
+                    <span class="bp-city">{leg.to.city}</span>
+                  </div>
+                </div>
+
+                <div class="bp-fields">
+                  <div class="bp-field bp-f-passenger">
+                    <span class="bp-label">Passenger</span>
+                    <span class="bp-value">{passenger}</span>
+                  </div>
+                  <div class="bp-field bp-f-seat">
+                    <span class="bp-label">Seat</span>
+                    <span class="bp-value bp-value-big">{leg.seat}</span>
+                  </div>
+                  <div class="bp-field bp-f-gate">
+                    <span class="bp-label">Gate</span>
+                    <span class="bp-value bp-value-accent">{leg.gate}</span>
+                    {leg.gateNote && <span class="bp-note">{leg.gateNote}</span>}
+                  </div>
+                  <div class="bp-field bp-f-boards">
+                    <span class="bp-label">Boards</span>
+                    <span class="bp-value">{leg.boards}</span>
+                  </div>
+                  <div class="bp-field bp-f-group">
+                    <span class="bp-label">Group</span>
+                    <span class="bp-value">{leg.group}</span>
+                  </div>
+                  <div class="bp-field bp-f-date">
+                    <span class="bp-label">Date</span>
+                    <span class="bp-value">{leg.day}</span>
+                  </div>
+                  <div class="bp-field bp-f-departs">
+                    <span class="bp-label">Departs</span>
+                    <span class="bp-value">{leg.departs}</span>
+                  </div>
+                  <div class="bp-field bp-f-arrives">
+                    <span class="bp-label">Arrives</span>
+                    <span class="bp-value">{leg.arrives}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bp-tear" />
+
+              <div class="bp-stub">
+                <div class="bp-code-panel">
+                  <div class="bp-barcode" />
+                  <div class="bp-ref">{`${leg.ref} · ${leg.flight} · ${leg.seat}`}</div>
+                </div>
+              </div>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      <div class="bp-section">
+        <div class="bp-section-title">Before you fly</div>
+        {legs.map((leg, i) => (
+          <div class="bp-card" data-notes-for={leg.id} hidden={i !== 0}>
+            {leg.notes.map((n) => (
+              <div class="bp-note-row">
+                <div class="bp-note-icon">
+                  <Fragment set:html={blockIcon(n.icon, 18)} />
+                </div>
+                <div class="bp-note-text">
+                  <div class="bp-note-title">{n.title}</div>
+                  <div class="bp-note-detail">{n.detail}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+
+      <div class="bp-section">
+        <div class="bp-section-title">Trip</div>
+        <div class="bp-trip">
+          {legs.map((leg, i) => (
+            <button
+              type="button"
+              class="bp-leg"
+              data-leg-id={leg.id}
+              data-active={i === 0 ? '' : undefined}
+            >
+              <div class="bp-rail">
+                <div class="bp-dot" />
+                <div class="bp-rail-line" />
+              </div>
+              <div class="bp-leg-text">
+                <div class="bp-leg-route">{`${leg.from.code} → ${leg.to.code}`}</div>
+                <div class="bp-leg-when">{`${leg.date} · ${leg.departs} – ${leg.arrives}`}</div>
+              </div>
+              <span class="bp-leg-chevron">
+                <Fragment set:html={blockIcon('chevron-right', 18)} />
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="boarding-pass"]')
+  const shadow = demo?.querySelector<HTMLElement>('[data-stage-host="boarding-pass"]')?.shadowRoot
+  if (demo && shadow) {
+    const screen = shadow.querySelector<HTMLElement>('.bp-screen')!
+    const passes = [...shadow.querySelectorAll<HTMLButtonElement>('.bp-pass')]
+    const tripLegs = [...shadow.querySelectorAll<HTMLButtonElement>('.bp-leg')]
+    const noteCards = [...shadow.querySelectorAll<HTMLElement>('[data-notes-for]')]
+    let order = passes.map((el) => el.dataset.legId!)
+
+    function bringToFront(id: string) {
+      order = [id, ...order.filter((x) => x !== id)]
+      for (const pass of passes) {
+        pass.dataset.pos = String(order.indexOf(pass.dataset.legId!))
+      }
+      for (const leg of tripLegs) {
+        if (leg.dataset.legId === id) leg.setAttribute('data-active', '')
+        else leg.removeAttribute('data-active')
+      }
+      for (const card of noteCards) {
+        card.hidden = card.dataset.notesFor !== id
+      }
+    }
+
+    for (const el of [...passes, ...tripLegs]) {
+      el.addEventListener('click', () => bringToFront(el.dataset.legId!))
+    }
+
+    const pauseBtn = demo.querySelector<HTMLButtonElement>('[data-stage-action="pause-flight"]')
+    pauseBtn?.addEventListener('click', () => {
+      const paused = screen.classList.toggle('paused')
+      pauseBtn.textContent = paused ? 'Resume flight' : 'Pause flight'
+    })
+  }
+</script>

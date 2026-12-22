@@ -1,0 +1,111 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import BoardingPassDemo from '../../components/BoardingPassDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+import Pass from '../../components/Pass.astro'
+
+import iosLisbon from '../../../../docs/screens/rn-boarding-pass-lisbon.png'
+import iosMadeira from '../../../../docs/screens/rn-boarding-pass-madeira.png'
+import iosDark from '../../../../docs/screens/rn-boarding-pass-dark.png'
+import androidLisbon from '../../../../docs/screens/android/rn-boarding-pass-lisbon.png'
+import androidMadeira from '../../../../docs/screens/android/rn-boarding-pass-madeira.png'
+import androidDark from '../../../../docs/screens/android/rn-boarding-pass-dark.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Lisbon · Light',
+        src: iosLisbon,
+        alt: 'Oslo to Lisbon boarding pass in React Native Full on iOS (Light)',
+        title: 'Lisbon (Light) · React Native Full · iOS',
+      },
+      {
+        label: 'Madeira · Sea',
+        src: iosMadeira,
+        alt: 'Lisbon to Funchal boarding pass in React Native Full on iOS',
+        title: 'Madeira sea gradient · React Native Full · iOS',
+      },
+      {
+        label: 'Oslo · Dark',
+        src: iosDark,
+        alt: 'Funchal to Oslo boarding pass in React Native Full on iOS (Dark)',
+        title: 'Oslo night (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Lisbon · Light',
+        src: androidLisbon,
+        alt: 'Oslo to Lisbon boarding pass in React Native Full on Android (Light)',
+        title: 'Lisbon (Light) · React Native Full · Android',
+      },
+      {
+        label: 'Madeira · Sea',
+        src: androidMadeira,
+        alt: 'Lisbon to Funchal boarding pass in React Native Full on Android',
+        title: 'Madeira sea gradient · React Native Full · Android',
+      },
+      {
+        label: 'Oslo · Dark',
+        src: androidDark,
+        alt: 'Funchal to Oslo boarding pass in React Native Full on Android (Dark)',
+        title: 'Oslo night (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Boarding pass · Showcase"
+  description="Interactive CSS boarding pass stack with radial mask notches, repeating-gradient barcodes, named grid areas, and iOS and Android screenshots."
+  sections={[
+    ['boarding-pass', 'Boarding pass'],
+    ['screenshots', 'Native screenshots'],
+    ['compare', 'React Native vs NitroUI'],
+  ]}
+>
+  <ShowcaseNav current="boarding-pass" />
+  <BoardingPassDemo />
+  <ShowcaseGallery lightboxLabel="Boarding pass screenshot preview" platforms={platforms} />
+
+  <section class="compare-section" aria-labelledby="compare">
+    <h2 id="compare">
+      React Native and <em>NitroUI.</em>
+    </h2>
+    <p class="summary">
+      The same boarding pass CSS runs in both React Native Full and NitroUI. Hover or focus any callout to
+      inspect the feature, or tap a ticket to open the full iOS capture.
+    </p>
+    <div class="boarding">
+      <Pass />
+    </div>
+  </section>
+
+  <ShowcasePager current="boarding-pass" />
+</Layout>
+
+<style>
+  .compare-section {
+    margin-top: 48px;
+    padding-top: 36px;
+    border-top: 1px solid var(--line);
+  }
+  .compare-section h2 {
+    margin: 0 0 14px;
+    font-size: clamp(28px, 3cqw, 42px);
+  }
+  .boarding {
+    max-width: 720px;
+  }
+</style>

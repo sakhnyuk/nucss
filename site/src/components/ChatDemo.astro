@@ -1,0 +1,555 @@
+---
+import { getImage } from 'astro:assets'
+import css from '../../../apps/rn-showcase/src/screens/blocks/chat/chat.css?raw'
+import { chats, people, preview, type Item, type Message } from '../../../apps/rn-showcase/src/screens/blocks/chat/data'
+import lakePhoto from '../../../apps/rn-showcase/src/screens/blocks/chat/lake.webp'
+import license from '../../../apps/rn-showcase/src/screens/blocks/chat/LICENSE.md?url'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import { blockIcon } from '../showcaseIcons'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('chat')
+const lake = await getImage({ src: lakePhoto, format: 'webp', quality: 88 })
+const bars = Array.from({ length: 30 }, (_, i) => 6 + ((i * 7919) % 17) + (i % 3) * 2)
+
+type Run = { from: string; messages: Message[] }
+type ThreadRow =
+  | { key: string; type: 'day'; label: string }
+  | { key: string; type: 'run'; run: Run }
+  | { key: string; type: 'typing'; who: string }
+
+function groupRows(items: Item[], typing?: string): ThreadRow[] {
+  const out: ThreadRow[] = []
+  for (const item of items) {
+    if (item.kind === 'day') {
+      out.push({ key: item.id, type: 'day', label: item.label })
+      continue
+    }
+    const last = out[out.length - 1]
+    if (last?.type === 'run' && last.run.from === item.from) {
+      last.run.messages.push(item)
+    } else {
+      out.push({ key: item.id, type: 'run', run: { from: item.from, messages: [item] } })
+    }
+  }
+  if (typing) out.push({ key: 'typing', type: 'typing', who: typing })
+  return out
+}
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: 'Bubble runs',
+    code: excerpt(css, /\.ch-them \.ch-bubble \{[\s\S]+?\.ch-me \.ch-msg:last-child \.ch-bubble[^\n]+/, 'ch-bubble'),
+    text: 'Consecutive messages from the same sender tighten their inner corners automatically via :first-child and :last-child — no index math in React.',
+  },
+  {
+    title: ':has()',
+    code: `${excerpt(css, /\.ch-msg:has\(\.ch-reactions\)[^\n]+/, 'ch-reactions')}\n\n${excerpt(css, /\.ch-poll:has\(\.ch-option\[data-chosen\]\)[^\n]+/, 'ch-poll')}`,
+    text: 'Bubbles with reaction pills automatically reserve bottom spacing, and voting in the poll hides the "Tap an answer to vote" hint with a single :has() rule.',
+    ref: { label: ':has() reference', href: '/reference/has/' },
+  },
+  {
+    title: '@starting-style',
+    code: excerpt(css, /\.ch-msg-new \{[\s\S]+?@starting-style \{[\s\S]+?\n\}/, 'ch-starting-style'),
+    text: 'Send a message (or tap + to prefill one): newly mounted bubbles enter from 14px below and scale 0.94 using @starting-style transitions.',
+    ref: { label: 'transition reference', href: '/reference/transition/' },
+  },
+  {
+    title: 'Composer',
+    code: `${excerpt(css, /\.ch-mic-icon[\s\S]+?\.ch-composer\[data-empty\] \.ch-mic-icon[^\n]+/, 'ch-composer')}\n\n${excerpt(css, /@keyframes ch-typing \{[\s\S]+?\n\}/, 'ch-typing')}`,
+    text: 'The composer swaps its send and microphone icons strictly through [data-empty], while staggered @keyframes animate the typing indicator.',
+    ref: { label: '@keyframes reference', href: '/reference/keyframes/' },
+    license: { label: 'Lake photo license', href: license },
+  },
+]
+
+const extraCss = `
+.ch-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 540px;
+  background-color: var(--ch-page);
+}
+.ch-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background-color: var(--ch-page);
+  border-bottom: 1px solid var(--ch-line);
+}
+.ch-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ch-accent);
+}
+.ch-bar-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ch-ink);
+}
+.ch-bar-spacer { width: 58px; }
+.ch-list { padding: 12px 16px 24px; max-width: none; }
+.ch-row { width: 100%; }
+.ch-row-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ch-search-input { width: 100%; outline: none; }
+.ch-search-input::placeholder,
+.ch-input::placeholder { color: var(--ch-muted); }
+.ch-thread-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.ch-messages {
+  flex: 1;
+  padding: 6px 0 12px;
+}
+.ch-photo-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ch-option { width: 100%; }
+.ch-option-label,
+.ch-option-votes,
+.ch-option-check { position: relative; z-index: 1; }
+.ch-composer-wrap {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  padding: 8px 12px 12px;
+  background: linear-gradient(to bottom, transparent, var(--ch-page) 28%);
+}
+.ch-input { width: 100%; outline: none; }
+.ch-icon-muted { color: var(--ch-muted); }
+.ch-icon-accent { color: var(--ch-accent); }
+.ch-icon-white { color: #ffffff; }
+`
+---
+
+<ShowcaseStage
+  id="chat"
+  screen={screen}
+  titleEm="Chat"
+  summary="Vote in the poll, send a message to trigger @starting-style, or open the chat list. Runs the exact chat.css from React Native Full."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+>
+  <button slot="control" type="button" data-stage-action="toggle-view">
+    Chat list
+  </button>
+
+  <div class="ch-root ch-shell" data-view="thread">
+    <div class="ch-topbar">
+      <button type="button" class="ch-back" data-chat-back>
+        <Fragment set:html={blockIcon('chevron-left', 16)} />
+        <span>Chats</span>
+      </button>
+      <div class="ch-bar-title" data-chat-title>{chats[0]!.title}</div>
+      <div class="ch-bar-spacer" aria-hidden="true" />
+    </div>
+
+    <div class="ch-list" data-chat-list hidden>
+      <div class="ch-search">
+        <span class="ch-icon-muted">
+          <Fragment set:html={blockIcon('search', 16)} />
+        </span>
+        <input
+          type="search"
+          class="ch-search-input"
+          placeholder="Search"
+          aria-label="Search chats"
+          data-chat-search
+        />
+      </div>
+      <div class="ch-rows">
+        {chats.map((chat) => (
+          <button type="button" class="ch-row" data-open-chat={chat.id} data-chat-name={chat.title.toLowerCase()}>
+            {chat.with.length > 1 ? (
+              <div class="ch-group-avatar">
+                <div class={`ch-avatar ch-hue-${people[chat.with[0]!]!.hue} ch-avatar-back`}>
+                  <span class="ch-avatar-text">{people[chat.with[0]!]!.initials}</span>
+                </div>
+                <div class={`ch-avatar ch-hue-${people[chat.with[1]!]!.hue} ch-avatar-front`}>
+                  <span class="ch-avatar-text">{people[chat.with[1]!]!.initials}</span>
+                </div>
+              </div>
+            ) : (
+              <div class={`ch-avatar ch-hue-${people[chat.with[0]!]!.hue} ch-avatar-row`}>
+                <span class="ch-avatar-text">{people[chat.with[0]!]!.initials}</span>
+              </div>
+            )}
+            <div class="ch-row-text">
+              <div class="ch-row-top">
+                <span class="ch-row-title">{chat.title}</span>
+                <span class="ch-row-time" data-unread={chat.unread !== undefined ? '' : undefined}>
+                  {chat.time}
+                </span>
+              </div>
+              <div class="ch-row-bottom">
+                <span class="ch-row-preview">{preview(chat)}</span>
+                {chat.unread !== undefined && (
+                  <span class="ch-badge" data-muted={chat.muted ? '' : undefined}>
+                    <span class="ch-badge-text">{chat.unread}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </button>
+        ))}
+        <div class="ch-empty" data-chat-empty hidden>No matching chats.</div>
+      </div>
+    </div>
+
+    {chats.map((chat, chatIdx) => {
+      const group = chat.with.length > 1
+      const typing = group ? chat.with[1] : undefined
+      const rows = groupRows(chat.items, typing)
+      return (
+        <div class="ch-thread-panel" data-chat-thread={chat.id} hidden={chatIdx !== 0}>
+          <div class="ch-messages" data-chat-messages={chat.id}>
+            {rows.map((row) => {
+              if (row.type === 'day') {
+                return (
+                  <div class="ch-cell ch-day">
+                    <span class="ch-day-label">{row.label}</span>
+                  </div>
+                )
+              }
+              if (row.type === 'typing') {
+                const p = people[row.who]!
+                return (
+                  <div class="ch-cell ch-run ch-them ch-typing" data-typing-row>
+                    <div class="ch-run-body">
+                      <div class={`ch-avatar ch-hue-${p.hue} ch-avatar-run`}>
+                        <span class="ch-avatar-text">{p.initials}</span>
+                      </div>
+                      <div class="ch-bubble ch-typing-bubble">
+                        <div class="ch-dot" />
+                        <div class="ch-dot ch-dot-2" />
+                        <div class="ch-dot ch-dot-3" />
+                      </div>
+                    </div>
+                  </div>
+                )
+              }
+              const me = row.run.from === 'me'
+              const sender = people[row.run.from]!
+              const last = row.run.messages[row.run.messages.length - 1]!
+              return (
+                <div class={`ch-cell ch-run ${me ? 'ch-me' : 'ch-them'}`}>
+                  {!me && group && <div class="ch-name">{sender.name.split(' ')[0]}</div>}
+                  <div class="ch-run-body">
+                    {!me && (
+                      <div class={`ch-avatar ch-hue-${sender.hue} ch-avatar-run`}>
+                        <span class="ch-avatar-text">{sender.initials}</span>
+                      </div>
+                    )}
+                    <div class="ch-stack">
+                      {row.run.messages.map((m) => (
+                        <div class="ch-msg">
+                          {m.kind === 'text' && (
+                            <div class="ch-bubble">
+                              {m.reply && (
+                                <div class="ch-quote">
+                                  <div class="ch-quote-name">
+                                    {m.reply.from === 'me' ? 'You' : people[m.reply.from]!.name.split(' ')[0]}
+                                  </div>
+                                  <div class="ch-quote-text">{m.reply.text}</div>
+                                </div>
+                              )}
+                              <div class="ch-text">{m.text}</div>
+                            </div>
+                          )}
+                          {m.kind === 'photo' && (
+                            <div class="ch-bubble ch-photo">
+                              <img
+                                class="ch-photo-img"
+                                src={lake.src}
+                                width={lake.attributes.width}
+                                height={lake.attributes.height}
+                                alt={m.caption}
+                              />
+                              <div class="ch-photo-scrim">
+                                <div class="ch-photo-caption">{m.caption}</div>
+                              </div>
+                            </div>
+                          )}
+                          {m.kind === 'voice' && (
+                            <div class="ch-bubble ch-voice">
+                              <div class="ch-play">
+                                <div class="ch-play-triangle" />
+                              </div>
+                              <div class="ch-wave">
+                                {bars.map((h, i) => (
+                                  <div
+                                    class="ch-wave-bar"
+                                    data-played={i < 11 ? '' : undefined}
+                                    style={`height: ${h}px`}
+                                  />
+                                ))}
+                              </div>
+                              <span class="ch-voice-time">{`0:${String(m.seconds).padStart(2, '0')}`}</span>
+                            </div>
+                          )}
+                          {m.kind === 'poll' && (
+                            <div class="ch-bubble ch-poll" data-poll>
+                              <div class="ch-poll-question">{m.question}</div>
+                              <div class="ch-poll-hint">Tap an answer to vote</div>
+                              {m.options.map((o, i) => {
+                                const total = m.options.reduce((sum, item) => sum + item.votes, 0)
+                                return (
+                                  <button
+                                    type="button"
+                                    class="ch-option"
+                                    data-poll-option={String(i)}
+                                    data-base-votes={String(o.votes)}
+                                  >
+                                    <span
+                                      class="ch-option-fill"
+                                      style={`width: ${total === 0 ? 0 : (o.votes / total) * 100}%`}
+                                    />
+                                    <span class="ch-option-check">
+                                      <span class="ch-option-check-icon ch-icon-white">
+                                        <Fragment set:html={blockIcon('check-check', 11, '#ffffff')} />
+                                      </span>
+                                    </span>
+                                    <span class="ch-option-label">{o.label}</span>
+                                    <span class="ch-option-votes">{o.votes}</span>
+                                  </button>
+                                )
+                              })}
+                              <div class="ch-poll-total" data-poll-total>
+                                {`${m.options.reduce((sum, item) => sum + item.votes, 0)} votes`}
+                              </div>
+                            </div>
+                          )}
+                          {m.kind === 'text' && m.reactions && (
+                            <div class="ch-reactions">
+                              {m.reactions.map((r) => (
+                                <div class="ch-reaction">
+                                  <span class="ch-reaction-emoji">{r.emoji}</span>
+                                  <span class="ch-reaction-count">{r.count}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div class="ch-meta">
+                    <span class="ch-time">{last.time}</span>
+                    {me && (
+                      <span class="ch-icon-accent">
+                        <Fragment set:html={blockIcon('check-check', 14)} />
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <form class="ch-composer-wrap" data-chat-form={chat.id}>
+            <div class="ch-composer" data-empty="">
+              <button
+                type="button"
+                class="ch-round ch-attach ch-icon-muted"
+                data-prefill
+                aria-label="Insert sample message"
+              >
+                <Fragment set:html={blockIcon('plus', 18)} />
+              </button>
+              <div class="ch-field">
+                <input
+                  type="text"
+                  class="ch-input"
+                  placeholder="Message"
+                  aria-label="Message"
+                  data-chat-input
+                />
+                <span class="ch-icon-muted">
+                  <Fragment set:html={blockIcon('smile', 18)} />
+                </span>
+              </div>
+              <button type="submit" class="ch-round ch-send ch-icon-white" aria-label="Send message">
+                <span class="ch-send-icon">
+                  <Fragment set:html={blockIcon('send-horizontal', 16, '#ffffff')} />
+                </span>
+                <span class="ch-mic-icon">
+                  <Fragment set:html={blockIcon('mic', 16, '#ffffff')} />
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )
+    })}
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="chat"]')
+  const host = demo?.querySelector<HTMLElement>('[data-stage-host="chat"]')
+  const shadow = host?.shadowRoot
+  if (demo && host && shadow) {
+    const listPanel = shadow.querySelector<HTMLElement>('[data-chat-list]')!
+    const threadPanels = [...shadow.querySelectorAll<HTMLElement>('[data-chat-thread]')]
+    const backBtn = shadow.querySelector<HTMLButtonElement>('[data-chat-back]')!
+    const titleEl = shadow.querySelector<HTMLElement>('[data-chat-title]')!
+    const toggleBtn = demo.querySelector<HTMLButtonElement>('[data-stage-action="toggle-view"]')!
+    const searchInput = shadow.querySelector<HTMLInputElement>('[data-chat-search]')!
+    const rows = [...shadow.querySelectorAll<HTMLButtonElement>('[data-open-chat]')]
+    const emptyEl = shadow.querySelector<HTMLElement>('[data-chat-empty]')!
+
+    const titles = new Map<string, string>(
+      rows.map((row) => [row.dataset.openChat!, row.querySelector('.ch-row-title')!.textContent!]),
+    )
+    let activeChat = threadPanels[0]!.dataset.chatThread!
+    let view: 'list' | 'thread' = 'thread'
+
+    function showView(next: 'list' | 'thread', chatId = activeChat) {
+      view = next
+      activeChat = chatId
+      listPanel.hidden = view !== 'list'
+      for (const panel of threadPanels) {
+        panel.hidden = view !== 'thread' || panel.dataset.chatThread !== activeChat
+      }
+      backBtn.style.visibility = view === 'thread' ? 'visible' : 'hidden'
+      titleEl.textContent = view === 'list' ? 'Messages' : (titles.get(activeChat) ?? 'Chat')
+      toggleBtn.textContent = view === 'list' ? 'Open thread' : 'Chat list'
+      host!.scrollTop = view === 'thread' ? host!.scrollHeight : 0
+    }
+
+    backBtn.addEventListener('click', () => showView('list'))
+    toggleBtn.addEventListener('click', () => showView(view === 'list' ? 'thread' : 'list'))
+    for (const row of rows) {
+      row.addEventListener('click', () => showView('thread', row.dataset.openChat!))
+    }
+
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase()
+      let visible = 0
+      for (const row of rows) {
+        const match = !q || (row.dataset.chatName ?? '').includes(q)
+        row.hidden = !match
+        if (match) visible += 1
+      }
+      emptyEl.hidden = visible > 0
+    })
+
+    // Interactive polls
+    for (const poll of shadow.querySelectorAll<HTMLElement>('[data-poll]')) {
+      const options = [...poll.querySelectorAll<HTMLButtonElement>('[data-poll-option]')]
+      const totalEl = poll.querySelector<HTMLElement>('[data-poll-total]')!
+      let chosen: number | undefined
+
+      const renderPoll = () => {
+        const total = options.reduce(
+          (sum, opt, idx) => sum + Number(opt.dataset.baseVotes) + (chosen === idx ? 1 : 0),
+          0,
+        )
+        options.forEach((opt, idx) => {
+          const votes = Number(opt.dataset.baseVotes) + (chosen === idx ? 1 : 0)
+          if (chosen === idx) opt.setAttribute('data-chosen', '')
+          else opt.removeAttribute('data-chosen')
+          const fill = opt.querySelector<HTMLElement>('.ch-option-fill')!
+          fill.style.width = `${total === 0 ? 0 : (votes / total) * 100}%`
+          opt.querySelector('.ch-option-votes')!.textContent = String(votes)
+        })
+        totalEl.textContent = `${total} votes`
+      }
+
+      options.forEach((opt, idx) => {
+        opt.addEventListener('click', () => {
+          chosen = chosen === idx ? undefined : idx
+          renderPoll()
+        })
+      })
+    }
+
+    // Interactive composer + @starting-style bubble entry
+    for (const form of shadow.querySelectorAll<HTMLFormElement>('[data-chat-form]')) {
+      const chatId = form.dataset.chatForm!
+      const composer = form.querySelector<HTMLElement>('.ch-composer')!
+      const input = form.querySelector<HTMLInputElement>('[data-chat-input]')!
+      const prefill = form.querySelector<HTMLButtonElement>('[data-prefill]')!
+      const messages = shadow.querySelector<HTMLElement>(`[data-chat-messages="${chatId}"]`)!
+
+      const syncEmpty = () => {
+        if (input.value.trim() === '') composer.setAttribute('data-empty', '')
+        else composer.removeAttribute('data-empty')
+      }
+
+      input.addEventListener('input', syncEmpty)
+      prefill.addEventListener('click', () => {
+        input.value = 'See you at the lake!'
+        syncEmpty()
+        input.focus()
+      })
+
+      form.addEventListener('submit', (event) => {
+        event.preventDefault()
+        const text = input.value.trim()
+        if (!text) return
+
+        const cell = document.createElement('div')
+        cell.className = 'ch-cell ch-run ch-me'
+        const body = document.createElement('div')
+        body.className = 'ch-run-body'
+        const stack = document.createElement('div')
+        stack.className = 'ch-stack'
+        const msg = document.createElement('div')
+        msg.className = 'ch-msg ch-msg-new'
+        const bubble = document.createElement('div')
+        bubble.className = 'ch-bubble'
+        const textEl = document.createElement('div')
+        textEl.className = 'ch-text'
+        textEl.textContent = text
+        bubble.append(textEl)
+        msg.append(bubble)
+        stack.append(msg)
+        body.append(stack)
+
+        const meta = document.createElement('div')
+        meta.className = 'ch-meta'
+        const time = document.createElement('span')
+        time.className = 'ch-time'
+        time.textContent = 'Now'
+        meta.append(time)
+        cell.append(body, meta)
+
+        const typingRow = messages.querySelector('[data-typing-row]')
+        if (typingRow) messages.insertBefore(cell, typingRow)
+        else messages.append(cell)
+
+        input.value = ''
+        syncEmpty()
+        host!.scrollTo({ top: host!.scrollHeight, behavior: 'smooth' })
+      })
+    }
+
+    // Start scrolled near the bottom of the main thread (photo, voice, poll, composer visible)
+    requestAnimationFrame(() => {
+      host.scrollTop = host.scrollHeight
+    })
+  }
+</script>

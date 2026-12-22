@@ -1,0 +1,365 @@
+---
+import type { Focus } from '../highlight'
+import { githubRoot, type ShowcaseScreen } from '../showcase'
+import Code from './Code.astro'
+
+export interface ShowcaseTopic {
+  title: string
+  file?: string
+  code: string
+  focus?: Focus
+  text: string
+  ref?: { label: string; href: string }
+  license?: { label: string; href: string }
+}
+
+interface Props {
+  id: string
+  screen: ShowcaseScreen
+  titleLead?: string
+  titleEm: string
+  summary: string
+  sharedCss: string
+  extraCss?: string
+  topics: ShowcaseTopic[]
+  themeLabels?: [string, string]
+  initialTheme?: 'light' | 'dark'
+  viewportHeight?: number
+}
+
+const {
+  id,
+  screen,
+  titleLead = '',
+  titleEm,
+  summary,
+  sharedCss,
+  extraCss = '',
+  topics,
+  themeLabels = ['Light', 'Dark'],
+  initialTheme = 'light',
+  viewportHeight = 660,
+} = Astro.props
+
+const shadowBaseCss = `
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+:host { display: block; width: 100%; }
+button, input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  text-align: inherit;
+  letter-spacing: inherit;
+}
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button:focus-visible, input:focus-visible {
+  outline: 2px solid #427dda;
+  outline-offset: 2px;
+}
+svg { display: block; flex: none; }
+.stage-root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+  line-height: 1.35;
+  letter-spacing: normal;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100%;
+}
+.stage-root.dark {
+  color-scheme: dark;
+}
+`
+
+const combinedShadowCss = `${shadowBaseCss}\n${sharedCss}\n${extraCss}`
+---
+
+<div id={id} class="showcase-demo" data-showcase-demo={id}>
+  <header class="showcase-head">
+    <h1>
+      {titleLead ? `${titleLead} ` : ''}
+      <em>{titleEm}.</em>
+    </h1>
+    <p class="summary">{summary}</p>
+  </header>
+
+  <div class="stage-frame">
+    <div class="stage-controls">
+      <span class="stage-badge">Live CSS · Browser</span>
+      <div class="stage-actions">
+        <slot name="control" />
+        <div class="theme-seg" role="group" aria-label={`${screen.title} color scheme`}>
+          <button
+            type="button"
+            data-stage-theme="light"
+            aria-pressed={initialTheme === 'light' ? 'true' : 'false'}
+            class:list={{ active: initialTheme === 'light' }}
+          >
+            {themeLabels[0]}
+          </button>
+          <button
+            type="button"
+            data-stage-theme="dark"
+            aria-pressed={initialTheme === 'dark' ? 'true' : 'false'}
+            class:list={{ active: initialTheme === 'dark' }}
+          >
+            {themeLabels[1]}
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="stage-viewport" style={`--stage-height: ${viewportHeight}px`}>
+      <div class="stage-host" data-stage-host={id} data-theme={initialTheme}>
+        <template shadowrootmode="open">
+          <style is:inline set:html={combinedShadowCss} />
+          <div class:list={['stage-root', { dark: initialTheme === 'dark' }]} data-stage-root>
+            <slot />
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <div class="rules">
+    <div class="topics" role="group" aria-label={`Inspect ${screen.title} styles`}>
+      {topics.map(({ title }, i) => (
+        <button type="button" aria-pressed={i === 0 ? 'true' : 'false'}>
+          {title}
+        </button>
+      ))}
+    </div>
+    {topics.map(({ code, file, focus, text, ref, license }, i) => (
+      <div class="example" hidden={i !== 0}>
+        <Code name={file ?? screen.cssFile} code={code} focus={focus} />
+        <p>{text}</p>
+        {(ref || license) && (
+          <div class="example-links">
+            {ref && (
+              <a class="link" href={ref.href}>
+                {ref.label} →
+              </a>
+            )}
+            {license && (
+              <a class="link" href={license.href}>
+                {license.label} ↗
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+    ))}
+    <div class="sources">
+      <strong>React Native Full</strong>
+      <a href={githubRoot + screen.rnPath + screen.componentFile}>Component ↗</a>
+      <a href={githubRoot + screen.rnPath + screen.cssFile}>CSS ↗</a>
+    </div>
+    {screen.nitroPath && (
+      <div class="sources">
+        <strong>NitroUI</strong>
+        <a href={githubRoot + screen.nitroPath + screen.componentFile}>Component ↗</a>
+        <a href={githubRoot + screen.nitroPath + screen.cssFile}>CSS ↗</a>
+      </div>
+    )}
+  </div>
+</div>
+
+<script>
+  for (const demo of document.querySelectorAll<HTMLElement>('[data-showcase-demo]')) {
+    const host = demo.querySelector<HTMLElement>('[data-stage-host]')
+    const shadow = host?.shadowRoot
+    const stageRoot = shadow?.querySelector<HTMLElement>('[data-stage-root]')
+    const themeButtons = demo.querySelectorAll<HTMLButtonElement>('[data-stage-theme]')
+
+    themeButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        const mode = button.dataset.stageTheme === 'dark' ? 'dark' : 'light'
+        if (host) host.dataset.theme = mode
+        stageRoot?.classList.toggle('dark', mode === 'dark')
+        themeButtons.forEach((item) => {
+          const active = item.dataset.stageTheme === mode
+          item.classList.toggle('active', active)
+          item.setAttribute('aria-pressed', String(active))
+        })
+        demo.dispatchEvent(new CustomEvent('stage-theme-change', { detail: { theme: mode } }))
+      })
+    })
+
+    const topics = demo.querySelectorAll<HTMLButtonElement>('.topics button')
+    const examples = demo.querySelectorAll<HTMLElement>('.example')
+    topics.forEach((topic, index) => {
+      topic.addEventListener('click', () => {
+        topics.forEach((item, i) => {
+          item.setAttribute('aria-pressed', String(i === index))
+          examples[i].hidden = i !== index
+        })
+      })
+    })
+  }
+</script>
+
+<style>
+  .showcase-demo {
+    display: grid;
+    grid-template-columns: minmax(310px, 412px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(24px, 4cqw, 56px);
+    margin: 12px 0 48px;
+  }
+  .showcase-head h1 {
+    margin-top: 0;
+  }
+  .stage-frame {
+    grid-area: 1 / 1 / 3 / 2;
+    display: flex;
+    flex-direction: column;
+    align-self: start;
+    background: #151515;
+    color: #fff;
+    padding: 12px 14px 14px;
+    border-radius: 24px;
+    min-width: 0;
+  }
+  .stage-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font: 12px var(--mono);
+    color: #ddd;
+    margin-bottom: 10px;
+    padding: 0 4px;
+  }
+  .stage-badge {
+    white-space: nowrap;
+  }
+  .stage-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .stage-actions :global(button[data-stage-action]) {
+    min-height: 28px;
+    padding: 0 2px;
+    font: 12px var(--mono);
+    color: #ddd;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .stage-actions :global(button[data-stage-action]:hover) {
+    color: #fff;
+  }
+  .theme-seg {
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .theme-seg button {
+    min-height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font: 500 12px var(--mono);
+    color: #ccc;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .theme-seg button:hover {
+    color: #fff;
+  }
+  .theme-seg button.active {
+    background: #fff;
+    color: #151515;
+  }
+  .stage-viewport {
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0e0e10;
+    height: min(var(--stage-height, 660px), 78dvh);
+    min-height: 460px;
+    display: flex;
+    flex-direction: column;
+  }
+  .stage-host {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  .topics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px clamp(16px, 2.2cqw, 30px);
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 18px;
+  }
+  .topics button {
+    min-height: 44px;
+    font-weight: 550;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .topics button[aria-pressed='true'] {
+    color: var(--accent);
+    box-shadow: 0 2px currentColor;
+  }
+  .topics button:hover {
+    color: var(--accent);
+  }
+  .rules {
+    min-width: 0;
+  }
+  .rules :global(pre) {
+    font-size: 13px;
+  }
+  .example p {
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .example-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 8px;
+  }
+  @container site (max-width: 1140px) {
+    .showcase-demo {
+      grid-template-columns: minmax(0, 48%) minmax(0, 1fr);
+      column-gap: 24px;
+    }
+    .stage-frame {
+      padding: 10px;
+    }
+  }
+  @container site (max-width: 840px) {
+    .showcase-demo {
+      display: block;
+    }
+    .stage-frame {
+      max-width: 412px;
+      margin: 20px auto 18px;
+    }
+  }
+  @container site (max-width: 410px) {
+    .stage-frame {
+      padding: 8px;
+    }
+    .stage-controls {
+      padding: 0 2px;
+    }
+  }
+</style>
