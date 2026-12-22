@@ -1,6 +1,7 @@
 ---
 import { groups, guideURL, groupFor } from '../navigation'
 import { reference } from '../catalog'
+import { showcaseScreens } from '../showcase'
 const path = Astro.url.pathname
 const current = groupFor(path)
 ---
@@ -39,4 +40,12 @@ const current = groupFor(path)
   <a href="/showcase/" class:list={{ selected: path === '/showcase/' }}>
     Showcase
   </a>
+  <details open={path.startsWith('/showcase/')}>
+    <summary>Showcase screens</summary>
+    {showcaseScreens.map(({ title, href }) => (
+      <a href={href} class:list={{ selected: path === href }}>
+        {title}
+      </a>
+    ))}
+  </details>
 </nav>

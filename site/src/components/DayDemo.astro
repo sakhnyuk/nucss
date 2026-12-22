@@ -1,0 +1,207 @@
+---
+import css from '../../../apps/rn-showcase/src/screens/blocks/day/day.css?raw'
+import { clock, columns, month, now, today, week } from '../../../apps/rn-showcase/src/screens/blocks/day/data'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('day')
+const FIRST = 7
+const LAST = 22
+const HOUR = 64
+const hours = Array.from({ length: LAST - FIRST }, (_, i) => FIRST + i)
+
+const weekday: Record<string, string> = {
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+}
+
+const pc = (n: number) => `${n}%`
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: '@container',
+    code: `${excerpt(css, /\.dy-event \{[\s\S]+?\n\}/, 'dy-event')}\n\n${excerpt(css, /@container event \(max-width: 110px\) \{[\s\S]+?\n\}\n@container event \(max-height: 40px\) \{[\s\S]+?\n\}/, 'dy-container')}`,
+    text: 'Every event block is its own size container. Toggle Narrow width or inspect overlapping Thursday events: narrow and short blocks automatically drop locations, times, and tighten typography.',
+    ref: { label: '@container reference', href: '/reference/container/' },
+  },
+  {
+    title: 'Color mixing',
+    code: `${excerpt(css, /\.dy-h-blue[\s\S]+?\.dy-h-violet[^\n]+/, 'dy-hues')}\n\n${excerpt(css, /\.dy-event\[data-past\][^\n]+/, 'dy-past')}\n\n${excerpt(css, /\.dy-event-body \{[\s\S]+?\n\}/, 'dy-event-body')}`,
+    text: 'Five base hues generate surface tints, crisp borders, readable text, and desaturated past states through color-mix(in oklab, ...) in both light and dark modes.',
+  },
+  {
+    title: 'Hatching',
+    code: excerpt(css, /\.dy-focus \.dy-event-body \{[\s\S]+?\n\}/, 'dy-focus'),
+    text: 'Focus blocks layer a dashed left border over a diagonal repeating-linear-gradient() mixed from the same --dy-c variable.',
+    ref: { label: 'repeating-linear-gradient() reference', href: '/reference/repeating-linear-gradient/' },
+  },
+  {
+    title: 'Timeline',
+    code: excerpt(css, /\.dy-track \{[\s\S]+?\n\}/, 'dy-track'),
+    text: 'All fifteen hourly hairlines behind the events come from a single repeating-linear-gradient() with a 64px period instead of fifteen separator views.',
+  },
+]
+
+const extraCss = `
+.dy { max-width: none; transition: max-width 240ms ease; }
+.dy-screen.narrow .dy { max-width: 286px; margin-inline: auto; }
+.dy-weekday { width: 100%; }
+.dy-event { display: flex; }
+.dy-event-body { width: 100%; }
+.dy-free { display: flex; justify-content: center; }
+`
+---
+
+<ShowcaseStage
+  id="day"
+  screen={screen}
+  titleLead="Day"
+  titleEm="planner"
+  summary="Switch days, tap events to highlight them, or toggle Narrow width to watch @container queries adapt overlapping slots live."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+>
+  <button slot="control" type="button" data-stage-action="narrow-day">
+    Narrow width
+  </button>
+
+  <div class="dy-screen">
+    <div class="dy">
+      <div class="dy-head">
+        <div class="dy-month">{month}</div>
+        <div class="dy-title" data-dy-title>{`${weekday[week[today]!.name]}, ${week[today]!.date} May`}</div>
+      </div>
+
+      <div class="dy-week" role="group" aria-label="Days of the week">
+        {week.map((d, i) => (
+          <button
+            type="button"
+            class="dy-weekday"
+            data-day-index={String(i)}
+            data-day-heading={`${weekday[d.name]}, ${d.date} May`}
+            data-selected={i === today ? '' : undefined}
+            data-today={i === today ? '' : undefined}
+            aria-pressed={i === today ? 'true' : 'false'}
+          >
+            <span class="dy-weekday-name">{d.name}</span>
+            <span class="dy-weekday-date">
+              <span class="dy-weekday-number">{d.date}</span>
+            </span>
+            <span class="dy-dots">
+              {[...new Set([...d.allDay, ...d.events].map((x) => x.hue))].slice(0, 3).map((hue) => (
+                <span class={`dy-dot dy-h-${hue}`} />
+              ))}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      {week.map((shown, dayIndex) => {
+        const cols = columns(shown.events)
+        return (
+          <div data-day-panel={String(dayIndex)} hidden={dayIndex !== today}>
+            {shown.allDay.length > 0 && (
+              <div class="dy-allday">
+                {shown.allDay.map((a) => (
+                  <div class={`dy-chip dy-h-${a.hue}`}>
+                    <span class="dy-chip-text">{a.title}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div class="dy-timeline">
+              <div class="dy-gutter">
+                {hours.map((h) => (
+                  <div class="dy-hour">{`${String(h).padStart(2, '0')}:00`}</div>
+                ))}
+              </div>
+              <div class="dy-track" style={`height: ${(LAST - FIRST) * HOUR}px`}>
+                {shown.events.map((ev) => {
+                  const c = cols.get(ev.id)!
+                  const past = dayIndex < today || (dayIndex === today && ev.end <= now)
+                  return (
+                    <button
+                      type="button"
+                      class={`dy-event dy-h-${ev.hue}${ev.focus ? ' dy-focus' : ''}`}
+                      data-event-id={ev.id}
+                      data-past={past ? '' : undefined}
+                      style={`top: ${(ev.start - FIRST) * HOUR + 1}px; height: ${(ev.end - ev.start) * HOUR - 2}px; left: ${pc((c.column / c.of) * 100)}; width: ${pc(100 / c.of)}`}
+                    >
+                      <div class="dy-event-body">
+                        <div class="dy-event-title">{ev.title}</div>
+                        <div class="dy-event-time">{`${clock(ev.start)} – ${clock(ev.end)}`}</div>
+                        {ev.place && <div class="dy-event-place">{ev.place}</div>}
+                      </div>
+                    </button>
+                  )
+                })}
+                {shown.events.length === 0 && (
+                  <div class="dy-free">
+                    <div class="dy-free-text">Nothing planned</div>
+                  </div>
+                )}
+                {dayIndex === today && (
+                  <div class="dy-now" style={`top: ${(now - FIRST) * HOUR}px`}>
+                    <div class="dy-now-dot" />
+                    <div class="dy-now-line" />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="day"]')
+  const shadow = demo?.querySelector<HTMLElement>('[data-stage-host="day"]')?.shadowRoot
+  if (demo && shadow) {
+    const screen = shadow.querySelector<HTMLElement>('.dy-screen')!
+    const titleEl = shadow.querySelector<HTMLElement>('[data-dy-title]')!
+    const dayBtns = [...shadow.querySelectorAll<HTMLButtonElement>('[data-day-index]')]
+    const panels = [...shadow.querySelectorAll<HTMLElement>('[data-day-panel]')]
+    const events = [...shadow.querySelectorAll<HTMLButtonElement>('[data-event-id]')]
+
+    dayBtns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        titleEl.textContent = btn.dataset.dayHeading!
+        dayBtns.forEach((item, i) => {
+          const active = i === idx
+          if (active) item.setAttribute('data-selected', '')
+          else item.removeAttribute('data-selected')
+          item.setAttribute('aria-pressed', String(active))
+        })
+        panels.forEach((panel, i) => {
+          panel.hidden = i !== idx
+        })
+      })
+    })
+
+    let selectedId: string | undefined
+    for (const ev of events) {
+      ev.addEventListener('click', () => {
+        const id = ev.dataset.eventId!
+        selectedId = selectedId === id ? undefined : id
+        for (const item of events) {
+          if (item.dataset.eventId === selectedId) item.setAttribute('data-selected', '')
+          else item.removeAttribute('data-selected')
+        }
+      })
+    }
+
+    const narrowBtn = demo.querySelector<HTMLButtonElement>('[data-stage-action="narrow-day"]')
+    narrowBtn?.addEventListener('click', () => {
+      const narrow = screen.classList.toggle('narrow')
+      narrowBtn.textContent = narrow ? 'Full width' : 'Narrow width'
+    })
+  }
+</script>

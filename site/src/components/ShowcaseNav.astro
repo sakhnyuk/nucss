@@ -1,0 +1,57 @@
+---
+import { showcaseScreens } from '../showcase'
+
+interface Props {
+  current: string
+}
+
+const { current } = Astro.props
+---
+
+<nav class="showcase-nav" aria-label="Showcase screens" data-pagefind-ignore>
+  {showcaseScreens.map((screen) => {
+    const active = screen.slug === current
+    return (
+      <a
+        href={screen.href}
+        class:list={['showcase-pill', { active }]}
+        aria-current={active ? 'page' : undefined}
+      >
+        {screen.title}
+      </a>
+    )
+  })}
+</nav>
+
+<style>
+  .showcase-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 6px 0 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .showcase-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--slab);
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 550;
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  }
+  .showcase-pill:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+  .showcase-pill.active {
+    background: var(--wash);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+</style>

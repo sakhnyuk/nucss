@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro'
 import { mainNav, packages, topics } from '../catalog'
 import { groups, guideURL } from '../navigation'
+import { showcaseScreens } from '../showcase'
 import rn from '../../../packages/rn/package.json'
 import lite from '../../../packages/rn-lite/package.json'
 import nitro from '../../../packages/nitro-ui/package.json'
@@ -41,6 +42,11 @@ export const GET: APIRoute = ({ site }) => {
         lines.push(`- [${item.title}](${primaryUrl})`)
       }
     }
+  }
+
+  lines.push('', '## Showcase', '')
+  for (const screen of showcaseScreens) {
+    lines.push(`- [${screen.title}](${abs(screen.href)}): ${screen.summary}`)
   }
 
   lines.push('', '## CSS Reference')

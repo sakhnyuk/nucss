@@ -1,0 +1,202 @@
+---
+import css from '../../../apps/rn-showcase/src/screens/blocks/training/training.css?raw'
+import { rings, sessionColors, sessions, stats, week, zones } from '../../../apps/rn-showcase/src/screens/blocks/training/data'
+import { cap } from '../../../apps/rn-showcase/src/screens/blocks/training/gauge'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import { blockIcon } from '../showcaseIcons'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('training')
+const zoneTotal = zones.reduce((n, z) => n + z.minutes, 0)
+const pc = (n: number) => `${n}%`
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: 'Conic rings',
+    code: `${excerpt(css, /\.tr-track \{[^\n]+/, 'tr-track')}\n${excerpt(css, /\.tr-ring-effort \.tr-arc \{[^\n]+/, 'tr-arc')}\n\n${excerpt(css, /\.tr-ring-effort \.tr-track[^\n]+/, 'tr-mask')}`,
+    text: 'Each concentric gauge is a 270° conic-gradient() in oklch masked into a 20px ring by a radial-gradient() mask, finished with circular caps at both ends.',
+    ref: { label: 'mask-image reference', href: '/reference/mask-image/' },
+  },
+  {
+    title: '@starting-style',
+    code: excerpt(css, /\.tr-ring \{[\s\S]+?\.tr-ring-move[^\n]+/, 'tr-starting-style'),
+    text: 'Tap Replay rings to remount the gauge: all three rings sweep in from -50deg and opacity 0 with staggered 80ms and 160ms delays via @starting-style.',
+    ref: { label: 'transition reference', href: '/reference/transition/' },
+  },
+  {
+    title: 'Zones & bars',
+    code: `${excerpt(css, /\.tr-bar \{[\s\S]+?\.tr-bar-col\[data-today\] \.tr-bar[^\n]+/, 'tr-bar')}\n\n${excerpt(css, /\.tr-zone \{[\s\S]+?\.tr-zone:last-child[^\n]+/, 'tr-zone')}`,
+    text: 'The weekly bars highlight today through [data-today], and the five heart-rate zone segments round only their outer ends with :first-child and :last-child.',
+  },
+  {
+    title: 'Stats grid',
+    code: `${excerpt(css, /\.tr-grid \{[^\n]+/, 'tr-grid')}\n\n${excerpt(css, /\.tr-stat-status\[data-tone="good"\][\s\S]+?\.tr-stat-status\[data-tone="low"\][^\n]+/, 'tr-tone')}`,
+    text: 'The 2×2 metric cards use CSS Grid with equal columns and attribute selectors ([data-tone]) to color each status word.',
+    ref: { label: 'display: grid reference', href: '/reference/display-grid/' },
+  },
+]
+
+const extraCss = `
+.tr { max-width: none; padding: 16px 16px 28px; }
+.tr-replay-btn {
+  margin-top: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--tr-track);
+  background-color: var(--tr-page);
+  color: var(--tr-ink);
+  font-size: 12px;
+  font-weight: 600;
+  transition: scale 140ms ease;
+}
+.tr-replay-btn:active { scale: 0.95; }
+.tr-stat-head svg { color: var(--tr-muted); }
+`
+---
+
+<ShowcaseStage
+  id="training"
+  screen={screen}
+  titleEm="Training"
+  summary="Replay the @starting-style ring sweep or switch Light and Dark. Runs the exact training.css from React Native Full."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+>
+  <button slot="control" type="button" data-stage-action="replay-rings">
+    Replay rings
+  </button>
+
+  <div class="tr-screen">
+    <div class="tr">
+      <div class="tr-gauge-card">
+        <div class="tr-gauge" data-tr-gauge>
+          {rings.map((ring) => {
+            const start = cap(ring.r, 0)
+            const end = cap(ring.r, ring.value)
+            const trackEnd = cap(ring.r, 1)
+            return (
+              <div class={`tr-ring tr-ring-${ring.id}`}>
+                <div class="tr-track" />
+                <div class="tr-cap tr-cap-track" style={`left: ${trackEnd.left}px; top: ${trackEnd.top}px`} />
+                <div class="tr-arc" />
+                <div class="tr-cap tr-cap-start" style={`left: ${start.left}px; top: ${start.top}px`} />
+                <div class="tr-cap tr-cap-end" style={`left: ${end.left}px; top: ${end.top}px`} />
+              </div>
+            )
+          })}
+          <div class="tr-center">
+            <div class="tr-score">72</div>
+            <div class="tr-score-label">Training load</div>
+            <div class="tr-score-status">Balanced</div>
+          </div>
+        </div>
+
+        <div class="tr-legend">
+          {rings.map((ring) => (
+            <div class={`tr-legend-item tr-hue-${ring.id}`}>
+              <div class="tr-legend-dot" />
+              <div class="tr-legend-label">{ring.label}</div>
+              <div class="tr-legend-value">{ring.detail}</div>
+            </div>
+          ))}
+        </div>
+
+        <button type="button" class="tr-replay-btn" data-tr-replay>
+          Replay @starting-style rings
+        </button>
+      </div>
+
+      <div class="tr-section">
+        <div class="tr-section-title">Effort this week</div>
+        <div class="tr-card">
+          <div class="tr-bars">
+            {week.map((d) => (
+              <div class="tr-bar-col" data-today={d.today ? '' : undefined}>
+                <div class="tr-bar-slot">
+                  <div class="tr-bar" style={`height: ${pc(d.effort)}`} />
+                </div>
+                <div class="tr-bar-day">{d.day}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div class="tr-section">
+        <div class="tr-section-title">Heart-rate zones</div>
+        <div class="tr-card">
+          <div class="tr-zones">
+            {zones.map((z) => (
+              <div class={`tr-zone tr-${z.id}`} style={`width: ${pc((z.minutes / zoneTotal) * 100)}`} />
+            ))}
+          </div>
+          <div class="tr-zone-legend">
+            {zones.map((z) => (
+              <div class="tr-zone-item">
+                <div class={`tr-zone-dot tr-${z.id}`} />
+                <div class="tr-zone-label">{z.label}</div>
+                <div class="tr-zone-minutes">{`${z.minutes}′`}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div class="tr-grid">
+        {stats.map((s) => (
+          <div class="tr-stat">
+            <div class="tr-stat-head">
+              <Fragment set:html={blockIcon(s.icon, 16)} />
+              <span class="tr-stat-label">{s.label}</span>
+            </div>
+            <div class="tr-stat-value">
+              {s.value}
+              <span class="tr-stat-unit">{` ${s.unit}`}</span>
+            </div>
+            <div class="tr-stat-status" data-tone={s.tone}>
+              {s.status}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div class="tr-section">
+        <div class="tr-section-title">Recent sessions</div>
+        <div class="tr-card tr-sessions">
+          {sessions.map((s) => (
+            <div class={`tr-session tr-hue-${s.hue}`}>
+              <div class="tr-session-icon">
+                <Fragment set:html={blockIcon(s.icon, 20, sessionColors[s.hue])} />
+              </div>
+              <div class="tr-session-text">
+                <div class="tr-session-name">{s.name}</div>
+                <div class="tr-session-detail">{s.detail}</div>
+              </div>
+              <div class="tr-spark">
+                {s.bars.map((h) => (
+                  <div class="tr-spark-bar" style={`height: ${pc(h)}`} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="training"]')
+  const shadow = demo?.querySelector<HTMLElement>('[data-stage-host="training"]')?.shadowRoot
+  if (demo && shadow) {
+    function replayRings() {
+      const gauge = shadow!.querySelector<HTMLElement>('[data-tr-gauge]')
+      if (!gauge) return
+      const fresh = gauge.cloneNode(true) as HTMLElement
+      gauge.replaceWith(fresh)
+    }
+    demo.querySelector<HTMLButtonElement>('[data-stage-action="replay-rings"]')?.addEventListener('click', replayRings)
+    shadow.querySelector<HTMLButtonElement>('[data-tr-replay]')?.addEventListener('click', replayRings)
+  }
+</script>

@@ -238,7 +238,11 @@ const [androidLightWebp, androidDarkWebp] = await Promise.all([
           'Use CSS components with the NitroUI layout provider and bundler plugin',
           '/start/?package=nitro#nitro',
         ],
-        ['Explore the showcase', 'Tune the CSS radio and compare boarding passes in React Native and NitroUI', '/showcase/'],
+        [
+          'Explore the showcase',
+          'Try seven live CSS screens in the browser with iOS and Android captures',
+          '/showcase/',
+        ],
       ].map(([label, detail, path], i) => (
         <a class="indexrow" href={path}>
           <span class="num">0{i + 1}</span>

@@ -1,0 +1,307 @@
+---
+import css from '../../../apps/rn-showcase/src/screens/blocks/weather/weather.css?raw'
+import { days, details, hours, place, skyText, sun, type Sky } from '../../../apps/rn-showcase/src/screens/blocks/weather/data'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import { blockIcon } from '../showcaseIcons'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('weather')
+const skies: Sky[] = ['clear', 'cloudy', 'rain', 'dusk']
+const pc = (n: number) => `${n}%`
+
+const minTemp = Math.min(...days.map((d) => d.low))
+const maxTemp = Math.max(...days.map((d) => d.high))
+const tempPct = (t: number) => ((t - minTemp) / (maxTemp - minTemp)) * 100
+const nowTemp = hours[0]!.temp
+
+const sunProgress = (sun.now - sun.rise) / (sun.set - sun.rise)
+const sunAngle = Math.PI * (1 - sunProgress)
+const sunLeft = 128 + 129 * Math.cos(sunAngle) - 9
+const sunTop = 128 - 129 * Math.sin(sunAngle) - 9
+const daylight = sun.set - sun.rise
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: 'Sky & night',
+    code: `${excerpt(css, /\.wx-sky-layer \{[\s\S]+?\n\}/, 'wx-sky-layer')}\n\n${excerpt(css, /\.wx-sky-clear \{[\s\S]+?\n\}/, 'wx-sky-clear')}\n\n${excerpt(css, /\.wx-moon \{[\s\S]+?\n\}/, 'wx-moon')}`,
+    text: 'Four oklch gradient sky layers crossfade on opacity when you pick an hour. Switching to Night flips light-dark() tokens and reveals the star field and mask-cut crescent moon.',
+    ref: { label: 'light-dark() reference', href: '/reference/light-dark/' },
+  },
+  {
+    title: 'Rain & clouds',
+    code: `${excerpt(css, /\.wx-rain \{[\s\S]+?\n\}/, 'wx-rain')}\n\n${excerpt(css, /@keyframes wx-fall \{[\s\S]+?\n\}/, 'wx-fall')}`,
+    text: 'Tap 18:00 or 19:00: two tilted repeating-linear-gradient() columns are sliced into falling drops by an intersecting repeating-linear-gradient() mask, looping by one dash period.',
+    ref: { label: 'mask-image reference', href: '/reference/mask-image/' },
+  },
+  {
+    title: 'Range bars',
+    code: `${excerpt(css, /\.wx-track \{[\s\S]+?\n\.wx-range-fill \{[\s\S]+?\n\}/, 'wx-range')}`,
+    text: 'Every day in the 10-day forecast renders a clipped window onto the exact same cool-to-warm oklch gradient, so identical temperatures always align to the same hue.',
+  },
+  {
+    title: 'Conic dials',
+    code: `${excerpt(css, /\.wx-compass-ticks \{[\s\S]+?\n\}/, 'wx-compass-ticks')}\n\n${excerpt(css, /\.wx-gauge-ticks \{[\s\S]+?\n\}/, 'wx-gauge-ticks')}`,
+    text: 'Both the wind compass and the semicircular pressure gauge draw every tick mark from a single repeating-conic-gradient() punched into a ring with a radial mask.',
+  },
+]
+
+const extraCss = `
+.wx-content { padding: 14px 16px 28px; max-width: none; }
+.wx-hours-list {
+  display: flex;
+  flex-direction: row;
+  overflow-x: auto;
+  padding: 0 4px;
+  scrollbar-width: none;
+}
+.wx-hours-list::-webkit-scrollbar { display: none; }
+.wx-hour { flex: 0 0 auto; }
+.wx-hour-icon { display: flex; align-items: center; justify-content: center; }
+.wx-by-night { display: none; }
+.dark .wx-by-night { display: flex; }
+.dark .wx-by-day { display: none; }
+.wx.paused .wx-cloud,
+.wx.paused .wx-rain { animation-play-state: paused; }
+`
+---
+
+<ShowcaseStage
+  id="weather"
+  screen={screen}
+  titleEm="Weather"
+  summary="Tap any hour to crossfade skies, clouds, and rain, or toggle Day and Night. Runs the exact weather.css from React Native Full."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+  themeLabels={['Day', 'Night']}
+>
+  <button slot="control" type="button" data-stage-action="pause-weather">
+    Pause sky
+  </button>
+
+  <div class="wx-screen wx" data-sky={hours[0]!.sky}>
+    <div class="wx-sky" aria-hidden="true">
+      {skies.map((s) => (
+        <div class={`wx-sky-layer wx-sky-${s}`} data-sky-layer={s} data-on={s === hours[0]!.sky ? '' : undefined} />
+      ))}
+      <div class="wx-stars" />
+      <div class="wx-scene" style="top: 0">
+        <div class="wx-sun" />
+        <div class="wx-moon-glow" />
+        <div class="wx-moon" />
+        <div class="wx-clouds">
+          <div class="wx-cloud wx-cloud-1" />
+          <div class="wx-cloud wx-cloud-2" />
+          <div class="wx-cloud wx-cloud-3" />
+        </div>
+      </div>
+      <div class="wx-rain" />
+    </div>
+
+    <div class="wx-content">
+      <div class="wx-hero">
+        <div class="wx-city">{place.city}</div>
+        <div class="wx-region">{place.region}</div>
+        <div class="wx-temp" data-wx-temp>{`${hours[0]!.temp}°`}</div>
+        <div class="wx-cond" data-wx-cond>{skyText[hours[0]!.sky].label}</div>
+        <div class="wx-hilo">{`H ${days[0]!.high}°   L ${days[0]!.low}°`}</div>
+      </div>
+
+      <div class="wx-card wx-hours-card">
+        <div class="wx-card-head wx-hours-head">
+          <Fragment set:html={blockIcon('umbrella', 16, 'rgba(255, 255, 255, 0.74)')} />
+          <div class="wx-card-text">
+            Showers from 18:00, clearing by 21:00. Tap an hour to see its sky.
+          </div>
+        </div>
+        <div class="wx-hours-list" role="group" aria-label="Hourly forecast">
+          {hours.map((hour, index) => (
+            <button
+              type="button"
+              class="wx-hour"
+              data-hour-index={String(index)}
+              data-hour-sky={hour.sky}
+              data-hour-temp={String(hour.temp)}
+              data-hour-time={hour.time}
+              data-hour-label={skyText[hour.sky].label}
+              data-active={index === 0 ? '' : undefined}
+              aria-pressed={index === 0 ? 'true' : 'false'}
+            >
+              <span class="wx-hour-time">{hour.time}</span>
+              {hour.sky === 'clear' ? (
+                <>
+                  <span class="wx-hour-icon wx-by-day">
+                    <Fragment set:html={blockIcon('sun', 20, '#fdfdfd')} />
+                  </span>
+                  <span class="wx-hour-icon wx-by-night">
+                    <Fragment set:html={blockIcon('moon', 20, '#fdfdfd')} />
+                  </span>
+                </>
+              ) : (
+                <span class="wx-hour-icon">
+                  <Fragment set:html={blockIcon(skyText[hour.sky].icon, 20, '#fdfdfd')} />
+                </span>
+              )}
+              <span class="wx-hour-rain">{hour.rain > 0 ? `${hour.rain}%` : '\u00A0'}</span>
+              <span class="wx-hour-temp">{`${hour.temp}°`}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="wx-card">
+        <div class="wx-card-head">
+          <Fragment set:html={blockIcon('calendar', 16, 'rgba(255, 255, 255, 0.74)')} />
+          <span class="wx-card-title">10-day forecast</span>
+        </div>
+        {days.map((d, i) => {
+          const l = tempPct(d.low)
+          const w = tempPct(d.high) - l
+          return (
+            <div class="wx-day">
+              <span class="wx-day-name">{d.name}</span>
+              <span class="wx-day-icon">
+                <Fragment set:html={blockIcon(d.icon, 19, '#fdfdfd')} />
+                {d.rain !== undefined && <span class="wx-day-rain">{pc(d.rain)}</span>}
+              </span>
+              <span class="wx-day-low">{`${d.low}°`}</span>
+              <div class="wx-track">
+                <div class="wx-range" style={`left: ${pc(l)}; width: ${pc(w)}`}>
+                  <div
+                    class="wx-range-fill"
+                    style={`left: ${pc((-l / w) * 100)}; width: ${pc((100 / w) * 100)}`}
+                  />
+                </div>
+                {i === 0 && <div class="wx-now" style={`left: ${pc(tempPct(nowTemp))}`} />}
+              </div>
+              <span class="wx-day-high">{`${d.high}°`}</span>
+            </div>
+          )
+        })}
+      </div>
+
+      <div class="wx-card wx-sun-card">
+        <div class="wx-card-head">
+          <Fragment set:html={blockIcon('sunrise', 16, 'rgba(255, 255, 255, 0.74)')} />
+          <span class="wx-card-title">Sun</span>
+        </div>
+        <div class="wx-arc-wrap">
+          <div class="wx-arc">
+            <div class="wx-sun-dot" style={`left: ${sunLeft}px; top: ${sunTop}px`} />
+          </div>
+          <div class="wx-horizon" />
+        </div>
+        <div class="wx-sun-row">
+          <div>
+            <div class="wx-small">Sunrise</div>
+            <div class="wx-sun-time">{sun.riseText}</div>
+          </div>
+          <div class="wx-sun-mid">
+            <div class="wx-small">Daylight</div>
+            <div class="wx-sun-time">{`${Math.floor(daylight)} h ${Math.round((daylight % 1) * 60)} m`}</div>
+          </div>
+          <div class="wx-sun-end">
+            <div class="wx-small">Sunset</div>
+            <div class="wx-sun-time">{sun.setText}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wx-grid">
+        <div class="wx-card wx-tile">
+          <div class="wx-card-head">
+            <Fragment set:html={blockIcon('sun', 16, 'rgba(255, 255, 255, 0.74)')} />
+            <span class="wx-card-title">UV index</span>
+          </div>
+          <div class="wx-tile-value">{details.uv.value}</div>
+          <div class="wx-tile-label">{details.uv.label}</div>
+          <div class="wx-uv">
+            <div class="wx-uv-mark" style={`left: ${pc((details.uv.value / 11) * 100)}`} />
+          </div>
+        </div>
+
+        <div class="wx-card wx-tile">
+          <div class="wx-card-head">
+            <Fragment set:html={blockIcon('wind', 16, 'rgba(255, 255, 255, 0.74)')} />
+            <span class="wx-card-title">Wind</span>
+          </div>
+          <div class="wx-compass">
+            <div class="wx-compass-ticks" />
+            <div class="wx-compass-n">N</div>
+            <div class="wx-compass-arrow">
+              <Fragment set:html={blockIcon('navigation-2', 20, '#fdfdfd')} />
+            </div>
+            <div class="wx-compass-center">
+              <span class="wx-compass-speed">{details.wind.speed}</span>
+              <span class="wx-compass-unit">m/s</span>
+            </div>
+          </div>
+          <div class="wx-tile-label">{`From ${details.wind.from}, gusts ${details.wind.gust}`}</div>
+        </div>
+
+        <div class="wx-card wx-tile">
+          <div class="wx-card-head">
+            <Fragment set:html={blockIcon('droplets', 16, 'rgba(255, 255, 255, 0.74)')} />
+            <span class="wx-card-title">Humidity</span>
+          </div>
+          <div class="wx-tile-value">{pc(details.humidity.value)}</div>
+          <div class="wx-tile-label">{`Dew point ${details.humidity.dew}°`}</div>
+          <div class="wx-meter">
+            <div class="wx-meter-fill" style={`width: ${pc(details.humidity.value)}`} />
+          </div>
+        </div>
+
+        <div class="wx-card wx-tile">
+          <div class="wx-card-head">
+            <Fragment set:html={blockIcon('gauge', 16, 'rgba(255, 255, 255, 0.74)')} />
+            <span class="wx-card-title">Pressure</span>
+          </div>
+          <div class="wx-gauge">
+            <div class="wx-gauge-ticks" />
+            <div class="wx-gauge-needle" />
+          </div>
+          <div class="wx-tile-value wx-tile-value-sm">{`${details.pressure.value} hPa`}</div>
+          <div class="wx-tile-label">{details.pressure.trend}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="weather"]')
+  const shadow = demo?.querySelector<HTMLElement>('[data-stage-host="weather"]')?.shadowRoot
+  if (demo && shadow) {
+    const wx = shadow.querySelector<HTMLElement>('.wx')!
+    const layers = [...shadow.querySelectorAll<HTMLElement>('[data-sky-layer]')]
+    const hourButtons = [...shadow.querySelectorAll<HTMLButtonElement>('[data-hour-index]')]
+    const tempEl = shadow.querySelector<HTMLElement>('[data-wx-temp]')!
+    const condEl = shadow.querySelector<HTMLElement>('[data-wx-cond]')!
+
+    hourButtons.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        const sky = btn.dataset.hourSky!
+        wx.dataset.sky = sky
+        for (const layer of layers) {
+          if (layer.dataset.skyLayer === sky) layer.setAttribute('data-on', '')
+          else layer.removeAttribute('data-on')
+        }
+        hourButtons.forEach((item, i) => {
+          const active = i === idx
+          if (active) item.setAttribute('data-active', '')
+          else item.removeAttribute('data-active')
+          item.setAttribute('aria-pressed', String(active))
+        })
+        tempEl.textContent = `${btn.dataset.hourTemp}°`
+        condEl.textContent =
+          idx === 0 ? btn.dataset.hourLabel! : `${btn.dataset.hourLabel} at ${btn.dataset.hourTime}:00`
+      })
+    })
+
+    const pauseBtn = demo.querySelector<HTMLButtonElement>('[data-stage-action="pause-weather"]')
+    pauseBtn?.addEventListener('click', () => {
+      const paused = wx.classList.toggle('paused')
+      pauseBtn.textContent = paused ? 'Resume sky' : 'Pause sky'
+    })
+  }
+</script>

@@ -1,0 +1,174 @@
+---
+import css from '../../../apps/rn-showcase/src/screens/blocks/wallet/wallet.css?raw'
+import { actions, cards, categoryIconColor, money, spending, transactions } from '../../../apps/rn-showcase/src/screens/blocks/wallet/data'
+import { excerpt, getShowcaseScreen } from '../showcase'
+import { blockIcon } from '../showcaseIcons'
+import ShowcaseStage, { type ShowcaseTopic } from './ShowcaseStage.astro'
+
+const screen = getShowcaseScreen('wallet')
+const total = spending.reduce((n, s) => n + s.amount, 0)
+const pc = (n: number) => `${n}%`
+
+const topics: ShowcaseTopic[] = [
+  {
+    title: 'Materials',
+    code: `${excerpt(css, /\.wl-card-titanium \{[\s\S]+?\n\}/, 'wl-card-titanium')}\n\n${excerpt(css, /\.wl-card-guilloche \{[\s\S]+?\n\}/, 'wl-card-guilloche')}`,
+    text: 'All four card textures — brushed titanium, weave, aurora, and guilloche — are layered CSS gradients and background-blend-mode. Zero bitmap assets.',
+  },
+  {
+    title: 'Card stack',
+    code: excerpt(css, /\.wl-card \{[\s\S]+?\.wl-card\[data-open\] \+ \.wl-card[^\n]+/, 'wl-stack'),
+    text: 'Because vertical margins resolve against width and the card aspect-ratio is 1.586 (63.05% tall), calc(64px - 63.05%) reveals exactly 64px of each stacked card until [data-open] opens it.',
+  },
+  {
+    title: '3D press',
+    code: excerpt(css, /\.wl-card:active \{[^\n]+/, 'wl-card-active'),
+    text: 'Press and hold any card: CSS applies perspective(700px) rotateX(9deg) scale(0.98) natively on :active without gesture handlers or animation JS.',
+  },
+  {
+    title: 'Category tints',
+    code: `${excerpt(css, /\.wl-c-food[^\n]+\n\.wl-c-travel[^\n]+/, 'wl-c')}\n\n${excerpt(css, /\.wl-tx-icon\.wl-tx-icon \{[\s\S]+?\n\}/, 'wl-tx-icon')}`,
+    text: 'Each category sets one custom property --wl-c that drives the stacked bar, legend dot, icon tint via color-mix(in oklab, ...), and icon color.',
+    ref: { label: 'var() reference', href: '/reference/var/' },
+  },
+]
+
+const extraCss = `
+.wl { padding: 14px 16px 24px; max-width: none; }
+.wl-card { width: 100%; }
+.wl-action-circle svg { color: var(--wl-ink); }
+.wl-trend svg { color: var(--wl-up); }
+`
+---
+
+<ShowcaseStage
+  id="wallet"
+  screen={screen}
+  titleEm="Wallet"
+  summary="Tap any card to open it in the stack, or press and hold to tilt in 3D. Every card material is drawn with CSS gradients alone."
+  sharedCss={css}
+  extraCss={extraCss}
+  topics={topics}
+>
+  <div class="wl-screen">
+    <div class="wl">
+      <div class="wl-balance">
+        <div class="wl-label">Balance</div>
+        <div class="wl-amount">
+          €4,218<span class="wl-cents">.52</span>
+        </div>
+        <div class="wl-trend">
+          <Fragment set:html={blockIcon('trending-up', 14)} />
+          <span class="wl-trend-text">€320 more than last month</span>
+        </div>
+      </div>
+
+      <div class="wl-actions">
+        {actions.map(([icon, label]) => (
+          <button type="button" class="wl-action">
+            <span class="wl-action-circle">
+              <Fragment set:html={blockIcon(icon, 20)} />
+            </span>
+            <span class="wl-action-label">{label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div class="wl-section">
+        <div class="wl-section-head">
+          <div class="wl-section-title">Cards</div>
+          <div class="wl-section-note">Tap to open, hold to tilt</div>
+        </div>
+        <div class="wl-stack">
+          {cards.map((card) => (
+            <button
+              type="button"
+              class={`wl-card wl-card-${card.id}`}
+              data-card-id={card.id}
+              aria-expanded="false"
+            >
+              <div class="wl-card-top">
+                <span class="wl-card-name">{card.name}</span>
+                <Fragment set:html={blockIcon('nfc', 20, card.id === 'titanium' ? '#3a3d46' : '#fdfdfd')} />
+              </div>
+              <div class="wl-chip">
+                <div class="wl-chip-grooves" />
+              </div>
+              <div class="wl-card-number">{`••••  ••••  ••••  ${card.last4}`}</div>
+              <div class="wl-card-bottom">
+                <span class="wl-card-holder">Inês Almeida</span>
+                <span class="wl-card-meta">{`${card.kind} · ${card.expires}`}</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="wl-section">
+        <div class="wl-section-head">
+          <div class="wl-section-title">This month</div>
+          <div class="wl-section-value">{money(-total).slice(1)}</div>
+        </div>
+        <div class="wl-panel">
+          <div class="wl-bar">
+            {spending.map((s) => (
+              <div class={`wl-bar-part ${s.color}`} style={`width: ${pc((s.amount / total) * 100)}`} />
+            ))}
+          </div>
+          <div class="wl-legend">
+            {spending.map((s) => (
+              <div class="wl-legend-row">
+                <div class={`wl-dot ${s.color}`} />
+                <span class="wl-legend-label">{s.label}</span>
+                <span class="wl-legend-amount">{`€${s.amount}`}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div class="wl-section">
+        <div class="wl-section-head">
+          <div class="wl-section-title">Transactions</div>
+        </div>
+        <div class="wl-panel wl-tx-list">
+          {transactions.map((t) => (
+            <div class="wl-tx">
+              <div class={`wl-tx-icon ${t.color}`}>
+                <Fragment set:html={blockIcon(t.icon, 19, categoryIconColor[t.color] ?? 'currentColor')} />
+              </div>
+              <div class="wl-tx-text">
+                <div class="wl-tx-name">{t.name}</div>
+                <div class="wl-tx-detail">{t.detail}</div>
+              </div>
+              <div class="wl-tx-amount" data-in={t.amount > 0 ? '' : undefined}>
+                {money(t.amount)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</ShowcaseStage>
+
+<script>
+  const demo = document.querySelector<HTMLElement>('[data-showcase-demo="wallet"]')
+  const shadow = demo?.querySelector<HTMLElement>('[data-stage-host="wallet"]')?.shadowRoot
+  if (shadow) {
+    const cardEls = [...shadow.querySelectorAll<HTMLButtonElement>('[data-card-id]')]
+    let openId: string | undefined
+    for (const card of cardEls) {
+      card.addEventListener('click', () => {
+        const id = card.dataset.cardId!
+        openId = openId === id ? undefined : id
+        for (const item of cardEls) {
+          const open = item.dataset.cardId === openId
+          if (open) item.setAttribute('data-open', '')
+          else item.removeAttribute('data-open')
+          item.setAttribute('aria-expanded', String(open))
+        }
+      })
+    }
+  }
+</script>

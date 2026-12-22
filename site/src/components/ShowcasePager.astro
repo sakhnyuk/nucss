@@ -1,0 +1,42 @@
+---
+import { adjacentScreens } from '../showcase'
+
+interface Props {
+  current: string
+}
+
+const { current } = Astro.props
+const { prev, next } = adjacentScreens(current)
+---
+
+{(prev || next) && (
+  <nav class="pager showcase-pager" aria-label="Adjacent showcase screens" data-pagefind-ignore>
+    {prev ? (
+      <a rel="prev" href={prev.href}>
+        <small>← Previous screen</small>
+        <span>{prev.title}</span>
+      </a>
+    ) : (
+      <div class="pager-empty" aria-hidden="true" />
+    )}
+    {next ? (
+      <a rel="next" href={next.href}>
+        <small>Next screen →</small>
+        <span>{next.title}</span>
+      </a>
+    ) : (
+      <div class="pager-empty" aria-hidden="true" />
+    )}
+  </nav>
+)}
+
+<style>
+  .showcase-pager {
+    margin-top: 48px;
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+  }
+  .pager-empty {
+    flex: 1;
+  }
+</style>

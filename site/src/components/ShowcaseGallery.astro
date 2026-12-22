@@ -1,0 +1,135 @@
+---
+import type { ImageMetadata } from 'astro'
+import { getImage } from 'astro:assets'
+import Lightbox from './Lightbox.astro'
+
+export interface GalleryShot {
+  label: string
+  src: ImageMetadata
+  alt: string
+  title: string
+  objectPosition?: string
+}
+
+export interface GalleryPlatform {
+  label: string
+  caption: string
+  objectPosition?: string
+  shots: GalleryShot[]
+}
+
+interface Props {
+  id?: string
+  headingId?: string
+  lightboxLabel: string
+  platforms: GalleryPlatform[]
+}
+
+const { id = 'screenshots', headingId = 'ios', lightboxLabel, platforms } = Astro.props
+---
+
+<div id={id} class="showcase-gallery" data-showcase-gallery>
+  <div class="heading">
+    <h2 id={headingId}>
+      Native <em>screenshots.</em>
+    </h2>
+    <div class="seg" role="group" aria-label="Screenshot platform">
+      {platforms.map(({ label }, i) => (
+        <button type="button" class:list={{ chosen: i === 0 }} aria-pressed={i === 0 ? 'true' : 'false'}>
+          {label}
+        </button>
+      ))}
+    </div>
+  </div>
+  {platforms.map(({ label, caption, objectPosition, shots }, i) => (
+    <div class="platform" hidden={i !== 0}>
+      <p>{caption}</p>
+      <div class="captures" data-platform={label}>
+        {shots.map(async (shot) => {
+          const full = await getImage({ src: shot.src, format: 'webp', quality: 92 })
+          const thumbnail = await getImage({ src: shot.src, width: 540, format: 'webp', quality: 85 })
+          const pos = shot.objectPosition ?? objectPosition
+          return (
+            <button
+              type="button"
+              data-lightbox-src={full.src}
+              data-lightbox-alt={shot.alt}
+              data-lightbox-title={shot.title}
+              aria-label={`Enlarge ${shot.label} ${label} screenshot`}
+            >
+              <img
+                src={thumbnail.src}
+                width={thumbnail.attributes.width}
+                height={thumbnail.attributes.height}
+                style={pos ? `object-position: ${pos}` : undefined}
+                loading="lazy"
+                alt=""
+              />
+              {shot.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  ))}
+  <Lightbox label={lightboxLabel} />
+</div>
+
+<script>
+  for (const gallery of document.querySelectorAll<HTMLElement>('[data-showcase-gallery]')) {
+    const choices = gallery.querySelectorAll<HTMLButtonElement>('.seg button')
+    const panels = gallery.querySelectorAll<HTMLElement>('.platform')
+    choices.forEach((choice, index) => {
+      choice.addEventListener('click', () => {
+        choices.forEach((button, i) => {
+          button.classList.toggle('chosen', i === index)
+          button.setAttribute('aria-pressed', String(i === index))
+          panels[i].hidden = i !== index
+        })
+      })
+    })
+  }
+</script>
+
+<style>
+  .heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .heading h2 {
+    font-size: clamp(28px, 3cqw, 42px);
+    margin: 0;
+  }
+  .platform p {
+    font-size: 15px;
+    color: var(--muted);
+    text-wrap: balance;
+  }
+  .captures {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(8px, 2cqw, 24px);
+  }
+  .captures button {
+    font-size: clamp(14px, 2cqw, 18px);
+    font-weight: 550;
+    cursor: zoom-in;
+  }
+  .captures img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1.56;
+    object-fit: cover;
+    object-position: center top;
+    display: block;
+    border-radius: 14px;
+    margin-bottom: 10px;
+    border: 1px solid var(--line);
+  }
+  .captures button:hover {
+    color: var(--accent);
+  }
+</style>

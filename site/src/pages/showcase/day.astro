@@ -1,0 +1,80 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import DayDemo from '../../components/DayDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+
+import iosThursday from '../../../../docs/screens/rn-day-thursday.png'
+import iosSelected from '../../../../docs/screens/rn-day-selected.png'
+import iosDark from '../../../../docs/screens/rn-day-dark.png'
+import androidThursday from '../../../../docs/screens/android/rn-day-thursday.png'
+import androidSelected from '../../../../docs/screens/android/rn-day-selected.png'
+import androidDark from '../../../../docs/screens/android/rn-day-dark.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Thursday · Light',
+        src: iosThursday,
+        alt: 'Thursday schedule with overlapping @container event blocks on iOS',
+        title: 'Thursday (Light) · React Native Full · iOS',
+      },
+      {
+        label: 'Selected & focus',
+        src: iosSelected,
+        alt: 'Selected event and hatched focus block on iOS',
+        title: 'Selected & focus · React Native Full · iOS',
+      },
+      {
+        label: 'Dark mode',
+        src: iosDark,
+        alt: 'Day planner screen in dark mode on iOS',
+        title: 'Day planner (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Thursday · Light',
+        src: androidThursday,
+        alt: 'Thursday schedule with overlapping @container event blocks on Android',
+        title: 'Thursday (Light) · React Native Full · Android',
+      },
+      {
+        label: 'Selected & focus',
+        src: androidSelected,
+        alt: 'Selected event and hatched focus block on Android',
+        title: 'Selected & focus · React Native Full · Android',
+      },
+      {
+        label: 'Dark mode',
+        src: androidDark,
+        alt: 'Day planner screen in dark mode on Android',
+        title: 'Day planner (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Day planner · Showcase"
+  description="Interactive CSS day planner with overlapping timeline columns, @container queries on each event, color-mix() palettes, and hatched focus blocks."
+  sections={[
+    ['day', 'Day planner'],
+    ['screenshots', 'Native screenshots'],
+  ]}
+>
+  <ShowcaseNav current="day" />
+  <DayDemo />
+  <ShowcaseGallery lightboxLabel="Day planner screenshot preview" platforms={platforms} />
+  <ShowcasePager current="day" />
+</Layout>

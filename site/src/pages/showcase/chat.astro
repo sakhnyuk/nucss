@@ -1,0 +1,80 @@
+---
+import Layout from '../../components/Layout.astro'
+import ShowcaseNav from '../../components/ShowcaseNav.astro'
+import ShowcasePager from '../../components/ShowcasePager.astro'
+import ChatDemo from '../../components/ChatDemo.astro'
+import ShowcaseGallery from '../../components/ShowcaseGallery.astro'
+
+import iosList from '../../../../docs/screens/rn-chat-list.png'
+import iosThread from '../../../../docs/screens/rn-chat-thread.png'
+import iosDark from '../../../../docs/screens/rn-chat-dark.png'
+import androidList from '../../../../docs/screens/android/rn-chat-list.png'
+import androidThread from '../../../../docs/screens/android/rn-chat-thread.png'
+import androidDark from '../../../../docs/screens/android/rn-chat-dark.png'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'React Native Showcase · iOS Simulator · Release',
+    shots: [
+      {
+        label: 'Chat list',
+        src: iosList,
+        alt: 'Chat list with stacked group avatars in React Native Full on iOS',
+        title: 'Chat list · React Native Full · iOS',
+      },
+      {
+        label: 'Thread · Light',
+        src: iosThread,
+        alt: 'Lake cabin thread with photo, voice note, poll, and reactions on iOS',
+        title: 'Thread (Light) · React Native Full · iOS',
+      },
+      {
+        label: 'Thread · Dark',
+        src: iosDark,
+        alt: 'Lake cabin thread in dark mode with poll vote on iOS',
+        title: 'Thread (Dark) · React Native Full · iOS',
+      },
+    ],
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    shots: [
+      {
+        label: 'Chat list',
+        src: androidList,
+        alt: 'Chat list with stacked group avatars in React Native Full on Android',
+        title: 'Chat list · React Native Full · Android',
+      },
+      {
+        label: 'Thread · Light',
+        src: androidThread,
+        alt: 'Lake cabin thread with photo, voice note, poll, and reactions on Android',
+        title: 'Thread (Light) · React Native Full · Android',
+      },
+      {
+        label: 'Thread · Dark',
+        src: androidDark,
+        alt: 'Lake cabin thread in dark mode with poll vote on Android',
+        title: 'Thread (Dark) · React Native Full · Android',
+      },
+    ],
+  },
+]
+---
+
+<Layout
+  wide
+  title="Chat · Showcase"
+  description="Interactive CSS chat list and thread with grouped bubble corners, :has() reactions and polls, @starting-style entry, and typing dots."
+  sections={[
+    ['chat', 'Chat'],
+    ['screenshots', 'Native screenshots'],
+  ]}
+>
+  <ShowcaseNav current="chat" />
+  <ChatDemo />
+  <ShowcaseGallery lightboxLabel="Chat screenshot preview" platforms={platforms} />
+  <ShowcasePager current="chat" />
+</Layout>
