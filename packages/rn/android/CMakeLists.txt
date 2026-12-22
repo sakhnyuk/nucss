@@ -88,6 +88,8 @@ target_compile_definitions(nucss_rn_fabric PRIVATE
 
 target_link_options(nucss_rn_fabric PRIVATE
   -Wl,--gc-sections
+  # NDK 27 and older align to 4 KB. Android 15+ devices can use 16 KB pages.
+  -Wl,-z,max-page-size=16384
 )
 
 target_link_libraries(nucss_rn_fabric PRIVATE
