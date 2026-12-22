@@ -243,11 +243,48 @@ class NucStateObserver(
   }
 
   private fun hitTestPointer(decor: ViewGroup, x: Float, y: Float): Pair<Int, IntArray>? {
-    val targets = try {
-      TouchTargetHelper.findTargetPathAndCoordinatesForTouch(x, y, decor, tmpCoords)
-    } catch (_: Throwable) {
+    val targets = findTargets(decor, x, y)
+    val hit = resolveReactHit(targets)
+    if (hit != null) {
+      return hit
+    }
+    // A native overlay such as the Expo dev menu button covers the window but lets touches through.
+    // TouchTargetHelper stops at it, so look under it, unless it takes touches itself.
+    val overlay = targets.firstNotNullOfOrNull { it.getView() } ?: return null
+    if (overlay.isClickable) {
       return null
     }
+    return hitTestReactRoots(decor, x, y)
+  }
+
+  /** Tests the topmost React root first. [x] and [y] are relative to [parent]. */
+  private fun hitTestReactRoots(parent: ViewGroup, x: Float, y: Float): Pair<Int, IntArray>? {
+    for (i in parent.childCount - 1 downTo 0) {
+      val child = parent.getChildAt(i) as? ViewGroup ?: continue
+      if (child.visibility != View.VISIBLE) continue
+      val childX = x + parent.scrollX - child.x
+      val childY = y + parent.scrollY - child.y
+      if (childX < 0 || childX >= child.width || childY < 0 || childY >= child.height) continue
+      val hit = if (child is ReactRoot) {
+        resolveReactHit(findTargets(child, childX, childY))
+      } else {
+        hitTestReactRoots(child, childX, childY)
+      }
+      if (hit != null) {
+        return hit
+      }
+    }
+    return null
+  }
+
+  private fun findTargets(root: ViewGroup, x: Float, y: Float): List<TouchTargetHelper.ViewTarget> =
+    try {
+      TouchTargetHelper.findTargetPathAndCoordinatesForTouch(x, y, root, tmpCoords)
+    } catch (_: Throwable) {
+      emptyList()
+    }
+
+  private fun resolveReactHit(targets: List<TouchTargetHelper.ViewTarget>): Pair<Int, IntArray>? {
     if (targets.isEmpty()) {
       return null
     }
