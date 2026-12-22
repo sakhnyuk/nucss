@@ -8,6 +8,7 @@ import { useAppTheme } from '../../../src/theme/ThemeProvider';
 interface ScreenCardItem {
   id: string;
   route:
+    | '/(tabs)/screens/radio'
     | '/(tabs)/screens/boarding-pass'
     | '/(tabs)/screens/weather'
     | '/(tabs)/screens/chat'
@@ -22,6 +23,15 @@ interface ScreenCardItem {
 }
 
 const SCREENS: ScreenCardItem[] = [
+  {
+    id: 'radio',
+    route: '/(tabs)/screens/radio',
+    title: 'FM radio',
+    summary: 'Switch stations to recolor the vinyl label and case. Visual demo only.',
+    tags: [':has()', '@font-face', 'Tailwind Grid'],
+    icon: 'radio',
+    swatchClass: 'bg-linear-to-br from-orange-500 to-rose-600',
+  },
   {
     id: 'boarding-pass',
     route: '/(tabs)/screens/boarding-pass',
@@ -90,7 +100,7 @@ export default function ScreensIndex() {
       contentInsetAdjustmentBehavior="automatic"
     >
       <Text className="text-[14px] leading-[20px] text-app-muted">
-        Six full screens drawn in CSS on stock React Native Fabric with @nucss/rn: Taffy Grid,
+        Seven full screens drawn in CSS on stock React Native Fabric with @nucss/rn: Taffy Grid,
         @container queries, native CssPaint gradients/masks, and CssMotion.
       </Text>
 

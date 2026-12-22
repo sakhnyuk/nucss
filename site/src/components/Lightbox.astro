@@ -1,0 +1,36 @@
+---
+import Icon from './Icon.astro'
+const { label } = Astro.props
+---
+
+<dialog class="lightbox" aria-label={label}>
+  <div class="lightbox-frame">
+    <div class="between lightbox-head">
+      <strong data-lightbox-caption></strong>
+      <button type="button" class="icon" data-close aria-label="Close preview">
+        <Icon name="x" />
+      </button>
+    </div>
+    <div class="lightbox-body">
+      <img data-lightbox-img alt="" />
+    </div>
+  </div>
+</dialog>
+<script>
+  for (const dialog of document.querySelectorAll<HTMLDialogElement>('dialog.lightbox')) {
+    const preview = dialog.querySelector<HTMLImageElement>('[data-lightbox-img]')
+    const caption = dialog.querySelector<HTMLElement>('[data-lightbox-caption]')
+    if (preview && caption) {
+      for (const trigger of dialog.parentElement!.querySelectorAll<HTMLButtonElement>(
+        '[data-lightbox-src]',
+      )) {
+        trigger.addEventListener('click', () => {
+          preview.src = trigger.dataset.lightboxSrc!
+          preview.alt = trigger.dataset.lightboxAlt ?? ''
+          caption.textContent = trigger.dataset.lightboxTitle ?? ''
+          dialog.showModal()
+        })
+      }
+    }
+  }
+</script>

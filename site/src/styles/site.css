@@ -335,6 +335,14 @@ details pre {
 .sheet {
   grid-template-columns: minmax(0, 21fr) minmax(0, 53fr) minmax(0, 20fr);
 }
+.sheet.wide {
+  grid-template-columns: minmax(0, 1fr) 20%;
+}
+@container site (max-width: 1040px) {
+  .sheet.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .prose h2 {
   font-size: 29px;
   margin: 38px 0 15px;

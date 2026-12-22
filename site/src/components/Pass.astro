@@ -2,7 +2,7 @@
 import { getImage } from 'astro:assets'
 import rn from '../../../docs/screens/rn-boarding-pass.png'
 import nitro from '../../../docs/screens/showcase-boarding-pass.png'
-import Icon from './Icon.astro'
+import Lightbox from './Lightbox.astro'
 const { initial = '', rnLabel = 'React Native Full' } = Astro.props
 const callouts = [
   { id: 'grid', label: 'display: grid', slug: 'display-grid' },
@@ -112,19 +112,7 @@ const tickets = await Promise.all(
       ))}
     </nav>
   </div>
-  <dialog class="lightbox" aria-label="Boarding pass screenshot preview">
-    <div class="lightbox-frame">
-      <div class="between lightbox-head">
-        <strong data-lightbox-caption></strong>
-        <button type="button" class="icon" data-close aria-label="Close preview">
-          <Icon name="x" />
-        </button>
-      </div>
-      <div class="lightbox-body">
-        <img data-lightbox-img alt="" />
-      </div>
-    </div>
-  </dialog>
+  <Lightbox label="Boarding pass screenshot preview" />
 </div>
 <script>
   for (const pass of document.querySelectorAll<HTMLElement>('.pass')) {
@@ -138,19 +126,6 @@ const tickets = await Promise.all(
       pill.addEventListener('pointerleave', () => setFocus(''))
       pill.addEventListener('focus', () => setFocus(id))
       pill.addEventListener('blur', () => setFocus(''))
-    }
-    const dialog = pass.querySelector<HTMLDialogElement>('dialog.lightbox')
-    const preview = dialog?.querySelector<HTMLImageElement>('[data-lightbox-img]')
-    const caption = dialog?.querySelector<HTMLElement>('[data-lightbox-caption]')
-    if (dialog && preview && caption) {
-      for (const trigger of pass.querySelectorAll<HTMLButtonElement>('[data-lightbox-src]')) {
-        trigger.addEventListener('click', () => {
-          preview.src = trigger.dataset.lightboxSrc!
-          preview.alt = trigger.dataset.lightboxAlt ?? ''
-          caption.textContent = trigger.dataset.lightboxTitle ?? ''
-          dialog.showModal()
-        })
-      }
     }
   }
 </script>

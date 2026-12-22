@@ -31,6 +31,7 @@ import {
   Nfc,
   Plane,
   Plus,
+  Radio,
   Search,
   SendHorizontal,
   ShieldCheck,
@@ -80,6 +81,7 @@ export type BlockIconName =
   | 'nfc'
   | 'plane'
   | 'plus'
+  | 'radio'
   | 'search'
   | 'send-horizontal'
   | 'shield-check'
@@ -127,6 +129,7 @@ const ICONS: Record<BlockIconName, LucideIcon> = {
   nfc: Nfc,
   plane: Plane,
   plus: Plus,
+  radio: Radio,
   search: Search,
   'send-horizontal': SendHorizontal,
   'shield-check': ShieldCheck,

@@ -1,0 +1,127 @@
+---
+import { getImage } from 'astro:assets'
+import { stations } from '../../../apps/rn-showcase/src/screens/blocks/radio/stations'
+import solar from '../../../docs/screens/rn-radio-solar.png'
+import lunar from '../../../docs/screens/rn-radio-lunar.png'
+import flora from '../../../docs/screens/rn-radio-flora.png'
+import androidSolar from '../../../docs/screens/android/rn-radio-solar.png'
+import androidLunar from '../../../docs/screens/android/rn-radio-lunar.png'
+import androidFlora from '../../../docs/screens/android/rn-radio-flora.png'
+import Lightbox from './Lightbox.astro'
+
+const platforms = [
+  {
+    label: 'iOS',
+    caption: 'Standalone radio on NuCSS 0.5.0 · iOS Simulator · Release',
+    images: { solar, lunar, flora },
+  },
+  {
+    label: 'Android',
+    caption: 'React Native Showcase · Android via apksim · Release',
+    images: { solar: androidSolar, lunar: androidLunar, flora: androidFlora },
+  },
+]
+---
+
+<div id="screenshots">
+  <div class="heading">
+    <h2 id="ios">
+      Native <em>screenshots.</em>
+    </h2>
+    <div class="seg" role="group" aria-label="Screenshot platform">
+      {platforms.map(({ label }, i) => (
+        <button type="button" class:list={{ chosen: i === 0 }} aria-pressed={i === 0 ? 'true' : 'false'}>
+          {label}
+        </button>
+      ))}
+    </div>
+  </div>
+  {platforms.map(({ label, caption, images }, i) => (
+    <div class="platform" hidden={i !== 0}>
+      <p>{caption}</p>
+      <div class="captures" data-platform={label}>
+        {stations.map(async ({ id, name }) => {
+          const src = images[id]
+          const full = await getImage({ src, format: 'webp', quality: 94 })
+          const thumbnail = await getImage({ src, width: 540, format: 'webp', quality: 85 })
+          return (
+            <button
+              type="button"
+              data-lightbox-src={full.src}
+              data-lightbox-alt={`${name} in React Native Full on ${label}`}
+              data-lightbox-title={`${name} · React Native Full · ${label}`}
+              aria-label={`Enlarge ${name} ${label} screenshot`}
+            >
+              <img
+                src={thumbnail.src}
+                width={thumbnail.attributes.width}
+                height={thumbnail.attributes.height}
+                loading="lazy"
+                alt=""
+              />
+              {name}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  ))}
+  <Lightbox label="Radio screenshot preview" />
+</div>
+<script>
+  const choices = document.querySelectorAll<HTMLButtonElement>('#screenshots .seg button')
+  const panels = document.querySelectorAll<HTMLElement>('#screenshots .platform')
+  choices.forEach((choice, index) => {
+    choice.onclick = () => {
+      choices.forEach((button, i) => {
+        button.classList.toggle('chosen', i === index)
+        button.setAttribute('aria-pressed', String(i === index))
+        panels[i].hidden = i !== index
+      })
+    }
+  })
+</script>
+<style>
+  .heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .heading h2 {
+    font-size: clamp(28px, 3cqw, 42px);
+    margin: 0;
+  }
+  .platform p {
+    font-size: 15px;
+    color: var(--muted);
+    text-wrap: balance;
+  }
+  .captures {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: clamp(8px, 2cqw, 24px);
+  }
+  .captures button {
+    font-size: clamp(14px, 2cqw, 18px);
+    font-weight: 550;
+    cursor: zoom-in;
+  }
+  .captures img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1.56;
+    object-fit: cover;
+    display: block;
+    border-radius: 14px;
+    margin-bottom: 10px;
+  }
+  /* The Android tab bar places the radio just above the screen center. */
+  .captures[data-platform='Android'] img {
+    object-position: center 41%;
+  }
+  .captures button:hover {
+    color: var(--accent);
+  }
+</style>

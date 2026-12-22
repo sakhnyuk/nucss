@@ -12,6 +12,7 @@ interface Props {
   title: string
   description?: string
   home?: boolean
+  wide?: boolean
   noindex?: boolean
   sections?: string[][]
 }
@@ -19,6 +20,7 @@ const {
   title,
   description = 'Write CSS for React Native and NitroUI on iOS and Android.',
   home = false,
+  wide = false,
   noindex = false,
   sections = [],
 } = Astro.props
@@ -178,8 +180,8 @@ const ogImage = new URL('/og.png', Astro.site).href
       </div>
     )}
     <Search />
-    <div class:list={{ sheet: !home }}>
-      {!home && (
+    <div class:list={{ sheet: !home, wide }}>
+      {!home && !wide && (
         <aside class="toc">
           {showProfile && <Picker />}
           <Tree />

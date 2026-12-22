@@ -1,0 +1,293 @@
+---
+import { compile } from 'tailwindcss'
+import theme from 'tailwindcss/theme.css?raw'
+import '../../../apps/rn-showcase/src/screens/blocks/radio/radio.css'
+import license from '../../../apps/rn-showcase/src/screens/blocks/radio/OFL.txt?url'
+import css from '../../../apps/rn-showcase/src/screens/blocks/radio/radio.css?raw'
+import { levels, stations } from '../../../apps/rn-showcase/src/screens/blocks/radio/stations'
+import Code from './Code.astro'
+
+const source = 'https://github.com/sakhnyuk/nucss/blob/main/apps/rn-showcase/src/screens/blocks/radio/'
+const grid = 'grid grid-cols-3 gap-2'
+const compiler = await compile(theme + '\n@tailwind utilities;')
+const utilities = compiler.build(grid.split(' '))
+// Keep the inspector in sync with the shared rules, omitting unrelated declarations.
+function excerpt(pattern: RegExp) {
+  const match = css.match(pattern)
+  if (!match) throw new Error('Missing radio CSS for ' + pattern)
+  return match[0]
+}
+const colors = stations.map(({ id }, i) => {
+  const selector = i === 0 ? '.radio' : `.radio:has(.${id}.on)`
+  const rule = css.split(selector + ' {')[1]?.split('}')[0]
+  const paper = rule?.match(/--paper:[^;]+;/)?.[0]
+  if (!paper) throw new Error('Missing station color for ' + selector)
+  return `${selector} { ${paper} }`
+})
+const topics = [
+  {
+    title: 'Color',
+    code: `${colors.join('\n')}
+
+.radio, .radio-label {
+  background-color: var(--paper);
+}`,
+    text: 'Solar uses the default orange. Choose 94.7 or 103.2 and the selected button gets .on. The radio matches :has() and changes --paper for the case and label.',
+  },
+  {
+    title: 'Font',
+    code: `${excerpt(/@font-face \{[^}]+\}/)}
+
+.radio-title { font-family: Radio; }`,
+    text: 'The browser and React Native load the same DM Serif Display file. The station name inherits the font from its parent.',
+  },
+  {
+    title: 'Spin',
+    code: `.radio-label {
+  ${excerpt(/animation: [^;]+;/)}
+}
+
+${excerpt(/@keyframes radio-spin \{[\s\S]+?\n\}/)}`,
+    text: 'Only the label turns. The grooves and highlights are gradients on the record. Reduce Motion turns the animation off.',
+  },
+  {
+    title: 'Grid',
+    code: `<View className="${grid}">
+  {stations.map(({ id, frequency }, i) => (
+    <Pressable key={id} onPress={() => tune(i)}>
+      <Text>{frequency}</Text>
+    </Pressable>
+  ))}
+</View>`,
+    text: 'Tailwind puts the three presets in equal columns with an 8px gap. The browser lays out the grid here. Taffy does it in React Native Full.',
+  },
+]
+---
+
+<style is:inline set:html={utilities}></style>
+<div id="radio">
+  <header>
+    <h1>
+      FM <em>radio.</em>
+    </h1>
+    <p class="summary">
+      Pick a frequency. This browser demo runs the same CSS as the React Native app. No audio.
+    </p>
+  </header>
+  <div class="player">
+    <div class="controls">
+      <span>Live CSS · Browser</span>
+      <button type="button" data-pause>
+        Pause spin
+      </button>
+    </div>
+    <div class="radio">
+      <div class="radio-row radio-topline">
+        <div class="radio-row">
+          {levels.map((height) => (
+            <span class="radio-bar" style={{ height: height + 'px' }}></span>
+          ))}
+          <span class="radio-tag">ON AIR</span>
+        </div>
+        <span class="radio-tag">STEREO &nbsp; / &nbsp; 33⅓ RPM</span>
+      </div>
+      <div class="radio-title" aria-live="polite">
+        {stations[0].name}
+      </div>
+      <div class="radio-vinyl" aria-hidden="true">
+        <div class="radio-label">
+          <div class="radio-sun"></div>
+          <div class="radio-waves"></div>
+          <div class="radio-hole"></div>
+        </div>
+      </div>
+      <div class="radio-row radio-legend">
+        <span class="radio-tag">STATIONS</span>
+        <span class="radio-tag">MHz</span>
+      </div>
+      <div class={grid} role="group" aria-label="Stations">
+        {stations.map(({ id, name, frequency }, i) => (
+          <button
+            type="button"
+            class:list={['preset', id, { on: i === 0 }]}
+            aria-pressed={i === 0 ? 'true' : 'false'}
+            aria-label={`${name}, ${frequency} MHz`}
+            data-station={name}
+          >
+            {frequency}
+          </button>
+        ))}
+      </div>
+    </div>
+  </div>
+  <div class="rules">
+    <div class="topics" role="group" aria-label="Inspect radio styles">
+      {topics.map(({ title }, i) => (
+        <button type="button" aria-pressed={i === 0 ? 'true' : 'false'}>
+          {title}
+        </button>
+      ))}
+    </div>
+    {topics.map(({ code, title, text }, i) => (
+      <div class="example" hidden={i !== 0}>
+        <Code
+          name={title === 'Grid' ? 'Radio.tsx' : 'radio.css'}
+          code={code}
+          focus={i === 0 ? [1] : undefined}
+        />
+        <p>{text}</p>
+        {title === 'Font' && (
+          <a class="link" href={license}>
+            DM Serif Display license ↗
+          </a>
+        )}
+      </div>
+    ))}
+    <div class="sources">
+      <strong>React Native Full</strong>
+      <a href={source + 'Radio.tsx'}>Component ↗</a>
+      <a href={source + 'radio.css'}>CSS ↗</a>
+    </div>
+  </div>
+</div>
+<script>
+  const demo = document.querySelector<HTMLElement>('#radio')!
+  const presets = demo.querySelectorAll<HTMLButtonElement>('[data-station]')
+  const lines = demo.querySelectorAll('.with-focus .line')
+  presets.forEach((preset, index) => {
+    preset.onclick = () => {
+      demo.querySelector('.radio-title')!.textContent = preset.dataset.station!
+      presets.forEach((button, i) => {
+        button.classList.toggle('on', i === index)
+        button.setAttribute('aria-pressed', String(i === index))
+        lines[i].classList.toggle('focused', i === index)
+      })
+    }
+  })
+  const topics = demo.querySelectorAll<HTMLButtonElement>('.topics button')
+  const examples = demo.querySelectorAll<HTMLElement>('.example')
+  topics.forEach((topic, index) => {
+    topic.onclick = () => {
+      topics.forEach((button, i) => {
+        button.setAttribute('aria-pressed', String(i === index))
+        examples[i].hidden = i !== index
+      })
+    }
+  })
+  const pause = demo.querySelector<HTMLButtonElement>('[data-pause]')!
+  pause.onclick = () => {
+    const stopped = demo.classList.toggle('paused')
+    pause.textContent = stopped ? 'Resume spin' : 'Pause spin'
+  }
+</script>
+<style>
+  #radio {
+    display: grid;
+    grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: clamp(24px, 4cqw, 60px);
+    margin: 24px 0 44px;
+  }
+  #radio h1 {
+    margin-top: 0;
+  }
+  .player {
+    grid-area: 1 / 1 / 3 / 2;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    align-self: start;
+    background: #151515;
+    color: white;
+    padding: 12px 20px 24px;
+    border-radius: 24px;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: min(100%, 350px);
+    font: 12px var(--mono);
+    color: #ddd;
+    margin-bottom: 8px;
+  }
+  .controls button {
+    min-height: 36px;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .radio {
+    min-width: 0;
+    font: 16px/1.25 system-ui;
+    letter-spacing: normal;
+  }
+  .preset:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+  .paused .radio-label {
+    animation-play-state: paused;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-pause] {
+      visibility: hidden;
+    }
+  }
+  .topics {
+    display: flex;
+    gap: clamp(18px, 2.5cqw, 36px);
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 18px;
+  }
+  .topics button {
+    min-height: 44px;
+    font-weight: 550;
+    color: var(--muted);
+  }
+  .topics button[aria-pressed='true'] {
+    color: var(--accent);
+    box-shadow: 0 2px currentColor;
+  }
+  .topics button:hover {
+    color: var(--accent);
+  }
+  .rules {
+    min-width: 0;
+  }
+  .rules :global(pre) {
+    font-size: 13px;
+  }
+  .example p {
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  @container site (max-width: 1140px) {
+    #radio {
+      grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
+      column-gap: 24px;
+    }
+    .player {
+      padding-inline: 12px;
+    }
+  }
+  @container site (max-width: 800px) {
+    #radio {
+      display: block;
+    }
+    .player {
+      max-width: 400px;
+      margin: 20px auto 12px;
+    }
+  }
+  @container site (max-width: 410px) {
+    .player {
+      padding: 6px 8px 12px;
+    }
+    .controls {
+      padding: 0 8px;
+    }
+    .radio-tag {
+      font-size: 10px;
+    }
+  }
+</style>
