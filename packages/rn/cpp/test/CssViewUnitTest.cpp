@@ -3111,6 +3111,13 @@ void testAndroidReactDeltas() {
   assert(baselineCarryMask(active, 0, 0, true, left | right) == (color | alpha));
   assert(baselineCarryMask(active, 0, 0, true, NUC_RN_VISUAL_TRANSFORM) == active);
   assert(baselineCarryMask(visibility | color, opacityBaselineMask(alpha), 0, true, 0) == color);
+
+  // React cloned the node while `:active` wrote the color and committed the clone after the press.
+  assert(staleCloneMask(color, 0, 0, 0) == color);
+  assert(staleCloneMask(color | alpha, alpha, 0, 0) == color);
+  assert(staleCloneMask(color, 0, 0, color) == 0);
+  assert(staleCloneMask(color, 0, color, 0) == 0);
+  assert(staleCloneMask(0, 0, 0, 0) == 0);
   assert(baselineCarryMask(visibility | color, 0, 0, false, opacityBaselineMask(alpha)) == color);
   assert(baselineCarryMask(NUC_RN_LAYOUT_FLEX_GROW | NUC_RN_LAYOUT_FLEX_BASIS,
                            kYogaBlockChildFlexItemMask, NUC_RN_LAYOUT_FLEX_GROW, true, 0) ==

@@ -1266,6 +1266,20 @@ inline uint64_t baselineCarryMask(
   return applied & ~(removed | freshBits);
 }
 
+// Component props set these outside `style`, so inline tracking cannot say who wrote them.
+inline constexpr uint64_t kReactPropVisualMask =
+    NUC_RN_VISUAL_POINTER_EVENTS | NUC_RN_VISUAL_TINT_COLOR | NUC_RN_VISUAL_OBJECT_FIT;
+inline constexpr uint64_t kReactPropTextMask = NUC_RN_TEXT_USER_SELECT | NUC_RN_TEXT_LINE_CLAMP |
+    NUC_RN_TEXT_PLACEHOLDER_COLOR | NUC_RN_TEXT_TEXT_OVERFLOW | NUC_RN_TEXT_TEXT_WRAP_MODE;
+
+// React can clone a node while `:active` is on and commit the clone after it is off. The clone still
+// holds the CSS values, but the current applied mask no longer names them. These are the bits that
+// CSS wrote earlier and that neither CSS nor React's own style owns now.
+inline uint64_t staleCloneMask(
+    uint64_t everApplied, uint64_t applied, uint64_t oldInline, uint64_t newInline) noexcept {
+  return everApplied & ~(applied | oldInline | newInline);
+}
+
 // Removing a shorthand must not clear a surviving longhand's own baseline.
 inline uint64_t reactDeltaBits(uint64_t bits, uint64_t current, bool sameKey) noexcept {
   return !sameKey && (bits & (bits - 1)) ? bits & ~current : bits;
