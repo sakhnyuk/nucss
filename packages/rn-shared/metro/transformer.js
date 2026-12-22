@@ -27,7 +27,7 @@ import {
   wasmPath,
 } from './compiler.js'
 import { packFonts } from './fonts.js'
-import { isAuxiliary, isPreflight, mapDiagnostics, summaryMessage } from './diagnostics.js'
+import { isAuxiliary, isPreflight, mapDiagnostics, onlyFoundNote, summaryMessage } from './diagnostics.js'
 import { runTailwindSync } from './tailwindWorker.js'
 import { resolvePlatformMediaForWeb } from './webPlatform.js'
 
@@ -401,7 +401,7 @@ export function resetBlamedClasses() {
 function leftOutWarning(relName, candidate, at, error) {
   const place = at[0] ?? { file: relName }
   const where = at.map((a) => (a.line ? `${a.file}:${a.line}:${a.column}` : a.file)).join(', ') || relName
-  const note = at.length && at.every(a => a.auxiliary) ? ' (only found in tests or non-source files)' : ''
+  const note = onlyFoundNote(at)
   const message = `\`${candidate}\` is not CSS${error ? ` (${error.message})` : ''}: the class is left out${note}`
   return {
     file: place.file,

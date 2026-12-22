@@ -237,8 +237,116 @@ function classStrings(text) {
   return ranges
 }
 
-// Tier first, then class context, then JSX before other JS/TS prose.
-const SOURCE = 0, GENERATED = 1, TEST = 2, OTHER = 3
+const REGEX_KEYWORDS = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await'])
+
+// The comments of a JS/TS file, as flat [start, end) pairs. Like `classStrings`,
+// this only tells where a scanned word sits; Oxide's candidates and the CSS stay
+// as they are. Text the lexer cannot place counts as code: strings end at a line
+// break, a `//` after `:` (a URL) or `\`, or after `>` (JSX text), is not a comment.
+function commentRanges(text) {
+  const ranges = []
+  const n = text.length
+  const templates = [] // brace depth at each `${` that is still open
+  let braces = 0
+  let prev = -1 // the last character of code that is not whitespace
+  const lineStart = (i) => text.lastIndexOf('\n', i - 1) + 1
+  // `<Text>// note` or `<Text> /* x */` is JSX text. `=>` is an arrow, not a tag.
+  const afterJsxTag = (i) => /(?:^|[^=])>[ \t]*$/.test(text.slice(lineStart(i), i))
+  const string = (i, quote) => {
+    for (let k = i + 1; k < n; k++) {
+      if (text[k] === '\\') k++
+      else if (text[k] === quote) return k + 1
+      else if (text[k] === '\n') return k
+    }
+    return n
+  }
+  // Template text up to its closing backtick (back to code after it) or `${` (code inside).
+  const template = (i) => {
+    for (let k = i; k < n; k++) {
+      if (text[k] === '\\') k++
+      else if (text[k] === '`') return k + 1
+      else if (text[k] === '$' && text[k + 1] === '{') {
+        templates.push(braces++)
+        return k + 2
+      }
+    }
+    return n
+  }
+  const regexAllowed = () => {
+    if (prev < 0) return true
+    const c = text[prev]
+    if (/[\w$]/.test(c)) return REGEX_KEYWORDS.has(/[\w$]+$/.exec(text.slice(Math.max(0, prev - 9), prev + 1))[0])
+    return /[(,=:[!&|?{};+\-*%<>~^]/.test(c)
+  }
+  const regex = (i) => {
+    let inClass = false
+    for (let k = i + 1; k < n; k++) {
+      const c = text[k]
+      if (c === '\\') k++
+      else if (c === '\n') return -1
+      else if (c === '[') inClass = true
+      else if (c === ']') inClass = false
+      else if (c === '/' && !inClass) {
+        for (k++; k < n && /[a-z]/i.test(text[k]); k++);
+        return k
+      }
+    }
+    return -1
+  }
+  for (let i = 0; i < n;) {
+    const c = text[i]
+    let next = -1
+    if (c === '/' && text[i + 1] === '/') {
+      if (text[i - 1] !== ':' && text[i - 1] !== '\\' && !afterJsxTag(i)) {
+        const end = text.indexOf('\n', i)
+        ranges.push(i, end < 0 ? n : end)
+        i = end < 0 ? n : end
+        continue
+      }
+    } else if (c === '/' && text[i + 1] === '*') {
+      if (!afterJsxTag(i)) {
+        const end = text.indexOf('*/', i + 2)
+        ranges.push(i, end < 0 ? n : end + 2)
+        i = end < 0 ? n : end + 2
+        continue
+      }
+    } else if (c === '"' || c === "'") next = string(i, c)
+    else if (c === '`') next = template(i + 1)
+    else if (c === '/' && regexAllowed()) next = regex(i)
+    else if (c === '{') braces++
+    else if (c === '}') {
+      if (templates.length && templates.at(-1) === braces - 1) {
+        templates.pop()
+        braces--
+        next = template(i + 1)
+      } else if (braces) braces--
+    }
+    if (next > i) {
+      prev = next - 1
+      i = next
+      continue
+    }
+    if (!/\s/.test(c)) prev = i
+    i++
+  }
+  return ranges
+}
+
+/** Whether `position` is inside one of the flat [start, end) `ranges`. */
+function within(ranges, position) {
+  let lo = 0
+  let hi = ranges.length / 2
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (ranges[mid * 2 + 1] <= position) lo = mid + 1
+    else hi = mid
+  }
+  return lo * 2 < ranges.length && ranges[lo * 2] <= position
+}
+
+// Tier first, then class context, then JSX before other JS/TS prose. A class
+// that a source file only mentions in comments ranks after code, before tests.
+const SOURCE = 0, GENERATED = 1, COMMENT = 2, TEST = 3, OTHER = 4
 
 function sourceKind(file, text) {
   if (/(?:^|[/\\])__(?:tests|mocks)__[/\\]|\.(?:test|spec)\./i.test(file)) return TEST
@@ -250,7 +358,8 @@ function sourceKind(file, text) {
 
 function usageRank(entry, candidate) {
   // A class string in a .ts helper also outranks bare words in .tsx files.
-  return (entry.rank ?? OTHER * 4) + (entry.preferred?.has(candidate) ? 0 : 2)
+  const rank = entry.commented?.has(candidate) ? COMMENT * 4 + (entry.rank & 1) : entry.rank ?? OTHER * 4
+  return rank + (entry.preferred?.has(candidate) ? 0 : 2)
 }
 
 /**
@@ -280,17 +389,34 @@ function candidatesOf(scanner, file, diagnostics, appRoot) {
   const kind = diagnostics ? sourceKind(relative(appRoot, file), text) : SOURCE
   const rank = kind * 4 + (/x$/i.test(file) ? 0 : 1)
   const ranges = diagnostics && kind !== OTHER ? classStrings(text) : []
+  const comments = diagnostics && (kind === SOURCE || kind === GENERATED) ? commentRanges(text) : []
+  // Each class keeps its best place in the file: a class string, then other code, then a comment.
   const positions = new Map()
-  const preferred = new Set()
+  const levels = new Map()
   let range = 0
   for (const { candidate, position } of entries) {
     while (range < ranges.length && position >= ranges[range][1]) range++
-    if (range < ranges.length && position >= ranges[range][0] && !preferred.has(candidate)) {
-      preferred.add(candidate)
+    const level = range < ranges.length && position >= ranges[range][0] ? 0 : within(comments, position) ? 2 : 1
+    const was = levels.get(candidate)
+    if (was === undefined || level < was) {
+      levels.set(candidate, level)
       positions.set(candidate, position)
-    } else if (!positions.has(candidate)) positions.set(candidate, position)
+    }
   }
-  return { candidates: entries.map((entry) => entry.candidate), positions, rank, preferred, auxiliary: kind === TEST || kind === OTHER }
+  const preferred = new Set()
+  const commented = new Set()
+  for (const [candidate, level] of levels) {
+    if (level === 0) preferred.add(candidate)
+    else if (level === 2) commented.add(candidate)
+  }
+  return {
+    candidates: entries.map((entry) => entry.candidate),
+    positions,
+    rank,
+    preferred,
+    commented,
+    auxiliary: kind === TEST || kind === OTHER,
+  }
 }
 
 /** `line` and `column` (1-based) of `index` in the text of `file`, or nothing when it cannot be read again. */
@@ -381,6 +507,7 @@ function withUsages(map, found) {
     const entry = found.get(file)
     if (!entry.positions) continue
     let id
+    let commentId // the same file, for the classes it only mentions in comments
     for (const [candidate, index] of entry.positions) {
       if (!map.selectors.has(escaped(candidate))) continue
       let at = usages.get(candidate)
@@ -388,8 +515,10 @@ function withUsages(map, found) {
       const rank = usageRank(entry, candidate)
       const before = at.findIndex(([src]) => usageRank(found.get(sources[src].file), candidate) > rank)
       if (before < 0 && at.length === 3) continue
-      id ??= sources.push({ file, auxiliary: entry.auxiliary }) - 1
-      at.splice(before < 0 ? at.length : before, 0, [id, index])
+      const source = entry.commented?.has(candidate)
+        ? (commentId ??= sources.push({ file, auxiliary: true, comment: true }) - 1)
+        : (id ??= sources.push({ file, auxiliary: entry.auxiliary }) - 1)
+      at.splice(before < 0 ? at.length : before, 0, [source, index])
       if (at.length > 3) at.pop()
     }
   }
@@ -523,7 +652,13 @@ export class Root {
     return files.slice(0, 3).map(([file, entry]) => {
       const position = entry.positions?.get(candidate)
       const place = position !== undefined ? lineAndColumn(file, position) : {}
-      return { file: relative(this.#appRoot, file), ...place, ...(entry.auxiliary ? { auxiliary: true } : {}) }
+      const comment = entry.commented?.has(candidate)
+      return {
+        file: relative(this.#appRoot, file),
+        ...place,
+        ...(entry.auxiliary || comment ? { auxiliary: true } : {}),
+        ...(comment ? { comment: true } : {}),
+      }
     })
   }
 

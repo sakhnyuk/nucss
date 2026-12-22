@@ -1391,6 +1391,36 @@ describe('native Tailwind diagnostics', () => {
     }
   })
 
+  test('classes only mentioned in comments stay available in verbose mode and the result', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'note.tsx': '// a fixed amount\n<View>{/* block */}</View>',
+      'mixed.tsx': '// inline-flex is the web layout',
+      'mixed.test.tsx': 'cn("inline-flex")',
+      'card.tsx': '// sticky header\n<View className="sticky" />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(4)
+      expect(printed).toHaveLength(1)
+      expect(printed[0]).toContain('global.css: 1 warning:')
+      expect(printed[0]).toContain('`sticky` found in card.tsx:2:')
+      expect(printed[0]).not.toMatch(/fixed|block|inline-flex/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed).toHaveLength(3)
+      const all = printed.join('\n')
+      expect(all).toContain('`fixed` found in note.tsx:1:6 (only found in comments)')
+      expect(all).toContain('`block` found in note.tsx:2:11 (only found in comments)')
+      expect(all).toMatch(/`inline-flex` found in mixed\.tsx:1:4, mixed\.test\.tsx:1:5 \(only found in comments, tests or non-source files\)/)
+    }
+  })
+
   test('unmapped output never borrows a source line', async () => {
     const projectRoot = makeTempProject({
       'global.css': entry,

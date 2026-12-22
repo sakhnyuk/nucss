@@ -21,6 +21,17 @@ export function isPreflight(warning) {
   return preflightWarnings.has(warning)
 }
 
+/**
+ * Why every place a class was found is auxiliary: it is only mentioned in comments, or only in tests, mocks and
+ * files outside JS/TS. Empty when a place is in app code.
+ */
+export function onlyFoundNote(places) {
+  if (!places.length || !places.every(p => p.auxiliary)) return ''
+  const comments = places.filter(p => p.comment).length
+  if (comments === places.length) return ' (only found in comments)'
+  return comments ? ' (only found in comments, tests or non-source files)' : ' (only found in tests or non-source files)'
+}
+
 function indexText(text) {
   const lines = [0]
   const bytes = [0]
@@ -115,12 +126,14 @@ function mapEntry(entry, name, read, lookupClass) {
         }
       }
       if (!places.length) return generated(diagnostic, candidate)
-      const usage = `\`${candidate}\` found in ${places.map(address).join(', ')}`
+      const auxiliary = !error && matches.every(([id]) => sources[id].auxiliary)
+      const note = auxiliary ? onlyFoundNote(matches.map(([id]) => sources[id])) : ''
+      const usage = `\`${candidate}\` found in ${places.map(address).join(', ')}${note}`
       const mapped = atSource(diagnostic, places[0], error, usage)
       if (/(?:^|:)file:/.test(candidate) && output.toString('utf8', offset, offset + len) === '::file-selector-button') {
         fileVariants.add(mapped)
       }
-      if (!error && matches.every(([id]) => sources[id].auxiliary)) auxiliaryWarnings.add(mapped)
+      if (auxiliary) auxiliaryWarnings.add(mapped)
       return mapped
     }
 

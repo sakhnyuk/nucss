@@ -304,3 +304,43 @@ test('diagnostics choose class strings before prose and rank before limiting loc
     made.path('y.ts'), made.path('z.ts'), made.path('a.tsx'),
   ])
 })
+
+test('diagnostics mark classes that a source only mentions in comments, and leave the CSS as Tailwind makes it', async () => {
+  made = tailwindApp({
+    'global.css': entry,
+    'note.tsx': '// a fixed amount\n<View>{/* block */}</View>\n/**\n * sticky header\n */',
+    'jsx.tsx': '<Text>// inline</Text>\nconst url = "https://x.com" // grid',
+    'mixed.tsx': '// hidden\nconst shown = cond ? "hidden" : ""',
+    'pattern.ts': 'const re = /https?:\\/\\//; const kind = "flex"',
+  }, ['@nucss/core'])
+  const input = { file: made.path('global.css'), css: entry }
+  const plain = await createMetroTailwind(made.root)(input)
+  const run = createMetroTailwind(made.root, { diagnostics: true })
+  const first = await run(input)
+  expect(first.css).toBe(plain.css)
+  for (const rule of ['.fixed {', '.block {', '.sticky {', '.inline {', '.grid {', '.hidden {', '.flex {']) {
+    expect(first.css).toContain(rule)
+  }
+  const { sources, usages } = first.diagnostics!
+  const where = (name: string) => usages.get(name)!.map(([id]) => ({ ...sources[id]!, file: sources[id]!.file.slice(made!.root.length + 1) }))
+  for (const name of ['fixed', 'block', 'sticky', 'grid']) {
+    expect(where(name)).toEqual([expect.objectContaining({ auxiliary: true, comment: true })])
+  }
+  // JSX text and code are not comments, and code ranks before a comment.
+  expect(where('inline')).toEqual([{ file: 'jsx.tsx', auxiliary: false }])
+  expect(where('hidden')).toEqual([{ file: 'mixed.tsx', auxiliary: false }])
+  expect(where('flex')).toEqual([{ file: 'pattern.ts', auxiliary: false }])
+  const position = usages.get('hidden')![0]![1]
+  expect(readFileSync(made.path('mixed.tsx'), 'utf8').slice(position, position + 6)).toBe('hidden')
+  expect(position).toBeGreaterThan(10)
+
+  // A class used in code elsewhere is not comment-only, and the code ranks first.
+  made.write('card.tsx', '<View className="fixed" />')
+  const next = (await run(input)).diagnostics!
+  expect(next.usages.get('fixed')!.map(([id]) => next.sources[id])).toEqual([
+    { file: made.path('card.tsx'), auxiliary: false },
+    { file: made.path('note.tsx'), auxiliary: true, comment: true },
+  ])
+  const retry = await run({ ...input, exclude: ['sticky'] })
+  expect(retry.excluded).toEqual([{ candidate: 'sticky', at: [{ file: 'note.tsx', line: 4, column: 4, auxiliary: true, comment: true }] }])
+})

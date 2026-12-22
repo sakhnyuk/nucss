@@ -28,7 +28,7 @@ The compiler warns about CSS that iOS and Android cannot apply. A Metro process 
 
 For Tailwind stylesheets, Metro uses source maps to point to your CSS, including imported rules and `@utility` definitions. For generated utilities it names the class and up to three files where Tailwind found it. Metro lists app code first and favors matches in `className`, `cn()` and `cva()` over plain words. A location marked `generated Tailwind CSS` refers to the preprocessor output when Metro cannot verify the original location.
 
-The summary groups `file:` utilities on one line because React Native has no file input. Warnings for utilities found only in tests, mocks or files outside JS/TS appear with `verboseWarnings: true` and remain in the result. Invalid classes left out of the build still appear in the summary.
+The summary groups `file:` utilities on one line because React Native has no file input. Tailwind's scanner also takes plain words from comments, so `// a fixed amount` generates `.fixed`. The CSS stays as Tailwind makes it. Warnings for utilities found only in comments, tests, mocks or files outside JS/TS appear with `verboseWarnings: true`, marked as such, and remain in the result. To keep a word out of the CSS, use `@source not` for a folder or `@source not inline("…")` for a class. Invalid classes left out of the build still appear in the summary.
 
 Metro scans shared files, `*.native.*` and the target platform’s sources. An iOS scan skips `*.web.*` and `*.android.*`, and an Android scan skips `*.web.*` and `*.ios.*`. Web scans the full source set. Hot CSS keeps separate modules and hashes for iOS and Android.
 
