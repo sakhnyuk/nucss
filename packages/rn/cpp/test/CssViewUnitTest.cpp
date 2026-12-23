@@ -99,6 +99,111 @@ void testModalViewportConstraints() {
   }
 }
 
+void testAndroidInputPadding() {
+  using P = nucss::rnlite::AndroidInputPadding;
+  using Keys = std::unordered_set<std::string>;
+  for (const auto& [bit, key] : std::initializer_list<std::pair<uint64_t, const char*>>{
+           {NUC_RN_VISUAL_BACKGROUND_COLOR, "backgroundColor"},
+           {NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS, "borderTopLeftRadius"},
+           {NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS, "borderTopRightRadius"},
+           {NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS, "borderBottomLeftRadius"},
+           {NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS, "borderBottomRightRadius"},
+           {NUC_RN_VISUAL_BOX_SHADOW, "boxShadow"},
+           {NUC_RN_VISUAL_OUTLINE_STYLE, "outlineStyle"},
+           {NUC_RN_VISUAL_OUTLINE_WIDTH, "outlineWidth"},
+           {NUC_RN_VISUAL_OUTLINE_OFFSET, "outlineOffset"},
+           {NUC_RN_VISUAL_OUTLINE_COLOR, "outlineColor"},
+           {NUC_RN_VISUAL_BORDER_STYLE, "borderStyle"},
+           {NUC_RN_VISUAL_BORDER_TOP_COLOR, "borderTopColor"}}) {
+    assert(P::writesDrawable(0, bit, Keys{key}));
+    assert(!P::writesDrawable(0, bit, Keys{"opacity"}));
+    assert(!P::writesDrawable(0, NUC_RN_VISUAL_OPACITY, Keys{"opacity", key}));
+  }
+  assert(P::writesDrawable(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, 0, Keys{"borderLeftWidth"}));
+  assert(!P::writesDrawable(NUC_RN_LAYOUT_BORDER_LEFT_WIDTH, 0, Keys{"borderRightWidth"}));
+  assert(!P::writesDrawable(P::sides, 0, Keys{"backgroundColor"}));
+  using nucss::rnlite::resolveIslandDirection;
+  enum class YogaDir { Inherit, LTR, RTL };
+  enum class Dir { Undefined, LeftToRight, RightToLeft };
+  constexpr auto dir = NUC_RN_LAYOUT_DIRECTION;
+  NucRnStylePatch parent{};
+  parent.present_layout_mask = dir;
+  parent.direction = NUC_RN_DIRECTION_RTL;
+  // A leaf's inline inherit hides its own CSS but still follows the nearest
+  // resolved CSS parent. Yoga has no explicit direction on either baseline.
+  assert(!P::specifiedRtl(YogaDir::Inherit, &parent, dir, 0).has_value());
+  assert(P::specifiedRtl(YogaDir::Inherit, &parent, 0, 0) == true);
+  assert(P::specifiedRtl(YogaDir::LTR, &parent, dir, 0) == false);
+  assert(P::specifiedRtl(YogaDir::LTR, &parent, dir, dir) == true);
+  assert(P::specifiedRtl(YogaDir::Inherit, &parent, dir, dir) == true);
+  assert(P::specifiedRtl(YogaDir::RTL, nullptr, dir, 0) == true);
+  assert(!P::specifiedRtl(YogaDir::Inherit, nullptr, 0, 0).has_value());
+  parent.direction = NUC_RN_DIRECTION_LTR;
+  assert(P::specifiedRtl(YogaDir::Inherit, &parent, 0, 0) == false);
+  parent.present_layout_mask = 0;
+  assert(!P::specifiedRtl(YogaDir::Inherit, &parent, 0, 0).has_value());
+  assert(P::remappedSides(P::left | dir, dir, 0) == P::left);
+  assert(P::remappedSides(P::sides, 0, dir) == P::sides);
+  assert(P::remappedSides(0, dir, 0) == 0);
+  assert(P::remappedSides(P::right, NUC_RN_LAYOUT_WIDTH, 0) == 0);
+  // An unchanged child with CSS direction:ltr and inline direction:inherit
+  // has no CSS delta when its parent reverses. The first reversal must
+  // expose padding-left even though inline start hid it at mount.
+  NucRnStylePatch child{};
+  child.direction = NUC_RN_DIRECTION_LTR;
+  child.present_layout_mask = dir | P::left;
+  uint64_t writtenSides = 0;
+  for (bool rtl : {false, true, false}) {
+    constexpr uint64_t inlineLayout = dir | P::sides;
+    assert(P::needsDirectionUpdate(writtenSides, inlineLayout));
+    assert(!P::specifiedRtl(YogaDir::Inherit, &child, inlineLayout, 0).has_value());
+    parent.present_layout_mask = dir;
+    parent.direction = rtl ? NUC_RN_DIRECTION_RTL : NUC_RN_DIRECTION_LTR;
+    const P route{P::specifiedRtl(YogaDir::Inherit, &parent, 0, 0).value()};
+    writtenSides = child.present_layout_mask & ~route.inlineMask(inlineLayout, "direction,paddingStart");
+    assert(writtenSides == (rtl ? P::left : 0));
+    if (writtenSides) assert(std::string_view(route.key(P::left)) == "paddingInlineEnd");
+  }
+  const auto rtlParent = resolveIslandDirection(Dir::LeftToRight, YogaDir::RTL);
+  assert(rtlParent == Dir::RightToLeft);
+  assert(resolveIslandDirection(rtlParent, YogaDir::Inherit) == Dir::RightToLeft);
+  assert(resolveIslandDirection(rtlParent, YogaDir::LTR) == Dir::LeftToRight);
+  assert(resolveIslandDirection(Dir::Undefined, YogaDir::Inherit) == Dir::Undefined);
+  assert(!P::needsDirectionUpdate(0, 0));
+  assert(P::needsDirectionUpdate(P::left, 0));
+  assert(P::needsDirectionUpdate(P::right, 0));
+  // A physical paddingLeft update leaves the logical alias in the CSS
+  // clone. Only an actual write to the alias can replace the baseline.
+  assert(P::keepAlias(16, 24, 24, false));
+  assert(!P::keepAlias(16, 24, 24, true));
+  assert(!P::keepAlias(16, 24, 20, false));
+  assert(!P::keepAlias(16, 24, 16, false));
+  for (bool rtl : {false, true}) {
+    const P input{rtl};
+    const auto start = rtl ? P::right : P::left;
+    const auto end = rtl ? P::left : P::right;
+    assert(std::string_view(input.key(start)) == "paddingInlineStart");
+    assert(std::string_view(input.key(end)) == "paddingInlineEnd");
+    assert(input.inlineMask(P::sides, "paddingStart") == start);
+    assert(input.inlineMask(P::sides, "paddingEnd") == end);
+    assert(input.inlineMask(P::sides, "paddingInlineEnd") == end);
+    assert(input.inlineMask(P::sides, "paddingInlineStart") == start);
+    assert(input.inlineMask(P::sides, "paddingInline,paddingEnd") == P::sides);
+    assert(input.inlineMask(P::sides, "paddingLeft,paddingStart") == (P::left | start));
+    assert(input.inlineMask(P::sides, "paddingHorizontal,paddingStart") == P::sides);
+    assert(input.inlineMask(P::left, "paddingLeft") == P::left);
+    assert(input.inlineMask(0, "") == 0);
+    // The inline start initially hides the entire CSS rule, so CSS has
+    // no written side to remember. Reversing direction must expose it.
+    for (const auto* key : {"paddingStart", "paddingInlineStart", "paddingEnd", "paddingInlineEnd"}) {
+      const auto side = input.inlineMask(P::sides, key);
+      const auto written = side & ~input.inlineMask(P::sides, key);
+      assert(!written && P::needsDirectionUpdate(written, P::sides));
+      assert(side & ~P{!rtl}.inlineMask(P::sides, key));
+    }
+  }
+}
+
 void testAndroidBorderDelivery() {
   using namespace nucss::rnlite;
   using Map = std::map<std::string, double>;
@@ -1820,6 +1925,72 @@ Node styled(Store& store, const Node& source, const Map& style = css) {
   result.props = copy(style);
   store.prepare(source, result, style, style, reset, copy);
   return result;
+}
+
+void testInputPaddingUpdates() {
+  struct Insets {
+    float left;
+    bool operator==(const Insets&) const = default;
+  };
+  struct Input {
+    int surfaceId, tag;
+    Owner eventEmitter;
+    Ptr props;
+    struct { Insets contentInsets; } layoutMetrics;
+  };
+  struct Change {
+    enum { Update, Insert, Remove } type;
+    Input oldChildShadowView, newChildShadowView;
+    bool hidden{};
+    bool mutatedViewIsVirtual() const { return hidden; }
+  };
+  using Updates = std::vector<Change>;
+  Node n;
+  const auto props = copy({{"backgroundColor", 42}});
+  for (float inset : {0.0f, 24.0f}) {
+    InputPaddingUpdates pending;
+    pending.watch(n, props);
+    assert(pending.active());
+    const Input from{1, n.tag, n.emitter, n.props, {{inset}}};
+    const Input to{1, n.tag, n.emitter, props, {{inset}}};
+    Updates list{{Change::Update, from, to}};
+    auto stale = list;
+    stale[0].newChildShadowView.props = copy(*props);
+    pending.pull(1, stale);
+    stale[0].newChildShadowView.props = props;
+    stale[0].newChildShadowView.eventEmitter = std::make_shared<int>(2);
+    pending.pull(1, stale);
+    assert(stale[0].oldChildShadowView.layoutMetrics.contentInsets.left == inset);
+    Updates removing{{Change::Remove, from, to}};
+    pending.pull(1, removing);
+    pending.pull(2, list);
+    assert(list[0].oldChildShadowView.layoutMetrics.contentInsets.left == inset);
+    assert(pending.active());
+    pending.pull(1, list);
+    assert(!pending.active());
+    assert(list[0].oldChildShadowView.layoutMetrics.contentInsets.left != inset);
+    assert(list[0].newChildShadowView.layoutMetrics.contentInsets.left == inset);
+    assert(list[0].newChildShadowView.props == props);
+    for (int mode = 0; mode < 6; ++mode) {
+      Updates skip{{Change::Update, from, to}};
+      auto& m = skip.front();
+      pending.watch(n, props);
+      if (mode == 0) m.newChildShadowView.layoutMetrics.contentInsets.left += 1;
+      if (mode == 1) m.oldChildShadowView.props = props;
+      if (mode == 2) m.type = Change::Insert;
+      if (mode == 3) m.hidden = true;
+      if (mode == 4) m.oldChildShadowView.eventEmitter = std::make_shared<int>(2);
+      if (mode == 5) pending.revoke();
+      pending.pull(1, skip);
+      assert(!pending.active());
+      assert(m.oldChildShadowView.layoutMetrics.contentInsets.left == inset);
+    }
+  }
+  InputPaddingUpdates abandoned;
+  abandoned.watch(n, copy(*props));
+  Updates empty;
+  abandoned.pull(1, empty);
+  assert(!abandoned.active());
 }
 
 void testProjection() {
@@ -4015,6 +4186,8 @@ void testStockViewFactory() {
 int main() {
   testModalViewportConstraints();
   std::printf("[PASS] testModalViewportConstraints\n");
+  testAndroidInputPadding();
+  std::printf("[PASS] testAndroidInputPadding\n");
   testAndroidBorderDelivery();
   std::printf("[PASS] testAndroidBorderDelivery\n");
   testAndroidBorderStyleReset();
@@ -4054,6 +4227,8 @@ int main() {
   testAndroidBorderShorthandBaseline();
   std::printf("[PASS] testAndroidBorderShorthandBaseline\n");
   testAndroidReactDeltas();
+  mount_test::testInputPaddingUpdates();
+  std::printf("[PASS] testInputPaddingUpdates\n");
   mount_test::testProjection();
   mount_test::testMotionOnlyPropsAncestry();
   mount_test::testCoalescedVisualResets();

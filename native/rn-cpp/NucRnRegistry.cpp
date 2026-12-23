@@ -87,7 +87,7 @@ void mapInlineKeyToMask(std::string_view key, InlineStyleMasks& masks) {
     masks.layoutMask |= NUC_RN_LAYOUT_ASPECT_RATIO;
   } else if (key == "padding") {
     masks.layoutMask |= kAllPaddingMask;
-  } else if (key == "paddingHorizontal") {
+  } else if (key == "paddingHorizontal" || key == "paddingInline") {
     masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT | NUC_RN_LAYOUT_PADDING_RIGHT;
   } else if (key == "paddingVertical") {
     masks.layoutMask |= NUC_RN_LAYOUT_PADDING_TOP | NUC_RN_LAYOUT_PADDING_BOTTOM;
@@ -99,7 +99,8 @@ void mapInlineKeyToMask(std::string_view key, InlineStyleMasks& masks) {
     masks.layoutMask |= NUC_RN_LAYOUT_PADDING_BOTTOM;
   } else if (key == "paddingLeft") {
     masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT;
-  } else if (key == "paddingStart" || key == "paddingEnd") {
+  } else if (key == "paddingStart" || key == "paddingEnd" ||
+             key == "paddingInlineStart" || key == "paddingInlineEnd") {
     masks.layoutMask |= NUC_RN_LAYOUT_PADDING_LEFT | NUC_RN_LAYOUT_PADDING_RIGHT;
   } else if (key == "margin") {
     masks.layoutMask |= kAllMarginMask;

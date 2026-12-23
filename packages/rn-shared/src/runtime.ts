@@ -542,6 +542,7 @@ export const INLINE_STYLE_PROP_KEYS: ReadonlySet<string> = new Set([
   'alignContent', 'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'gap', 'rowGap', 'columnGap', 'width',
   'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight', 'aspectRatio', 'padding', 'paddingHorizontal',
   'paddingVertical', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'paddingStart', 'paddingEnd',
+  'paddingInline', 'paddingInlineStart', 'paddingInlineEnd',
   'margin', 'marginHorizontal', 'marginVertical', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft',
   'marginStart', 'marginEnd', 'inset', 'insetHorizontal', 'insetVertical', 'top', 'right', 'bottom', 'left',
   'start', 'end', 'overflow', 'direction', 'zIndex', 'boxSizing', 'borderWidth', 'borderTopWidth',

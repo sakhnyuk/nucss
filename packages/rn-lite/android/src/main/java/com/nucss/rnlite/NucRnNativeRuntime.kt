@@ -244,10 +244,12 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
       val birth = nativeClaimPrealloc(surfaceId, tag, generation, ticket)
       if (!preallocOwners.bind(view, direct?.first ?: fabric, surfaceId, tag, generation, birth)) continue
       try {
-        if (direct != null) {
-          direct.second.invoke(direct.first, tag, props)
-        } else {
-          fabric.synchronouslyUpdateViewOnUIThread(tag, props)
+        applyPreallocatedProps(view) {
+          if (direct != null) {
+            direct.second.invoke(direct.first, tag, props)
+          } else {
+            fabric.synchronouslyUpdateViewOnUIThread(tag, props)
+          }
         }
       } catch (_: Throwable) {
         // View may have been unmounted concurrently.
@@ -257,6 +259,28 @@ class NucRnNativeRuntime(private val reactContext: ReactApplicationContext) {
       return null
     }
     return if (unresolvedCount == unresolved.size) unresolved else unresolved.copyOf(unresolvedCount)
+  }
+
+  // Setting a background after Fabric's padding mount can put the EditText
+  // theme insets back. Fabric already mounted the layout. Keep the
+  // padding Fabric measured, including density rounding and RTL resolution.
+  private inline fun applyPreallocatedProps(view: View, update: () -> Unit) {
+    if (view !is com.facebook.react.views.textinput.ReactEditText) {
+      update()
+      return
+    }
+    val left = view.paddingLeft
+    val top = view.paddingTop
+    val right = view.paddingRight
+    val bottom = view.paddingBottom
+    try {
+      update()
+    } finally {
+      if (view.paddingLeft != left || view.paddingTop != top ||
+          view.paddingRight != right || view.paddingBottom != bottom) {
+        view.setPadding(left, top, right, bottom)
+      }
+    }
   }
 
   // View-based UIManagerHelper unwraps just one ContextWrapper and reports a soft

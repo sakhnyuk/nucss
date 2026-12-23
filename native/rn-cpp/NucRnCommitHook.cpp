@@ -125,7 +125,8 @@ bool mountSetter(const std::string& key) {
       "margin", "marginVertical", "marginHorizontal", "marginLeft", "marginRight",
       "marginTop", "marginBottom", "marginStart", "marginEnd", "padding", "paddingVertical",
       "paddingHorizontal", "paddingLeft", "paddingRight", "paddingTop", "paddingBottom",
-      "paddingStart", "paddingEnd", "collapsable", "className", "__nucAttrs", "__nucVars",
+      "paddingStart", "paddingEnd", "paddingInline", "paddingInlineStart", "paddingInlineEnd",
+      "collapsable", "className", "__nucAttrs", "__nucVars",
       "__nucInlineFlags", "__nucInlineKeys", "__nucStyleClassName", "__nucStyleVars",
       "__nucStyleInlineFlags", "__nucStyleInlineKeys"};
   return !skipped.contains(key);
@@ -187,7 +188,7 @@ class AndroidMountPairs final : public MountingOverrideDelegate {
   }
 
   bool shouldOverridePullTransaction() const override {
-    return index.active() && !mountingCoordinator_.expired();
+    return (index.active() || inputPadding.active()) && !mountingCoordinator_.expired();
   }
 
   std::optional<MountingTransaction> pullTransaction(
@@ -195,12 +196,14 @@ class AndroidMountPairs final : public MountingOverrideDelegate {
       const TransactionTelemetry& telemetry, ShadowViewMutationList mutations) const override {
     if (telemetry.getRevisionNumber() <= 0 && mutations.empty()) return std::nullopt;
     if (telemetry.getRevisionNumber() > 0 && !mountingCoordinator_.expired()) {
+      inputPadding.pull(surface, mutations);
       index.pull(surface, mutations);
     }
     return MountingTransaction{surface, number, std::move(mutations), telemetry};
   }
 
   mutable mount::Index<Props::Shared, MountValues> index;
+  mutable mount::InputPaddingUpdates inputPadding;
 
  private:
   std::once_flag once_;
@@ -208,7 +211,10 @@ class AndroidMountPairs final : public MountingOverrideDelegate {
 };
 
 void revokeAndroidMountPairs(std::shared_ptr<AndroidMountPairs>& pairs) {
-  if (pairs) pairs->index.revoke();
+  if (pairs) {
+    pairs->index.revoke();
+    pairs->inputPadding.revoke();
+  }
   pairs.reset();
 }
 
@@ -1714,6 +1720,7 @@ struct DiffContext {
   bool swapRtlBorders{false};
   bool rtlRoot{false};
 #endif
+  FlatTagSet directionRoots;
   FlatTagSet freshReactTags;
   std::vector<std::shared_ptr<const ShadowNode>> pendingMountInputs;
 #endif
@@ -1904,6 +1911,9 @@ bool foreignLeafContentChanged(
   return false;
 }
 
+#endif
+
+#if defined(NUC_RN_FULL) || defined(__ANDROID__)
 inline NucRnDim yogaStyleLenToNucDim(const facebook::yoga::StyleLength& v) noexcept {
   NucRnDim out{};
   if (v.isPoints()) {
@@ -1919,7 +1929,9 @@ inline NucRnDim yogaStyleLenToNucDim(const facebook::yoga::StyleLength& v) noexc
   }
   return out;
 }
+#endif
 
+#ifdef NUC_RN_FULL
 inline NucRnDim yogaStyleSizeToNucDim(const facebook::yoga::StyleSizeLength& v) noexcept {
   NucRnDim out{};
   if (v.isPoints()) {
@@ -2614,6 +2626,9 @@ void diffWalk(
             [&](const char* key) { return freshReactProps && raw.isObject() && raw.count(key); });
       }
 #endif
+      if (kind == NUC_RN_KIND_TEXT_INPUT && (layout & AndroidInputPadding::sides)) {
+        hasReactDelta = freshReactProps && !ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid();
+      }
       if ((layout || visual || text || retainedColors) && usesStockViewProps(staged.componentName)) {
         const auto& old = committedMeta.inlineMasks;
         const auto& next = effectiveMeta->inlineMasks;
@@ -2828,6 +2843,20 @@ void diffWalk(
 #endif
   }
 
+#ifdef __ANDROID__
+  // An unchanged input can inherit a new inline direction even if Fabric
+  // reuses its entire subtree and the CSS cascade emits no new padding.
+  if (!isNew && reactUpdatedProps && !newNode->getChildren().empty() &&
+      ((committedMeta.inlineMasks.layoutMask | effectiveMeta->inlineMasks.layoutMask) &
+       NUC_RN_LAYOUT_DIRECTION)) {
+    const auto* before = dynamic_cast<const ViewProps*>(committedIt->second.baselineProps.get());
+    const auto* after = dynamic_cast<const ViewProps*>(incomingProps.get());
+    if (before && after && before->yogaStyle.direction() != after->yogaStyle.direction()) {
+      ctx.directionRoots.insert(tag);
+    }
+  }
+#endif
+
   // Diff children against oldNode.
   auto isRawText = [](const std::shared_ptr<const ShadowNode>& n) -> bool {
     const char* name = n ? n->getComponentName() : nullptr;
@@ -3019,15 +3048,52 @@ void removeSubtreeStaged(
   treeChanged = true;
 }
 
+struct PatchCollector {
+  FlatTagMap<OwnedStylePatch>& patches;
+  DiffContext& diff;
+};
+
 void collectPatchCallback(const NucRnStylePatch* patch, void* ctx) {
   if (patch == nullptr || ctx == nullptr) {
     return;
   }
-  auto* map = static_cast<FlatTagMap<OwnedStylePatch>*>(ctx);
-  map->insert_or_assign(patch->tag, OwnedStylePatch(*patch));
+  auto& collector = *static_cast<PatchCollector*>(ctx);
+  collector.patches.insert_or_assign(patch->tag, OwnedStylePatch(*patch));
+#ifdef __ANDROID__
+  if (((patch->changed_layout_mask | patch->reset_layout_mask) & NUC_RN_LAYOUT_DIRECTION) &&
+      !collector.diff.newNodeTags.contains(patch->tag)) {
+    collector.diff.directionRoots.insert(patch->tag);
+  }
+#endif
 }
 
 #ifdef __ANDROID__
+// Inline "inherit" can mask a child's unchanged CSS direction. No patch
+// will be emitted for that child even though its physical padding moved.
+// Visit each affected branch once, stopping at independent directions.
+void revisitInheritedInputs(const SurfaceState& surface, DiffContext& diff) {
+  const auto visit = [&](auto&& self, const CommittedNodeState& parent) -> void {
+    for (Tag tag : *parent.children) {
+      if (diff.directionRoots.contains(tag) || diff.newNodeTags.contains(tag)) continue;
+      const auto* child = findNodeState(surface, *diff.pending, tag);
+      if (!child || (child->applied.appliedLayoutMask & NUC_RN_LAYOUT_DIRECTION)) continue;
+      const auto inlineMask = child->meta->inlineMasks.layoutMask;
+      if (inlineMask & NUC_RN_LAYOUT_DIRECTION) {
+        const auto* view = dynamic_cast<const ViewProps*>(child->baselineProps.get());
+        if (view && view->yogaStyle.direction() != facebook::yoga::Direction::Inherit) continue;
+      }
+      if (child->componentKind == NUC_RN_KIND_TEXT_INPUT &&
+          AndroidInputPadding::needsDirectionUpdate(child->applied.everLayoutMask, inlineMask)) {
+        diff.reapplyTags.insert(tag);
+      }
+      self(self, *child);
+    }
+  };
+  for (Tag tag : diff.directionRoots) {
+    if (const auto* root = findNodeState(surface, *diff.pending, tag)) visit(visit, *root);
+  }
+}
+
 struct PreallocDedupKey {
   uint32_t componentKind{0};
   uint64_t styleHash{0};
@@ -3120,9 +3186,9 @@ struct CloneStats {
   ByteBufferDedupCache byteBufferCache;
 #endif
 #ifdef __ANDROID__
+  bool rtlRoot{false};
 #ifndef NUC_RN_FULL
   bool swapRtlBorders{false};
-  bool rtlRoot{false};
 #endif
   std::vector<MountOutput> mountOutputs;
   std::unordered_map<PreallocDedupKey, SharedDynamic, PreallocDedupKeyHash> preallocPropsCache;
@@ -3130,6 +3196,58 @@ struct CloneStats {
   std::vector<const ShadowNodeFamily*> firstStyleBranches;
 #endif
 };
+
+#ifdef __ANDROID__
+// Clones are built bottom up. An ancestor's old props may still describe
+// the previous direction, so read its current patch before falling back to
+// the typed React baseline. Only walk past nodes that inherit direction.
+bool resolveInputRtl(
+    NucRnRegistry& reg,
+    SurfaceState& surface,
+    PendingCommitState& pending,
+    SurfaceId surfaceId,
+    const FlatTagMap<OwnedStylePatch>& changedPatches,
+    const FlatTagSet& reapplyTags,
+    const CommittedNodeState& input,
+    const NucRnStylePatch& inputPatch,
+    uint64_t inputImportantLayout,
+    bool rtlRoot) {
+  const auto* state = &input;
+  const auto* patch = &inputPatch;
+  uint64_t importantLayout = inputImportantLayout;
+  NucRnStylePatch resolved{};
+  while (state && state->parent > 0) {
+    const auto* view = dynamic_cast<const ViewProps*>(state->baselineProps.get());
+    const auto yoga = view ? view->yogaStyle.direction() : facebook::yoga::Direction::Inherit;
+    const auto inlineLayout = state->meta ? state->meta->inlineMasks.layoutMask : 0;
+    if (auto rtl = AndroidInputPadding::specifiedRtl(yoga, patch, inlineLayout, importantLayout)) {
+      return *rtl;
+    }
+    const Tag parent = state->parent;
+    state = findNodeState(surface, pending, parent);
+    if (!state || state->parent <= 0) break;
+    patch = nullptr;
+    if (auto it = changedPatches.find(parent); it != changedPatches.end()) {
+      patch = &it->second.patch;
+    } else if (((state->applied.appliedLayoutMask & NUC_RN_LAYOUT_DIRECTION) ||
+                reapplyTags.contains(parent)) &&
+               nuc_rn_get_resolved(reg.engineLocked(), surfaceId, parent, &resolved) == 1) {
+      patch = &resolved;
+    }
+    importantLayout = 0;
+    if (patch && (patch->flags & NUC_RN_PATCH_FLAG_HAS_IMPORTANT) &&
+        (patch->present_layout_mask & NUC_RN_LAYOUT_DIRECTION) && state->meta &&
+        (state->meta->inlineMasks.layoutMask & NUC_RN_LAYOUT_DIRECTION)) {
+      NucRnImportantMasks masks{};
+      masks.struct_size = sizeof(masks);
+      if (nuc_rn_get_important_masks(reg.engineLocked(), surfaceId, parent, &masks) == 1) {
+        importantLayout = masks.layout_mask;
+      }
+    }
+  }
+  return rtlRoot;
+}
+#endif
 
 std::shared_ptr<const ShadowNode> applyClones(
     NucRnRegistry& reg,
@@ -3539,6 +3657,20 @@ std::shared_ptr<const ShadowNode> applyClones(
         }
       }
 
+#ifdef __ANDROID__
+      AndroidInputPadding inputPadding{stats.rtlRoot};
+      const bool routeInputPadding = kind == NUC_RN_KIND_TEXT_INPUT &&
+          staged.componentName == "AndroidTextInput" &&
+          ((patchPtr->present_layout_mask | patchPtr->reset_layout_mask |
+            staged.applied.appliedLayoutMask) & AndroidInputPadding::sides);
+      if (routeInputPadding) {
+        inputPadding.rtl = resolveInputRtl(
+            reg, surface, pending, surfaceId, changedPatches, reapplyTags,
+            staged, *patchPtr, impLayout, stats.rtlRoot);
+        inlineMasks.layoutMask = inputPadding.inlineMask(inlineMasks.layoutMask, stagedMeta.inlineStyleKeys);
+      }
+#endif
+
       const InlineStyleMasks effInlineMasks{
           .layoutMask = inlineMasks.layoutMask & ~impLayout,
           .visualMask = inlineMasks.visualMask & ~impVisual,
@@ -3548,6 +3680,12 @@ std::shared_ptr<const ShadowNode> applyClones(
       uint64_t effPresentLayout = patchPtr->present_layout_mask & ~effInlineMasks.layoutMask;
       uint64_t effChangedLayout = patchPtr->changed_layout_mask & ~effInlineMasks.layoutMask;
       uint64_t effResetLayout = patchPtr->reset_layout_mask & ~effInlineMasks.layoutMask;
+#ifdef __ANDROID__
+      if (routeInputPadding) {
+        effChangedLayout |= AndroidInputPadding::remappedSides(
+            effPresentLayout, patchPtr->changed_layout_mask, patchPtr->reset_layout_mask);
+      }
+#endif
 
       uint64_t effPresentVisual = patchPtr->present_visual_mask & ~effInlineMasks.visualMask;
       uint64_t effChangedVisual = patchPtr->changed_visual_mask & ~effInlineMasks.visualMask;
@@ -3664,9 +3802,12 @@ std::shared_ptr<const ShadowNode> applyClones(
               ~(effInlineMasks.layoutMask & ~forceYogaLayoutMask);
           restoredToInlineLayout &= ~forceYogaLayoutMask;
         } else {
-          effPresentLayout = 0;
-          effChangedLayout = 0;
-          effResetLayout = staged.applied.appliedLayoutMask & ~effInlineMasks.layoutMask;
+          // Taffy owns the geometry, but nested Yoga leaves inherit this
+          // direction during both measurement and final layout.
+          effPresentLayout &= NUC_RN_LAYOUT_DIRECTION;
+          effChangedLayout &= NUC_RN_LAYOUT_DIRECTION;
+          effResetLayout = staged.applied.appliedLayoutMask & ~effPresentLayout &
+              ~effInlineMasks.layoutMask;
         }
       } else if (kind == NUC_RN_KIND_TEXT && isFullEngineEnabled()) {
         // Direct `<Text>` child of a `YogaPassthrough` flex `<CssView>` (not `YogaBlock`) receives
@@ -4313,16 +4454,39 @@ std::shared_ptr<const ShadowNode> applyClones(
           mountSvgReset = svgReset;
 #endif
 #ifdef __ANDROID__
-          // RN puts the theme's padding on the start and end edges of an unpadded TextInput. When a
-          // clone then sets all four sides, RN clears those edges in the props but not in Yoga, where
-          // they win over left and right. Clear them before the Yoga node is built.
-          if (staged.componentName == "AndroidTextInput") {
-            for (const auto& [side, edge] :
-                 {std::pair{"paddingLeft", "paddingStart"}, std::pair{"paddingRight", "paddingEnd"}}) {
-              const auto it = dynPatch.find(side);
-              if (it != dynPatch.items().end() && !it->second.isNull() && dynPatch.count(edge) == 0 &&
-                  !inlineKeysContains(stagedMeta.inlineStyleKeys, edge)) {
-                dynPatch[edge] = nullptr;
+          if (routeInputPadding) {
+            // Yoga applies the inline aliases after the descriptor adds theme
+            // defaults. Leave React's own Start/End intact on class removal.
+            // Refresh both edges together when direction or ownership changes.
+            const auto* base = dynamic_cast<const ViewProps*>(staged.baselineProps.get());
+            for (const auto side : {AndroidInputPadding::left, AndroidInputPadding::right}) {
+              const char* physical = side == AndroidInputPadding::left ? "paddingLeft" : "paddingRight";
+              const char* logical = inputPadding.key(side);
+              if (base && inlineKeysContains(stagedMeta.inlineStyleKeys, physical)) {
+                // A physical React value can be remapped over the logical
+                // edge. Suppress it under !important and restore from Yoga,
+                // since a React delta can omit the unchanged inline value.
+                dynPatch[physical] = nullptr;
+                if (!(effPresentLayout & side)) {
+                  const auto edge = side == AndroidInputPadding::left
+                      ? facebook::yoga::Edge::Left : facebook::yoga::Edge::Right;
+                  writeDim(dynPatch, physical, yogaStyleLenToNucDim(base->yogaStyle.padding(edge)));
+                  const auto* def = side == AndroidInputPadding::left ? "paddingStart" : "paddingEnd";
+                  if (!inlineKeysContains(stagedMeta.inlineStyleKeys, def)) dynPatch[def] = nullptr;
+                }
+              } else {
+                dynPatch.erase(physical);
+              }
+              if (effPresentLayout & side) {
+                writeDim(dynPatch, logical,
+                         side == AndroidInputPadding::left ? patch.padding_left : patch.padding_right);
+              } else {
+                dynPatch[logical] = nullptr;
+                if (base && inlineKeysContains(stagedMeta.inlineStyleKeys, logical)) {
+                  const auto& value = (side == AndroidInputPadding::left) != inputPadding.rtl
+                      ? base->paddingInlineStart : base->paddingInlineEnd;
+                  writeDim(dynPatch, logical, yogaStyleLenToNucDim(value));
+                }
               }
             }
           }
@@ -4410,6 +4574,13 @@ std::shared_ptr<const ShadowNode> applyClones(
             staged.projectedWidthSetters = true;
           }
 #endif
+          if (!isNew && kind == NUC_RN_KIND_TEXT_INPUT && staged.componentName == "AndroidTextInput" &&
+              newProps->rawProps.isObject() && AndroidInputPadding::writesDrawable(
+                  writtenLayout | effResetLayout | restoredToInlineLayout,
+                  writtenVisual | effResetVisual | restoredToInlineVisual, newProps->rawProps)) {
+            if (!surface.mountPairs) surface.mountPairs = std::make_shared<AndroidMountPairs>(surfaceId);
+            surface.mountPairs->inputPadding.watch(*node, newProps);
+          }
           prepareMount = staged.mountPair && surface.mountPairs && surface.mountPairs->index.tracks(*node);
           const auto* previous = (stats.needsPreallocPatch && !staged.mountPair && !isNew)
               ? preallocReplacement(surface.waitingPrealloc, tag, staged.firstSeenCommit,
@@ -4857,12 +5028,17 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
     if (diffCtx.treeOrMetaChanged || surface.needsEngineCommit) {
       auto* eng = reg.engineLocked();
       nuc_rn_set_now_ms(eng, motionNowMs);
-      nuc_rn_commit(eng, surfaceId, collectPatchCallback, &changedPatches);
+      PatchCollector collector{changedPatches, diffCtx};
+      nuc_rn_commit(eng, surfaceId, collectPatchCallback, &collector);
       nuc_rn_motion_get_schedule(eng, motionNowMs, &motionSchedule);
       motionScheduleSeq = NucRnMotion::instance().nextScheduleSeq();
       hasMotionSchedule = true;
       surface.needsEngineCommit = false;
     }
+
+#ifdef __ANDROID__
+    if (!diffCtx.directionRoots.empty()) revisitInheritedInputs(surface, diffCtx);
+#endif
 
     // Replacing a font can leave the Rust stylesheet and every CSS family string unchanged.
     // Keep this pending until the winning Fabric commit sees the new aliases.
@@ -5237,8 +5413,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
 
       CloneStats cloneStats(diffCtx.rejectedViewBaselines);
 #ifdef __ANDROID__
+      cloneStats.rtlRoot = newRootShadowNode->getConcreteProps().layoutConstraints.layoutDirection ==
+          LayoutDirection::RightToLeft;
 #ifndef NUC_RN_FULL
-      cloneStats.rtlRoot = diffCtx.rtlRoot;
       cloneStats.swapRtlBorders = diffCtx.swapRtlBorders;
 #endif
       cloneStats.mountOutputs = std::move(mountOutputs);
@@ -5302,6 +5479,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
           std::const_pointer_cast<ShadowNode>(clonedRoot));
 
 #ifdef __ANDROID__
+      pairs = surface.mountPairs;
       mountOutputs = std::move(cloneStats.mountOutputs);
       firstStyles = std::move(cloneStats.firstStyles);
       firstStyleBranches = std::move(cloneStats.firstStyleBranches);
