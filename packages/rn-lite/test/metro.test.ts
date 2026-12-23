@@ -1421,6 +1421,84 @@ describe('native Tailwind diagnostics', () => {
     }
   })
 
+  test('JSX text cannot hide a real class or expose a comment after the element', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'icon.tsx': 'const Icon = () => <View /> // block',
+      'title.tsx': 'const Title = () => <Text>Hi</Text>; // inline-flex',
+      'card.tsx': 'const Title = () => <Text>Hello // world</Text>; const card = "fixed"; export const Card = () => <View className={card} />',
+      'label.tsx': 'const Label = () => <Text>Hello /*</Text>; const row = "sticky"; export const Row = () => <View className={row} />',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(4)
+      const summary = printed.join('\n')
+      expect(summary).toContain('`fixed` found in card.tsx:')
+      expect(summary).toContain('`sticky` found in label.tsx:')
+      expect(summary).not.toMatch(/`block`|`inline-flex`/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed.join('\n')).toMatch(/`block` found in icon\.tsx:1:\d+ \(only found in comments\)/)
+      expect(printed.join('\n')).toMatch(/`inline-flex` found in title\.tsx:1:\d+ \(only found in comments\)/)
+    }
+  })
+
+  test('generic JSX and comments in opening tags preserve warning locations in TSX', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'list.tsx': 'const a = <List<Item>>Hello // fixed </List>',
+      'label.tsx': 'const b = <Text /* note */>// sticky </Text>',
+      'types.tsx': 'type Fn = <T>(x: T) => T; // block',
+      'callback.tsx': 'type Callback = <T>(f: (v: T) => T) => T; // inline-flex',
+      'record.tsx': 'type Example = <T>(arg: { name: T; a: T }) => T; // inline-block',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(5)
+      const summary = printed.join('\n')
+      expect(summary).toContain('`fixed` found in list.tsx:1:32')
+      expect(summary).toContain('`sticky` found in label.tsx:1:31')
+      expect(summary).not.toMatch(/`block`|`inline-flex`|`inline-block`/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed.join('\n')).toContain('`block` found in types.tsx:1:30 (only found in comments)')
+    }
+  })
+
+  test('TSX call and construct signatures keep following comments separate from JSX text', async () => {
+    const projectRoot = makeTempProject({
+      'global.css': entry,
+      'call.tsx': 'interface Foo { <T>(x: T): T; } // sticky',
+      'construct.tsx': 'type C = { new <T>(x: T): T } // fixed',
+      'text.tsx': 'const a = <Text>(hello): world // block </Text>',
+    }, { withTailwind: true })
+    for (const compile of compiler) {
+      resetShownWarnings()
+      const printed: string[] = []
+      const options = { projectRoot, files: ['global.css'], warn: (m: string) => printed.push(m) }
+      const normal = await compile(options)
+      expect(normal.warnings).toHaveLength(3)
+      expect(printed.join('\n')).toContain('`block` found in text.tsx:1:35')
+      expect(printed.join('\n')).not.toMatch(/`sticky`|`fixed`/)
+      printed.length = 0
+      const verbose = await compile({ ...options, verboseWarnings: true })
+      expect(verbose.hash).toBe(normal.hash)
+      expect(verbose.warnings).toEqual(normal.warnings)
+      expect(printed.join('\n')).toContain('`sticky` found in call.tsx:1:36 (only found in comments)')
+      expect(printed.join('\n')).toContain('`fixed` found in construct.tsx:1:34 (only found in comments)')
+    }
+  })
+
   test('unmapped output never borrows a source line', async () => {
     const projectRoot = makeTempProject({
       'global.css': entry,

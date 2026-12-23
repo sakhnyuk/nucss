@@ -237,28 +237,64 @@ function classStrings(text) {
   return ranges
 }
 
-const REGEX_KEYWORDS = new Set(['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await'])
+const EXPRESSION_KEYWORDS = new Set(['return', 'default', 'typeof', 'case', 'do', 'else', 'in', 'of', 'new', 'delete', 'void', 'throw', 'yield', 'await'])
 
 // The comments of a JS/TS file, as flat [start, end) pairs. Like `classStrings`,
 // this only tells where a scanned word sits; Oxide's candidates and the CSS stay
-// as they are. Text the lexer cannot place counts as code: strings end at a line
-// break, a `//` after `:` (a URL) or `\`, or after `>` (JSX text), is not a comment.
-function commentRanges(text) {
+// as they are. JSX children are literal text until a tag or expression starts.
+function commentRanges(text, jsx) {
+  if (!/\/[/*]/.test(text)) return []
   const ranges = []
   const n = text.length
-  const templates = [] // brace depth at each `${` that is still open
-  let braces = 0
+  // A closing brace or element resumes the surrounding JS, template, JSX tag or text.
+  const parents = []
+  let mode = 'js'
+  // Exclude TSX type parameters such as <T,>, <T extends U> and <T = U>.
+  const tag = /<(?:>|[$_\p{ID_Start}][$\p{ID_Continue}.:-]*(?=[\s/<>])(?!\s+(?:extends\b|=)))/uy
+  // In a type body, <T>(...): T is a call or construct signature. A colon
+  // alone cannot distinguish it from JSX such as <Text>(hello): world</Text>.
+  const members = /\b(?:interface|type)\s+[$_\p{ID_Start}][$\p{ID_Continue}]*\s*(?:<[^<>{};/]*>\s*)?(?:=\s*)?\{/uy
   let prev = -1 // the last character of code that is not whitespace
-  const lineStart = (i) => text.lastIndexOf('\n', i - 1) + 1
-  // `<Text>// note` or `<Text> /* x */` is JSX text. `=>` is an arrow, not a tag.
-  const afterJsxTag = (i) => /(?:^|[^=])>[ \t]*$/.test(text.slice(lineStart(i), i))
   const string = (i, quote) => {
     for (let k = i + 1; k < n; k++) {
       if (text[k] === '\\') k++
       else if (text[k] === quote) return k + 1
-      else if (text[k] === '\n') return k
+      else if (text[k] === '\n' && mode !== 'tag') return k
     }
     return n
+  }
+  // Distinguish <T>(...) => T from JSX text beginning with a parenthesis.
+  // Record nested signatures in the same pass so lookaheads never overlap.
+  const parameters = /\s*>\s*\(/y
+  const arrow = /\s*=>/y
+  const arrowStarts = new Set()
+  let scanned = 0
+  const functionType = (afterName) => {
+    parameters.lastIndex = afterName
+    if (!parameters.test(text)) return false
+    const start = parameters.lastIndex - 1
+    if (start < scanned) return arrowStarts.has(start)
+    const opens = []
+    for (scanned = start; scanned < n;) {
+      const k = scanned++
+      const c = text[k]
+      if (c === '(') opens.push(k)
+      else if (c === ')') {
+        const open = opens.pop()
+        arrow.lastIndex = k + 1
+        if (arrow.test(text)) arrowStarts.add(open)
+        if (!opens.length) break
+      } else if (c === '<' && text[k + 1] === '/') break
+      else if (c === '"' || c === "'" || c === '`') scanned = string(k, c)
+      else if (c === '/' && text[k + 1] === '/') {
+        const end = text.indexOf('\n', k + 2)
+        scanned = end < 0 ? n : end
+      } else if (c === '/' && text[k + 1] === '*') {
+        const end = text.indexOf('*/', k + 2)
+        scanned = end < 0 ? n : end + 2
+      }
+    }
+    return arrowStarts.has(start)
   }
   // Template text up to its closing backtick (back to code after it) or `${` (code inside).
   const template = (i) => {
@@ -266,16 +302,16 @@ function commentRanges(text) {
       if (text[k] === '\\') k++
       else if (text[k] === '`') return k + 1
       else if (text[k] === '$' && text[k + 1] === '{') {
-        templates.push(braces++)
+        parents.push('template')
         return k + 2
       }
     }
     return n
   }
-  const regexAllowed = () => {
+  const canStartExpression = () => {
     if (prev < 0) return true
     const c = text[prev]
-    if (/[\w$]/.test(c)) return REGEX_KEYWORDS.has(/[\w$]+$/.exec(text.slice(Math.max(0, prev - 9), prev + 1))[0])
+    if (/[\w$]/.test(c)) return EXPRESSION_KEYWORDS.has(/[\w$]+$/.exec(text.slice(Math.max(0, prev - 9), prev + 1))[0])
     return /[(,=:[!&|?{};+\-*%<>~^]/.test(c)
   }
   const regex = (i) => {
@@ -296,30 +332,57 @@ function commentRanges(text) {
   for (let i = 0; i < n;) {
     const c = text[i]
     let next = -1
-    if (c === '/' && text[i + 1] === '/') {
-      if (text[i - 1] !== ':' && text[i - 1] !== '\\' && !afterJsxTag(i)) {
+    if (c === '<' && mode === 'text' && text[i + 1] === '/') {
+      mode = 'closing'
+    } else if (c === '<' && jsx && (mode === 'text' || (mode === 'js' && canStartExpression()))) {
+      tag.lastIndex = i
+      if (tag.test(text) && (mode !== 'js' || !functionType(tag.lastIndex))) {
+        parents.push(mode)
+        mode = 'tag'
+      }
+    } else if (c === '<' && (mode === 'tag' || mode === 'type')) {
+      // Nested type arguments in <List<Box<T>> ... /> end before the tag does.
+      parents.push(mode)
+      mode = 'type'
+    } else if (c === '>' && mode === 'type' && text[i - 1] !== '=') {
+      mode = parents.pop()
+    } else if (c === '>' && (mode === 'tag' || mode === 'closing')) {
+      mode = mode === 'closing' || text[prev] === '/' ? parents.pop() : 'text'
+    } else if (c === '{') {
+      parents.push(mode)
+      if (mode !== 'members') mode = 'js'
+    } else if (jsx && mode === 'js' && (c === 'i' || c === 't')) {
+      members.lastIndex = i
+      if (members.test(text)) {
+        parents.push(mode)
+        mode = 'members'
+        next = members.lastIndex
+      }
+    } else if (mode === 'text' || mode === 'closing') {
+      i++
+      continue
+    } else if (c === '/' && text[i + 1] === '/') {
+      if (text[i - 1] !== ':' && text[i - 1] !== '\\') {
         const end = text.indexOf('\n', i)
         ranges.push(i, end < 0 ? n : end)
         i = end < 0 ? n : end
         continue
       }
     } else if (c === '/' && text[i + 1] === '*') {
-      if (!afterJsxTag(i)) {
-        const end = text.indexOf('*/', i + 2)
-        ranges.push(i, end < 0 ? n : end + 2)
-        i = end < 0 ? n : end + 2
-        continue
-      }
+      const end = text.indexOf('*/', i + 2)
+      if (end < 0) break
+      ranges.push(i, end + 2)
+      i = end + 2
+      continue
     } else if (c === '"' || c === "'") next = string(i, c)
     else if (c === '`') next = template(i + 1)
-    else if (c === '/' && regexAllowed()) next = regex(i)
-    else if (c === '{') braces++
+    else if (c === '/' && mode === 'js' && canStartExpression()) next = regex(i)
     else if (c === '}') {
-      if (templates.length && templates.at(-1) === braces - 1) {
-        templates.pop()
-        braces--
+      mode = parents.pop() ?? 'js'
+      if (mode === 'template') {
+        mode = 'js'
         next = template(i + 1)
-      } else if (braces) braces--
+      }
     }
     if (next > i) {
       prev = next - 1
@@ -389,14 +452,16 @@ function candidatesOf(scanner, file, diagnostics, appRoot) {
   const kind = diagnostics ? sourceKind(relative(appRoot, file), text) : SOURCE
   const rank = kind * 4 + (/x$/i.test(file) ? 0 : 1)
   const ranges = diagnostics && kind !== OTHER ? classStrings(text) : []
-  const comments = diagnostics && (kind === SOURCE || kind === GENERATED) ? commentRanges(text) : []
+  const comments = diagnostics && (kind === SOURCE || kind === GENERATED)
+    ? commentRanges(text, !/\.[cm]?ts$/i.test(file))
+    : []
   // Each class keeps its best place in the file: a class string, then other code, then a comment.
   const positions = new Map()
   const levels = new Map()
   let range = 0
   for (const { candidate, position } of entries) {
     while (range < ranges.length && position >= ranges[range][1]) range++
-    const level = range < ranges.length && position >= ranges[range][0] ? 0 : within(comments, position) ? 2 : 1
+    const level = within(comments, position) ? 2 : range < ranges.length && position >= ranges[range][0] ? 0 : 1
     const was = levels.get(candidate)
     if (was === undefined || level < was) {
       levels.set(candidate, level)
