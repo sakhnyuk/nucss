@@ -1155,9 +1155,6 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
 #ifdef NUC_RN_FULL
   if ((nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u) {
     for (Tag ilTag : commit.inlineLayoutChangedTags) {
-      if (commit.upsertedTags.contains(ilTag)) {
-        continue; // already synced by upsertNodeInEngineLocked
-      }
       auto it = commit.stagedNodes.find(ilTag);
       if (it != commit.stagedNodes.end()) {
         nuc_rn_set_inline_layout(
@@ -1206,6 +1203,11 @@ void NucRnRegistry::replayCommitEngineOpsLocked(
   } else {
     nuc_rn_commit(eng, surfaceId, nullptr, nullptr);
   }
+#ifdef NUC_RN_FULL
+  for (Tag tag : commit.dirtyForeignTags) {
+    nuc_rn_mark_layout_dirty(eng, surfaceId, tag);
+  }
+#endif
   /* === rn-js-api === */
   rootDirty_ = false;
   /* === /rn-js-api === */
@@ -1240,14 +1242,14 @@ void NucRnRegistry::pruneExpiredInFlightLocked(SurfaceId surfaceId, SurfaceState
   }
 }
 
-void NucRnRegistry::finalizePendingCommitLocked(
+bool NucRnRegistry::finalizePendingCommitLocked(
     SurfaceId surfaceId,
     SurfaceState& surface,
     size_t inFlightIdx,
     std::vector<Tag>& outSvgInvalidations,
     std::vector<Tag>* outRemovedMotionTags) {
   if (inFlightIdx >= surface.inFlightCommits.size()) {
-    return;
+    return false;
   }
   auto pending = std::move(surface.inFlightCommits[inFlightIdx]);
   surface.inFlightCommits.erase(surface.inFlightCommits.begin() + static_cast<ptrdiff_t>(inFlightIdx));
@@ -1475,6 +1477,13 @@ void NucRnRegistry::finalizePendingCommitLocked(
     NucRnValues::instance().notifyTreeChanged();
   }
   /* === /rn-js-api === */
+#ifdef NUC_RN_FULL
+  return pending->layoutFollowUp.finalize(surface, [&](Tag tag) {
+    nuc_rn_mark_layout_dirty(engineLocked(), surfaceId, tag);
+  });
+#else
+  return false;
+#endif
 }
 
 bool NucRnRegistry::setNodeStateLocked(
