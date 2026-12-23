@@ -18,6 +18,9 @@ namespace facebook::react {
 
 extern const char NucCssViewComponentName[];
 
+// Called without the registry mutex, after Fabric has published the root.
+void scheduleCssViewFollowUpCommit(SurfaceId surfaceId);
+
 // Single Fabric ShadowNode for `@nucss/rn` `<CssView>` (`NucCssView`).
 //
 // - Starts as a standard Yoga container (`YogaPassthrough`, `state_ == nullptr`) so simple flex

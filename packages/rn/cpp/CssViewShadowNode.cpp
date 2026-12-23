@@ -68,8 +68,7 @@ struct LayoutIslandScope {
 };
 
 // Deduplicated async follow-up commit scheduler for `@container` (`needs_commit != 0`) and
-// re-entrant nested-island convergence. Always runs strictly outside `registryMutex_` and outside
-// `ShadowTree::tryCommit`.
+// re-entrant nested-island convergence. A speculative layout must wait for its winner.
 std::mutex gFollowUpMutex;
 std::unordered_set<SurfaceId> gFollowUpSurfaces;
 std::atomic<bool> gFollowUpScheduled{false};
@@ -86,11 +85,20 @@ void drainFollowUpCommitsOnMain() {
     gFollowUpScheduled.store(false, std::memory_order_release);
   }
   for (SurfaceId sid : surfaces) {
+    {
+      auto& reg = NucRnRegistry::instance();
+      std::lock_guard<std::mutex> lock(reg.mutex());
+      const auto it = reg.surfaces_.find(sid);
+      if (it == reg.surfaces_.end() ||
+          !nucss::rnlite::PendingLayoutFollowUp::stillNeeded(it->second)) continue;
+    }
     NucRnRuntime::commitSurface(sid);
   }
 }
 
-void scheduleFollowUpCommit(SurfaceId surfaceId) {
+} // namespace
+
+void scheduleCssViewFollowUpCommit(SurfaceId surfaceId) {
   if (NucRnPhaseMetrics::instance().isEnabled()) {
     NucRnPhaseMetrics::local().followUpCommitsScheduled++;
   }
@@ -102,6 +110,8 @@ void scheduleFollowUpCommit(SurfaceId surfaceId) {
     NucRnRuntime::dispatchMain(&drainFollowUpCommitsOnMain);
   }
 }
+
+namespace {
 
 inline bool isFullEngineReady() noexcept {
   return (nuc_rn_capabilities() & NUC_RN_CAP_FULL) != 0u;
@@ -617,6 +627,7 @@ nucss::rnlite::ForeignLeafUpdateAction classifyForeignLeafUpdate(
   const nucss::rnlite::ForeignLeafLayoutSnapshot snap{
       .isLayoutClean = existing->getIsLayoutClean(),
       .isDisplayNone = (m.displayType == DisplayType::None),
+      .isDisplayContents = (m.displayType == DisplayType::Contents),
       .originX = static_cast<float>(m.frame.origin.x),
       .originY = static_cast<float>(m.frame.origin.y),
       .width = static_cast<float>(m.frame.size.width),
@@ -815,8 +826,8 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
       // 1. If clean and both size + origin match -> reuse ShadowNode directly (zero clone).
       // 2. If clean and size/scale/font/dir match (move-only!) -> clone and update ONLY
       //    `frame.origin`, skipping Yoga `layoutTree()` completely.
-      // 3. Otherwise clone, run Yoga `layoutTree` at the exact snapped border-box size, and set
-      //    ONLY `frame.origin` (+ `displayType = None` when hidden).
+      // 3. Otherwise clone and run Yoga at the exact snapped border-box size.
+      //    A contents wrapper gets no box, but its descendants still use this size.
       const auto* existingLayoutable = dynamic_cast<const LayoutableShadowNode*>(child.get());
       const auto leafAction = classifyForeignLeafUpdate(
           existingLayoutable, isHidden, relX, relY, snappedW, snappedH, ctx);
@@ -867,9 +878,10 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
                   child->getTraits().check(ShadowNodeTraits::Trait::RootNodeKind),
                   child->getComponentName()));
           LayoutMetrics childMetrics = layoutableChild->getLayoutMetrics();
-          childMetrics.frame.origin = Point{.x = relX, .y = relY};
-          layoutableChild->setLayoutMetrics(childMetrics);
+          // Parent bounds use the full Taffy box and Yoga's original overflow.
           leafOI = childMetrics.overflowInset;
+          nucss::rnlite::positionForeignLeaf(childMetrics, relX, relY);
+          layoutableChild->setLayoutMetrics(childMetrics);
         }
         if (ctx.layoutContext->affectedNodes != nullptr) {
           ctx.layoutContext->affectedNodes->push_back(layoutableChild);
@@ -1238,7 +1250,7 @@ Size CssViewShadowNode::measureContent(
   {
     auto& reg = NucRnRegistry::instance();
     std::lock_guard<std::mutex> lock(reg.mutex());
-    reg.activateLayoutCommitLocked(getSurfaceId());
+    auto* activePending = reg.activateLayoutCommitLocked(getSurfaceId());
     NucRnEngine* eng = reg.engineLocked();
     {
       LayoutIslandScope scope;
@@ -1268,7 +1280,7 @@ Size CssViewShadowNode::measureContent(
     // so the subsequent `layout()` pass re-measures it, observes `reentrantForeignTags`, and
     // schedules the bounded follow-up convergence commit instead of hitting a stale Pass-1 entry.
     for (Tag foreignTag : measureReentrantForeignTags) {
-      nuc_rn_mark_layout_dirty(eng, getSurfaceId(), foreignTag);
+      nucss::rnlite::markForeignLeafDirty(eng, getSurfaceId(), foreignTag, activePending);
     }
   }
 
@@ -1385,7 +1397,7 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
   NucRnIslandResult result{};
   result.struct_size = sizeof(NucRnIslandResult);
   int32_t rc = -1;
-  bool needReentrantFollowUp = false;
+  bool dispatchFollowUpNow = false;
   bool skippedClean = false;
   bool hasMotionSchedule = false;
   NucRnMotionSchedule motionSchedule{};
@@ -1523,9 +1535,9 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
         }
 
         if (sIt != reg.surfaces_.end()) {
-          if (result.needs_commit != 0u) {
-            sIt->second.needsEngineCommit = true;
-          }
+          nucss::rnlite::PendingLayoutFollowUp local;
+          auto& followUp = activePending ? activePending->layoutFollowUp : local;
+          if (result.needs_commit != 0u) followUp.containerChanged = true;
           if (!reentrantForeignTags.empty()) {
             const auto inputProps = [&](const ShadowNode& node) {
               return nucss::rnlite::cssViewInputProps(
@@ -1547,18 +1559,16 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
                 inputProps(*this),
                 kidSigs.empty() ? nullptr : kidSigs.data(),
                 kidSigs.size());
-            if (sIt->second.reentrantTracker.onReentrantPass(
-                    getTag(), inputSig, sanitizeNonNeg(result.root_width), sanitizeNonNeg(result.root_height))) {
-              for (Tag foreignTag : reentrantForeignTags) {
-                nuc_rn_mark_layout_dirty(eng, getSurfaceId(), foreignTag);
-              }
-              sIt->second.pendingReapplyTags.insert(getTag());
-              sIt->second.engineEpoch++;
-              sIt->second.needsEngineCommit = true;
-              needReentrantFollowUp = true;
-            }
+            followUp.passes[getTag()] = {
+                inputSig, sanitizeNonNeg(result.root_width),
+                sanitizeNonNeg(result.root_height), std::move(reentrantForeignTags)};
           } else {
-            sIt->second.reentrantTracker.onCleanPass(getTag());
+            followUp.recordCleanPass(sIt->second.reentrantTracker, getTag());
+          }
+          if (!activePending) {
+            dispatchFollowUpNow = local.finalize(sIt->second, [&](Tag tag) {
+              nuc_rn_mark_layout_dirty(eng, getSurfaceId(), tag);
+            });
           }
         }
       }
@@ -1689,10 +1699,9 @@ void CssViewShadowNode::layout(LayoutContext layoutContext) {
     }
   }
 
-  // Strictly outside `registryMutex_` and outside `ShadowTree::tryCommit`: schedule a follow-up
-  // commit if `@container` restyled foreign leaves or a nested island hit re-entrancy.
-  if (result.needs_commit != 0u || needReentrantFollowUp) {
-    scheduleFollowUpCommit(getSurfaceId());
+  // A native layout outside a pending commit has no finalization callback.
+  if (dispatchFollowUpNow) {
+    scheduleCssViewFollowUpCommit(getSurfaceId());
   }
 }
 

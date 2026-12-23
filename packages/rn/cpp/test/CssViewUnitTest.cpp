@@ -771,6 +771,58 @@ void testConcurrentLayoutCommitOwnership() {
   std::printf("[PASS] testConcurrentLayoutCommitOwnership\n");
 }
 
+void testLayoutFollowUpOnlyForWinner() {
+  using nucss::rnlite::PendingLayoutFollowUp;
+  struct {
+    CssViewReentrantTracker reentrantTracker;
+    std::vector<int> inFlightCommits;
+    std::unordered_set<int32_t> pendingReapplyTags;
+    uint64_t engineEpoch{0};
+    bool needsEngineCommit{false};
+  } surface;
+  std::vector<int32_t> dirty;
+  auto markDirty = [&](int32_t tag) {
+    assert(surface.pendingReapplyTags.empty() && !surface.needsEngineCommit);
+    dirty.push_back(tag);
+  };
+
+  // Two revisions lay out the same island. Losing the first revision must
+  // not count as convergence for the second or dirty its foreign leaves.
+  PendingLayoutFollowUp loser, winner;
+  loser.passes[10] = {123, 320, 44, {12}};
+  winner.passes[10] = {123, 320, 44, {14, 16}};
+  winner.passes[20] = {456, 200, 20, {22}};
+  winner.recordCleanPass(surface.reentrantTracker, 20);
+  assert(winner.passes.size() == 1);
+  assert(!surface.needsEngineCommit && surface.reentrantTracker.size() == 0);
+  assert(winner.finalize(surface, markDirty));
+  assert(surface.needsEngineCommit && surface.pendingReapplyTags.contains(10));
+  assert(surface.engineEpoch == 1 && (dirty == std::vector<int32_t>{14, 16}));
+
+  // A speculative clean pass cannot reset the winner's convergence tracker.
+  loser.recordCleanPass(surface.reentrantTracker, 10);
+  surface.needsEngineCommit = false;
+  PendingLayoutFollowUp next;
+  next.passes[10] = {123, 320, 44, {14, 16}};
+  assert(!next.finalize(surface, markDirty));
+  assert(!surface.needsEngineCommit && surface.engineEpoch == 1 && dirty.size() == 2);
+
+  PendingLayoutFollowUp container;
+  container.containerChanged = true;
+  assert(container.finalize(surface, markDirty));
+  assert(surface.needsEngineCommit && dirty.size() == 2);
+  surface.pendingReapplyTags.clear();
+  assert(PendingLayoutFollowUp::stillNeeded(surface));
+  surface.inFlightCommits.push_back(1);
+  surface.needsEngineCommit = false;
+  assert(PendingLayoutFollowUp::stillNeeded(surface));
+  surface.inFlightCommits.clear();
+  assert(!PendingLayoutFollowUp::stillNeeded(surface));
+  surface.pendingReapplyTags.insert(10);
+  assert(PendingLayoutFollowUp::stillNeeded(surface));
+  std::printf("[PASS] testLayoutFollowUpOnlyForWinner\n");
+}
+
 void testNestedAutoSizedForeignContainerZeroCollapseConvergence() {
   using nucss::rnlite::mergeLastMeasuredBorderBox;
   using nucss::rnlite::resolveCssViewMeasureAxis;
@@ -1056,6 +1108,39 @@ void testPixelSnappingFractionalScalesNegativeAndZeroGap() {
     }
   }
   std::printf("[PASS] testPixelSnappingFractionalScalesNegativeAndZeroGap\n");
+}
+
+void testForeignContentsFrame() {
+  using namespace nucss::rnlite;
+  enum class Display { Flex, Contents };
+  struct Metrics {
+    struct {
+      struct { float x, y; } origin;
+      struct { float width, height; } size;
+    } frame;
+    Display displayType;
+    struct { float right, bottom; } overflowInset;
+  };
+  // Yoga lays out descendants at the exact Taffy size. Only the flattened
+  // wrapper loses its box when Fabric receives the result.
+  Metrics card{{{}, {170, 80}}, Display::Flex, {-3, -4}};
+  Metrics wrapper{{{}, {170, 80}}, Display::Contents, {-3, -4}};
+  positionForeignLeaf(card, 12, 30);
+  positionForeignLeaf(wrapper, 12, 30);
+  assert(card.frame.size.width == 170 && card.frame.size.height == 80);
+  assert(wrapper.frame.origin.x == 12 && wrapper.frame.origin.y == 30);
+  assert(wrapper.frame.size.width == 0 && wrapper.frame.size.height == 0);
+  assert(card.overflowInset.right == -3 && card.overflowInset.bottom == -4);
+  assert(wrapper.overflowInset.right == -173 && wrapper.overflowInset.bottom == -84);
+
+  // A zero wrapper frame says nothing about the last descendant constraints.
+  ForeignLeafLayoutSnapshot previous{
+      .isLayoutClean = true, .isDisplayContents = true, .originX = 12, .originY = 30};
+  for (float x : {12.f, 35.f}) {
+    assert(decideForeignLeafUpdate(previous, false, x, 30, 0, 0, 1, 1, 0) ==
+           ForeignLeafUpdateAction::FullRelayout);
+  }
+  std::printf("[PASS] testForeignContentsFrame\n");
 }
 
 void testForeignLeafUpdateDecision() {
@@ -4033,7 +4118,9 @@ int main() {
   testNestedAutoSizedForeignContainerZeroCollapseConvergence();
   testReentrantLayoutUsesReactInputs();
   testConcurrentLayoutCommitOwnership();
+  testLayoutFollowUpOnlyForWinner();
   testInlineFlexShorthandWithHintAndSubtreeResetReapply();
+  testForeignContentsFrame();
   testForeignLeafUpdateDecision();
   testPendingLayoutDirtyQueueConcurrentGenerationSafety();
   testHybridFastPathInvariants();

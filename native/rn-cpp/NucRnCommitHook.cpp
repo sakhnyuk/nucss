@@ -2771,7 +2771,7 @@ void diffWalk(
       ctx.pending->undoOps.push_back(
           isNew ? EngineUndoOp::removeInserted(tag)
                 : EngineUndoOp::restoreUpserted(tag, committedIt->second));
-      ctx.pending->upsertedTags.insert(tag);
+      ctx.pending->upsertedTags.push_back(tag);
 
 #ifdef NUC_RN_FULL
       if (inlineLayoutChanged) {
@@ -2817,7 +2817,7 @@ void diffWalk(
       }
       staged.hasInlineLayout = nextHasInlineLayout;
       staged.inlineLayout = nextInlineLayout;
-      ctx.pending->inlineLayoutChangedTags.insert(tag);
+      ctx.pending->inlineLayoutChangedTags.push_back(tag);
       nuc_rn_set_inline_layout(
           reg.engineLocked(),
           ctx.surfaceId,
@@ -2931,7 +2931,7 @@ void diffWalk(
     staged.children = newChildTags.empty()
         ? emptyChildrenList()
         : std::make_shared<const std::vector<Tag>>(std::move(newChildTags));
-    ctx.pending->childrenChangedTags.insert(tag);
+    ctx.pending->childrenChangedTags.push_back(tag);
     // A node inserted by this commit starts without children in the engine (competing commits that
     // inserted it were rolled back before this one started), so an empty list changes nothing.
     if (!isNew || !staged.children->empty()) {
@@ -4729,6 +4729,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   std::string deferredLayoutLog;
   std::vector<Tag> deferredSvgInvalidations;
   std::vector<Tag> deferredRemovedMotionTags;
+  [[maybe_unused]] bool followUp = false;
   NucRnMotionSchedule motionSchedule{};
   motionSchedule.struct_size = sizeof(NucRnMotionSchedule);
   uint64_t motionScheduleSeq = 0;
@@ -4762,7 +4763,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
       for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
         auto& entry = surface.inFlightCommits[i];
         if (entry && samePreallocOwner(entry->resultRoot, oldRootShadowNode)) {
-          reg.finalizePendingCommitLocked(
+          followUp = reg.finalizePendingCommitLocked(
               surfaceId, surface, i, deferredSvgInvalidations, &deferredRemovedMotionTags);
           break;
         }
@@ -4986,7 +4987,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
         const Tag rootTag = findEnclosingIslandRootTag(
             eng, surfaceId, surface, *pending, cssViewMetaCache, parentTag);
         if (rootTag > 0) {
-          nuc_rn_mark_layout_dirty(eng, surfaceId, leafTag);
+          markForeignLeafDirty(eng, surfaceId, leafTag, pending.get());
           diffCtx.dirtyIslandRootTags.insert(rootTag);
         }
       }
@@ -5024,7 +5025,7 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
               const Tag rootTag = findEnclosingIslandRootTag(
                   eng, surfaceId, surface, *pending, cssViewMetaCache, st->parent);
               if (rootTag > 0) {
-                nuc_rn_mark_layout_dirty(eng, surfaceId, ptag);
+                markForeignLeafDirty(eng, surfaceId, ptag, pending.get());
                 diffCtx.dirtyIslandRootTags.insert(rootTag);
               }
             }
@@ -5374,6 +5375,9 @@ RootShadowNode::Unshared NucRnCommitHook::shadowTreeWillCommit(
   }
 #endif
 
+#ifdef NUC_RN_FULL
+  if (followUp) scheduleCssViewFollowUpCommit(surfaceId);
+#endif
   // Req #4: SVG invalidation enqueue, motion schedule update & logging run strictly OUTSIDE registryMutex_.
   if (hasMotionSchedule) {
     NucRnMotion::instance().updateSchedule(motionSchedule, motionScheduleSeq);
@@ -5409,6 +5413,7 @@ void finalizeCommittedRoot(
   }
   std::vector<Tag> svgInvalidations;
   std::vector<Tag> removedMotionTags;
+  [[maybe_unused]] bool followUp = false;
   std::string layoutLog;
 
   {
@@ -5435,7 +5440,7 @@ void finalizeCommittedRoot(
     for (size_t i = 0; i < surface.inFlightCommits.size(); ++i) {
       auto& entry = surface.inFlightCommits[i];
       if (entry && samePreallocOwner(entry->resultRoot, rootShadowNode)) {
-        reg.finalizePendingCommitLocked(
+        followUp = reg.finalizePendingCommitLocked(
             surfaceId, surface, i, svgInvalidations, &removedMotionTags);
         matched = true;
         break;
@@ -5448,7 +5453,7 @@ void finalizeCommittedRoot(
         auto& entry = surface.inFlightCommits[i];
         if (entry && entry->commitIndex == tlLastInFlightCommit.commitIndex) {
           entry->resultRoot = rootShadowNode;
-          reg.finalizePendingCommitLocked(
+          followUp = reg.finalizePendingCommitLocked(
               surfaceId, surface, i, svgInvalidations, &removedMotionTags);
           break;
         }
@@ -5461,6 +5466,9 @@ void finalizeCommittedRoot(
     reg.pruneExpiredInFlightLocked(surfaceId, surface);
   }
 
+#ifdef NUC_RN_FULL
+  if (followUp) scheduleCssViewFollowUpCommit(surfaceId);
+#endif
   if (!layoutLog.empty()) {
     NucRnRuntime::logLine(layoutLog);
   }

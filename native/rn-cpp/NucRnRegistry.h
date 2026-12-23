@@ -205,8 +205,11 @@ struct PendingCommitState {
   std::chrono::steady_clock::time_point willCommitTime{};
   std::unordered_map<facebook::react::Tag, CommittedNodeState> stagedNodes;
   FlatTagSet newNodeTags;
-  FlatTagSet upsertedTags;
-  FlatTagSet childrenChangedTags;
+  // diffWalk visits each tag once. Replay upserts parent-first so the
+  // engine recognizes direct foreign leaves when applying inline layout,
+  // then restore child lists in the same postorder as the original diff.
+  std::vector<facebook::react::Tag> upsertedTags;
+  std::vector<facebook::react::Tag> childrenChangedTags;
   /* === rn-targets-states === */
   std::unordered_map<facebook::react::Tag, uint32_t> jsxStateChanges;
   std::unordered_set<facebook::react::Tag> stagedPointerAutoOverrideTags;
@@ -225,10 +228,24 @@ struct PendingCommitState {
   // acknowledged in finalizePendingCommitLocked once the speculative commit wins Fabric
   // (zero loss on rollback).
   std::vector<std::pair<facebook::react::Tag, uint64_t>> stagedMotionAcks;
-  FlatTagSet inlineLayoutChangedTags;
+  PendingLayoutFollowUp layoutFollowUp;
+  std::vector<facebook::react::Tag> dirtyForeignTags;
+  std::vector<facebook::react::Tag> inlineLayoutChangedTags;
   std::vector<std::pair<facebook::react::Tag, uint64_t>> emittedLayoutDirtyTags;
 #endif
 };
+
+#ifdef NUC_RN_FULL
+// Rust invalidates structural changes itself. React content and reentrant
+// measurements are visible only to Fabric, so preserve those invalidations
+// when reactivating a rolled-back commit.
+inline void markForeignLeafDirty(
+    NucRnEngine* engine, facebook::react::SurfaceId surfaceId,
+    facebook::react::Tag tag, PendingCommitState* pending) {
+  nuc_rn_mark_layout_dirty(engine, surfaceId, tag);
+  if (pending) pending->dirtyForeignTags.push_back(tag);
+}
+#endif
 
 struct MotionEventMaskEntry {
   uint32_t mask{0};
@@ -492,7 +509,8 @@ class NucRnRegistry {
   void pruneExpiredInFlightLocked(
       facebook::react::SurfaceId surfaceId,
       SurfaceState& surface);
-  void finalizePendingCommitLocked(
+  // Returns whether the winner requested a follow-up. Dispatch after unlocking.
+  [[nodiscard]] bool finalizePendingCommitLocked(
       facebook::react::SurfaceId surfaceId,
       SurfaceState& surface,
       size_t inFlightIdx,

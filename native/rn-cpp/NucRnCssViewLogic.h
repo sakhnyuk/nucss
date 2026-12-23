@@ -711,6 +711,8 @@ class CssViewReentrantTracker final {
     return false;
   }
 
+  bool contains(int32_t rootTag) const { return entries_.contains(rootTag); }
+
   void onCleanPass(int32_t rootTag) { entries_.erase(rootTag); }
 
   void onNodeRemoved(int32_t tag) { entries_.erase(tag); }
@@ -729,6 +731,55 @@ class CssViewReentrantTracker final {
   };
 
   std::unordered_map<int32_t, Entry> entries_;
+};
+
+// A discarded layout must neither start a commit against the old root nor
+// consume the winner's convergence budget. Record only the affected islands
+// and update the surface once Fabric has selected a revision.
+struct PendingLayoutFollowUp {
+  // A later winner can consume the request before the main queue drains.
+  // A speculative commit can also clear the flag, then lose and roll back.
+  template <typename Surface>
+  static bool stillNeeded(const Surface& surface) {
+    return surface.needsEngineCommit || !surface.inFlightCommits.empty() ||
+        !surface.pendingReapplyTags.empty();
+  }
+
+  struct Pass {
+    uint64_t inputSig;
+    float width;
+    float height;
+    std::vector<int32_t> leaves;
+  };
+  bool containerChanged{false};
+  // Only the final layout of each island contributes to convergence.
+  std::unordered_map<int32_t, Pass> passes;
+
+  void recordCleanPass(const CssViewReentrantTracker& tracker, int32_t rootTag) {
+    if (tracker.contains(rootTag)) {
+      passes[rootTag] = {};
+    } else if (!passes.empty()) {
+      passes.erase(rootTag);
+    }
+  }
+
+  template <typename Surface, typename MarkDirty>
+  [[nodiscard]] bool finalize(Surface& surface, MarkDirty markDirty) const {
+    bool request = containerChanged;
+    for (const auto& [rootTag, pass] : passes) {
+      if (pass.leaves.empty()) {
+        surface.reentrantTracker.onCleanPass(rootTag);
+      } else if (surface.reentrantTracker.onReentrantPass(
+                     rootTag, pass.inputSig, pass.width, pass.height)) {
+        for (int32_t tag : pass.leaves) markDirty(tag);
+        surface.pendingReapplyTags.insert(rootTag);
+        ++surface.engineEpoch;
+        request = true;
+      }
+    }
+    if (request) surface.needsEngineCommit = true;
+    return request;
+  }
 };
 
 // Resolved Taffy axis constraint for `CssViewShadowNode::measureContent`.
@@ -901,6 +952,21 @@ inline Constraints foreignLeafConstraints(
   return parent;
 }
 
+// Yoga treats the foreign leaf as a root during layoutTree, giving a
+// display:contents wrapper the full constraints of its descendants. Fabric
+// still needs the wrapper's origin but must not mount it with its own box.
+template <class Metrics>
+inline void positionForeignLeaf(Metrics& metrics, float relX, float relY) noexcept {
+  metrics.frame.origin = {.x = relX, .y = relY};
+  if (metrics.displayType == decltype(metrics.displayType)::Contents) {
+    // Fabric's hit testing traverses children only inside the frame or its
+    // overflow. Preserve that region relative to the new zero-sized box.
+    metrics.overflowInset.right -= metrics.frame.size.width;
+    metrics.overflowInset.bottom -= metrics.frame.size.height;
+    metrics.frame.size = {};
+  }
+}
+
 // Decision for updating a direct foreign leaf (e.g. `<Paragraph>`, `<Image>`, `<RNSVGSvgView>`)
 // during `CssViewShadowNode::applyChildrenFrames`.
 enum class ForeignLeafUpdateAction : uint8_t {
@@ -912,6 +978,7 @@ enum class ForeignLeafUpdateAction : uint8_t {
 struct ForeignLeafLayoutSnapshot {
   bool isLayoutClean{false};
   bool isDisplayNone{false};
+  bool isDisplayContents{false};
   float originX{0.0f};
   float originY{0.0f};
   float width{0.0f};
@@ -949,8 +1016,10 @@ inline ForeignLeafUpdateAction decideForeignLeafUpdate(
     }
     return ForeignLeafUpdateAction::FullRelayout;
   }
+  // The zero display:contents frame cannot tell us the constraints last
+  // applied to its descendants, even if the new available size is zero.
   const bool sizeMatches = existing.isLayoutClean &&
-      !existing.isDisplayNone &&
+      !existing.isDisplayNone && !existing.isDisplayContents &&
       nearEq(existing.width, targetSnappedW) &&
       nearEq(existing.height, targetSnappedH);
   if (!sizeMatches) {
