@@ -1266,6 +1266,20 @@ inline uint64_t baselineCarryMask(
   return applied & ~(removed | freshBits);
 }
 
+// Component props set these outside `style`, so inline tracking cannot say who wrote them.
+inline constexpr uint64_t kReactPropVisualMask =
+    NUC_RN_VISUAL_POINTER_EVENTS | NUC_RN_VISUAL_TINT_COLOR | NUC_RN_VISUAL_OBJECT_FIT;
+inline constexpr uint64_t kReactPropTextMask = NUC_RN_TEXT_USER_SELECT | NUC_RN_TEXT_LINE_CLAMP |
+    NUC_RN_TEXT_PLACEHOLDER_COLOR | NUC_RN_TEXT_TEXT_OVERFLOW | NUC_RN_TEXT_TEXT_WRAP_MODE;
+
+// React can clone a node while `:active` is on and commit the clone after it is off. The clone still
+// holds the CSS values, but the current applied mask no longer names them. These are the bits that
+// CSS wrote earlier and that neither CSS nor React's own style owns now.
+inline uint64_t staleCloneMask(
+    uint64_t everApplied, uint64_t applied, uint64_t oldInline, uint64_t newInline) noexcept {
+  return everApplied & ~(applied | oldInline | newInline);
+}
+
 // Removing a shorthand must not clear a surviving longhand's own baseline.
 inline uint64_t reactDeltaBits(uint64_t bits, uint64_t current, bool sameKey) noexcept {
   return !sameKey && (bits & (bits - 1)) ? bits & ~current : bits;
@@ -1294,6 +1308,39 @@ Masks freshInlineMasks(
 // CSS visibility and React opacity share a single native opacity field.
 inline uint64_t opacityBaselineMask(uint64_t mask) noexcept {
   return (mask & NUC_RN_VISUAL_OPACITY) ? mask | NUC_RN_VISUAL_VISIBILITY : mask;
+}
+
+template <typename State, typename Masks>
+Masks staleCloneMasks(
+    const State& css, const Masks& old, const Masks& next, uint32_t kind,
+    bool tracked, bool builtIn) noexcept {
+  // A descendant selector or inherited text can reach a host that never
+  // registered metadata. Only infer style ownership on known RN hosts.
+  const bool textHost = kind == NUC_RN_KIND_TEXT || kind == NUC_RN_KIND_TEXT_SPAN ||
+      (builtIn && kind == NUC_RN_KIND_TEXT_INPUT);
+  const bool standardHost = textHost || kind == NUC_RN_KIND_VIEW || kind == NUC_RN_KIND_CSS_VIEW ||
+      kind == NUC_RN_KIND_SCROLL_VIEW || kind == NUC_RN_KIND_IMAGE;
+  if (!tracked && !(builtIn && standardHost)) return {};
+  // YogaBlock may have suppressed an untracked React flex item.
+  const auto untrackedFlex = tracked ? 0 : kYogaBlockChildFlexItemMask;
+  return {
+      staleCloneMask(css.everLayoutMask, css.appliedLayoutMask, old.layoutMask,
+                     next.layoutMask | untrackedFlex),
+      staleCloneMask(css.everVisualMask, css.appliedVisualMask, opacityBaselineMask(old.visualMask),
+                     opacityBaselineMask(next.visualMask) | kReactPropVisualMask),
+      staleCloneMask(css.everTextMask, css.appliedTextMask, old.textMask,
+                     next.textMask | (textHost ? kReactPropTextMask : ~0ull))};
+}
+
+// A typed comparison cannot rule out an Android raw setter or a separate
+// shorthand, flex suppression or RTL projection. Keep those resets pending.
+template <typename Masks>
+Masks comparableCloneFields(Masks stale, const Masks& raw) noexcept {
+  stale.layoutMask &= ~(raw.layoutMask | kCssViewPaddingOrBorderMask | kGapAxesMask |
+                        kYogaBlockChildFlexItemMask);
+  stale.visualMask &= ~(opacityBaselineMask(raw.visualMask) | kBorderColorSidesMask);
+  stale.textMask &= ~raw.textMask;
+  return stale;
 }
 
 // A matching old tree already owns its delta even when an unstyled node

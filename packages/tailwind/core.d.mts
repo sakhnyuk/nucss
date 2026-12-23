@@ -13,13 +13,16 @@ export interface TailwindFoundAt {
   file: string
   line?: number
   column?: number
+  /** Found only in a test, a mock or a file outside JS/TS, or only in comments. */
   auxiliary?: boolean
+  /** Found only in comments of this file. */
+  comment?: boolean
 }
 
 export interface TailwindOutput {
   /** Optional metadata for native Metro. All indices count UTF-16 code units. */
   diagnostics?: {
-    sources: Array<{ file: string; hash?: string; preflight?: boolean; auxiliary?: boolean }>
+    sources: Array<{ file: string; hash?: string; preflight?: boolean; auxiliary?: boolean; comment?: boolean }>
     /** Repeated [generatedStart, generatedEnd, sourceIndex, originalStart, originalEnd]. */
     ranges: Uint32Array
     usages: Map<string, Array<[sourceIndex: number, index: number]>>

@@ -378,6 +378,14 @@ facebook::react::Props::Shared tryFastPathCloneProps(
     uint64_t& outAppliedVisual,
     uint64_t& outAppliedText);
 
+struct InlineStyleMasks;
+
+// A previously styled field already at its React baseline needs no reset on this clone.
+void excludeCleanCloneFields(
+    InlineStyleMasks& stale,
+    const facebook::react::Props& incoming,
+    const facebook::react::Props& baseline);
+
 // Refreshes baselineProps when React updates props on an existing node (`reactUpdatedProps`).
 // Preserves React's latest inline/default values from `incomingProps`, while retaining
 // `prevBaseline` values for fields that were previously overwritten by CSS and are not set

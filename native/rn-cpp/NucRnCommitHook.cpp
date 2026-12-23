@@ -2563,6 +2563,36 @@ void diffWalk(
       }
       staged.componentName = (compName != nullptr) ? compName : "";
     } else if (reactUpdatedProps || inlineMaskChanged) {
+      if (reactUpdatedProps) {
+        auto& css = staged.applied;
+        if ((css.everLayoutMask & ~css.appliedLayoutMask) ||
+            (css.everVisualMask & ~css.appliedVisualMask) ||
+            (css.everTextMask & ~css.appliedTextMask)) {
+          const auto* rule = ctx.targetTable
+              ? NucRnTargetRegistry::findRule(*ctx.targetTable, compName) : nullptr;
+          auto stale = staleCloneMasks(
+              css, committedMeta.inlineMasks, effectiveMeta->inlineMasks, kind,
+              effectiveMeta->version != 0, rule && !rule->isCustom);
+          // A mapped native prop can change independently of React's style keys.
+          if (rule) {
+            for (const auto& mapping : rule->mappings) {
+              for (auto channel : {mapping.channel, mapping.fallbackChannel}) {
+                uint64_t visual, text;
+                channelMasks(channel, visual, text);
+                stale.visualMask &= ~visual;
+                stale.textMask &= ~text;
+              }
+            }
+          }
+          if ((stale.layoutMask || stale.visualMask || stale.textMask) && staged.baselineProps) {
+            excludeCleanCloneFields(stale, *incomingProps, *staged.baselineProps);
+          }
+          // Treat stale fields as applied so the baseline survives and reapply resets them.
+          css.appliedLayoutMask |= stale.layoutMask;
+          css.appliedVisualMask |= stale.visualMask;
+          css.appliedTextMask |= stale.textMask;
+        }
+      }
       uint64_t layout = staged.applied.appliedLayoutMask;
       uint64_t visual = staged.applied.appliedVisualMask;
       uint64_t text = staged.applied.appliedTextMask;
@@ -3437,12 +3467,19 @@ std::shared_ptr<const ShadowNode> applyClones(
           pointerBoxNonePromotedTags.find(tag) != pointerBoxNonePromotedTags.end() &&
           (patchPtr->present_visual_mask & NUC_RN_VISUAL_POINTER_EVENTS) != 0 &&
           patchPtr->pointer_events == NUC_RN_POINTER_EVENTS_NONE;
-      if (!isChanged || needsPointerPromotion) {
+      // The engine does not know about bits that a stale React clone brought back.
+      const auto& css = staged.applied;
+      const auto& known = *patchPtr;
+      const bool missesReset = isReapply &&
+          (((css.appliedLayoutMask & ~(known.present_layout_mask | known.reset_layout_mask)) |
+            (css.appliedVisualMask & ~(known.present_visual_mask | known.reset_visual_mask)) |
+            (css.appliedTextMask & ~(known.present_text_mask | known.reset_text_mask))) != 0);
+      if (!isChanged || missesReset || needsPointerPromotion) {
         if (isChanged) {
           localOwnedPatch = changedIt->second;
           patchPtr = &localOwnedPatch.patch;
         }
-        if (!isChanged) {
+        if (!isChanged || missesReset) {
           // nuc_rn_get_resolved() populates present_*_mask only; compute reset masks against
           // previously applied CSS bits so cleared styles from aborted commits are never stuck.
           localOwnedPatch.patch.reset_layout_mask |=
@@ -4381,9 +4418,7 @@ std::shared_ptr<const ShadowNode> applyClones(
 #endif
           staged.lastAppliedProps = newProps;
           staged.applied.styleHash = patch.style_hash;
-          staged.applied.appliedLayoutMask = nextAppliedLayout;
-          staged.applied.appliedVisualMask = nextAppliedVisual;
-          staged.applied.appliedTextMask = nextAppliedText;
+          staged.applied.setMasks(nextAppliedLayout, nextAppliedVisual, nextAppliedText);
           staged.applied.forcedNonCollapsable = wantNonCollapsable;
           if (nextAppliedLayout != 0 || nextAppliedVisual != 0 || nextAppliedText != 0 ||
               wantNonCollapsable) {
@@ -4513,9 +4548,7 @@ std::shared_ptr<const ShadowNode> applyClones(
         } else {
           // Even when no props were cloned (e.g. LiquidGlassView with only skipped backgroundColor),
           // keep applied masks accurate.
-          staged.applied.appliedLayoutMask = nextAppliedLayout;
-          staged.applied.appliedVisualMask = nextAppliedVisual;
-          staged.applied.appliedTextMask = nextAppliedText;
+          staged.applied.setMasks(nextAppliedLayout, nextAppliedVisual, nextAppliedText);
           staged.applied.forcedNonCollapsable = wantNonCollapsable;
         }
       }

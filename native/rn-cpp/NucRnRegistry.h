@@ -136,8 +136,21 @@ struct AppliedStyleState {
   uint64_t appliedLayoutMask{0};
   uint64_t appliedVisualMask{0};
   uint64_t appliedTextMask{0};
+  // Every bit CSS has written on this node. A React clone can bring back one that is off now.
+  uint64_t everLayoutMask{0};
+  uint64_t everVisualMask{0};
+  uint64_t everTextMask{0};
   bool forcedNonCollapsable{false};
   uint64_t firstStyledCommit{0};
+
+  void setMasks(uint64_t layout, uint64_t visual, uint64_t text) noexcept {
+    appliedLayoutMask = layout;
+    appliedVisualMask = visual;
+    appliedTextMask = text;
+    everLayoutMask |= layout;
+    everVisualMask |= visual;
+    everTextMask |= text;
+  }
 };
 
 struct CommittedNodeState {
