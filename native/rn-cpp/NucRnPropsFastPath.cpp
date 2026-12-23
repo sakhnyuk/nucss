@@ -2523,7 +2523,8 @@ Props::Shared tryFastPathCloneProps(
   constexpr bool isCssView = false;
 #endif
   const bool isStockParagraph =
-      (req.componentKind == NUC_RN_KIND_TEXT && std::strcmp(compName, "Paragraph") == 0);
+      req.componentKind == NUC_RN_KIND_TEXT &&
+      (std::strcmp(compName, "Paragraph") == 0 || std::strcmp(compName, "SelectableParagraph") == 0);
   const bool isStockTextSpan =
       (req.componentKind == NUC_RN_KIND_TEXT_SPAN &&
        (std::strcmp(compName, "Text") == 0 || std::strcmp(compName, "VirtualText") == 0));
