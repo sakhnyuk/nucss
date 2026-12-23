@@ -248,13 +248,16 @@ class NucStateObserver(
     if (hit != null) {
       return hit
     }
-    // A native overlay such as the Expo dev menu button covers the window but lets touches through.
-    // TouchTargetHelper stops at it, so look under it, unless it takes touches itself.
-    val overlay = targets.firstNotNullOfOrNull { it.getView() } ?: return null
-    if (overlay.isClickable) {
-      return null
+    // A full-window overlay (e.g. the Expo dev menu) may pass touches through.
+    // Its deepest view can also be a plain label inside a native button.
+    // Inspect the whole native path before looking for a React root below it.
+    var hasNativeView = false
+    for (target in targets) {
+      val view = target.getView() ?: continue
+      if (view.isClickable || view.isLongClickable || view.isContextClickable) return null
+      hasNativeView = true
     }
-    return hitTestReactRoots(decor, x, y)
+    return if (hasNativeView) hitTestReactRoots(decor, x, y) else null
   }
 
   /** Tests the topmost React root first. [x] and [y] are relative to [parent]. */
