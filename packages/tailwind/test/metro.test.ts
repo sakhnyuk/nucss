@@ -304,3 +304,104 @@ test('diagnostics choose class strings before prose and rank before limiting loc
     made.path('y.ts'), made.path('z.ts'), made.path('a.tsx'),
   ])
 })
+
+test('diagnostics mark classes that a source only mentions in comments, and leave the CSS as Tailwind makes it', async () => {
+  made = tailwindApp({
+    'global.css': entry,
+    'note.tsx': '// a fixed amount\n<View>{/* block */}</View>\n/**\n * sticky header\n */',
+    'jsx.tsx': '<Text>// inline</Text>\nconst url = "https://x.com" // grid',
+    'mixed.tsx': '// hidden\nconst shown = cond ? "hidden" : ""',
+    'pattern.ts': 'const re = /https?:\\/\\//; const kind = "flex"',
+  }, ['@nucss/core'])
+  const input = { file: made.path('global.css'), css: entry }
+  const plain = await createMetroTailwind(made.root)(input)
+  const run = createMetroTailwind(made.root, { diagnostics: true })
+  const first = await run(input)
+  expect(first.css).toBe(plain.css)
+  for (const rule of ['.fixed {', '.block {', '.sticky {', '.inline {', '.grid {', '.hidden {', '.flex {']) {
+    expect(first.css).toContain(rule)
+  }
+  const { sources, usages } = first.diagnostics!
+  const where = (name: string) => usages.get(name)!.map(([id]) => ({ ...sources[id]!, file: sources[id]!.file.slice(made!.root.length + 1) }))
+  for (const name of ['fixed', 'block', 'sticky', 'grid']) {
+    expect(where(name)).toEqual([expect.objectContaining({ auxiliary: true, comment: true })])
+  }
+  // JSX text and code are not comments, and code ranks before a comment.
+  expect(where('inline')).toEqual([{ file: 'jsx.tsx', auxiliary: false }])
+  expect(where('hidden')).toEqual([{ file: 'mixed.tsx', auxiliary: false }])
+  expect(where('flex')).toEqual([{ file: 'pattern.ts', auxiliary: false }])
+  const position = usages.get('hidden')![0]![1]
+  expect(readFileSync(made.path('mixed.tsx'), 'utf8').slice(position, position + 6)).toBe('hidden')
+  expect(position).toBeGreaterThan(10)
+
+  // A class used in code elsewhere is not comment-only, and the code ranks first.
+  made.write('card.tsx', '<View className="fixed" />')
+  const next = (await run(input)).diagnostics!
+  expect(next.usages.get('fixed')!.map(([id]) => next.sources[id])).toEqual([
+    { file: made.path('card.tsx'), auxiliary: false },
+    { file: made.path('note.tsx'), auxiliary: true, comment: true },
+  ])
+  const retry = await run({ ...input, exclude: ['sticky'] })
+  expect(retry.excluded).toEqual([{ candidate: 'sticky', at: [{ file: 'note.tsx', line: 4, column: 4, auxiliary: true, comment: true }] }])
+})
+
+test('diagnostics distinguish JSX text, expressions and comments in templates', async () => {
+  made = tailwindApp({
+    'global.css': entry,
+    'card.tsx': [
+      'const Card = () => <>',
+      '  <Text>Don\'t // fixed',
+      '    /* sticky */</Text>',
+      '  <View title="a > b" data={{ count: 1 }} />',
+      '  {show && <Text>{/* hidden */} // grid</Text>}',
+      '  <View className={`flex ${cond ? "p-4" : "" /* italic */}`} />',
+      '</> // block',
+    ].join('\n'),
+    'lib.ts': 'const cast = <T>value // underline',
+    'other.tsx': 'const wrap = <T,>(value: T) => <View /> // uppercase',
+    'generic.tsx': 'const pick = <T extends object>(x: T) => x // lowercase',
+    'index.jsx': 'export default <Text>Example // underline</Text>; const display = "inline"',
+  })
+  const input = { file: made.path('global.css'), css: entry }
+  const plain = await createMetroTailwind(made.root)(input)
+  const mapped = await createMetroTailwind(made.root, { diagnostics: true })(input)
+  expect(mapped.css).toBe(plain.css)
+  const { sources, usages } = mapped.diagnostics!
+  const isComment = (name: string) => usages.get(name)?.map(([id]) => sources[id]?.comment ?? false)
+  for (const name of ['fixed', 'sticky', 'grid', 'flex', 'p-4', 'inline']) expect(isComment(name)).toEqual([false])
+  for (const name of ['hidden', 'italic', 'block', 'lowercase', 'uppercase']) expect(isComment(name)).toEqual([true])
+  expect(isComment('underline')).toEqual([false, true])
+})
+
+test('diagnostics separate JSX type arguments, tag comments and generic function types', async () => {
+  const files = {
+    'list.tsx': 'const list = <List<Item>>Hello // fixed</List> // grid',
+    'nested.tsx': 'const card = <List<Box<Item>> title="a > b" /> // sticky',
+    'label.tsx': 'const label = <Text /* hidden */>// block</Text> // underline',
+    'types.tsx': 'type Mapper = <T>(value: Box<T>) => T; // italic',
+    'call.tsx': 'const items = <List<(x: T) => U> rows={rows}>// flex</List>',
+    'callback.tsx': 'type Callback = <T>(f: (v: T) => T) => T; // lowercase',
+    'record.tsx': 'type Example = <T>(arg: { name: T; a: T }) => T; // uppercase',
+    'text.tsx': 'const msg = <Text>(hello) // inline</Text>',
+    'interface.tsx': 'interface Foo { <T>(x: T): T; } // truncate',
+    'constructor.tsx': 'type C = { new <T>(x: T): T } // invisible',
+    'colon.tsx': 'interface Box<U> { <T>(x: T): U }\nconst a = <Text>(hello): world // relative </Text>',
+    'children.tsx': 'type Child = { nested: { new <T>(x: T): T } }\nconst b = <View>{<Text>(hello): world // static </Text>}</View>',
+    'inner.tsx': 'type Fn = <T>(f: <U>(name: ")", x: U /* ) */) => U) => T; // absolute',
+  }
+  made = tailwindApp({ 'global.css': entry, ...files })
+  const input = { file: made.path('global.css'), css: entry }
+  const plain = await createMetroTailwind(made.root)(input)
+  const mapped = await createMetroTailwind(made.root, { diagnostics: true })(input)
+  expect(mapped.css).toBe(plain.css)
+  const { sources, usages } = mapped.diagnostics!
+  const code = ['fixed', 'block', 'flex', 'inline', 'relative', 'static']
+  const comments = ['grid', 'sticky', 'hidden', 'underline', 'italic', 'lowercase', 'uppercase', 'absolute', 'truncate', 'invisible']
+  for (const name of [...code, ...comments]) {
+    expect(mapped.css).toContain('.' + name + ' {')
+    const [id, offset] = usages.get(name)![0]!
+    const source = sources[id]!
+    expect(readFileSync(source.file, 'utf8').slice(offset, offset + name.length)).toBe(name)
+    expect(source.comment ?? false).toBe(comments.includes(name))
+  }
+})
