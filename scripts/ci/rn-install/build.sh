@@ -4,6 +4,7 @@ source "$(dirname "$0")/../common.sh"
 work="$1" platform="$2" mode="$3" package="$4" abi="$5" flag="$6"
 export RCT_METRO_PORT="${RCT_METRO_PORT:-8081}"
 if [[ "$platform" == android ]]; then
+  source "$ROOT/scripts/ci/rn-common.sh"
   android_env
   cd "$work/app/android"
   export CMAKE_BUILD_PARALLEL_LEVEL=2
@@ -17,6 +18,9 @@ if [[ "$platform" == android ]]; then
   ./gradlew --no-daemon --max-workers=2 --console=plain --no-parallel --no-configuration-cache --no-build-cache \
     -I "$ROOT/scripts/ci/rn-compat/versions.gradle" -PnucVersion=0.88.2 -PnucPackage="$package" \
     "${options[@]}" ":app:assemble$mode"
+  if [[ "$mode" == Release ]]; then
+    rn_check_page_size app/build/outputs/apk/release/app-release.apk "$abi" "$package"
+  fi
 else
   cd "$work/app/ios"
   export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8

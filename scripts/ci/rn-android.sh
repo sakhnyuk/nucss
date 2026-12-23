@@ -88,6 +88,7 @@ if [[ $BUILD == 1 ]]; then
     fi
     built="$dir/app/build/outputs/apk/release/app-release.apk"
     [[ -f "$built" ]] || rn_die "no APK at $built"
+    rn_check_page_size "$built" "$ABI" "$(rn_package "$t")"
     # Moved out of the build tree, so a later bench build (scripts/rn-bench-1000.sh) never installs the smoke.
     mv "$built" "$(apk_path "$t")"
   done

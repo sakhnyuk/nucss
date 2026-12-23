@@ -1,4 +1,4 @@
-# Sourced by scripts/ci/rn-ios.sh and scripts/ci/rn-android.sh (after common.sh): the React Native bench apps
+# Sourced by the RN bench and consumer build scripts after common.sh: the React Native bench apps
 # (apps/rn-full-bench for @nucss/rn, apps/rn-lite-bench for @nucss/rn-lite), their dependencies, and the runtime smoke
 # their index.smoke.js runs (apps/rn-bench-shared/smokeRunner.ts). Build output and logs go to target/rn-ci/.
 
@@ -7,6 +7,33 @@ RN_OUT="$ROOT/target/rn-ci"
 RN_SMOKE_TIMEOUT="${NUC_RN_SMOKE_TIMEOUT:-120}"
 
 rn_die() { echo "${RN_SCRIPT:-rn}: $*" >&2; exit 2; }
+
+# Check the library delivered in the APK, including every ABI of a multi-ABI consumer.
+rn_check_page_size() {
+  local apk="$1" abi lib readelf aligns align
+  local -a abis
+  # Validate before read drops a trailing comma or stops at the first newline.
+  local name='[[:alnum:]_][[:alnum:]_.-]*'
+  [[ "$2" =~ ^$name(,$name)*$ ]] || rn_die "invalid Android ABI list: $2"
+  IFS=',' read -r -a abis <<<"$2"
+  case "$3" in
+    @nucss/rn) lib=libnucss_rn_fabric.so ;;
+    @nucss/rn-lite) lib=libnucss_rn_lite_fabric.so ;;
+    *) rn_die "unknown RN package $3" ;;
+  esac
+  for readelf in "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-readelf; do
+    [[ -x "$readelf" ]] && break
+  done
+  [[ -x "$readelf" ]] || rn_die "missing llvm-readelf in $ANDROID_NDK_HOME"
+  for abi in "${abis[@]}"; do
+    aligns="$(unzip -p "$apk" "lib/$abi/$lib" | "$readelf" -lW - | awk '$1 == "LOAD" { print $NF }')" ||
+      rn_die "cannot inspect lib/$abi/$lib in $apk"
+    [[ -n "$aligns" ]] || rn_die "$abi/$lib has no LOAD segments"
+    for align in $aligns; do
+      ((align >= 16384)) || rn_die "$abi/$lib has LOAD alignment $align, below 16 KB"
+    done
+  done
+}
 
 # --targets full,lite -> RN_TARGETS=(full lite)
 rn_parse_targets() {
