@@ -57,11 +57,11 @@ including Metro's build-time compiler (`metro/nuc_css.wasm`). No direct Shared d
 NitroUI packages or Rust toolchain are needed.
 
 ```sh
-npm install --save-exact @nucss/rn@0.5.0
+npm install --save-exact @nucss/rn@0.5.1
 ```
 
 For [Tailwind CSS 4](RN-TAILWIND.md), also run
-`npm install --save-exact @nucss/tailwind@0.5.0 tailwindcss@4`. The profile and the Tailwind plugin
+`npm install --save-exact @nucss/tailwind@0.5.1 tailwindcss@4`. The profile and the Tailwind plugin
 must have the same nucss version. With Expo, skip the manual native project edits and use the
 [config plugin](#expo-development-builds).
 

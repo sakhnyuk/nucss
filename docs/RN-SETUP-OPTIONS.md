@@ -64,10 +64,10 @@ For a single-window app, check the built Info.plist for `UIApplicationSceneManif
 
 Lite 0.2.0 declared a wider React Native range than its native APIs allow. On older Android builds, Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms require Fabric with `>=0.86.3 <0.90.0`. Update the host first, including its matching React version, native template changes and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
 
-1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.5.0`. If you use Tailwind, update both nucss packages together instead.
+1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.5.1`. If you use Tailwind, update both nucss packages together instead.
 
    ```sh
-   npm install --save-exact @nucss/rn-lite@0.5.0 @nucss/tailwind@0.5.0 tailwindcss@4
+   npm install --save-exact @nucss/rn-lite@0.5.1 @nucss/tailwind@0.5.1 tailwindcss@4
    ```
 
 2. Check `npm ls @nucss/rn-lite @nucss/rn-shared` for matching versions. Keep the lockfile changes and check your Metro and TypeScript setup.
