@@ -121,14 +121,28 @@ test('check cannot silently drop a profile or accept an unpinned RN', () => {
   }
 })
 
+test('Metro can load the native entry points without browser redirects', () => {
+  for (const folder of ['rn', 'rn-lite', 'rn-shared']) {
+    const pkg = json(join(root, 'packages', folder, 'package.json'))
+    // Metro also applies object-valued browser mappings to native imports,
+    // including the relative bootstrap import in the JSX runtime.
+    expect(pkg.browser).toBe(pkg.exports['.'].browser)
+    for (const entry of Object.values<any>(pkg.exports)) {
+      if (!entry['react-native']) continue
+      expect(entry['react-native']).not.toBe(entry.browser)
+      expect(entry.browser).toBe(entry.default)
+    }
+  }
+})
+
 test('all Fabric peers match the tested interval and only Shared makes RN optional', () => {
   for (const folder of ['rn', 'rn-lite', 'rn-shared']) {
     const manifest = json(join(root, 'packages', folder, 'package.json'))
     const range = manifest.peerDependencies['react-native']
-    expect(range).toBe('>=0.86.3 <0.89.0')
+    expect(range).toBe('>=0.86.3 <0.90.0')
     expect(manifest.peerDependenciesMeta?.['react-native']?.optional === true).toBe(folder === 'rn-shared')
-    for (const version of ['0.86.3', '0.87.0', '0.88.2']) expect(Bun.semver.satisfies(version, range)).toBe(true)
-    for (const version of ['0.85.0', '0.86.2', '0.89.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
+    for (const version of ['0.86.3', '0.87.0', '0.88.2', '0.89.1']) expect(Bun.semver.satisfies(version, range)).toBe(true)
+    for (const version of ['0.85.0', '0.86.2', '0.90.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
   }
 })
 
@@ -199,6 +213,7 @@ test('the existing scene lifecycle is preserved and incomplete or changed templa
   const files = [app, info, scene]
   const before = files.map(path => readFileSync(path, 'utf8'))
   prepareScenes(dir, '0.88.2')
+  prepareScenes(dir, '0.89.1')
   expect(files.map(path => readFileSync(path, 'utf8'))).toEqual(before)
   writeFileSync(info, plist.replace('SceneDelegate</string>', 'Other</string>'))
   expect(() => prepareScenes(dir, '0.88.2')).toThrow(/scene lifecycle/)

@@ -14,7 +14,7 @@ runner=scripts/ci/rn-install.sh
 "$runner" quick --tarballs "$out" --out "$evidence/quick"
 ```
 
-Quick checks Full and Lite separately on 0.88.2. Pass `--rn 0.86.3` for the lower bound. Each consumer
+Quick checks Full and Lite separately on 0.89.1. Pass `--rn 0.86.3` for the lower bound. Each consumer
 first installs one profile, then adds Tailwind and tailwindcss. Both stages run TypeScript, autolinking
 and production Metro for iOS and Android. The first stage also checks valid refs and exact TypeScript
 failures. The last install must fail specifically because Shared is missing. Quick leaves logs, locks,
@@ -42,7 +42,7 @@ mkdir -p "$(dirname "$cell")"
 "$runner" build --work "$cell" --platform ios
 ```
 
-Repeat for full and lite on 0.86.3, 0.87.0 and 0.88.2. Launch Release without Metro.
+Repeat for full and lite on 0.86.3, 0.87.0, 0.88.2 and 0.89.1. Launch Release without Metro.
 Verify the colored strip on cold start before interacting. Read width explicitly after observing
 the first frame. Use the buttons for remount, class, inline, Activity, Modal and row reuse.
 Reset, Mount, Paragraphs and Layout exercise the additional visual checks. Compare stock and JSX views

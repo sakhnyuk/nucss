@@ -95,7 +95,7 @@ a prebuilt engine and a WebAssembly compiler, so you can build your app without 
 | React Native Lite | [`@nucss/rn-lite`](docs/RN-LITE.md#setup) | Yoga and stock React Native views | 15.1+ | API 24+ |
 | NitroUI | [`@nucss/nitro-ui`](docs/GETTING-STARTED.md#install) | Grid, block layout, container queries, gradients and masks | 16.0+ | API 26+ |
 
-**React Native** · Use Fabric `>=0.86.3 <0.89.0`. Keep importing components from `react-native` and
+**React Native** · Use Fabric `>=0.86.3 <0.90.0`. Keep importing components from `react-native` and
 configure Metro. Both profiles work independently of NitroUI. Expo needs a native development or release
 build. See [Expo with Full](docs/RN-FULL.md#expo-development-builds) or [Expo with Lite](docs/RN-LITE.md#expo-development-builds).
 

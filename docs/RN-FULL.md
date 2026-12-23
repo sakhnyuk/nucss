@@ -1,12 +1,12 @@
 # React Native Fabric — full CSS (`@nucss/rn`)
 
-`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.89.0`) with no Rust toolchain required and no dependency on NitroUI or `@nucss/nitro-ui`.
+`@nucss/rn` brings full CSS layout (Grid, Flex, Block, `calc()`, `@container`), native CSS painting (gradients, inset and multi-layer shadows, masks, `clip-path`, outlines), CSS motion, and Tailwind CSS 4 to stock React Native Fabric (`>=0.86.3 <0.90.0`) with no Rust toolchain required and no dependency on NitroUI or `@nucss/nitro-ui`.
 
 ## `@nucss/rn` vs `@nucss/rn-lite` vs `@nucss/nitro-ui`
 
 | Dimension | `@nucss/rn` (`full`) | `@nucss/rn-lite` (`lite`) | `@nucss/nitro-ui` (NitroUI) |
 |---|---|---|---|
-| Host runtime | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | Stock React Native Fabric (`>=0.86.3 <0.89.0`) | NitroUI (`~0.7.0`) |
+| Host runtime | Stock React Native Fabric (`>=0.86.3 <0.90.0`) | Stock React Native Fabric (`>=0.86.3 <0.90.0`) | NitroUI (`~0.7.0`) |
 | Layout engine | Rust Taffy on `<CssView>` islands, Yoga on foreign views | Stock React Native Yoga | Rust Taffy via NitroUI `Layout.h` |
 | CSS Grid, Block, `order`, `calc()` mix, `@container`, `cq*` | Yes | Dropped with build warning | Yes |
 | Native `CssPaint` (gradients, inset shadows, `mask-image`, `clip-path`, elliptical radii) | Yes (`clip-path` on iOS only) | Dropped with build warning (uses RN `BaseViewProps`) | Yes (`HybridCssView`) |
@@ -39,14 +39,14 @@ For the full C++20 `CommitHook`, `CssViewShadowNode`, Taffy island, `FormsView` 
 
 | Dimension | Support |
 |---|---|
-| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on iOS and Android |
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.90.0` on iOS and Android |
 | iOS | `16.0+`; prebuilt `NucssRn.xcframework` (`ios-arm64` + universal `ios-arm64_x86_64-simulator`) |
 | Android | API 24+, C++20 and the app's NDK. Prebuilt archives cover only `arm64-v8a` and `x86_64`. |
 | Expo | Native development or release build. Expo Go lacks the native module. |
 | Web & SSR | Pass-through via package conditional exports (`browser` / `default`) |
 | Metro | Node.js 22.18.0 or newer. Respect any higher requirement from your app's toolchain. |
 
-The [release matrix](../scripts/ci/rn-install/README.md) targets 0.86.3, 0.87.0 and 0.88.2.
+The [release matrix](../scripts/ci/rn-install/README.md) targets 0.86.3, 0.87.0, 0.88.2 and 0.89.1.
 CI builds both profiles on the minimum and runs [runtime smoke tests](internals/BENCH.md#react-native-runtime-smoke)
 on 0.88.2. Individual patches between these versions may differ.
 

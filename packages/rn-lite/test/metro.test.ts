@@ -547,7 +547,7 @@ describe('packages/rn-lite/metro compiler, transformer, withNucss, and Hot CSS r
 
     // Missing react-native private interface gives clear diagnostic
     const dirMissing = makeTempProject({}, { rnVersion: 'none' })
-    expect(() => resolveRnPrivateInterfacePath(dirMissing)).toThrow(/React Native >=0\.86\.3 <0\.89\.0/)
+    expect(() => resolveRnPrivateInterfacePath(dirMissing)).toThrow(/React Native >=0\.86\.3 <0\.90\.0/)
   })
 
   test('Hot CSS reload watcher deduplicates unchanged stylesheet hashes and updates on CSS/class changes', async () => {

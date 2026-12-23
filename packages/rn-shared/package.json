@@ -25,11 +25,7 @@
   "type": "module",
   "react-native": "src/index.ts",
   "module": "src/index.ts",
-  "browser": {
-    "./src/index.ts": "./web/index.js",
-    "./src/bootstrap.ts": "./web/bootstrap.js",
-    "./src/sheet.ts": "./web/sheet.js"
-  },
+  "browser": "./web/index.js",
   "types": "types/src/index.d.ts",
   "exports": {
     ".": {
@@ -172,7 +168,7 @@
   ],
   "peerDependencies": {
     "react": "*",
-    "react-native": ">=0.86.3 <0.89.0"
+    "react-native": ">=0.86.3 <0.90.0"
   },
   "peerDependenciesMeta": {
     "react-native": {

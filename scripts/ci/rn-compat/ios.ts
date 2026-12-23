@@ -34,12 +34,12 @@ export function prepareScenes(dir: string, rn: string) {
   const scene = join(dir, 'SceneDelegate.swift')
   const plist = read(info)
   const swift = read(app)
-  if (rn === '0.88.2') {
+  if (rn === '0.88.2' || rn === '0.89.1') {
     const source = existsSync(scene) ? read(scene) : ''
     assert(plist.includes(manifest) && source.includes('class SceneDelegate:') && source.includes('UIWindowSceneDelegate')
       && source.includes('UIWindow(windowScene: windowScene)') && source.includes('willConnectTo session: UISceneSession')
       && source.includes('startReactNative(') && !swift.includes('startReactNative('),
-      'expected the RN 0.88.2 scene lifecycle')
+      'expected the RN ' + rn + ' scene lifecycle')
     return
   }
   assert(rn === '0.86.3' || rn === '0.87.0', 'unknown iOS template')

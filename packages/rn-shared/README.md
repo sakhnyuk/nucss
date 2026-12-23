@@ -4,7 +4,7 @@ Shared pure-JS runtime, Metro bundler integration, WebAssembly CSS compiler (`me
 
 Install one public package, [Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md)
 or [Lite](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md), in a Fabric app on React Native
-`>=0.86.3 <0.89.0`. Each depends on this package at its exact version. Use the profile's Metro and
+`>=0.86.3 <0.90.0`. Each depends on this package at its exact version. Use the profile's Metro and
 Expo entry points and let npm resolve Shared. React Native is an optional peer here for build tools.
 
 ## Contents
