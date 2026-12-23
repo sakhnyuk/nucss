@@ -63,20 +63,6 @@ else
 fi
 [[ "$ABI" == arm64-v8a || "$ABI" == x86_64 ]] || rn_die "unsupported ABI '$ABI' (arm64-v8a, x86_64)"
 
-# Android 15+ devices can use 16 KB pages, and the loader rejects a library with smaller LOAD segments.
-check_page_size() {
-  local lib="lib/$ABI/libnucss_rn_fabric.so" so="$OUT/page-size-$2.so" readelf aligns align
-  [[ "$2" == lite ]] && lib="lib/$ABI/libnucss_rn_lite_fabric.so"
-  readelf="$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-readelf | head -1)"
-  unzip -p "$1" "$lib" >"$so" || rn_die "no $lib in $1"
-  aligns="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
-  rm -f "$so"
-  [[ -n "$aligns" ]] || rn_die "$lib has no LOAD segments"
-  for align in $aligns; do
-    ((align >= 16384)) || rn_die "$lib has LOAD segments aligned to $align, not to 16 KB"
-  done
-}
-
 apk_path() { echo "$OUT/$(rn_target_id "$1")-smoke.apk"; }
 
 if [[ $BUILD == 1 ]]; then
@@ -102,7 +88,7 @@ if [[ $BUILD == 1 ]]; then
     fi
     built="$dir/app/build/outputs/apk/release/app-release.apk"
     [[ -f "$built" ]] || rn_die "no APK at $built"
-    check_page_size "$built" "$t"
+    rn_check_page_size "$built" "$ABI" "$(rn_package "$t")"
     # Moved out of the build tree, so a later bench build (scripts/rn-bench-1000.sh) never installs the smoke.
     mv "$built" "$(apk_path "$t")"
   done
