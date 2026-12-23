@@ -1310,6 +1310,39 @@ inline uint64_t opacityBaselineMask(uint64_t mask) noexcept {
   return (mask & NUC_RN_VISUAL_OPACITY) ? mask | NUC_RN_VISUAL_VISIBILITY : mask;
 }
 
+template <typename State, typename Masks>
+Masks staleCloneMasks(
+    const State& css, const Masks& old, const Masks& next, uint32_t kind,
+    bool tracked, bool builtIn) noexcept {
+  // A descendant selector or inherited text can reach a host that never
+  // registered metadata. Only infer style ownership on known RN hosts.
+  const bool textHost = kind == NUC_RN_KIND_TEXT || kind == NUC_RN_KIND_TEXT_SPAN ||
+      (builtIn && kind == NUC_RN_KIND_TEXT_INPUT);
+  const bool standardHost = textHost || kind == NUC_RN_KIND_VIEW || kind == NUC_RN_KIND_CSS_VIEW ||
+      kind == NUC_RN_KIND_SCROLL_VIEW || kind == NUC_RN_KIND_IMAGE;
+  if (!tracked && !(builtIn && standardHost)) return {};
+  // YogaBlock may have suppressed an untracked React flex item.
+  const auto untrackedFlex = tracked ? 0 : kYogaBlockChildFlexItemMask;
+  return {
+      staleCloneMask(css.everLayoutMask, css.appliedLayoutMask, old.layoutMask,
+                     next.layoutMask | untrackedFlex),
+      staleCloneMask(css.everVisualMask, css.appliedVisualMask, opacityBaselineMask(old.visualMask),
+                     opacityBaselineMask(next.visualMask) | kReactPropVisualMask),
+      staleCloneMask(css.everTextMask, css.appliedTextMask, old.textMask,
+                     next.textMask | (textHost ? kReactPropTextMask : ~0ull))};
+}
+
+// A typed comparison cannot rule out an Android raw setter or a separate
+// shorthand, flex suppression or RTL projection. Keep those resets pending.
+template <typename Masks>
+Masks comparableCloneFields(Masks stale, const Masks& raw) noexcept {
+  stale.layoutMask &= ~(raw.layoutMask | kCssViewPaddingOrBorderMask | kGapAxesMask |
+                        kYogaBlockChildFlexItemMask);
+  stale.visualMask &= ~(opacityBaselineMask(raw.visualMask) | kBorderColorSidesMask);
+  stale.textMask &= ~raw.textMask;
+  return stale;
+}
+
 // A matching old tree already owns its delta even when an unstyled node
 // has no previous CSS clone. Never infer fresh input from reapply alone.
 template <typename Node, typename Props>

@@ -3124,6 +3124,47 @@ void testAndroidReactDeltas() {
          NUC_RN_LAYOUT_FLEX_GROW);
 
   struct Masks { uint64_t layoutMask{}, visualMask{}, textMask{}; };
+  // A descendant selector or inherited color can style a host with no local metadata.
+  struct History {
+    uint64_t everLayoutMask{}, everVisualMask{}, everTextMask{};
+    uint64_t appliedLayoutMask{}, appliedVisualMask{}, appliedTextMask{};
+  };
+  History css{NUC_RN_LAYOUT_WIDTH, color | NUC_RN_VISUAL_POINTER_EVENTS,
+              NUC_RN_TEXT_COLOR | NUC_RN_TEXT_FONT_WEIGHT | NUC_RN_TEXT_PLACEHOLDER_COLOR};
+  auto stale = [&](uint32_t kind, bool tracked, bool builtIn = true, Masks old = {}, Masks next = {}) {
+    return staleCloneMasks(css, old, next, kind, tracked, builtIn);
+  };
+  constexpr auto textStyle = NUC_RN_TEXT_COLOR | NUC_RN_TEXT_FONT_WEIGHT;
+  assert(stale(NUC_RN_KIND_TEXT_INPUT, true).textMask == textStyle);
+  assert(stale(NUC_RN_KIND_TEXT_INPUT, false).textMask == textStyle);
+  assert(stale(NUC_RN_KIND_TEXT, false).textMask == textStyle);
+  assert(stale(NUC_RN_KIND_TEXT_SPAN, false).textMask == textStyle);
+  assert(stale(NUC_RN_KIND_VIEW, false).visualMask == color);
+  assert(stale(NUC_RN_KIND_CSS_VIEW, false).layoutMask == NUC_RN_LAYOUT_WIDTH);
+  assert(stale(NUC_RN_KIND_SVG, false).visualMask == 0);
+  assert(stale(NUC_RN_KIND_VIEW, false, false).visualMask == 0);
+  assert(stale(NUC_RN_KIND_TEXT_INPUT, true, false).textMask == 0);
+  assert(stale(NUC_RN_KIND_TEXT_INPUT, true, true, {.textMask = NUC_RN_TEXT_COLOR},
+               {.textMask = NUC_RN_TEXT_FONT_WEIGHT}).textMask == 0);
+  assert(stale(NUC_RN_KIND_VIEW, true, true, {}, {.visualMask = color}).visualMask == 0);
+  css.everLayoutMask |= kYogaBlockChildFlexItemMask;
+  assert(stale(NUC_RN_KIND_VIEW, false).layoutMask == NUC_RN_LAYOUT_WIDTH);
+  assert(stale(NUC_RN_KIND_VIEW, true).layoutMask == css.everLayoutMask);
+  css.everVisualMask |= visibility;
+  assert(stale(NUC_RN_KIND_VIEW, true, true, {}, {.visualMask = alpha}).visualMask == color);
+  css.appliedTextMask = NUC_RN_TEXT_COLOR;
+  assert(stale(NUC_RN_KIND_TEXT, false).textMask == NUC_RN_TEXT_FONT_WEIGHT);
+
+  const Masks candidates{NUC_RN_LAYOUT_WIDTH | NUC_RN_LAYOUT_PADDING_LEFT | kGapAxesMask,
+                         color | alpha | visibility | left, textStyle};
+  const auto comparable = comparableCloneFields(candidates, {});
+  assert(comparable.layoutMask == NUC_RN_LAYOUT_WIDTH);
+  assert(comparable.visualMask == (color | alpha | visibility));
+  assert(comparable.textMask == textStyle);
+  const auto withRaw = comparableCloneFields(candidates, {NUC_RN_LAYOUT_WIDTH, alpha, NUC_RN_TEXT_COLOR});
+  assert(withRaw.layoutMask == 0 && withRaw.visualMask == color);
+  assert(withRaw.textMask == NUC_RN_TEXT_FONT_WEIGHT);
+
   struct Key : std::string {
     using std::string::string;
     bool isString() const { return true; }

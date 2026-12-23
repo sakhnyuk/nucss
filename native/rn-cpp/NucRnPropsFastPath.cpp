@@ -2088,6 +2088,42 @@ Props::Shared parseStockViewProps(
   return factory.copy(node, source, std::move(raw));
 }
 
+void excludeCleanCloneFields(
+    InlineStyleMasks& stale, const Props& incoming, const Props& baseline) {
+  if (typeid(incoming) != typeid(baseline)) return;
+  InlineStyleMasks raw{};
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+  if (incoming.rawProps.isObject() && !incoming.rawProps.empty()) {
+    raw = freshInlineMasks(
+        InlineStyleMasks{}, incoming.rawProps.items(),
+        [](const auto& key) { return computeInlineStyleMasks(key, 0); },
+        [](const auto&) { return true; });
+  }
+#endif
+  const auto compare = comparableCloneFields(stale, raw);
+  if (compare.layoutMask || compare.visualMask) {
+    const auto* view = dynamic_cast<const ViewProps*>(&incoming);
+    const auto* base = dynamic_cast<const ViewProps*>(&baseline);
+    if (view && base) {
+      stale.layoutMask &= ~unchangedOverriddenLayoutBits(*view, *base, compare.layoutMask);
+      stale.visualMask &= ~unchangedOverriddenVisualBits(*view, *base, compare.visualMask);
+    }
+  }
+  if (compare.textMask) {
+    const auto attributes = [](const Props& props) -> const TextAttributes* {
+      if (auto* p = dynamic_cast<const ParagraphProps*>(&props)) return &p->textAttributes;
+      if (auto* p = dynamic_cast<const TextProps*>(&props)) return &p->textAttributes;
+#ifdef NUC_RN_HAS_BASE_TEXT_INPUT_PROPS
+      if (auto* p = dynamic_cast<const BaseTextInputProps*>(&props)) return &p->textAttributes;
+#endif
+      return nullptr;
+    };
+    const auto* text = attributes(incoming);
+    const auto* base = attributes(baseline);
+    if (text && base) stale.textMask &= ~unchangedOverriddenTextBits(*text, *base, compare.textMask);
+  }
+}
+
 Props::Shared refreshBaselineProps(
     const ShadowNode& node,
     SurfaceId surfaceId,

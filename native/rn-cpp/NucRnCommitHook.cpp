@@ -2563,21 +2563,35 @@ void diffWalk(
       }
       staged.componentName = (compName != nullptr) ? compName : "";
     } else if (reactUpdatedProps || inlineMaskChanged) {
-      if (reactUpdatedProps && effectiveMeta->version != 0) {
-        // Treat them as applied: the baseline keeps React's value and the reapply resets the node.
-        const auto& old = committedMeta.inlineMasks;
-        const auto& next = effectiveMeta->inlineMasks;
+      if (reactUpdatedProps) {
         auto& css = staged.applied;
-        css.appliedLayoutMask |= staleCloneMask(
-            css.everLayoutMask, css.appliedLayoutMask, old.layoutMask, next.layoutMask);
-        css.appliedVisualMask |= staleCloneMask(
-            css.everVisualMask, css.appliedVisualMask, opacityBaselineMask(old.visualMask),
-            opacityBaselineMask(next.visualMask) | kReactPropVisualMask);
-        css.appliedTextMask |= staleCloneMask(
-            css.everTextMask, css.appliedTextMask, old.textMask,
-            next.textMask | (kind == NUC_RN_KIND_TEXT || kind == NUC_RN_KIND_TEXT_SPAN
-                                 ? kReactPropTextMask
-                                 : ~0ull));
+        if ((css.everLayoutMask & ~css.appliedLayoutMask) ||
+            (css.everVisualMask & ~css.appliedVisualMask) ||
+            (css.everTextMask & ~css.appliedTextMask)) {
+          const auto* rule = ctx.targetTable
+              ? NucRnTargetRegistry::findRule(*ctx.targetTable, compName) : nullptr;
+          auto stale = staleCloneMasks(
+              css, committedMeta.inlineMasks, effectiveMeta->inlineMasks, kind,
+              effectiveMeta->version != 0, rule && !rule->isCustom);
+          // A mapped native prop can change independently of React's style keys.
+          if (rule) {
+            for (const auto& mapping : rule->mappings) {
+              for (auto channel : {mapping.channel, mapping.fallbackChannel}) {
+                uint64_t visual, text;
+                channelMasks(channel, visual, text);
+                stale.visualMask &= ~visual;
+                stale.textMask &= ~text;
+              }
+            }
+          }
+          if ((stale.layoutMask || stale.visualMask || stale.textMask) && staged.baselineProps) {
+            excludeCleanCloneFields(stale, *incomingProps, *staged.baselineProps);
+          }
+          // Treat stale fields as applied so the baseline survives and reapply resets them.
+          css.appliedLayoutMask |= stale.layoutMask;
+          css.appliedVisualMask |= stale.visualMask;
+          css.appliedTextMask |= stale.textMask;
+        }
       }
       uint64_t layout = staged.applied.appliedLayoutMask;
       uint64_t visual = staged.applied.appliedVisualMask;
