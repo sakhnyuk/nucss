@@ -139,6 +139,29 @@ afterEach(() => {
 })
 
 describe('B1 runtime installer (RN Fabric & Fast Refresh)', () => {
+  test('Android prepared text can gain selection after creation without changing Fabric families', () => {
+    const { runtime, events } = createMockRuntime()
+    const { rpi } = createMockPrivateInterface(events)
+    const fabric = rpi.fabricUIManager!
+    const globals = globalThis as { __nucRn?: NucRnRuntime }
+    globals.__nucRn = runtime
+    expect(installRnLiteRuntime({ privateInterface: rpi })).toBe(true)
+    const create = (name: string, props: Record<string, unknown> | null = null) =>
+      fabric.createNode!(events.length * 2 + 1, name, 1, props, null)
+    expect(create('RCTText')).toMatchObject({ viewName: 'RCTText' })
+    globals.__nucRn = Object.assign(createMockRuntime().runtime, { __useSelectableText: true })
+    for (const props of [null, { accessible: true }, { className: 'label' }, { selectable: false }]) {
+      const text = create('RCTText', props)
+      expect(text).toMatchObject({ viewName: 'RCTSelectableText' })
+      expect(fabric.cloneNodeWithNewProps!(text, { className: 'select' })).toMatchObject({ prev: text })
+    }
+    for (const name of ['RCTRawText', 'RCTVirtualText', 'RCTSelectableText', 'AndroidTextInput', 'RCTView']) {
+      expect(create(name)).toMatchObject({ viewName: name })
+    }
+    globals.__nucRn = runtime
+    expect(create('RCTText', { className: 'label' })).toMatchObject({ viewName: 'RCTText' })
+  })
+
   test('private Android capture follows the actual Fabric wrappers and forwarded keys', () => {
     const { runtime, events } = createMockRuntime()
     const { rpi, createCount, cloneCount } = createMockPrivateInterface(events)

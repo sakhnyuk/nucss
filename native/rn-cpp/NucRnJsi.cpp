@@ -9,6 +9,9 @@
 #include <string>
 #include <vector>
 
+#ifdef __ANDROID__
+#include <react/featureflags/ReactNativeFeatureFlags.h>
+#endif
 #include <react/renderer/core/ShadowNode.h>
 #include <react/renderer/scheduler/Scheduler.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
@@ -274,6 +277,12 @@ class NucRnHostObject final : public jsi::HostObject {
     }
 
 #ifdef __ANDROID__
+#if __has_include(<react/renderer/components/text/SelectableParagraphShadowNode.h>)
+    // RN splits Android paragraphs between two managers when prepared layout is enabled.
+    if (prop == "__useSelectableText") {
+      return jsi::Value(react::ReactNativeFeatureFlags::enablePreparedTextLayout());
+    }
+#endif
     if (prop == "__captureMount" && supportsAndroidMountPairs()) {
       return jsi::Function::createFromHostFunction(
           rt, name, 3,

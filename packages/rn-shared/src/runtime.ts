@@ -995,6 +995,20 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
     let restoreGlobalFabric: (() => void) | undefined
     const hasCompleteRoot = typeof fabric.completeRoot === 'function'
 
+    // A class, ancestor or later stylesheet can enable user-select on an initially
+    // plain paragraph. Fabric cannot switch its manager when cloning the same family.
+    // Pick the selection-capable host at creation without setting the selectable prop.
+    let textRuntime: NucRnRuntime | undefined
+    let textHost = 'RCTText'
+    function paragraphHost(runtime: NucRnRuntime | undefined): string {
+      if (runtime !== textRuntime) {
+        textRuntime = runtime
+        const android = runtime as (NucRnRuntime & { __useSelectableText?: boolean }) | undefined
+        textHost = android?.__useSelectableText === true ? 'RCTSelectableText' : 'RCTText'
+      }
+      return textHost
+    }
+
     // Optional, private Android capability. Resolve the HostObject property once
     // per binding. Never keep a JS wrapper or payload alive after this call.
     type Capture = (next: unknown, prev?: unknown, keys?: Record<string, unknown> | null) => void
@@ -1029,6 +1043,7 @@ export function installRnRuntime(options?: InstallRuntimeOptions): boolean {
         internalInstanceHandle: unknown,
       ) {
         if (restoreGlobalFabric !== undefined) restoreGlobalFabric()
+        if (viewName === 'RCTText') viewName = paragraphHost(getRuntime())
         // RawText leaves carry only `{ text }` and are skipped unconditionally by native commit hooks.
         if (viewName === 'RCTRawText' || propsPayload == null) {
           const wrapper = origCreateNode.call(

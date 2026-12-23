@@ -2365,7 +2365,7 @@ NucRnInlineLayout extractInlineLayoutFromViewProps(
 
 #if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
 bool usesStockViewProps(const std::string& name) {
-  return name == "View" || name == "Paragraph" || name == "NucCssView";
+  return name == "View" || name == "Paragraph" || name == "SelectableParagraph" || name == "NucCssView";
 }
 
 // A metadata-only removal can still carry the CSS clone's typed value.

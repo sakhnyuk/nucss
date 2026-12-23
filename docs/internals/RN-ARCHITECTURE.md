@@ -60,6 +60,16 @@ Fabric commit hook in `native/rn-cpp/`. Neither profile depends on NitroUI.
 2. **Runtime metadata:** `withNucss()` redirects `react/jsx-runtime` and `react/jsx-dev-runtime` to `@nucss/rn-lite` automatically for app files (or projects can configure `jsxImportSource: '@nucss/rn-lite'` / `withCss()`). The runtime normalizes `className`, `data-*`, `aria-*`, `dir`, `role`, `disabled`, `inert`, inline `--*` custom properties, composite `*ClassName` props (`contentContainerClassName`, `columnWrapperClassName`, `imageClassName`, `ListHeaderComponentClassName`, `ListFooterComponentClassName`), and explicit inline style keys without mutating `nativeID`.
 3. **Fabric commit hook:** A C++20 `UIManagerCommitHook` walks only dirty subtrees, evaluates the cascade in Rust (`libnucss_rn.a`), and clones updated Fabric props directly onto `ShadowNode` instances. Unchanged commits take an early skip path.
 
+## Android text selection
+
+With prepared text layout enabled, React Native uses different view managers for ordinary and selectable
+paragraphs. Fabric fixes the manager when it creates the node. A later class change, inherited rule or
+stylesheet update can enable `user-select` even on a paragraph that started without a class.
+
+On Android builds with this split, both profiles create outer text nodes through React Native's
+`RCTSelectableText` manager. This uses a native TextView for those paragraphs. It leaves the selection
+value to React Native and the CSS cascade. Nested text and raw text keep their original hosts.
+
 ## Measured release metrics
 
 Measured on Release builds of `apps/rn-lite-bench` (1,032 Fabric nodes, React Native `0.88.2`):
