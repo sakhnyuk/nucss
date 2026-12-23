@@ -280,9 +280,9 @@ test('the manifests: one version, exact dependencies between the packages, nothi
   }
   for (const pkg of [rnShared, rnLite, rn]) {
     const range = pkg.manifest.peerDependencies?.['react-native'] ?? ''
-    expect(range).toBe('>=0.86.3 <0.89.0')
-    for (const version of ['0.86.3', '0.87.0', '0.88.2']) expect(Bun.semver.satisfies(version, range)).toBe(true)
-    for (const version of ['0.85.0', '0.86.2', '0.89.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
+    expect(range).toBe('>=0.86.3 <0.90.0')
+    for (const version of ['0.86.3', '0.87.0', '0.88.2', '0.89.1']) expect(Bun.semver.satisfies(version, range)).toBe(true)
+    for (const version of ['0.85.0', '0.86.2', '0.90.0']) expect(Bun.semver.satisfies(version, range)).toBe(false)
     for (const dep of Object.keys({ ...pkg.manifest.dependencies, ...pkg.manifest.peerDependencies })) {
       expect([main.manifest.name, 'nitro-core']).not.toContain(dep)
       expect(dep.startsWith('nitro-ui-')).toBe(false)

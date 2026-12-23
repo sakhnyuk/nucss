@@ -186,7 +186,7 @@ export function resolveRnPrivateInterfacePath(projectRoot, packageName = '@nucss
   }
   throw new Error(
     `[${packageName}/metro] Could not resolve React Native's private interface from "${projectRoot}". ` +
-      `${packageName} requires React Native >=0.86.3 <0.89.0.\nTried:\n  - ${errors.join('\n  - ')}`,
+      `${packageName} requires React Native >=0.86.3 <0.90.0.\nTried:\n  - ${errors.join('\n  - ')}`,
   )
 }
 

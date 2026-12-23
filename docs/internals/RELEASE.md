@@ -89,7 +89,7 @@ autolinking and production Metro bundles for both platforms. The local registry 
 The other npm dependencies need registry access.
 
 Use that same pack for the [Fabric release matrix](../../scripts/ci/rn-install/README.md). Build and launch both
-profiles on React Native 0.86.3, 0.87.0 and 0.88.2 for iOS and Android. Check Expo SDK 58 on 0.88.2 with
+profiles on React Native 0.86.3, 0.87.0, 0.88.2 and 0.89.1 for iOS and Android. Check Expo SDK 58 on 0.88.2 with
 Android Release minification, and hot reload in a clean Lite Debug app with Tailwind on both platforms.
 On Android a native child-added callback during ordinary Create may see the inline color. CSS must be
 correct from the first displayed frame. A capture that misses it leaves the check open.
@@ -146,7 +146,7 @@ The job IDs below match [the CI workflow](../../.github/workflows/ci.yml). Most 
 | `app-android` | App for Android | `paint-jvm.sh`, `app-android.sh` | Linux |
 | `app-ios-test` | Bench and painter tests (iOS) | `app-ios-test.sh` (bench main, pixels and kit, iOS UIKit `paint-tests-ios.sh`) | macOS |
 | `app-android-test` | Bench and engine tests (Android 420 dpi) | `app-android-test.sh` (KVM `x86_64` AVD at 420 dpi: bench main, pixels and kit, `engine-tests-android.sh`) | Linux |
-| `rn-consumers` | Fabric npm consumers | `rn-install.sh quick` on 0.88.2 with the pack artifact | Linux |
+| `rn-consumers` | Fabric npm consumers | `rn-install.sh quick` on 0.89.1 with the pack artifact | Linux |
 | `rn-minimum` | React Native minimum | `rn-compat.sh check` builds Full and Lite Release on 0.86.3 from that artifact | macOS (iOS arm64), Linux (Android x86_64) |
 | `rn-ios` | React Native apps on an iOS simulator | `rn-ios.sh --run-smoke` (`--showcase` on `main` and manual runs) | macOS |
 | `rn-android` | React Native apps on an Android emulator | `rn-android.sh`, `android-emulator.sh`, `rn-android.sh --no-build --run-smoke` (`--showcase` on `main` and manual runs) | Linux |

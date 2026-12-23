@@ -31,7 +31,7 @@ if (command === 'build' || command === 'debug') {
 } else {
   assert(v.tarballs, 'expected --tarballs')
   const pack = inputs(v.tarballs, source)
-  const rn = (v.rn ?? '0.88.2') as RN
+  const rn = (v.rn ?? (command === 'quick' ? '0.89.1' : '0.88.2')) as RN
   assert(Object.hasOwn(templates, rn), 'unsupported React Native version')
   if (command === 'quick') {
     assert(v.out, 'expected a new --out directory')

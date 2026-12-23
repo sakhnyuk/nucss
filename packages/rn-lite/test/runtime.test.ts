@@ -261,7 +261,7 @@ describe('B1 runtime installer (RN Fabric & Fast Refresh)', () => {
       resolveRnPrivateInterface(() => {
         throw new Error('module missing')
       }),
-    ).toThrow(/React Native >=0\.86\.3 <0\.89\.0/)
+    ).toThrow(/React Native >=0\.86\.3 <0\.90\.0/)
   })
 
   test('whitelists className and __nuc* attributes without mutating nativeID or global.nativeFabricUIManager', () => {

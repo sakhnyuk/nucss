@@ -52,7 +52,7 @@ The plugin throws if `newArchEnabled: false` is set at the top level, under `ios
 
 ## iOS 27 hosts
 
-For both profiles, check the [UIKit scene lifecycle](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle) when building with the iOS 27 SDK for iOS 27. This is a requirement on the host app, independent of the deployment target. The bare 0.86.3 and 0.87.0 templates lack scene setup. The 0.88.2 template includes it. Keep an existing scene setup if your app already has one.
+For both profiles, check the [UIKit scene lifecycle](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle) when building with the iOS 27 SDK for iOS 27. This is a requirement on the host app, independent of the deployment target. The bare 0.86.3 and 0.87.0 templates lack scene setup. The 0.88.2 and 0.89.1 templates include it. Keep an existing scene setup if your app already has one.
 
 For a single-window app, check the built Info.plist for `UIApplicationSceneManifest` and a window scene configuration for `UIWindowSceneSessionRoleApplication` with a delegate such as `$(PRODUCT_MODULE_NAME).SceneDelegate`. In `scene(_:willConnectTo:options:)`, create `UIWindow(windowScene:)` and retain the window, React Native delegate and factory. Start the root module once in that window using the factory API for your RN version. Remove the old start from `application(_:didFinishLaunchingWithOptions:)`. Route deep links and other launch events through your app's scene handlers. Installing the package does not migrate the host.
 
@@ -62,7 +62,7 @@ For a single-window app, check the built Info.plist for `UIApplicationSceneManif
 
 ### Updating Lite
 
-Lite 0.2.0 declared a wider React Native range than its native APIs allow. On older Android builds, Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms require Fabric with `>=0.86.3 <0.89.0`. Update the host first, including its matching React version, native template changes and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
+Lite 0.2.0 declared a wider React Native range than its native APIs allow. On older Android builds, Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms require Fabric with `>=0.86.3 <0.90.0`. Update the host first, including its matching React version, native template changes and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
 
 1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.5.0`. If you use Tailwind, update both nucss packages together instead.
 

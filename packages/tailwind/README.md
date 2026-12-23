@@ -14,7 +14,7 @@ Tailwind CSS 4 for NitroUI (`@nucss/nitro-ui`) and React Native Fabric (`@nucss/
 ### React Native Fabric
 
 Start with [Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-FULL.md) or
-[Lite](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md) on React Native `>=0.86.3 <0.89.0`.
+[Lite](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-LITE.md) on React Native `>=0.86.3 <0.90.0`.
 Use the same version of `@nucss/tailwind` as the installed profile.
 
 ```sh

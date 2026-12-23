@@ -1,7 +1,7 @@
 {
   "name": "@nucss/rn-lite",
   "version": "0.5.0",
-  "description": "Real CSS and Tailwind CSS 4 for stock React Native Fabric (>=0.86.3 <0.89.0): cascade, inheritance, CSS variables, :has(), states, and Hot CSS reload",
+  "description": "Real CSS and Tailwind CSS 4 for stock React Native Fabric (>=0.86.3 <0.90.0): cascade, inheritance, CSS variables, :has(), states, and Hot CSS reload",
   "keywords": [
     "react-native",
     "fabric",
@@ -25,13 +25,7 @@
   "type": "module",
   "react-native": "src/index.ts",
   "module": "src/index.ts",
-  "browser": {
-    "./src/index.ts": "./web/index.js",
-    "./jsx-runtime.ts": "./web/jsx-runtime.js",
-    "./jsx-dev-runtime.ts": "./web/jsx-dev-runtime.js",
-    "./src/bootstrap.ts": "./web/bootstrap.js",
-    "./src/sheet.ts": "./web/sheet.js"
-  },
+  "browser": "./web/index.js",
   "types": "types/src/index.d.ts",
   "exports": {
     ".": {
@@ -123,7 +117,7 @@
   "peerDependencies": {
     "@nucss/tailwind": "0.5.0",
     "react": "*",
-    "react-native": ">=0.86.3 <0.89.0"
+    "react-native": ">=0.86.3 <0.90.0"
   },
   "peerDependenciesMeta": {
     "@nucss/tailwind": {

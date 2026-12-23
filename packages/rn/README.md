@@ -7,7 +7,7 @@ The native libraries are prebuilt. You need neither Rust nor NitroUI.
 
 | Target | Requirement |
 |---|---|
-| React Native | Fabric (New Architecture), `>=0.86.3 <0.89.0` on both iOS and Android |
+| React Native | Fabric (New Architecture), `>=0.86.3 <0.90.0` on both iOS and Android |
 | iOS | 16.0+ (arm64 device, arm64 or x86_64 simulator) |
 | Android | API 24+, `arm64-v8a` and `x86_64` only |
 | Metro | Node.js 22.18.0 or newer, subject to the app's own requirements |
