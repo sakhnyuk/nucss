@@ -763,6 +763,22 @@ void encodeInlineVisualsFromViewProps(
   }
 }
 
+// Fabric passes an index into subviews. UIKit's indexed insertion can count
+// CssPaint layers below the children, shifting a new child ahead of its siblings.
+// Anchor to the preceding view instead. Keeping this at the UIView boundary leaves
+// Fabric in charge of clipping, container selection and mount assertions.
+- (void)insertSubview:(UIView *)subview atIndex:(NSInteger)index
+{
+  if (_hasCssPaint && index > 0 && subview.superview == nil) {
+    NSArray<UIView *> *siblings = self.subviews;
+    if ((NSUInteger)index <= siblings.count) {
+      [super insertSubview:subview aboveSubview:siblings[index - 1]];
+      return;
+    }
+  }
+  [super insertSubview:subview atIndex:index];
+}
+
 - (void)didAddSubview:(UIView *)subview
 {
   [super didAddSubview:subview];

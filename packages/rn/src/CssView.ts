@@ -257,7 +257,13 @@ export const CssView: FunctionComponent<CssViewProps> = function CssView(props: 
   const textAncestorCtx = activeTextAncestorContext ?? getTextAncestorContext()
   const hasTextAncestor = useContext(textAncestorCtx)
   const normalized = transformNucProps(props as Record<string, unknown>)
-  const resolved = resolveViewAccessibilityProps(normalized)
+  let resolved = resolveViewAccessibilityProps(normalized)
+  // React 19 dev props can have a non-enumerable key warning getter. Keep the key on
+  // the wrapper and never read that getter or mutate React's frozen props.
+  if ('key' in resolved) {
+    resolved = { ...resolved }
+    delete resolved.key
+  }
   const Host = activeNativeCssView ?? getNativeCssView()
   const actualView = ReactJSXRuntime.jsx(Host as never, resolved)
   if (hasTextAncestor) {

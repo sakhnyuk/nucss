@@ -184,6 +184,10 @@ RCT_EXPORT_METHOD(probeView:(double)tag
     for (CALayer *layer in found.layer.sublayers) {
       [sublayers addObject:NSStringFromClass([layer class])];
     }
+    NSMutableArray<NSNumber *> *childTags = [NSMutableArray array];
+    for (UIView *child in found.subviews) {
+      [childTags addObject:@(child.tag)];
+    }
     NSString *backgroundColor = @"";
     CGFloat r = 0, g = 0, b = 0, a = 0;
     if (found.backgroundColor != nil && [found.backgroundColor getRed:&r green:&g blue:&b alpha:&a]) {
@@ -197,7 +201,8 @@ RCT_EXPORT_METHOD(probeView:(double)tag
       @"sublayers" : sublayers,
       @"alpha" : @(found.alpha),
       @"backgroundColor" : backgroundColor,
-      @"childCount" : @(found.subviews.count),
+      @"childCount" : @(childTags.count),
+      @"childTags" : childTags,
       @"widthPx" : @(found.bounds.size.width * scale),
       @"heightPx" : @(found.bounds.size.height * scale),
     });
