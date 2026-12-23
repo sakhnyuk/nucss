@@ -150,6 +150,69 @@ struct Identity {
   }
 };
 
+// On Android, setting EditText's background can reset its padding to
+// the theme insets. Only the winning transaction has the final Yoga
+// measurements. Match exact CSS props there, including coalesced pulls.
+class InputPaddingUpdates {
+ public:
+  template <class Node, class Ptr>
+  void watch(const Node& node, const Ptr& props) {
+    std::lock_guard guard(mutex_);
+    if (revoked_) return;
+    entries_.try_emplace(props, Entry{node.getTag(), props.get(), Identity(node.getEventEmitter())});
+    active_.store(true, std::memory_order_release);
+  }
+
+  bool active() const { return active_.load(std::memory_order_acquire); }
+
+  template <class List>
+  void pull(int surface, List& mutations) {
+    if (!active()) return;
+    using M = typename List::value_type;
+    std::lock_guard guard(mutex_);
+    for (auto& mutation : mutations) {
+      if (mutation.type != M::Update && mutation.type != M::Insert) continue;
+      const auto& next = mutation.newChildShadowView;
+      if (!next.props || next.surfaceId != surface) continue;
+      const auto it = entries_.find(next.props);
+      if (it == entries_.end() || it->second.tag != next.tag ||
+          it->second.address != next.props.get() || !it->second.emitter.matches(next.eventEmitter)) continue;
+      entries_.erase(it);
+      auto& old = mutation.oldChildShadowView;
+      if (mutation.type != M::Update || mutation.mutatedViewIsVirtual() ||
+          old.props == next.props || old.tag != next.tag || old.eventEmitter != next.eventEmitter ||
+          old.layoutMetrics.contentInsets != next.layoutMetrics.contentInsets) continue;
+      // Fabric emits UpdatePadding after UpdateProps only on an inset
+      // difference. Invalidate the comparison copy, never the tree or
+      // the new measurements. This also covers an explicit zero inset.
+      auto& left = old.layoutMetrics.contentInsets.left;
+      left = left == 0 ? 1 : 0;
+    }
+    std::erase_if(entries_, [](const auto& item) {
+      return item.first.expired() || item.second.emitter.owner.expired();
+    });
+    active_.store(!entries_.empty(), std::memory_order_release);
+  }
+
+  void revoke() {
+    std::lock_guard guard(mutex_);
+    revoked_ = true;
+    entries_.clear();
+    active_.store(false, std::memory_order_release);
+  }
+
+ private:
+  struct Entry {
+    int tag;
+    const void* address;
+    Identity emitter;
+  };
+  std::map<Weak, Entry, std::owner_less<>> entries_;
+  std::mutex mutex_;
+  std::atomic<bool> active_{false};
+  bool revoked_{false};
+};
+
 template <class Ptr>
 bool separate(const Ptr& a, const Ptr& b) {
   return a && b && a.get() != b.get() && (a.owner_before(b) || b.owner_before(a));

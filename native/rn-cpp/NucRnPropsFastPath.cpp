@@ -2288,9 +2288,23 @@ Props::Shared refreshBaselineProps(
       inTi != nullptr) {
     if (const auto* prevTi = dynamic_cast<const BaseTextInputProps*>(prevBaseline.get());
         prevTi != nullptr) {
+      bool keepStart = false;
+      bool keepEnd = false;
       if (lastAppliedProps) {
         if (const auto* lastTi = dynamic_cast<const BaseTextInputProps*>(lastAppliedProps.get());
             lastTi != nullptr) {
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+          // A physical edge can change while the CSS-written logical
+          // alias still needs its own baseline, even with no bits to copy.
+          if (prevAppliedLayout & AndroidInputPadding::sides) {
+            keepStart = AndroidInputPadding::keepAlias(
+                prevTi->paddingInlineStart, lastTi->paddingInlineStart, inTi->paddingInlineStart,
+                hasReactDelta && raw.isObject() && raw.count("paddingInlineStart"));
+            keepEnd = AndroidInputPadding::keepAlias(
+                prevTi->paddingInlineEnd, lastTi->paddingInlineEnd, inTi->paddingInlineEnd,
+                hasReactDelta && raw.isObject() && raw.count("paddingInlineEnd"));
+          }
+#endif
           preserveLayout |= unchangedOverriddenLayoutBits(*inTi, *lastTi, inlineLayoutOverlap);
           preserveLayout |= materializedFlexGrowCarryoverBit(*inTi, *prevTi, *lastTi, prevAppliedLayout);
           preserveVisual |= unchangedOverriddenVisualBits(*inTi, *lastTi, inlineVisualOverlap);
@@ -2302,7 +2316,7 @@ Props::Shared refreshBaselineProps(
           }
         }
       }
-      if (preserveLayout == 0 && preserveVisual == 0 && preserveText == 0) {
+      if (preserveLayout == 0 && preserveVisual == 0 && preserveText == 0 && !keepStart && !keepEnd) {
         return incomingProps;
       }
       if (node.getContextContainer() != nullptr) {
@@ -2321,6 +2335,10 @@ Props::Shared refreshBaselineProps(
             }
 #endif
             copyBaselineLayoutFields(*nextTi, *prevTi, preserveLayout, preserveFlexShorthand);
+#if defined(__ANDROID__) && defined(RN_SERIALIZABLE_STATE)
+            if (keepStart) nextTi->paddingInlineStart = prevTi->paddingInlineStart;
+            if (keepEnd) nextTi->paddingInlineEnd = prevTi->paddingInlineEnd;
+#endif
             copyBaselineVisualFields(*nextTi, *prevTi, preserveVisual);
             copyBaselineTextAttributes(
                 nextTi->textAttributes, prevTi->textAttributes, preserveText);

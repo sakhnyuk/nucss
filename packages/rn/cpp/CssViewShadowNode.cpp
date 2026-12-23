@@ -37,6 +37,7 @@ using nucss::rnlite::CssViewFingerprintMemo;
 using nucss::rnlite::NucRnPhaseMetrics;
 using nucss::rnlite::NucRnRegistry;
 using nucss::rnlite::NucRnRuntime;
+using nucss::rnlite::resolveIslandDirection;
 
 // Re-entrancy guard preventing self-deadlock and Rust `&mut NucRnEngine` UB if a direct foreign
 // child (e.g. `<LiquidGlassView>` or `<ScrollView>`) wraps a nested `<CssView>` island and
@@ -218,27 +219,26 @@ void readInlineYogaInsets(
   outVert = padTop + padBottom + bdrTop + bdrBottom;
 }
 
+struct ForeignLeaf {
+  Tag tag;
+  std::shared_ptr<const ShadowNode> node;
+  LayoutDirection direction;
+};
+
 void collectIslandForeignLeaves(
-    const ShadowNode& node,
-    bool isRoot,
-    std::vector<std::pair<Tag, std::shared_ptr<const ShadowNode>>>& outForeignLeaves) {
-  if (const auto* css = dynamic_cast<const CssViewShadowNode*>(&node)) {
-    for (const auto& child : css->getChildren()) {
-      if (!child) {
-        continue;
-      }
-      const char* name = child->getComponentName();
-      if (name != nullptr && std::strcmp(name, "RawText") == 0) {
-        continue;
-      }
-      if (dynamic_cast<const CssViewShadowNode*>(child.get()) != nullptr) {
-        collectIslandForeignLeaves(*child, /*isRoot=*/false, outForeignLeaves);
-      } else {
-        outForeignLeaves.emplace_back(child->getTag(), child);
-      }
+    const CssViewShadowNode& css,
+    LayoutDirection inherited,
+    std::vector<ForeignLeaf>& out) {
+  const auto direction = resolveIslandDirection(inherited, css.getConcreteProps().yogaStyle.direction());
+  for (const auto& child : css.getChildren()) {
+    if (!child) continue;
+    const char* name = child->getComponentName();
+    if (name != nullptr && std::strcmp(name, "RawText") == 0) continue;
+    if (const auto* nested = dynamic_cast<const CssViewShadowNode*>(child.get())) {
+      collectIslandForeignLeaves(*nested, direction, out);
+    } else {
+      out.push_back({child->getTag(), child, direction});
     }
-  } else if (!isRoot) {
-    // Foreign subtree boundary: do not descend past direct foreign leaves.
   }
 }
 
@@ -295,8 +295,8 @@ const CssViewShadowNode* findCssNodeByTag(
 struct MeasureRunContext {
   const LayoutContext* layoutContext{nullptr};
   LayoutDirection layoutDirection{LayoutDirection::LeftToRight};
-  const ShadowNode* islandRoot{nullptr};
-  std::vector<std::pair<Tag, std::shared_ptr<const ShadowNode>>> foreignLeaves;
+  const CssViewShadowNode* islandRoot{nullptr};
+  std::vector<ForeignLeaf> foreignLeaves;
   // Parallel to `foreignLeaves`.
   std::vector<CssViewFingerprintMemo> fingerprints;
   bool foreignLeavesCollected{false};
@@ -308,11 +308,11 @@ struct MeasureRunContext {
     if (!foreignLeavesCollected) {
       foreignLeavesCollected = true;
       if (islandRoot != nullptr) {
-        collectIslandForeignLeaves(*islandRoot, /*isRoot=*/true, foreignLeaves);
+        collectIslandForeignLeaves(*islandRoot, layoutDirection, foreignLeaves);
         std::sort(
             foreignLeaves.begin(),
             foreignLeaves.end(),
-            [](const auto& a, const auto& b) noexcept { return a.first < b.first; });
+            [](const auto& a, const auto& b) noexcept { return a.tag < b.tag; });
       }
       fingerprints.resize(foreignLeaves.size());
     }
@@ -320,10 +320,10 @@ struct MeasureRunContext {
         foreignLeaves.begin(),
         foreignLeaves.end(),
         tag,
-        [](const std::pair<Tag, std::shared_ptr<const ShadowNode>>& e, Tag target) noexcept {
-          return e.first < target;
+        [](const ForeignLeaf& e, Tag target) noexcept {
+          return e.tag < target;
         });
-    if (it != foreignLeaves.end() && it->first == tag && it->second) {
+    if (it != foreignLeaves.end() && it->tag == tag && it->node) {
       return static_cast<size_t>(it - foreignLeaves.begin());
     }
     return foreignLeaves.size();
@@ -374,7 +374,8 @@ NucRnSize measureForeignLeafFn(
   if (leafIndex >= run->foreignLeaves.size()) {
     return NucRnSize{0.0f, 0.0f};
   }
-  const auto& child = run->foreignLeaves[leafIndex].second;
+  const auto& leaf = run->foreignLeaves[leafIndex];
+  const auto& child = leaf.node;
   const auto* layoutable = dynamic_cast<const LayoutableShadowNode*>(child.get());
   if (layoutable == nullptr) {
     return NucRnSize{0.0f, 0.0f};
@@ -382,7 +383,7 @@ NucRnSize measureForeignLeafFn(
 
   const float scale = run->layoutContext->pointScaleFactor;
   const float fontScale = run->layoutContext->fontSizeMultiplier;
-  const uint8_t dirByte = static_cast<uint8_t>(run->layoutDirection);
+  const uint8_t dirByte = static_cast<uint8_t>(leaf.direction);
 
   const auto familyShared = child->getFamilyShared();
   const auto propsShared = child->getProps();
@@ -431,7 +432,7 @@ NucRnSize measureForeignLeafFn(
   LayoutConstraints constraints{};
   constraints.minimumSize = Size{0.0f, 0.0f};
   constraints.maximumSize = Size{kInf, kInf};
-  constraints.layoutDirection = run->layoutDirection;
+  constraints.layoutDirection = leaf.direction;
 
   if (std::isfinite(knownW)) {
     const float w = sanitizeNonNeg(knownW);
@@ -763,6 +764,9 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
       const bool stateChanged = computeUpdatedCssViewState(
           cssChild->stateDataOrDefault(), f, upd, /*isIslandRoot=*/false, nextState);
 
+      auto childContext = ctx;
+      childContext.layoutDirection = resolveIslandDirection(
+          ctx.layoutDirection, cssChild->getConcreteProps().yogaStyle.direction());
       EdgeInsets childOverflowBounds{};
       bool grandChanged = false;
       const auto& grandChildren = cssChild->getChildren();
@@ -774,13 +778,13 @@ std::shared_ptr<const std::vector<std::shared_ptr<const ShadowNode>>> applyChild
             absY,
             snappedLeftPx,
             snappedTopPx,
-            ctx,
+            childContext,
             childOverflowBounds,
             grandChanged);
       }
 
       LayoutMetrics targetMetrics = cssChild->getLayoutMetrics();
-      populateCssViewLayoutMetrics(targetMetrics, f, relX, relY, snappedW, snappedH, ctx);
+      populateCssViewLayoutMetrics(targetMetrics, f, relX, relY, snappedW, snappedH, childContext);
       targetMetrics.overflowInset = EdgeInsets{
           .left = std::min(childOverflowBounds.left, Float{0.0f}),
           .top = std::min(childOverflowBounds.top, Float{0.0f}),

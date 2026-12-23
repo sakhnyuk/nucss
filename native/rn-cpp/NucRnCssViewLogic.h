@@ -1228,6 +1228,110 @@ inline bool inlineKeysContains(const std::string& csv, std::string_view key) {
   return false;
 }
 
+// A Taffy island can contain nested views with their own direction.
+// Both measurement and final Yoga layout need the nearest such ancestor.
+template <class Direction, class YogaDirection>
+constexpr Direction resolveIslandDirection(Direction inherited, YogaDirection specified) noexcept {
+  if (specified == YogaDirection::RTL) return Direction::RightToLeft;
+  if (specified == YogaDirection::LTR) return Direction::LeftToRight;
+  return inherited;
+}
+
+// AndroidTextInput supplies theme padding on Start and End. Use those
+// same edges for CSS so a one-sided physical value replaces just its own
+// default, including when React Native swaps physical edges on an RTL root.
+struct AndroidInputPadding {
+  static constexpr uint64_t left = NUC_RN_LAYOUT_PADDING_LEFT;
+  static constexpr uint64_t right = NUC_RN_LAYOUT_PADDING_RIGHT;
+  static constexpr uint64_t sides = left | right;
+  bool rtl;
+
+  // ReactTextInputManager and BaseViewManager send these setters to
+  // BackgroundStyleApplicator, which can replace the EditText drawable.
+  // Require both the CSS write and the corresponding Android setter.
+  template <class Raw>
+  static bool writesDrawable(uint64_t layout, uint64_t visual, const Raw& raw) {
+    constexpr auto radii = NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS |
+        NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS | NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS;
+    const auto writes = [&](uint64_t bit, const char* key) {
+      return (visual & bit) && raw.count(key);
+    };
+    return writes(NUC_RN_VISUAL_BACKGROUND_COLOR, "backgroundColor") ||
+        writes(NUC_RN_VISUAL_BOX_SHADOW, "boxShadow") ||
+        writes(NUC_RN_VISUAL_OUTLINE_WIDTH, "outlineWidth") ||
+        writes(NUC_RN_VISUAL_OUTLINE_COLOR, "outlineColor") ||
+        writes(NUC_RN_VISUAL_OUTLINE_STYLE, "outlineStyle") ||
+        writes(NUC_RN_VISUAL_OUTLINE_OFFSET, "outlineOffset") ||
+        writes(NUC_RN_VISUAL_BORDER_STYLE, "borderStyle") ||
+        writes(NUC_RN_VISUAL_BORDER_TOP_LEFT_RADIUS, "borderTopLeftRadius") ||
+        writes(NUC_RN_VISUAL_BORDER_TOP_RIGHT_RADIUS, "borderTopRightRadius") ||
+        writes(NUC_RN_VISUAL_BORDER_BOTTOM_LEFT_RADIUS, "borderBottomLeftRadius") ||
+        writes(NUC_RN_VISUAL_BORDER_BOTTOM_RIGHT_RADIUS, "borderBottomRightRadius") ||
+        writes(radii, "borderRadius") ||
+        writes(NUC_RN_VISUAL_BORDER_TOP_COLOR, "borderTopColor") ||
+        writes(NUC_RN_VISUAL_BORDER_RIGHT_COLOR, "borderRightColor") ||
+        writes(NUC_RN_VISUAL_BORDER_BOTTOM_COLOR, "borderBottomColor") ||
+        writes(NUC_RN_VISUAL_BORDER_LEFT_COLOR, "borderLeftColor") ||
+        writes(kBorderColorSidesMask, "borderColor") ||
+        ((layout & NUC_RN_LAYOUT_BORDER_TOP_WIDTH) && raw.count("borderTopWidth")) ||
+        ((layout & NUC_RN_LAYOUT_BORDER_RIGHT_WIDTH) && raw.count("borderRightWidth")) ||
+        ((layout & NUC_RN_LAYOUT_BORDER_BOTTOM_WIDTH) && raw.count("borderBottomWidth")) ||
+        ((layout & NUC_RN_LAYOUT_BORDER_LEFT_WIDTH) && raw.count("borderLeftWidth")) ||
+        ((layout & kBorderWidthSidesMask) && raw.count("borderWidth"));
+  }
+
+  // Explicit inline "inherit" masks this node's CSS declaration, but
+  // still needs the direction that will be applied to the nearest ancestor.
+  template <typename YogaDirection>
+  static std::optional<bool> specifiedRtl(
+      YogaDirection yoga, const NucRnStylePatch* css, uint64_t inlineLayout,
+      uint64_t importantLayout) {
+    if (css && (css->present_layout_mask & NUC_RN_LAYOUT_DIRECTION) &&
+        !(inlineLayout & ~importantLayout & NUC_RN_LAYOUT_DIRECTION)) {
+      if (css->direction == NUC_RN_DIRECTION_RTL) return true;
+      if (css->direction == NUC_RN_DIRECTION_LTR) return false;
+      return std::nullopt;
+    }
+    if (yoga == YogaDirection::Inherit) return std::nullopt;
+    return yoga == YogaDirection::RTL;
+  }
+
+  // Inherited direction can change without a padding delta. The direction
+  // itself can be masked while previously hidden CSS padding becomes active.
+  static uint64_t remappedSides(uint64_t present, uint64_t changed, uint64_t reset) {
+    return ((changed | reset) & NUC_RN_LAYOUT_DIRECTION) ? (present & sides) : 0;
+  }
+
+  static bool needsDirectionUpdate(uint64_t written, uint64_t inlineLayout) {
+    // A logical inline edge reserves both bits, and can hide the only
+    // CSS declaration before CSS has ever written either side.
+    return (written & sides) || (inlineLayout & sides) == sides;
+  }
+
+  template <class Length>
+  static bool keepAlias(const Length& baseline, const Length& applied,
+                        const Length& incoming, bool wroteAlias) {
+    return !wroteAlias && incoming == applied && incoming != baseline;
+  }
+
+  const char* key(uint64_t side) const {
+    return (side == left) != rtl ? "paddingInlineStart" : "paddingInlineEnd";
+  }
+
+  uint64_t inlineMask(uint64_t mask, const std::string& keys) const {
+    // The generic mask conservatively reserves both edges for a logical key.
+    if (!(mask & sides) || keys.empty() || inlineKeysContains(keys, "padding") ||
+        inlineKeysContains(keys, "paddingHorizontal") || inlineKeysContains(keys, "paddingInline")) return mask;
+    const bool start = inlineKeysContains(keys, "paddingStart") || inlineKeysContains(keys, "paddingInlineStart");
+    const bool end = inlineKeysContains(keys, "paddingEnd") || inlineKeysContains(keys, "paddingInlineEnd");
+    if (!start && !end) return mask;
+    mask &= ~sides;
+    if ((rtl ? end : start) || inlineKeysContains(keys, "paddingLeft")) mask |= left;
+    if ((rtl ? start : end) || inlineKeysContains(keys, "paddingRight")) mask |= right;
+    return mask;
+  }
+};
+
 // Without a raw React delta, a newly declared zero can look identical to
 // an axis suppressed by block layout. Only exact axis keys establish that
 // an axis appeared or disappeared. The gap shorthand writes Gutter::All.
