@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import React, { createContext, createRef, type Context } from 'react'
 import { decodeFlatMap, NucInlineFlag } from '@nucss/rn-shared/native/nativeRuntime'
 import { NUC_ATTRS_PROP, NUC_INLINE_FLAGS_PROP, NUC_VARS_PROP } from '@nucss/rn-shared/native/props'
@@ -102,6 +102,21 @@ describe('<CssView> & NucCssView spec', () => {
     expect(decodeFlatMap(rendered.props[NUC_VARS_PROP] as string)).toEqual({ '--accent': '#0a84ff' })
     expect((rendered.props[NUC_INLINE_FLAGS_PROP] as number) & NucInlineFlag.HasInlineStyle).not.toBe(0)
     expect(rendered.props.children).toBe('hello')
+  })
+
+  test('keeps the React key on the wrapper without spreading its warning getter into JSX', () => {
+    setCssViewNativeComponentForTests('NucCssView')
+    const element = React.createElement(CssView, { key: 'row', className: 'item' })
+    const error = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const host = renderWithContext(() => renderCssView(element.props as Record<string, unknown>))
+      expect(error).not.toHaveBeenCalled()
+      expect(element.key).toBe('row')
+      expect(host.props.className).toBe('item')
+      expect(Object.hasOwn(host.props, 'key')).toBe(false)
+    } finally {
+      error.mockRestore()
+    }
   })
 
   test('maps aria-*, id, and tabIndex like stock RN View.js while keeping __nucAttrs encoded', () => {

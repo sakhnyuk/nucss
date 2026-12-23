@@ -56,6 +56,8 @@ export interface SmokeViewProbe {
   /** `'#rrggbbaa'`, or `''` when the view has no background color. */
   backgroundColor?: string;
   childCount?: number;
+  /** Full on iOS: native subview tags in UIKit stacking order. */
+  childTags?: number[];
   /** Size in physical pixels. */
   widthPx?: number;
   heightPx?: number;

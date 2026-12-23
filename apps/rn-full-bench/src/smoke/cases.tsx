@@ -365,6 +365,30 @@ function S4Tree(props: {
   );
 }
 
+// Fabric indexes children by UIView, even when a shadow adds layers below the first child.
+// Check actual sibling order in Release too, where RN disables its unmount assertions.
+async function checkPaintedChildOrder(ctx: SmokeContext, rec: SmokeRecorder) {
+  const parent = createRef<any>();
+  const children = Array.from({ length: 4 }, () => createRef<any>());
+  async function check(label: string, order: number[]) {
+    await ctx.render(
+      <View ref={parent} className="smk-w300 smk-shadow">
+        {order.map(i => <View key={i} ref={children[i]} className="smk-bg-red smk-h20" />)}
+      </View>,
+    );
+    const probe = await ctx.probe(parent);
+    rec.atLeast(`${label}: shadow layer present`, probe.sublayers?.length ?? 0, order.length + 1);
+    rec.equal(`${label}: child order`, probe.childTags?.join(','), order.map(i => ctx.tag(children[i])).join(','));
+  }
+
+  await check('initial', [0, 2]);
+  await check('append', [0, 2, 3]);
+  await check('insert between siblings', [0, 1, 2, 3]);
+  await check('remove', [0, 2]);
+  await check('insert first', [1, 0, 2]);
+  await check('remove first', [0, 2]);
+}
+
 const S4: Case = {
   id: 'S4',
   title: 'Flattening, lazy CssViewState, paint modes, inline style and !important',
@@ -423,6 +447,7 @@ const S4: Case = {
     }
     const impOff = await ctx.probe(refs.imp);
     rec.equal('inline background restored after !important goes', impOff.backgroundColor, '#ff0000ff');
+    if (ctx.platform === 'ios') await checkPaintedChildOrder(ctx, rec);
   },
 };
 
