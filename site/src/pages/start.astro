@@ -171,10 +171,12 @@ export ${host === 'rn' ? 'default ' : ''}function App() {
   <div data-for="rn">
     <p data-build="bare">
       Set <code>reactNativeArchitectures</code> to <code>arm64-v8a,x86_64</code> on Android. On iOS check your
-      deployment target and run <code>pod install</code> in the ios directory. Restart Metro and rebuild.
+      deployment target. In a CocoaPods app, run <code>pod install</code> in the ios directory.
+      In a React Native 0.89.1 SwiftPM app, check for <code>Package.swift</code> in the installed profile
+      and run <code>npx react-native spm sync</code> at the app root. Restart Metro and rebuild.
     </p>
     <p data-build="expo" hidden>
-      Run <code>npx expo prebuild</code>, then rebuild your development client and restart Metro.
+      The plugin preserves <code>ios.useCocoaPods</code>. Run <code>npx expo prebuild</code>, then rebuild your development client and restart Metro.
     </p>
   </div>
   <p data-for="nitro">

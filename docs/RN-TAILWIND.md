@@ -12,7 +12,7 @@ For Full, replace `@nucss/rn-lite` with `@nucss/rn` in the examples below.
 ## Install
 
 ```sh
-npm install --save-exact @nucss/tailwind@0.5.1 tailwindcss@4
+npm install --save-exact @nucss/tailwind@0.6.0 tailwindcss@4
 ```
 
 ## Configure Metro

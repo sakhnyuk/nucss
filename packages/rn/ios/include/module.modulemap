@@ -1,0 +1,5 @@
+module NucssRnFabric {
+    header "../NucRnPlatform.h"
+    header "../NucRnColorRoles.h"
+    export *
+}

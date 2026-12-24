@@ -44,11 +44,11 @@ including Metro's build-time compiler (`metro/nuc_css.wasm`). No direct Shared d
 NitroUI packages or Rust toolchain are needed.
 
 ```sh
-npm install --save-exact @nucss/rn-lite@0.5.1
+npm install --save-exact @nucss/rn-lite@0.6.0
 ```
 
 For [Tailwind CSS 4](RN-TAILWIND.md), also run
-`npm install --save-exact @nucss/tailwind@0.5.1 tailwindcss@4`. The profile and the Tailwind plugin
+`npm install --save-exact @nucss/tailwind@0.6.0 tailwindcss@4`. The profile and the Tailwind plugin
 must have the same nucss version. With Expo, skip the manual native project edits and use the
 [config plugin](#expo-development-builds).
 
@@ -56,9 +56,10 @@ must have the same nucss version. With Expo, skip the manual native project edit
 
 - **Android** — In `android/gradle.properties` set `reactNativeArchitectures=arm64-v8a,x86_64`.
   Remove any 32-bit ABI overrides from your build commands.
-- **iOS** — Use at least 15.1 for `platform :ios` in the Podfile and `IPHONEOS_DEPLOYMENT_TARGET`
-  in Xcode. Keep any higher minimum required by the app or React Native. Check the
-  [scene lifecycle](RN-SETUP-OPTIONS.md#ios-27-hosts) and run `(cd ios && pod install)` from the app root.
+- **iOS** — Set `IPHONEOS_DEPLOYMENT_TARGET` to at least 15.1 in Xcode. Keep any higher minimum
+  required by the app or React Native. Check the [scene lifecycle](RN-SETUP-OPTIONS.md#ios-27-hosts).
+  For CocoaPods, match the Podfile target and run `(cd ios && pod install)` from the app root.
+  For SwiftPM, check the [package requirements](RN-SETUP-OPTIONS.md#ios-dependency-managers).
 
 Keep the stock Babel preset. Wrap `metro.config.js` to compile imported styles and redirect JSX
 in application files.
@@ -110,13 +111,16 @@ A wrapped function component must accept or forward a ref to expose one.
 
 ### Expo Development Builds
 
-For example, use Expo SDK 58 with React Native 0.88.2. Add `"@nucss/rn-lite"` to `expo.plugins` in
+Use a native build with Expo SDK 58 (React Native 0.88.2) or SDK 59 (React Native 0.89.1).
+On SDK 59, choose [SwiftPM or CocoaPods](RN-SETUP-OPTIONS.md#ios-dependency-managers) before prebuild.
+Add `"@nucss/rn-lite"` to `expo.plugins` in
 `app.json`. For Tailwind use `["@nucss/rn-lite", { "tailwind": true }]` instead. To follow the system
 theme, install `expo-system-ui` with `npx expo install expo-system-ui` and set
 `expo.userInterfaceStyle` to `"automatic"`.
 
 Use the [same TypeScript settings and stylesheet](#typescript-and-a-first-stylesheet) and wrap Expo's
-Metro config yourself. The plugin filters Android ABIs during prebuild and leaves Metro and Babel alone.
+Metro config yourself. The plugin filters Android ABIs during prebuild and leaves Metro, Babel and the
+[iOS dependency manager](RN-SETUP-OPTIONS.md#ios-dependency-managers) alone.
 
 ```js
 const { getDefaultConfig } = require('expo/metro-config')
@@ -205,7 +209,7 @@ it is drawn solid.
 
 ## Troubleshooting
 
-- **`global.__nucRn is not installed`:** Confirm New Architecture (`RCT_NEW_ARCH_ENABLED=1` / `newArchEnabled=true`) is enabled and native dependencies were rebuilt (`pod install` on iOS, clean Gradle build on Android). Expo Go does not include custom native modules; use an Expo Development Build.
+- **`global.__nucRn is not installed`:** Confirm New Architecture (`RCT_NEW_ARCH_ENABLED=1` / `newArchEnabled=true`) is enabled and native dependencies were rebuilt (sync native dependencies on iOS, clean Gradle build on Android). Expo Go does not include custom native modules; use an Expo Development Build.
 - **`… is foreign CSS (dependency stylesheet or CSS module)`:** A dependency under `node_modules/` or a CSS module (`*.module.css`) imports CSS that only a browser can use; the native bundle gets an empty module in its place.
 - **`SyntaxError: Cannot use import statement outside a module` in Jest, or `B1 runtime bootstrap skipped` in tests:** Use `@nucss/rn-lite/jest` (see [Tests (Jest)](RN-WEB-AND-TESTS.md#tests-jest)).
 - **Android 32-bit ABIs:** `@nucss/rn-lite` ships 64-bit prebuilt archives (`arm64-v8a` and `x86_64`). In an Expo prebuild the config plugin sets `reactNativeArchitectures` to them. In a bare app, set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties`: the library's `build.gradle` builds only the 64-bit ABIs and warns about the others, and fails when none of the listed ABIs is supported.

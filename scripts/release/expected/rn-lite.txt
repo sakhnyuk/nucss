@@ -1,5 +1,6 @@
 LICENSE
 NucssRnLite.podspec
+Package.swift
 README.md
 THIRD-PARTY-NOTICES.md
 android/CMakeLists.txt
@@ -68,6 +69,7 @@ ios/NucssRnLite.xcframework/ios-arm64/Headers/nucss_rn.h
 ios/NucssRnLite.xcframework/ios-arm64/libnucss_rn.a
 ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/Headers/nucss_rn.h
 ios/NucssRnLite.xcframework/ios-arm64_x86_64-simulator/libnucss_rn.a
+ios/include/module.modulemap
 jest/empty.cjs
 jest/index.cjs
 jest/index.d.cts

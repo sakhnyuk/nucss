@@ -90,7 +90,12 @@ The other npm dependencies need registry access.
 
 Use that same pack for the [Fabric release matrix](../../scripts/ci/rn-install/README.md). Build and launch both
 profiles on React Native 0.86.3, 0.87.0, 0.88.2 and 0.89.1 for iOS and Android. Check Expo SDK 58 on 0.88.2 with
-Android Release minification, and hot reload in a clean Lite Debug app with Tailwind on both platforms.
+Android Release minification. Include bare 0.89.1 SwiftPM, SDK 59.0.5 with Router on 0.89.1
+(SwiftPM and CocoaPods on iOS, R8 on Android) and a separate SDK 58 to 59 upgrade on both platforms.
+Verify the SDK 59 in-place prebuild on each project. Retain the SwiftPM product graph and check
+the linked module, engine and Full view and paint classes in the Release binaries.
+Require all 28 Release rows and four upgrade rows. Check hot reload with Tailwind on both platforms
+in bare Lite 0.88.2 and in both fresh SDK 59 profiles.
 On Android a native child-added callback during ordinary Create may see the inline color. CSS must be
 correct from the first displayed frame. A capture that misses it leaves the check open.
 

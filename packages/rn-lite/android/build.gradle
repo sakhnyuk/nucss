@@ -1,5 +1,21 @@
 apply plugin: "com.android.library"
-apply plugin: "org.jetbrains.kotlin.android"
+
+// AGP 9+ enables built-in Kotlin by default (when `android.builtInKotlin` is not `false`),
+// in which case applying `org.jetbrains.kotlin.android` fails with a duplicate `kotlin` extension.
+def shouldApplyKotlinAndroidPlugin() {
+    def agpMajor = com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger()
+    if (agpMajor <= 8) {
+        return true
+    }
+    def builtIn = providers.gradleProperty("android.builtInKotlin").orNull
+    def isBuiltInEnabled = builtIn != null ? builtIn.toBoolean() : true
+    return !isBuiltInEnabled
+}
+
+def applyLegacyKotlinPlugin = shouldApplyKotlinAndroidPlugin()
+if (applyLegacyKotlinPlugin) {
+    apply plugin: "org.jetbrains.kotlin.android"
+}
 apply plugin: "com.facebook.react"
 
 def safeExtGet(prop, fallback) {
@@ -77,8 +93,16 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    if (applyLegacyKotlinPlugin) {
+        kotlinOptions {
+            jvmTarget = "17"
+        }
+    }
+}
+
+if (!applyLegacyKotlinPlugin) {
+    kotlin {
+        jvmToolchain(17)
     }
 }
 
