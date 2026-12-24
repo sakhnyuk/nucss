@@ -1,13 +1,33 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { checkApk, checkPods, json, nonempty, profiles, read } from '../rn-compat/verify'
 import { write } from '../rn-compat/project'
 import { hash, here, output, run, type Platform, type Project } from './io'
 import { consumerEnv } from './prepare'
 import { checkConsumer, checkR8 } from './verify'
-import { verifySteps } from './report'
+import { checkManager, expoVersions, routes } from './expo'
+import { supportsAndroid } from './matrix'
+import { required, verifySteps } from './report'
+
+function checkAndroidBundle(app: string, artifact: string) {
+  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? join(homedir(), 'Library/Android/sdk')
+  const tools = join(sdk, 'build-tools')
+  const latest = readdirSync(tools).filter(dir => /^\d+\.\d+\.\d+$/.test(dir) && existsSync(join(tools, dir, 'zipalign')))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)
+  assert(latest, 'missing Android SDK build tools')
+  output(join(tools, latest, 'zipalign'), '-c', '-P', '16', '4', artifact)
+  const bytes = execFileSync('unzip', ['-p', artifact, 'assets/index.android.bundle'], { maxBuffer: 128 * 1024 * 1024 })
+  assert(bytes.length, 'empty JS bundle in APK')
+  const bundle = createHash('sha256').update(bytes).digest('hex')
+  const assets = join(app, 'android/app/build/generated/assets')
+  const generated = [...new Bun.Glob('**/index.android.bundle').scanSync(assets)].filter(file => /release/i.test(file))
+  assert(generated.some(file => hash(join(assets, file)) === bundle), 'APK does not contain the generated Release bundle')
+  return { bundle, zipalign: latest }
+}
 
 export function build(work: string, project: Project, platform: Platform, requested: string | undefined, debug: boolean) {
   verifySteps(work)
@@ -15,6 +35,7 @@ export function build(work: string, project: Project, platform: Platform, reques
   const expo = kind === 'expo'
   const { name, spec } = profiles[profile]
   const android = platform === 'android'
+  assert(!android || supportsAndroid(project), 'this cell only covers iOS')
   const abi = android && expo ? 'arm64-v8a,x86_64' : requested ?? (android ? '' : 'arm64')
   if (android && expo) assert(!requested, 'Expo must build both supported ABIs')
   else assert(android ? ['arm64-v8a', 'x86_64'].includes(abi) : abi === 'arm64', 'invalid ABI')
@@ -25,11 +46,21 @@ export function build(work: string, project: Project, platform: Platform, reques
   assert.equal(result.profile, profile)
   assert.equal(result.id, project.id)
   assert.equal(result.rn, rn)
+  assert.equal(result.sdk, project.sdk)
+  assert.equal(result.manager, project.manager)
+  assert.equal(result.upgradeFrom, project.upgradeFrom)
   for (const id of Object.keys(selected)) assert.deepEqual(selected[id], inputs.all[id])
   const app = join(work, 'app')
   checkConsumer(app, selected, result.origin, profile, rn)
   assert.equal(hash(join(app, 'package-lock.json')), hash(join(work, 'package-lock.json')))
-  for (const path of ['Checks.tsx', 'styles.css', 'hi.css', 'utilities.css']) {
+  if (expo) {
+    assert.deepEqual(expoVersions(app, project.sdk!), result.versions)
+    assert.equal(hash(join(app, 'app.json')), hash(join(work, 'app.json')))
+  }
+  if (project.sdk === '59') for (const route of routes) {
+    assert.equal(hash(join(app, route)), hash(join(work, 'routes', route.split('/')[1])), 'changed route ' + route)
+  }
+  for (const path of ['index.js', 'Checks.tsx', 'styles.css', 'hi.css', 'utilities.css']) {
     assert.equal(hash(join(app, path)), hash(join(work, path)), 'changed fixture ' + path)
   }
   for (const path of ['App.tsx', 'metro.config.js', 'tsconfig.json']) {
@@ -39,14 +70,14 @@ export function build(work: string, project: Project, platform: Platform, reques
   const configuration = debug ? 'Debug' : 'Release'
   assert(!builds[key], 'already built')
   if (debug) {
-    assert(!expo && rn === '0.88.2' && profile === 'lite' && builds[platform]?.abi === abi,
-      'HMR uses the same Lite 0.88.2 app after Release')
+    assert(required(project, platform).includes('hmr-change') && builds[platform]?.abi === abi,
+      'HMR uses the same app and ABI after Release')
   }
   consumerEnv(work)
   const log = join(work, key + '.log')
   const stem = expo ? 'Consumer' : 'HelloWorld'
   let artifact: string
-  if (!expo && !debug) {
+  if (!expo && !debug && project.manager === 'cocoapods') {
     run(work, join(work, platform + '-compat.log'), join(here, '../rn-compat.sh'),
       ['build', '--platform', platform, '--abi', abi, '--work', work])
     result = json(file)
@@ -54,7 +85,7 @@ export function build(work: string, project: Project, platform: Platform, reques
   } else {
     const settings = expo ? json(join(work, 'prebuild.json')) : {}
     if (expo) assert.equal(settings.properties, hash(join(app, 'android/gradle.properties')))
-    run(work, log, 'bash', [join(here, 'build.sh'), work, platform, configuration, name, abi, settings.flag ?? ''])
+    run(work, log, 'bash', [join(here, 'build.sh'), work, platform, configuration, name, abi, settings.flag ?? '', rn, project.manager, stem])
     const variant = configuration.toLowerCase()
     artifact = android ? join(app, 'android/app/build/outputs/apk', variant, 'app-' + variant + '.apk')
       : join(work, 'dd-' + configuration, 'Build/Products', configuration + '-iphonesimulator', stem + '.app')
@@ -74,7 +105,8 @@ export function build(work: string, project: Project, platform: Platform, reques
       }
     }
     nonempty(join(app, 'node_modules', name, 'android/build/generated/source/codegen/jni', spec + '.h'))
-    if (expo) {
+    if (!debug) Object.assign(proof, checkAndroidBundle(app, artifact))
+    if (expo && !debug) {
       assert(!entries.some(path => /^lib\/(x86|armeabi-v7a)\//.test(path)))
       const missing = new Set(['applyPreallocBatchFromNative', 'nativeClaimPrealloc'])
       for (const dex of entries.filter(path => /^classes[0-9]*\.dex$/.test(path))) {
@@ -94,7 +126,33 @@ export function build(work: string, project: Project, platform: Platform, reques
     assert.equal(field('CFBundleIdentifier'), result.id)
     const binary = join(artifact, field('CFBundleExecutable'))
     assert(output('lipo', '-archs', binary).split(' ').includes('arm64'))
-    checkPods(read(join(work, 'Podfile.lock')), rn, profile, selected[name].version)
+    if (project.manager === 'swiftpm') {
+      proof.graph = checkManager(app, stem, profile, project.manager)!
+      const graph = join(app, 'ios/build/generated/autolinking/Package.swift')
+      copyFileSync(graph, join(work, key + '-Package.swift'))
+      if (!debug) {
+        // Swift imports the public Clang module without access to the app's C++ Codegen headers.
+        const caller = profile === 'full'
+          ? 'import NucssRnFabric\nNucRnFullPlatform.configure()'
+          : 'import NucssRnLite\nNucRnPlatform.configure()\n_ = NucRnLiteModule.self'
+        const sdk = output('xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path')
+        for (const flags of [[], ['-Xcc', '-DRCT_NEW_ARCH_ENABLED=1']]) {
+          execFileSync('xcrun', ['swiftc', '-typecheck', '-sdk', sdk, '-target', 'arm64-apple-ios16.4-simulator',
+            '-I', join(app, 'node_modules', name, 'ios/include'), ...flags, '-'], { input: caller })
+        }
+        const symbols = execFileSync('nm', [binary], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 })
+        const classes = profile === 'full' ? ['NucRnModule', 'CssViewComponentView', 'NucRnCssPaintBridge'] : ['NucRnLiteModule']
+        const definitions = symbols.split('\n').filter(line => /^[0-9a-f]+ [A-Z] /.test(line))
+        for (const suffix of ['_nuc_rn_create', ...classes.map(name => '_OBJC_CLASS_$_' + name)]) {
+          assert.equal(definitions.filter(line => line.endsWith(' ' + suffix)).length,
+            1, 'expected one linked definition of ' + suffix)
+        }
+      }
+    } else {
+      checkPods(read(join(work, 'Podfile.lock')), rn, profile, selected[name].version)
+      proof.pods = hash(join(work, 'Podfile.lock'))
+      assert.equal(hash(join(app, 'ios/Pods/Manifest.lock')), proof.pods)
+    }
     if (!debug) {
       const header = new Bun.Glob('**/' + spec + '/' + spec + '.h').scanSync(join(app, 'ios/build/generated/ios')).next().value
       assert(header, 'missing app Codegen for ' + spec)
@@ -107,7 +165,9 @@ export function build(work: string, project: Project, platform: Platform, reques
     assert(parseFloat(proof.minimum) >= (profile === 'full' ? 16 : 15.1))
     proof.digest = hash(binary)
   }
-  result.builds[key] = { artifact, abi, configuration, log, spec, logHash: hash(log), ...proof }
+  result.builds[key] = { artifact, abi, configuration, log, spec, logHash: hash(log), ...proof,
+    projectHash: hash(join(work, 'project.json')), lock: hash(join(work, 'package-lock.json')),
+    ...(expo && { prebuild: hash(join(work, 'prebuild.json')) }) }
   write(file, result)
   console.log(result.builds[key])
 }

@@ -11,7 +11,7 @@ The native libraries are prebuilt. You need neither Rust nor NitroUI.
 | iOS | 16.0+ (arm64 device, arm64 or x86_64 simulator) |
 | Android | API 24+, `arm64-v8a` and `x86_64` only |
 | Metro | Node.js 22.18.0 or newer, subject to the app's own requirements |
-| Expo | A native build, for example SDK 58 with React Native 0.88.2. Expo Go lacks the native module. |
+| Expo | Native builds with SDK 58 (RN 0.88.2) or SDK 59 (RN 0.89.1). Expo Go lacks the native module. |
 | Web / SSR | Browser and default exports pass CSS through to the web |
 
 ## Installation
@@ -21,14 +21,16 @@ npm installs the matching `@nucss/rn-shared` automatically, including the CSS co
 See [updating Lite or switching to Full](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-SETUP-OPTIONS.md#updating-and-switching-profiles).
 
 ```sh
-npm install --save-exact @nucss/rn@0.5.1
+npm install --save-exact @nucss/rn@0.6.0
 ```
 
 ### Bare React Native
 
 - **Android** — Set `reactNativeArchitectures=arm64-v8a,x86_64` in `android/gradle.properties` before building.
-- **iOS** — Set the deployment target to at least 16.0 in the Podfile and Xcode. Keep higher app minimums.
-  Run `(cd ios && pod install)` from the app root. With the iOS 27 SDK on iOS 27, check the
+- **iOS** — Set the deployment target to at least 16.0 in Xcode. Keep higher app minimums.
+  With CocoaPods, match the Podfile target and run `(cd ios && pod install)` from the app root.
+  In a React Native 0.89.1 app already using SwiftPM, run `npx react-native spm sync` instead.
+  With the iOS 27 SDK on iOS 27, check the
   [host's scene lifecycle](https://github.com/sakhnyuk/nucss/blob/main/docs/RN-SETUP-OPTIONS.md#ios-27-hosts).
 
 ### Metro and TypeScript
@@ -60,6 +62,7 @@ Merge these options into `tsconfig.json`, keeping any other required types and t
 
 Add `"@nucss/rn"` to `expo.plugins` in `app.json`. With Tailwind installed, use
 `["@nucss/rn", { "tailwind": true }]` instead. The plugin filters Android ABIs during prebuild.
+Keep the app’s iOS dependency manager. The plugin leaves `ios.useCocoaPods` unchanged.
 Configure Metro yourself, then run `npx expo prebuild` and `npx expo run:ios` or `npx expo run:android`.
 
 ## Quick start
@@ -86,7 +89,7 @@ Use the same nucss version as the profile. Add `@import "@nucss/tailwind";` at t
 and restart Metro to use utilities like these.
 
 ```sh
-npm install --save-exact @nucss/tailwind@0.5.1 tailwindcss@4
+npm install --save-exact @nucss/tailwind@0.6.0 tailwindcss@4
 ```
 
 ```tsx

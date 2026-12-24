@@ -375,6 +375,28 @@ test('the engine: every slice, its architecture, its header, no debug informatio
   expect(readFileSync(join(directory, 'android/include/nucss_engine.h'), 'utf8')).toBe(header)
 })
 
+for (const [role, product, minimum] of [['rn', 'NucssRn', '16.0'], ['rn-lite', 'NucssRnLite', '15.1']] as const) {
+  test(`${role} ships a SwiftPM product matching its pod and native sources`, () => {
+    const { directory, files } = unpacked[role]
+    expect(files).toContain(`${product}.podspec`)
+    expect(files).toContain('Package.swift')
+    if (process.platform !== 'darwin') return
+
+    // Describe the packed product without resolving the host app's React Native packages.
+    const result = Bun.spawnSync(['swift', 'package', '--disable-automatic-resolution', 'describe', '--type', 'json'], { cwd: directory })
+    expect(result.exitCode, result.stderr.toString()).toBe(0)
+    const graph = JSON.parse(result.stdout.toString()) as {
+      platforms: { name: string; version: string }[]
+      targets: { path: string; sources: string[]; type: string; product_memberships?: string[] }[]
+    }
+    expect(graph.platforms).toContainEqual({ name: 'ios', version: minimum })
+    const targets = graph.targets.filter(target => target.product_memberships?.includes(product))
+    expect(targets.filter(target => target.type === 'binary').map(target => target.path)).toEqual([`ios/${product}.xcframework`])
+    const sources = targets.flatMap(target => target.sources.map(file => join(target.path, file)))
+    expect(sources.sort()).toEqual(files.filter(file => /^(cpp|ios)\/.*\.(cpp|m|mm|swift)$/.test(file)))
+  }, 30_000)
+}
+
 test('the rn-lite runtime: every slice, its architecture, its header, no debug information, no taffy', () => {
   const { directory } = unpacked['rn-lite']
   const header = readFileSync(join(root, 'crates/nucss-rn/include/nucss_rn.h'), 'utf8')

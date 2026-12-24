@@ -3,21 +3,24 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, wr
 import { join } from 'node:path'
 import { project, renderSample, write } from '../rn-compat/project'
 import { json, profiles, read, type Profile } from '../rn-compat/verify'
-import { hash, here, run, tailwind, type Inputs, type Project, type RN } from './io'
+import { hash, here, run, tailwind, type Inputs, type Project } from './io'
+import { managerSetting, releases, type Selection } from './matrix'
+import { checkAbis, checkManager, routerFixture, routes, expoVersions } from './expo'
 import { verifySteps } from './report'
 
-function expoProject(app: string, profile: Profile) {
+function expoProject(app: string, profile: Profile, options: Selection) {
   const { name } = profiles[profile]
+  const sdk = options.upgradeFrom ?? options.sdk!
   const id = 'com.nucss.expo.' + profile
   mkdirSync(app)
   write(join(app, 'package.json'), {
     name: 'consumer', private: true, version: '1.0.0', main: 'index.js',
-    dependencies: { expo: '58.1.2', 'expo-system-ui': '58.0.7', react: '19.3.0', 'react-dom': '19.3.0', 'react-native': '0.88.2' },
+    dependencies: releases[sdk],
     devDependencies: { '@types/react': '^19.2.0', typescript: '5.9.3' },
   })
   write(join(app, 'app.json'), { expo: {
     name: 'Consumer', slug: 'consumer', version: '1.0.0', userInterfaceStyle: 'automatic',
-    android: { package: id }, ios: { bundleIdentifier: id }, plugins: [name],
+    android: { package: id }, ios: { bundleIdentifier: id, ...managerSetting(options) }, plugins: [name],
   } })
   write(join(app, 'tsconfig.json'), { extends: 'expo/tsconfig.base',
     compilerOptions: { jsx: 'react-jsx', jsxImportSource: name, types: ['react-native', name + '/css'] }, include: ['App.tsx'] })
@@ -61,34 +64,49 @@ export function consumerEnv(work: string) {
     npm_config_userconfig: '/dev/null', npm_config_globalconfig: join(guards, 'global.npmrc') })
 }
 
-function prebuild(work: string, app: string, profile: Profile) {
+function prebuild(work: string, app: string, profile: Profile, options: Selection) {
   const expo = join(app, 'node_modules/.bin/expo')
   const lock = hash(join(app, 'package-lock.json'))
-  const supported = json(join(app, 'node_modules/expo/bundledNativeModules.json'))
-  const pkg = json(join(app, 'package.json'))
-  for (const key of ['react-native', 'react', 'react-dom']) assert.equal(pkg.dependencies[key], supported[key], 'Expo SDK ' + key)
+  const resolved = expoVersions(app, options.sdk!)
+  const config = json(join(app, 'app.json')).expo
+  assert.equal(config.ios.useCocoaPods, managerSetting(options).useCocoaPods)
   assert.deepEqual(json(join(app, 'app.json')).expo.plugins, [[profiles[profile].name, { tailwind: true }]])
   run(app, join(work, 'expo-config.log'), expo, ['config', '--type', 'prebuild', '--json'])
   run(app, join(work, 'prebuild.log'), expo, ['prebuild', '--clean', '--no-install', '--platform', 'all'])
+  const properties = join(app, 'android/gradle.properties')
+  const abis = checkAbis(read(properties))
+  const graph = checkManager(app, 'Consumer', profile, options.manager)
+  let repeat: string | undefined
+  if (options.sdk === '59') {
+    // SDK 59 cleans by default. Prove both native projects survived the second pass.
+    const markers = ['android', 'ios'].map(dir => join(app, dir, '.nucss-prebuild'))
+    const log = join(work, 'prebuild-repeat.log')
+    try {
+      for (const path of markers) writeFileSync(path, lock, { flag: 'wx' })
+      run(app, log, expo, ['prebuild', '--no-clean', '--no-install', '--platform', 'all'])
+      for (const path of markers) assert.equal(read(path), lock)
+      assert.equal(checkAbis(read(properties)), abis)
+      assert.equal(checkManager(app, 'Consumer', profile, options.manager), graph)
+      repeat = hash(log)
+    } finally {
+      for (const path of markers) rmSync(path, { force: true })
+    }
+  }
+  assert.equal(json(join(app, 'app.json')).expo.ios.useCocoaPods, managerSetting(options).useCocoaPods)
   assert.equal(hash(join(app, 'package-lock.json')), lock, 'Expo changed the lock')
-  const properties = read(join(app, 'android/gradle.properties'))
-  const abis = [...properties.matchAll(/^reactNativeArchitectures=(.+)$/gm)]
-  assert.equal(abis.length, 1, 'expected one ABI setting from the config plugin')
-  assert.deepEqual(abis[0][1].trim().split(',').sort(), ['arm64-v8a', 'x86_64'])
   const gradle = read(join(app, 'android/app/build.gradle'))
   const flag = ['android.enableMinifyInReleaseBuilds', 'android.enableProguardInReleaseBuilds'].find(key => gradle.includes(key))
   assert(flag, 'Expo template has no known Release minification flag')
-  assert(read(join(app, 'ios/Podfile')).includes('use_expo_modules!'))
   const project = read(join(app, 'ios/Consumer.xcodeproj/project.pbxproj'))
   const targets = [...project.matchAll(/IPHONEOS_DEPLOYMENT_TARGET = ([\d.]+);/g)].map(m => m[1])
   assert(targets.length && targets.every(v => parseFloat(v) >= (profile === 'full' ? 16 : 15.1)))
   for (const file of ['app.json', 'ios/Consumer/Info.plist', 'android/gradle.properties']) {
     copyFileSync(join(app, file), join(work, file.split('/').pop()!))
   }
-  write(join(work, 'prebuild.json'), { profile, flag, targets, abis: abis[0][1], lock, properties: hash(join(app, 'android/gradle.properties')) })
+  write(join(work, 'prebuild.json'), { ...options, profile, flag, targets, graph, resolved, abis, lock, repeat, properties: hash(properties) })
 }
 
-export function prepare(work: string, inputs: Inputs, rn: RN, profile: Profile, kind: Project['kind']) {
+export function prepare(work: string, inputs: Inputs, options: Selection, profile: Profile, kind: Project['kind']) {
   const { name } = profiles[profile]
   const app = join(work, 'app')
   const scratch = mkdtempSync(join(work, 'scratch-'))
@@ -96,9 +114,10 @@ export function prepare(work: string, inputs: Inputs, rn: RN, profile: Profile, 
   try {
     consumerEnv(work)
     process.env.npm_config_cache = join(scratch, 'tools-cache')
-    const id = kind === 'expo' ? expoProject(app, profile) : project(work, rn, profile, false).id
-    write(join(work, 'project.json'), { inputs, rn, profile, kind, id })
+    const id = kind === 'expo' ? expoProject(app, profile, options) : project(work, options.rn, profile, false).id
+    write(join(work, 'project.json'), { inputs, ...options, profile, kind, id })
     if (kind !== 'missing') addChecks(app, name)
+    if (options.sdk === '59' && !options.upgradeFrom) routerFixture(app)
     const names = kind === 'missing' ? [name] : [name, '@nucss/rn-shared', tailwind]
     run(work, join(work, 'registry.log'), 'bash',
       [join(here, 'registry.sh'), work, scratch, ...names.map(id => inputs.all[id].file)])
@@ -109,14 +128,24 @@ export function prepare(work: string, inputs: Inputs, rn: RN, profile: Profile, 
       return
     }
     verifySteps(work)
-    if (kind === 'expo') prebuild(work, app, profile)
+    if (kind === 'expo') prebuild(work, app, profile, options)
     else {
+      if (options.manager === 'swiftpm') {
+        const cli = join(app, 'node_modules/.bin/react-native')
+        run(app, join(work, 'spm-sync.log'), cli, ['spm', 'sync', '--yes'])
+        run(app, join(work, 'spm-add.log'), cli, ['spm', 'add', '--deintegrate', '--yes'])
+        checkManager(app, 'HelloWorld', profile, options.manager)
+      }
       for (const file of ['Info.plist', 'AppDelegate.swift', 'SceneDelegate.swift']) {
         const path = join(app, 'ios/HelloWorld', file)
         if (existsSync(path)) copyFileSync(path, join(work, file))
       }
     }
-    for (const file of ['styles.css', 'hi.css', 'utilities.css', 'Checks.tsx']) copyFileSync(join(app, file), join(work, file))
+    if (options.sdk === '59') {
+      mkdirSync(join(work, 'routes'))
+      for (const route of routes) copyFileSync(join(app, route), join(work, 'routes', route.split('/')[1]))
+    }
+    for (const file of ['index.js', 'styles.css', 'hi.css', 'utilities.css', 'Checks.tsx']) copyFileSync(join(app, file), join(work, file))
   } finally {
     for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key]
     Object.assign(process.env, original)

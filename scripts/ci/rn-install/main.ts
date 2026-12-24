@@ -6,6 +6,7 @@ import templates from '../rn-compat/versions.json'
 import { write } from '../rn-compat/project'
 import { json, root, type Profile } from '../rn-compat/verify'
 import { fresh, inputs, outside, platforms, resume, targets, type Platform, type RN } from './io'
+import { select } from './matrix'
 import { prepare } from './prepare'
 import { newObservations, report, verifyQuick } from './report'
 import { build } from './native'
@@ -13,8 +14,8 @@ import { build } from './native'
 const [command, ...args] = process.argv.slice(2)
 const syntax = {
   quick: ['tarballs', 'out', 'source', 'rn'],
-  prepare: ['tarballs', 'work', 'rn', 'profile'],
-  expo: ['tarballs', 'work', 'profile', 'source'],
+  prepare: ['tarballs', 'work', 'rn', 'profile', 'ios-manager'],
+  expo: ['tarballs', 'work', 'profile', 'source', 'sdk', 'ios-manager', 'upgrade-from'],
   build: ['work', 'platform', 'abi'],
   debug: ['work', 'platform', 'abi'],
   report: ['tarballs', 'out'],
@@ -42,8 +43,8 @@ if (command === 'build' || command === 'debug') {
       const work = join(out, profile)
       mkdirSync(work)
       try {
-        if (profile === 'missing') prepare(work, pack, rn, 'lite', 'missing')
-        else prepare(work, pack, rn, profile, 'bare')
+        if (profile === 'missing') prepare(work, pack, { rn, manager: 'cocoapods' }, 'lite', 'missing')
+        else prepare(work, pack, { rn, manager: 'cocoapods' }, profile, 'bare')
       } finally {
         for (const file of ['app', 'template.tgz']) rmSync(join(work, file), { recursive: true, force: true })
       }
@@ -58,8 +59,10 @@ if (command === 'build' || command === 'debug') {
   } else {
     const profile = v.profile as Profile
     assert(v.work && targets.includes(profile), 'expected --work and --profile full or lite')
+    const kind = command === 'expo' ? 'expo' : 'bare'
+    const selection = select(kind, v)
     const work = fresh(v.work, source)
-    prepare(work, pack, rn, profile, command === 'expo' ? 'expo' : 'bare')
+    prepare(work, pack, selection, profile, kind)
     write(join(work, 'observations.json'), newObservations(json(join(work, 'project.json'))))
   }
 }

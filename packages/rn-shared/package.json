@@ -1,6 +1,6 @@
 {
   "name": "@nucss/rn-shared",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Shared pure-JS runtime, Metro bundler integration, Web pass-through, Jest mocks, and Expo Config Plugin core for @nucss/rn-lite and @nucss/rn",
   "keywords": [
     "react-native",

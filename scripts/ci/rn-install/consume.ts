@@ -6,13 +6,14 @@ import { write } from '../rn-compat/project'
 import { installed, json, profiles, read, type Archives } from '../rn-compat/verify'
 import templates from '../rn-compat/versions.json'
 import { hash, here, output, platforms, run, subset, tailwind, type Project } from './io'
+import { expoVersions, startUpgrade } from './expo'
 import { checkConsumer, checkErrors, checkLinks } from './verify'
 
 const [work, origin] = process.argv.slice(2)
 const app = realpathSync(process.cwd())
 assert.equal(app, join(work, 'app'))
 assert(/^http:\/\/localhost:\d+$/.test(origin))
-const { inputs, rn, kind, profile, id }: Project = json(join(work, 'project.json'))
+const { inputs, rn, kind, profile, id, sdk, manager, upgradeFrom }: Project = json(join(work, 'project.json'))
 const { name } = profiles[profile]
 const bin = (cmd: string) => join(app, 'node_modules/.bin', cmd)
 const npm = ['install', '--save-exact', '--strict-peer-deps', '--no-legacy-peer-deps', '--no-force', '--no-fund', '--no-audit']
@@ -87,7 +88,7 @@ function phase(tw: boolean) {
     copyFileSync(join(here, 'fixtures/utilities.css'), 'utilities.css')
   }
   checkConsumer(app, selected, origin, profile, rn)
-  const versions = kind === 'expo' ? { expo: json('node_modules/expo/package.json').version } : installed(app, rn, profile, selected)
+  const versions = kind === 'expo' ? expoVersions(app, sdk!) : installed(app, rn, profile, selected)
   run(app, join(dir, 'ls.log'), 'npm', ['ls', '--all', '--omit=dev'])
   for (const file of ['package-lock.json', 'package.json', 'tsconfig.json', 'metro.config.js', 'App.tsx']) {
     copyFileSync(file, join(dir, file))
@@ -111,7 +112,7 @@ function phase(tw: boolean) {
   bundles(dir, label)
   if (tw) {
     copyFileSync('package-lock.json', join(work, 'package-lock.json'))
-    write(join(work, 'result.json'), { commit: inputs.publisher.commit, rn, profile, id, selected, versions,
+    write(join(work, 'result.json'), { commit: inputs.publisher.commit, rn, profile, id, sdk, manager, upgradeFrom, selected, versions,
       template: kind === 'bare' ? templates[rn] : undefined, origin, builds: {}, node: output('node', '-v'),
       npm: output('npm', '-v'), typescript: json('node_modules/typescript/package.json').version })
   }
@@ -125,6 +126,7 @@ if (kind === 'missing') {
     'expected missing Shared from local registry')
   record('missing', log)
 } else {
+  if (upgradeFrom) startUpgrade(work, app, spec(name), npm)
   phase(false)
   phase(true)
 }

@@ -1,0 +1,5 @@
+module NucssRnLite {
+    header "../NucRnPlatform.h"
+    header "../NucRnLiteModule.h"
+    export *
+}

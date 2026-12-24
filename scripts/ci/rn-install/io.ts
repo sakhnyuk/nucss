@@ -1,3 +1,4 @@
+import type { Selection } from './matrix'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -30,10 +31,9 @@ export function inputs(dir: string, source: string) {
 }
 
 export type Inputs = ReturnType<typeof inputs>
-export type Project = {
+export type Project = Selection & {
   inputs: Inputs
   profile: Profile
-  rn: RN
   kind: 'bare' | 'expo' | 'missing'
   id: string
 }

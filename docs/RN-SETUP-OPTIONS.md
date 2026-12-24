@@ -50,6 +50,22 @@ Plugin options configure prebuild validation and setup diagnostics. The plugin d
 
 The plugin throws if `newArchEnabled: false` is set at the top level, under `ios`, or under `android`.
 
+## iOS dependency managers
+
+Choose one manager for the iOS app. In a CocoaPods app, match the deployment target in the Podfile
+and Xcode, then run `(cd ios && pod install)`. Keep any higher minimum required by the host.
+
+Both profiles ship SwiftPM manifests starting with 0.6.0.
+In a React Native 0.89.1 app already using SwiftPM, check for `Package.swift` in the installed profile
+under `node_modules/@nucss`. Run `npx react-native spm sync` from the app root. The RN CLI generates the
+React and codegen packages used by the local `NucssRn` or `NucssRnLite` product. Adding the package
+directly in Xcode skips that setup. If the installed version lacks the manifest, use a CocoaPods build.
+
+For Expo SDK 59 with RN 0.89.1, check `expo.ios.useCocoaPods` before prebuild. New projects can set it
+to `false` for SwiftPM. An existing project that omits the field keeps CocoaPods, as does an explicit
+`true`. The NuCSS plugin preserves this choice. Regenerate native dependencies through Expo and
+rebuild the app. Expo Go lacks the native module.
+
 ## iOS 27 hosts
 
 For both profiles, check the [UIKit scene lifecycle](https://developer.apple.com/documentation/uikit/transitioning-to-the-uikit-scene-based-life-cycle) when building with the iOS 27 SDK for iOS 27. This is a requirement on the host app, independent of the deployment target. The bare 0.86.3 and 0.87.0 templates lack scene setup. The 0.88.2 and 0.89.1 templates include it. Keep an existing scene setup if your app already has one.
@@ -64,14 +80,14 @@ For a single-window app, check the built Info.plist for `UIApplicationSceneManif
 
 Lite 0.2.0 declared a wider React Native range than its native APIs allow. On older Android builds, Kotlin can fail to resolve `ExtraWindowEventListener`. Both platforms require Fabric with `>=0.86.3 <0.90.0`. Update the host first, including its matching React version, native template changes and [iOS scene setup](#ios-27-hosts). For Expo, choose an SDK with a compatible React Native version.
 
-1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.5.1`. If you use Tailwind, update both nucss packages together instead.
+1. Remove any direct dependency or override for `@nucss/rn-shared`. Update the profile in the app root. For plain CSS run `npm install --save-exact @nucss/rn-lite@0.6.0`. If you use Tailwind, update both nucss packages together instead.
 
    ```sh
-   npm install --save-exact @nucss/rn-lite@0.5.1 @nucss/tailwind@0.5.1 tailwindcss@4
+   npm install --save-exact @nucss/rn-lite@0.6.0 @nucss/tailwind@0.6.0 tailwindcss@4
    ```
 
 2. Check `npm ls @nucss/rn-lite @nucss/rn-shared` for matching versions. Keep the lockfile changes and check your Metro and TypeScript setup.
-3. For bare apps check Android ABIs, run `(cd ios && pod install)` and rebuild both native apps. For Expo regenerate the native projects with the config plugin and rebuild. Restart Metro. Check a cold start, an edit to an imported stylesheet and removal of a class on each platform.
+3. For bare apps check Android ABIs, [sync iOS dependencies](#ios-dependency-managers) and rebuild both native apps. For Expo regenerate the native projects with the config plugin and rebuild. Restart Metro. Check a cold start, an edit to an imported stylesheet and removal of a class on each platform.
 
 ### Switching from Lite to Full
 
